@@ -38,8 +38,6 @@ final class UserWorkspacePanel extends JPanel {
 
     private final Node node;
     private final Path mountPoint;
-    private final Consumer<String> status;
-    private final Runnable onChanged;
     private final Consumer<Section> onSectionChanged;
 
     private final JLabel nameLabel = Theme.heading("");
@@ -65,8 +63,6 @@ final class UserWorkspacePanel extends JPanel {
         this.node = node;
         this.user = user;
         this.mountPoint = mountPoint;
-        this.status = status;
-        this.onChanged = onChanged;
         this.onSectionChanged = onSectionChanged;
         setLayout(new BorderLayout());
         setBackground(Theme.PAPER);

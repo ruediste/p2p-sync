@@ -77,6 +77,7 @@ public final class DesktopMain {
 
         NodeFuseFS filesystem = new NodeFuseFS(node);
         AtomicReference<SwingDriveServer> drive = new AtomicReference<>();
+        AtomicReference<DesktopApp> desktopApp = new AtomicReference<>();
         AtomicBoolean stopping = new AtomicBoolean();
         Runnable cleanup = () -> {
             if (!stopping.compareAndSet(false, true))
@@ -87,6 +88,14 @@ public final class DesktopMain {
                     server.close();
                 } catch (RuntimeException error) {
                     System.err.println("Could not stop SwingDrive: " + error.getMessage());
+                }
+            }
+            DesktopApp app = desktopApp.getAndSet(null);
+            if (app != null) {
+                try {
+                    app.close();
+                } catch (Exception error) {
+                    System.err.println("Could not close the desktop application: " + error.getMessage());
                 }
             }
             if (options.mount()) {
@@ -115,6 +124,7 @@ public final class DesktopMain {
             shutdown.setDaemon(false);
             shutdown.start();
         });
+        desktopApp.set(app);
 
         if (options.drivePort() != null) {
             try {

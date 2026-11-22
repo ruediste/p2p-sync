@@ -309,7 +309,7 @@ public class SyncFlowTest {
 
                 // Simulate a crash: close the storage without running Node.close(), which
                 // would persist the state a second time.
-                node.dataStorage.close();
+                node.close();
 
                 var reopened = new Node(isolatedNetwork, dataFile);
                 try {

@@ -200,11 +200,6 @@ public class NodeFuseFS extends FuseStubFS {
         return entry != null && entry.directory();
     }
 
-    private long sharedFileSize(NodeUserHandle user, Node.RootEntry root, String path) {
-        var entry = sharedEntry(user, root, path);
-        return entry != null && !entry.directory() ? entry.size() : -1;
-    }
-
     private Node.SharedEntry sharedEntry(NodeUserHandle user, Node.RootEntry root, String path) {
         String key = sharedKey(path);
         if (key.isEmpty())
@@ -617,7 +612,8 @@ public class NodeFuseFS extends FuseStubFS {
                         sharedKey(target.path()));
                 if (current == null)
                     throw new FsError(ErrorCodes.ENOENT());
-                byte[] updated = current.length == size ? current.clone() : java.util.Arrays.copyOf(current, (int) size);
+                byte[] updated = current.length == size ? current.clone()
+                        : java.util.Arrays.copyOf(current, (int) size);
                 node.putSharedFile(target.root().unitId(), target.user().data.userId(),
                         sharedKey(target.path()), updated);
             }

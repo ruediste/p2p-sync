@@ -47,7 +47,9 @@ class StorageCheckTest {
     @Test
     void freshStoragePasses() {
         Path file = tempDir.resolve("fresh.db");
-        new DataStorage().format(file.toString());
+        var storage = new DataStorage();
+        storage.format(file.toString());
+        storage.close();
 
         var report = StorageCheck.check(new DataStorage(), file.toString());
 

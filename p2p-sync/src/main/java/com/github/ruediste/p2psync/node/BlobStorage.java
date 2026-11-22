@@ -1,6 +1,5 @@
 package com.github.ruediste.p2psync.node;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Optional;
