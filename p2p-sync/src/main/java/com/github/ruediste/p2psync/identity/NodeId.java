@@ -11,6 +11,18 @@ import com.github.ruediste.p2psync.libp2p.security.CryptoUtils;
 
 public final class NodeId implements Comparable<NodeId> {
     public static final int LENGTH = 32;
+
+    /**
+     * Domain separation prefix prepended to the public key bytes before hashing to
+     * derive a NodeId.
+     *
+     * <p>
+     * The same public key may be hashed in other protocols or contexts (e.g. peer
+     * addresses, signatures, storage keys). Prefixing a unique, versioned label
+     * ensures the resulting hash cannot be confused with or reused across those
+     * contexts, and allows the derivation scheme to be changed in the future by
+     * bumping the version suffix.
+     */
     private static final byte[] DOMAIN = "p2p-sync:node-id:v1:".getBytes(StandardCharsets.US_ASCII);
 
     private final byte[] bytes;

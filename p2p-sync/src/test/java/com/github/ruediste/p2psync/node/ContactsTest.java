@@ -55,7 +55,8 @@ class ContactsTest {
         assertEquals("456", updated.phone());
         assertEquals("updated", updated.notes());
 
-        long updateOperations = handleA.data.localOperationTree.values().stream()
+        long updateOperations = new CombinedOperationTree(
+                handleA.data.operationLog(handleA.data.syncUnitId()).local()).values().stream()
                 .filter(operation -> kind(operation) == Sync.UserOperationProto.Kind.CONTACT_UPDATE)
                 .count();
         assertTrue(updateOperations >= 3, "expected one operation per changed field");
@@ -98,7 +99,8 @@ class ContactsTest {
         handleA.syncFrom(nodeB.peerId);
 
         assertTrue(handleA.truncateStableLog());
-        assertTrue(handleA.data.operationTree.values().stream()
+        assertTrue(new CombinedOperationTree(
+                handleA.data.operationLog(handleA.data.syncUnitId()).accepted()).values().stream()
                 .noneMatch(operation -> kind(operation) == Sync.UserOperationProto.Kind.CONTACT_CREATE));
         assertEquals("Grace Hopper", handleA.listContacts().get(0).displayName());
     }

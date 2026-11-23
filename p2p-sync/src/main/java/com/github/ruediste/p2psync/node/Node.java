@@ -38,6 +38,9 @@ public class Node implements AutoCloseable {
     public PeerId peerId;
     private PrivKey peerPrivateKey;
     public DataStorage dataStorage;
+    // todo: for just a single binary blob, which is replaced on every write, a
+    // linked list of
+    // blocks would be simpler and more efficient
     public BlobStorage storage;
     private UnitRootStore unitRoots;
     private DataStorage.RootLongHandle syncUnitCounter;
@@ -98,6 +101,7 @@ public class Node implements AutoCloseable {
     }
 
     static final class Transfer {
+        final SyncUnitId syncUnitId;
         final OperationId id;
         final int totalLength;
         final int offset;
@@ -105,7 +109,9 @@ public class Node implements AutoCloseable {
         final byte[] signature;
         final boolean complete;
 
-        Transfer(OperationId id, int totalLength, int offset, byte[] bytes, byte[] signature, boolean complete) {
+        Transfer(SyncUnitId syncUnitId, OperationId id, int totalLength, int offset, byte[] bytes, byte[] signature,
+                boolean complete) {
+            this.syncUnitId = syncUnitId;
             this.id = id;
             this.totalLength = totalLength;
             this.offset = offset;
@@ -128,52 +134,35 @@ public class Node implements AutoCloseable {
         }
     }
 
-    static final class ContentTransfer {
+    static final class SyncUnitOperationTransfer {
         final SyncUnitId unitId;
         final OperationId id;
-        final PubKey author;
-        final SyncUnitContentOperation.Kind kind;
-        final String key;
         final int totalLength;
         final int offset;
         final byte[] bytes;
-        final byte[] signature;
         final boolean complete;
 
-        ContentTransfer(SyncUnitId unitId, OperationId id, PubKey author, SyncUnitContentOperation.Kind kind,
-                String key, int totalLength, int offset, byte[] bytes, byte[] signature, boolean complete) {
+        SyncUnitOperationTransfer(SyncUnitId unitId, OperationId id, int totalLength, int offset, byte[] bytes,
+                boolean complete) {
             this.unitId = unitId;
             this.id = id;
-            this.author = author;
-            this.kind = kind;
-            this.key = key;
             this.totalLength = totalLength;
             this.offset = offset;
             this.bytes = bytes.clone();
-            this.signature = signature.clone();
             this.complete = complete;
         }
     }
 
-    static final class PartialContentOperation {
+    static final class PartialSyncUnitOperation {
         final SyncUnitId unitId;
         final OperationId id;
-        final PubKey author;
-        final SyncUnitContentOperation.Kind kind;
-        final String key;
         final byte[] payload;
-        final byte[] signature;
         int receivedLength;
 
-        PartialContentOperation(SyncUnitId unitId, OperationId id, PubKey author,
-                SyncUnitContentOperation.Kind kind, String key, int totalLength, byte[] signature) {
+        PartialSyncUnitOperation(SyncUnitId unitId, OperationId id, int totalLength) {
             this.unitId = unitId;
             this.id = id;
-            this.author = author;
-            this.kind = kind;
-            this.key = key;
             this.payload = new byte[totalLength];
-            this.signature = signature.clone();
         }
     }
 
@@ -391,27 +380,46 @@ public class Node implements AutoCloseable {
                     } catch (IllegalArgumentException | IllegalStateException invalidUpdate) {
                     }
                 }
+                if (request.hasSyncUnitOperationTransfer()) {
+                    var update = copySyncUnit(unit, false, true);
+                    var transfer = fromProto(request.getSyncUnitOperationTransfer());
+                    if (!knownMember && !transfer.complete)
+                        throw new IllegalArgumentException(
+                                "Pending SyncUnit invitees may only send complete authorization operations");
+                    update.receiveOperation(transfer);
+                    if (transfer.complete)
+                        mergeSyncUnit(update, remoteNodeId);
+                    else {
+                        unit.partialOperations.putAll(update.partialOperations);
+                        persistState();
+                    }
+                    unit = syncUnits.get(id);
+                    knownMember = unit.authorization.members().containsKey(requesterId);
+                    invited = unit.authorization.pendingInvitations().containsKey(requesterId);
+                }
                 var fromClock = new TreeMap<String, Long>();
                 request.getFromClockList()
                         .forEach(entry -> fromClock.merge(entry.getNodeId(), entry.getClock(), Math::max));
-                var contentOffsets = new HashMap<String, Integer>();
-                request.getContentOffsetsList().forEach(
-                        entry -> contentOffsets.put(entry.getNodeId() + ":" + entry.getLamportClock(),
+                var operationOffsets = new HashMap<String, Integer>();
+                request.getSyncUnitOperationOffsetsList().forEach(
+                        entry -> operationOffsets.put(entry.getNodeId() + ":" + entry.getLamportClock(),
                                 entry.getOffset()));
-                int contentBudget = request.getByteBudget() <= 0 ? 1_000_000 : request.getByteBudget();
+                int byteBudget = request.getByteBudget() <= 0 ? 1_000_000 : request.getByteBudget();
                 var responseUnit = persist(unit).toBuilder();
-                var authorizationTransfer = unit.serveAuthorization(fromClock);
-                if (authorizationTransfer != null)
-                    responseUnit.setAuthorizationOperation(persistAuthOperation(
-                            parseAuthOperation(authorizationTransfer.bytes)));
                 var response = Sync.RemoteSyncResponseProto.newBuilder()
                         .setNodeClock(clock)
                         .setSyncUnitFound(true)
                         .setSyncUnit(responseUnit);
-                if (knownMember && authorizationTransfer == null) {
-                    var transfer = unit.serveContent(fromClock, contentOffsets, contentBudget);
-                    if (transfer != null)
-                        response.setContentTransfer(toProto(transfer));
+                maxOperationClocks(unit).forEach((source, operationClock) ->
+                        response.addSyncUnitOperationClock(Sync.OperationClockProto.newBuilder()
+                                .setNodeId(source).setClock(operationClock)));
+                if (knownMember || invited) {
+                    var transfer = knownMember
+                            ? unit.serveOperation(fromClock, operationOffsets, byteBudget)
+                            : unit.serveAuthorizationForInvite(fromClock, operationOffsets, byteBudget);
+                    if (transfer != null) {
+                        response.setSyncUnitOperationTransfer(toProto(transfer));
+                    }
                 }
                 return response.build();
             }
@@ -434,8 +442,22 @@ public class Node implements AutoCloseable {
             response.setActiveNodeSet(persist(data.activeNodeSet));
             if (data.homeSyncUnitId != null)
                 response.setHomeSyncUnitId(com.google.protobuf.ByteString.copyFrom(data.homeSyncUnitId.bytes()));
-            data.maxOperationClock.forEach((source, clock) -> response.addMaxOperationClock(
-                    Sync.OperationClockProto.newBuilder().setNodeId(source).setClock(clock)));
+            SyncUnitId requestedUnitId = request.getOperationSyncUnitId().isEmpty()
+                    ? null
+                    : SyncUnitId.fromBytes(request.getOperationSyncUnitId().toByteArray());
+            if (request.getIncludeHistory()) {
+                data.maxOperationClocks.forEach((unitId, clocks) -> clocks.forEach((source, operationClock) ->
+                        response.addMaxOperationClock(Sync.OperationClockProto.newBuilder()
+                                .setSyncUnitId(com.google.protobuf.ByteString.copyFrom(unitId.bytes()))
+                                .setNodeId(source).setClock(operationClock))));
+            } else {
+                if (requestedUnitId == null)
+                    throw new IllegalArgumentException("User operation sync request has no SyncUnit ID");
+                data.maxOperationClock(requestedUnitId).forEach((source, operationClock) ->
+                        response.addMaxOperationClock(Sync.OperationClockProto.newBuilder()
+                                .setSyncUnitId(com.google.protobuf.ByteString.copyFrom(requestedUnitId.bytes()))
+                                .setNodeId(source).setClock(operationClock)));
+            }
             if (request.getIncludeHistory()) {
                 response.addAllContacts(data.contacts.toProto());
                 try {
@@ -446,12 +468,14 @@ public class Node implements AutoCloseable {
                 } catch (com.google.protobuf.InvalidProtocolBufferException e) {
                     throw new IllegalStateException("Invalid file-tree snapshot", e);
                 }
-            } else {
+            } else if (requestedUnitId != null) {
+                data.operationLog(requestedUnitId);
                 var fromClock = new TreeMap<String, Long>();
                 request.getFromClockList().forEach(entry -> fromClock.put(entry.getNodeId(), entry.getClock()));
                 var offsets = new HashMap<String, Integer>();
                 request.getOffsetsList().forEach(entry -> offsets.put(entry.getNodeId(), entry.getOffset()));
-                var transfer = data.serveOne(fromClock, offsets, Math.max(1, request.getByteBudget()));
+                var transfer = data.serveOne(requestedUnitId, fromClock, offsets,
+                        Math.max(1, request.getByteBudget()));
                 if (transfer != null)
                     response.setTransfer(Sync.RemoteOperationTransferProto.newBuilder()
                             .setLamportClock(transfer.id.clock)
@@ -460,7 +484,8 @@ public class Node implements AutoCloseable {
                             .setOffset(transfer.offset)
                             .setBytes(com.google.protobuf.ByteString.copyFrom(transfer.bytes))
                             .setSignature(com.google.protobuf.ByteString.copyFrom(transfer.signature))
-                            .setComplete(transfer.complete));
+                            .setComplete(transfer.complete)
+                            .setSyncUnitId(com.google.protobuf.ByteString.copyFrom(transfer.syncUnitId.bytes())));
             }
             if (!request.getJoiningNodeId().isEmpty()
                     && data.activeNodeSet.nodes.add(NodeId.fromBytes(parseNodeKey(request.getJoiningNodeId())))) {
@@ -534,11 +559,9 @@ public class Node implements AutoCloseable {
         OperationTree homeOperationTree;
         OperationTree homeLocalOperationTree;
         OperationTree homeStagingTree;
-        CombinedOperationTree operationTree;
-        CombinedOperationTree localOperationTree;
-        CombinedOperationTree stagingTree;
-        final Map<String, PartialOperation> retrievalTree = new HashMap<>();
-        final Map<String, Long> maxOperationClock = new HashMap<>();
+        PartialOperationTree retrievalTree;
+        PartialOperationTree homeRetrievalTree;
+        final Map<SyncUnitId, Map<String, Long>> maxOperationClocks = new HashMap<>();
         final Set<String> deliveredMessageIds = new HashSet<>();
         final Map<String, StoredUserMessage> inboxMessages = new java.util.TreeMap<>();
         ActiveNodeSet activeNodeSet = new ActiveNodeSet();
@@ -567,19 +590,58 @@ public class Node implements AutoCloseable {
             return homeSyncUnitId == null ? syncUnitId() : homeSyncUnitId;
         }
 
-        CombinedOperationTree allOperations() {
-            var trees = new OperationTree[] { userOperationTree, homeOperationTree,
-                    userLocalOperationTree, homeLocalOperationTree, userStagingTree, homeStagingTree };
-            return new CombinedOperationTree(java.util.Arrays.stream(trees)
-                    .filter(java.util.Objects::nonNull).toArray(OperationTree[]::new));
+        record OperationLog(OperationTree accepted, OperationTree local, OperationTree staging) {
+            CombinedOperationTree all() {
+                return new CombinedOperationTree(accepted, local, staging);
+            }
         }
 
-        Set<String> operationSources() {
-            return allOperations().keySet().stream().map(id -> id.nodeKey).collect(Collectors.toSet());
+        OperationLog operationLog(SyncUnitId unitId) {
+            if (unitId.equals(syncUnitId()))
+                return new OperationLog(userOperationTree, userLocalOperationTree, userStagingTree);
+            if (homeSyncUnitId != null && unitId.equals(homeSyncUnitId))
+                return new OperationLog(homeOperationTree, homeLocalOperationTree, homeStagingTree);
+            throw new IllegalArgumentException("Unknown user operation SyncUnit " + unitId);
         }
 
-        Transfer serveOne(Map<String, Long> fromClock, Map<String, Integer> offsets, int byteBudget) {
-            var operations = allOperations();
+        Set<SyncUnitId> operationUnitIds() {
+            var result = new java.util.LinkedHashSet<SyncUnitId>();
+            result.add(syncUnitId());
+            if (homeSyncUnitId != null)
+                result.add(homeSyncUnitId);
+            return result;
+        }
+
+        Set<String> operationSources(SyncUnitId unitId) {
+            return operationLog(unitId).all().keySet().stream().map(id -> id.nodeKey).collect(Collectors.toSet());
+        }
+
+        Map<String, Long> maxOperationClock(SyncUnitId unitId) {
+            return maxOperationClocks.computeIfAbsent(unitId, ignored -> new HashMap<>());
+        }
+
+        long maxKnownOperationClock(String source) {
+            return maxOperationClocks.values().stream()
+                    .mapToLong(clocks -> clocks.getOrDefault(source, 0L))
+                    .max().orElse(0L);
+        }
+
+        int retrievalCount() {
+            return (retrievalTree == null ? 0 : retrievalTree.size())
+                    + (homeRetrievalTree == null ? 0 : homeRetrievalTree.size());
+        }
+
+        PartialOperationTree retrievalTree(SyncUnitId unitId) {
+            if (unitId.equals(syncUnitId()))
+                return retrievalTree;
+            if (homeSyncUnitId != null && unitId.equals(homeSyncUnitId))
+                return homeRetrievalTree;
+            throw new IllegalArgumentException("Unknown user operation SyncUnit " + unitId);
+        }
+
+        Transfer serveOne(SyncUnitId unitId, Map<String, Long> fromClock, Map<String, Integer> offsets,
+                int byteBudget) {
+            var operations = operationLog(unitId).all();
             for (var source : new TreeSet<>(fromClock.keySet())) {
                 long clock = fromClock.get(source);
                 boolean first = true;
@@ -594,7 +656,7 @@ public class Node implements AutoCloseable {
                     boolean complete = offset + count == operation.payload.length;
                     if (count == 0 && !complete)
                         return null;
-                    return new Transfer(operation.id, operation.payload.length, offset,
+                    return new Transfer(unitId, operation.id, operation.payload.length, offset,
                             Arrays.copyOfRange(operation.payload, offset, offset + count), operation.signature,
                             complete);
                 }
@@ -608,7 +670,8 @@ public class Node implements AutoCloseable {
                 throw new IllegalArgumentException("Invalid operation transfer");
             String source = transfer.id.nodeKey;
             if (transfer.complete) {
-                PartialOperation partial = retrievalTree.get(source);
+                var receivingTree = retrievalTree(transfer.syncUnitId);
+                PartialOperation partial = receivingTree.get(source);
                 byte[] payload;
                 byte[] signature;
                 if (transfer.offset == 0) {
@@ -628,26 +691,32 @@ public class Node implements AutoCloseable {
                 if (!verifyOperationSignature(userKey.publicKey(), transfer.id, payload, signature))
                     throw new IllegalArgumentException("Invalid user operation signature");
                 requireUserUnitModification(userKey.publicKey());
-                stagingTree.putIfAbsent(transfer.id, new Operation(transfer.id, payload, signature));
-                retrievalTree.remove(source);
-                maxOperationClock.merge(source, transfer.id.clock, Math::max);
+                if (!node.unitForOperation(this, payload).id.equals(transfer.syncUnitId))
+                    throw new IllegalArgumentException("Operation does not belong to its transfer SyncUnit");
+                var log = operationLog(transfer.syncUnitId);
+                if (log.staging.get(transfer.id) == null)
+                    log.staging.put(transfer.id, new Operation(transfer.id, payload, signature));
+                receivingTree.remove(source);
+                maxOperationClock(transfer.syncUnitId).merge(source, transfer.id.clock, Math::max);
                 clock = Math.max(clock, transfer.id.clock);
                 node.clock = Math.max(node.clock, transfer.id.clock);
                 node.advanceUnitClock(this, payload, transfer.id.clock);
             } else {
-                var partial = retrievalTree.get(source);
+                var receivingTree = retrievalTree(transfer.syncUnitId);
+                var partial = receivingTree.get(source);
                 if (partial == null || !partial.id.equals(transfer.id)
                         || partial.payload.length != transfer.totalLength) {
                     if (transfer.offset != 0)
                         throw new IllegalArgumentException("Missing initial operation transfer segment");
                     partial = new PartialOperation(transfer.id, transfer.totalLength, transfer.signature);
-                    retrievalTree.put(source, partial);
+                    receivingTree.put(source, partial);
                 }
                 if (partial.receivedLength != transfer.offset
                         || !Arrays.equals(partial.signature, transfer.signature))
                     throw new IllegalArgumentException("Operation transfer segment is out of order");
                 System.arraycopy(transfer.bytes, 0, partial.payload, transfer.offset, transfer.bytes.length);
                 partial.receivedLength += transfer.bytes.length;
+                receivingTree.put(source, partial);
             }
         }
     }
@@ -671,160 +740,32 @@ public class Node implements AutoCloseable {
         }
     }
 
-    static final class AuthorizationOperationStore
-            extends java.util.AbstractCollection<SyncUnitAuthorization.Operation> {
-        private final CombinedOperationTree tree;
+    static final class SyncUnitOperation {
+        final OperationId id;
+        final SyncUnitAuthorization.Operation authorization;
+        final SyncUnitContentOperation content;
 
-        AuthorizationOperationStore(OperationTree tree) {
-            this.tree = new CombinedOperationTree(tree);
+        private SyncUnitOperation(OperationId id, SyncUnitAuthorization.Operation authorization,
+                SyncUnitContentOperation content) {
+            this.id = id;
+            this.authorization = authorization;
+            this.content = content;
+            if ((authorization == null) == (content == null))
+                throw new IllegalArgumentException("A SyncUnit operation must have exactly one payload");
         }
 
-        @Override
-        public java.util.Iterator<SyncUnitAuthorization.Operation> iterator() {
-            var source = tree.values().iterator();
-            return new java.util.Iterator<>() {
-                @Override
-                public boolean hasNext() {
-                    return source.hasNext();
-                }
-
-                @Override
-                public SyncUnitAuthorization.Operation next() {
-                    return parseAuthOperation(source.next().payload);
-                }
-            };
+        static SyncUnitOperation authorization(SyncUnitAuthorization.Operation operation) {
+            return new SyncUnitOperation(new OperationId(operation.lamportClock(), operation.nodeId()),
+                    operation, null);
         }
 
-        @Override
-        public int size() {
-            return tree.size();
+        static SyncUnitOperation content(SyncUnitContentOperation operation) {
+            return new SyncUnitOperation(new OperationId(operation.lamportClock(), operation.nodeId()),
+                    null, operation);
         }
 
-        @Override
-        public boolean add(SyncUnitAuthorization.Operation operation) {
-            var id = new OperationId(operation.lamportClock(), operation.nodeId());
-            tree.put(id, new Operation(id, persistAuthOperation(operation).toByteArray(), operation.signature()));
-            return true;
-        }
-
-        SyncUnitAuthorization.Operation get(OperationId id) {
-            var operation = tree.get(id);
-            return operation == null ? null : parseAuthOperation(operation.payload);
-        }
-
-        SyncUnitAuthorization.Operation nextAfter(OperationId id) {
-            var nextId = tree.nextIdAfter(id);
-            return nextId == null ? null : get(nextId);
-        }
-
-        @Override
-        public void clear() {
-            tree.clear();
-        }
-
-        void remove(int index) {
-            int size = size();
-            if (index != size - 1)
-                throw new UnsupportedOperationException("Only the most recent authorization operation can be removed");
-            var last = tree.lastEntry();
-            if (last != null)
-                tree.remove(last.getKey());
-        }
-
-        long rootOffset() {
-            return tree.rootOffset();
-        }
-    }
-
-    static final class ContentOperationStore extends java.util.AbstractMap<OperationId, SyncUnitContentOperation> {
-        private final CombinedOperationTree tree;
-
-        ContentOperationStore(OperationTree tree) {
-            this.tree = new CombinedOperationTree(tree);
-        }
-
-        @Override
-        public SyncUnitContentOperation get(Object key) {
-            var operation = tree.get(key);
-            return operation == null ? null : parseContentOperation(operation.payload);
-        }
-
-        @Override
-        public SyncUnitContentOperation put(OperationId id, SyncUnitContentOperation operation) {
-            var previous = get(id);
-            tree.put(id, new Operation(id, persistContentOperation(operation).toByteArray(), operation.signature()));
-            return previous;
-        }
-
-        @Override
-        public SyncUnitContentOperation putIfAbsent(OperationId id, SyncUnitContentOperation operation) {
-            var previous = get(id);
-            if (previous == null)
-                put(id, operation);
-            return previous;
-        }
-
-        @Override
-        public SyncUnitContentOperation remove(Object key) {
-            var previous = get(key);
-            if (previous != null)
-                tree.remove(key);
-            return previous;
-        }
-
-        @Override
-        public void clear() {
-            tree.clear();
-        }
-
-        @Override
-        public int size() {
-            return tree.size();
-        }
-
-        @Override
-        public boolean isEmpty() {
-            return tree.isEmpty();
-        }
-
-        Node.OperationId lastKey() {
-            return tree.lastKey();
-        }
-
-        long rootOffset() {
-            return tree.rootOffset();
-        }
-
-        Map.Entry<OperationId, SyncUnitContentOperation> firstEntry() {
-            var entry = tree.firstEntry();
-            return entry == null ? null : Map.entry(entry.getKey(), parseContentOperation(entry.getValue().payload));
-        }
-
-        @Override
-        public Set<Map.Entry<OperationId, SyncUnitContentOperation>> entrySet() {
-            return new java.util.AbstractSet<>() {
-                @Override
-                public java.util.Iterator<Map.Entry<OperationId, SyncUnitContentOperation>> iterator() {
-                    var source = tree.entrySet().iterator();
-                    return new java.util.Iterator<>() {
-                        @Override
-                        public boolean hasNext() {
-                            return source.hasNext();
-                        }
-
-                        @Override
-                        public Map.Entry<OperationId, SyncUnitContentOperation> next() {
-                            var entry = source.next();
-                            return Map.entry(entry.getKey(), parseContentOperation(entry.getValue().payload));
-                        }
-                    };
-                }
-
-                @Override
-                public int size() {
-                    return ContentOperationStore.this.size();
-                }
-            };
+        byte[] signature() {
+            return authorization != null ? authorization.signature() : content.signature();
         }
     }
 
@@ -832,9 +773,8 @@ public class Node implements AutoCloseable {
         final SyncUnitId id;
         final SyncUnitAuthorization.Type type;
         final UserId creator;
-        AuthorizationOperationStore authorizationOperations;
-        ContentOperationStore contentOperations;
-        final Map<OperationId, PartialContentOperation> partialContentOperations = new TreeMap<>();
+        OperationTree operationTree;
+        Map<OperationId, PartialSyncUnitOperation> partialOperations = new TreeMap<>();
         long clock;
         long entityCounter;
         boolean home;
@@ -851,170 +791,225 @@ public class Node implements AutoCloseable {
             authorization = SyncUnitAuthorization.replay(id, type, creator, List.of());
         }
 
-        SyncUnitData(SyncUnitId id, SyncUnitAuthorization.Type type, UserId creator,
-                OperationTree authorizationTree, OperationTree contentTree) {
+        SyncUnitData(SyncUnitId id, SyncUnitAuthorization.Type type, UserId creator, OperationTree operationTree) {
             this(id, type, creator);
-            authorizationOperations = new AuthorizationOperationStore(authorizationTree);
-            contentOperations = new ContentOperationStore(contentTree);
+            initializeOperationTree(operationTree);
+        }
+
+        void initializeOperationTree(OperationTree operationTree) {
+            this.operationTree = operationTree;
+        }
+
+        Iterable<SyncUnitOperation> operations() {
+            if (operationTree == null)
+                return List.of();
+            return () -> new java.util.Iterator<>() {
+                private final java.util.Iterator<Operation> source = operationTree.operations().iterator();
+
+                @Override
+                public boolean hasNext() {
+                    return source.hasNext();
+                }
+
+                @Override
+                public SyncUnitOperation next() {
+                    return parseSyncUnitOperation(source.next().payload);
+                }
+            };
+        }
+
+        SyncUnitOperation operation(OperationId id) {
+            var stored = operationTree == null ? null : operationTree.get(id);
+            return stored == null ? null : parseSyncUnitOperation(stored.payload);
+        }
+
+        SyncUnitOperation putOperation(SyncUnitOperation operation) {
+            if (operationTree == null)
+                throw new IllegalStateException("SyncUnit operation tree is not initialized");
+            var previous = operation(operation.id);
+            if (previous != null) {
+                if (!sameSyncUnitOperation(previous, operation))
+                    throw new IllegalArgumentException("Conflicting SyncUnit operations share an ID");
+                return previous;
+            }
+            operationTree.put(operation.id,
+                    new Operation(operation.id, persistSyncUnitOperation(operation).toByteArray(),
+                            operation.signature()));
+            return null;
+        }
+
+        SyncUnitOperation removeOperation(OperationId id) {
+            var previous = operation(id);
+            if (previous != null)
+                operationTree.remove(id);
+            return previous;
+        }
+
+        byte[] operationPayload(OperationId id) {
+            var operation = operationTree == null ? null : operationTree.get(id);
+            return operation == null ? null : operation.payload;
+        }
+
+        long operationRootOffset() {
+            return operationTree == null ? 0 : operationTree.rootOffset();
         }
 
         void replayAuthorization() {
+            var authorizationOperations = new java.util.ArrayList<SyncUnitAuthorization.Operation>();
+            for (var operation : operations())
+                if (operation.authorization != null)
+                    authorizationOperations.add(operation.authorization);
             authorization = SyncUnitAuthorization.replayOrdered(id, type, creator,
-                    authorizationOperations == null ? List.of() : authorizationOperations);
+                    authorizationOperations);
         }
 
-        Transfer serveAuthorization(Map<String, Long> fromClock) {
-            for (var operation : authorizationOperations) {
-                String source = "a:" + operation.nodeId().hex();
-                if (operation.lamportClock() <= fromClock.getOrDefault(source, 0L))
+        SyncUnitOperation nextAuthorization(Map<String, Long> fromClock) {
+            for (var operation : operations()) {
+                if (operation.authorization == null)
                     continue;
-                var operationId = new OperationId(operation.lamportClock(), operation.nodeId());
-                byte[] payload = persistAuthOperation(operation).toByteArray();
-                return new Transfer(operationId, payload.length, 0, payload, operation.signature(), true);
+                String source = "a:" + operation.id.nodeKey;
+                if (operation.id.clock > fromClock.getOrDefault(source, 0L))
+                    return operation;
             }
             return null;
         }
 
-        Map<String, Long> maxAuthorizationClocks() {
-            var result = new TreeMap<String, Long>();
-            for (var operation : authorizationOperations)
-                result.merge("a:" + operation.nodeId().hex(), operation.lamportClock(), Math::max);
-            return result;
+        SyncUnitOperation nextOperationToSend(OperationId after, Map<String, Long> peerClocks) {
+            for (var operation : operations()) {
+                if (after != null && operation.id.compareTo(after) <= 0)
+                    continue;
+                String source = (operation.authorization == null ? "c:" : "a:") + operation.id.nodeKey;
+                if (operation.id.clock > peerClocks.getOrDefault(source, 0L))
+                    return operation;
+            }
+            return null;
         }
 
-        void replayContent() {
+        void replayOperations() {
             todoItems.clear();
             var authorizationReplay = SyncUnitAuthorization.newReplay(id, type, creator);
-            java.util.Iterator<SyncUnitAuthorization.Operation> authorizationIterator = authorizationOperations == null
-                    ? List.<SyncUnitAuthorization.Operation>of().iterator()
-                    : authorizationOperations.iterator();
-            var nextAuthorization = authorizationIterator.hasNext() ? authorizationIterator.next() : null;
-            if (contentOperations != null)
-                for (var operation : contentOperations.values()) {
-                    if (!operation.unitId().equals(id))
+            if (operationTree != null) {
+                for (var operation : operations()) {
+                    if (operation.authorization != null) {
+                        if (!operation.authorization.unitId().equals(id))
+                            throw new IllegalArgumentException("SyncUnit authorization operation belongs to "
+                                    + operation.authorization.unitId() + ", expected " + id);
+                        authorizationReplay.apply(operation.authorization);
+                        continue;
+                    }
+                    var content = operation.content;
+                    if (!content.unitId().equals(id))
                         throw new IllegalArgumentException("SyncUnit content operation belongs to "
-                                + operation.unitId() + ", expected " + id);
-                    if (!operation.hasValidSignature())
+                                + content.unitId() + ", expected " + id);
+                    if (!content.hasValidSignature())
                         throw new IllegalArgumentException("Invalid SyncUnit content operation signature");
-                    var action = switch (operation.kind()) {
+                    var action = switch (content.kind()) {
                         case SHARED_FILE_SET, SHARED_FILE_DELETE, SHARED_DIRECTORY_CREATE,
                                 SHARED_DIRECTORY_DELETE, TODO_SET, TODO_DELETE ->
                             SyncUnitAuthorization.Action.MODIFY;
                         case CHANNEL_MESSAGE -> SyncUnitAuthorization.Action.SEND_MESSAGE;
                     };
-                    if (!contentKindMatchesType(type, operation.kind()))
+                    if (!contentKindMatchesType(type, content.kind()))
                         throw new IllegalArgumentException("Content operation does not match SyncUnit type");
-                    var operationId = new OperationId(operation.lamportClock(), operation.nodeId());
-                    while (nextAuthorization != null && compare(nextAuthorization, operationId) <= 0) {
-                        authorizationReplay.apply(nextAuthorization);
-                        nextAuthorization = authorizationIterator.hasNext() ? authorizationIterator.next() : null;
-                    }
-                    if (!authorizationReplay.isAuthorized(operation.author(), action))
+                    if (!authorizationReplay.isAuthorized(content.author(), action))
                         throw new IllegalArgumentException("User is not authorized for SyncUnit content operation");
-                    switch (operation.kind()) {
+                    switch (content.kind()) {
                         case SHARED_FILE_SET, SHARED_FILE_DELETE, SHARED_DIRECTORY_CREATE,
-                                SHARED_DIRECTORY_DELETE ->
-                            {
-                            }
-                        case TODO_SET -> todoItems.put(operation.key(), operation.payload());
-                        case TODO_DELETE -> todoItems.remove(operation.key());
+                                SHARED_DIRECTORY_DELETE -> {
+                        }
+                        case TODO_SET -> todoItems.put(content.key(), content.payload());
+                        case TODO_DELETE -> todoItems.remove(content.key());
                         case CHANNEL_MESSAGE -> {
                         }
                     }
                 }
-            while (nextAuthorization != null) {
-                authorizationReplay.apply(nextAuthorization);
-                nextAuthorization = authorizationIterator.hasNext() ? authorizationIterator.next() : null;
             }
             authorization = authorizationReplay.state();
         }
 
-        ContentTransfer serveContent(Map<String, Long> fromClock, Map<String, Integer> offsets,
+        SyncUnitOperationTransfer serveOperation(Map<String, Long> fromClock, Map<String, Integer> offsets,
                 int byteBudget) {
-            for (var entry : contentOperations.entrySet()) {
-                var operationId = entry.getKey();
-                var operation = entry.getValue();
-                String source = "c:" + operationId.nodeId.hex();
+            for (var operation : operations()) {
+                var operationId = operation.id;
+                String source = (operation.authorization == null ? "c:" : "a:") + operationId.nodeKey;
                 if (operationId.clock <= fromClock.getOrDefault(source, 0L))
                     continue;
-                byte[] payload = operation.payload();
-                int offset = offsets.getOrDefault(contentOffsetKey(operationId), 0);
-                if (offset < 0 || offset > payload.length)
-                    throw new IllegalArgumentException("Invalid SyncUnit content transfer offset");
-                int count = Math.min(payload.length - offset, Math.max(0, byteBudget));
-                boolean complete = offset + count == payload.length;
-                if (count == 0 && !complete)
-                    return null;
-                return new ContentTransfer(id, operationId, operation.author(), operation.kind(),
-                        operation.key(), payload.length, offset,
-                        Arrays.copyOfRange(payload, offset, offset + count), operation.signature(), complete);
+                int offset = offsets.getOrDefault(operationOffsetKey(operationId), 0);
+                return createTransfer(operationId, offset, byteBudget);
             }
             return null;
         }
 
-        void receiveContent(ContentTransfer transfer) {
-            if (!transfer.unitId.equals(id))
-                throw new IllegalArgumentException("SyncUnit content transfer has a mismatched unit");
-            if (transfer.totalLength < 0 || transfer.offset < 0
-                    || transfer.offset + transfer.bytes.length > transfer.totalLength)
-                throw new IllegalArgumentException("Invalid SyncUnit content transfer");
-            var partial = partialContentOperations.get(transfer.id);
-            if (transfer.complete) {
-                byte[] payload;
-                byte[] signature;
-                if (transfer.offset == 0) {
-                    payload = transfer.bytes.clone();
-                    signature = transfer.signature.clone();
-                } else {
-                    if (partial == null || !partial.id.equals(transfer.id)
-                            || !partial.unitId.equals(transfer.unitId)
-                            || !partial.author.equals(transfer.author) || partial.kind != transfer.kind
-                            || !partial.key.equals(transfer.key)
-                            || partial.payload.length != transfer.totalLength
-                            || partial.receivedLength != transfer.offset
-                            || !Arrays.equals(partial.signature, transfer.signature))
-                        throw new IllegalArgumentException(
-                                "SyncUnit content transfer does not continue partial data");
-                    System.arraycopy(transfer.bytes, 0, partial.payload, transfer.offset,
-                            transfer.bytes.length);
-                    payload = partial.payload;
-                    signature = partial.signature;
-                }
-                if (payload.length != transfer.totalLength)
-                    throw new IllegalArgumentException("Incomplete SyncUnit content operation marked complete");
-                var operation = new SyncUnitContentOperation(transfer.unitId, transfer.id.clock,
-                        transfer.id.nodeId, transfer.author, transfer.kind, transfer.key, payload, signature);
-                if (!operation.hasValidSignature())
-                    throw new IllegalArgumentException("Invalid SyncUnit content operation signature");
-                var previous = contentOperations.putIfAbsent(transfer.id, operation);
-                if (previous != null && !sameContentOperation(previous, operation))
-                    throw new IllegalArgumentException("Conflicting SyncUnit content operations share an ID");
-                partialContentOperations.remove(transfer.id);
-            } else {
-                if (partial == null || !partial.id.equals(transfer.id)
-                        || !partial.unitId.equals(transfer.unitId)
-                        || !partial.author.equals(transfer.author) || partial.kind != transfer.kind
-                        || !partial.key.equals(transfer.key)
-                        || partial.payload.length != transfer.totalLength) {
-                    if (transfer.offset != 0)
-                        throw new IllegalArgumentException("Missing initial SyncUnit content transfer segment");
-                    partial = new PartialContentOperation(transfer.unitId, transfer.id, transfer.author,
-                            transfer.kind, transfer.key, transfer.totalLength, transfer.signature);
-                    partialContentOperations.put(transfer.id, partial);
-                }
-                if (partial.receivedLength != transfer.offset
-                        || !Arrays.equals(partial.signature, transfer.signature))
-                    throw new IllegalArgumentException("SyncUnit content transfer segment is out of order");
-                System.arraycopy(transfer.bytes, 0, partial.payload, transfer.offset, transfer.bytes.length);
-                partial.receivedLength += transfer.bytes.length;
-            }
-            if (transfer.complete)
-                replayContent();
+        SyncUnitOperationTransfer serveAuthorizationForInvite(Map<String, Long> fromClock,
+                Map<String, Integer> offsets, int byteBudget) {
+            var operation = nextAuthorization(fromClock);
+            if (operation == null)
+                return null;
+            int offset = offsets.getOrDefault(operationOffsetKey(operation.id), 0);
+            return createTransfer(operation.id, offset, byteBudget);
         }
 
-        private static int compare(SyncUnitAuthorization.Operation left, OperationId right) {
-            int clockOrder = Long.compare(left.lamportClock(), right.clock);
-            return clockOrder != 0 ? clockOrder : left.nodeId().compareTo(right.nodeId);
+        SyncUnitOperationTransfer createTransfer(OperationId operationId, int offset, int byteBudget) {
+            byte[] payload = operationPayload(operationId);
+            if (payload == null)
+                throw new IllegalArgumentException("Unknown SyncUnit operation");
+            if (offset < 0 || offset > payload.length)
+                throw new IllegalArgumentException("Invalid SyncUnit operation transfer offset");
+            int count = Math.min(payload.length - offset, Math.max(0, byteBudget));
+            boolean complete = offset + count == payload.length;
+            if (count == 0 && !complete)
+                return null;
+            return new SyncUnitOperationTransfer(id, operationId, payload.length, offset,
+                    Arrays.copyOfRange(payload, offset, offset + count), complete);
+        }
+
+        void receiveOperation(SyncUnitOperationTransfer transfer) {
+            if (!transfer.unitId.equals(id))
+                throw new IllegalArgumentException("SyncUnit operation transfer has a mismatched unit");
+            if (transfer.totalLength < 0 || transfer.offset < 0
+                    || transfer.offset + transfer.bytes.length > transfer.totalLength)
+                throw new IllegalArgumentException("Invalid SyncUnit operation transfer");
+            if (transfer.complete != (transfer.offset + transfer.bytes.length == transfer.totalLength))
+                throw new IllegalArgumentException("SyncUnit operation transfer completion flag is invalid");
+
+            var partial = partialOperations.get(transfer.id);
+            if (partial == null) {
+                if (transfer.offset != 0)
+                    throw new IllegalArgumentException("Missing initial SyncUnit operation transfer segment");
+                partial = new PartialSyncUnitOperation(id, transfer.id, transfer.totalLength);
+            } else if (!partial.unitId.equals(id) || partial.payload.length != transfer.totalLength) {
+                throw new IllegalArgumentException("SyncUnit operation transfer does not continue partial data");
+            }
+            if (transfer.offset > partial.receivedLength)
+                throw new IllegalArgumentException("SyncUnit operation transfer segment is out of order");
+            int overlap = Math.min(partial.receivedLength - transfer.offset, transfer.bytes.length);
+            for (int i = 0; i < overlap; i++) {
+                if (partial.payload[transfer.offset + i] != transfer.bytes[i])
+                    throw new IllegalArgumentException("Conflicting SyncUnit operation transfer segment");
+            }
+            int newBytesOffset = transfer.offset + overlap;
+            int newBytesLength = transfer.bytes.length - overlap;
+            System.arraycopy(transfer.bytes, overlap, partial.payload, newBytesOffset, newBytesLength);
+            partial.receivedLength += newBytesLength;
+
+            if (transfer.complete) {
+                if (partial.receivedLength != transfer.totalLength)
+                    throw new IllegalArgumentException("Incomplete SyncUnit operation marked complete");
+                var operation = parseSyncUnitOperation(partial.payload);
+                if (!operation.id.equals(transfer.id))
+                    throw new IllegalArgumentException("SyncUnit operation ID does not match its transfer");
+                var previous = putOperation(operation);
+                partialOperations.remove(transfer.id);
+                try {
+                    replayOperations();
+                } catch (RuntimeException error) {
+                    if (previous == null)
+                        removeOperation(transfer.id);
+                    throw error;
+                }
+            } else {
+                partialOperations.put(transfer.id, partial);
+            }
         }
 
         private static boolean contentKindMatchesType(SyncUnitAuthorization.Type type,
@@ -1088,10 +1083,17 @@ public class Node implements AutoCloseable {
         initializeUserOperationTrees(data);
         data.snapshotState = UserState.transferableSnapshot(peerNode.dataStorage, peerData.guidMapper, userId,
                 peerData.snapshotState);
-        data.operationTree.putAll(peerData.operationTree);
-        data.stagingTree.putAll(peerData.stagingTree);
-        data.stagingTree.putAll(peerData.localOperationTree);
-        data.maxOperationClock.putAll(peerData.maxOperationClock);
+        for (var unitId : data.operationUnitIds()) {
+            var localLog = data.operationLog(unitId);
+            var peerLog = peerData.operationLog(unitId);
+            for (var operation : peerLog.accepted().operations())
+                localLog.accepted().put(operation.id, operation);
+            for (var operation : peerLog.staging().operations())
+                localLog.staging().put(operation.id, operation);
+            for (var operation : peerLog.local().operations())
+                localLog.staging().put(operation.id, operation);
+            data.maxOperationClock(unitId).putAll(peerData.maxOperationClock(unitId));
+        }
         data.clock = peerData.clock;
         data.activeNodeSet = peerData.activeNodeSet.copy();
         data.activeNodeSet.nodes.add(nodeId);
@@ -1103,7 +1105,8 @@ public class Node implements AutoCloseable {
         data.snapshotState = UserState.materializeSnapshot(dataStorage, data.guidMapper, userId,
                 data.snapshotState);
         var state = UserState.replayFromState(dataStorage, data.guidMapper, data.snapshotState, userId,
-                data.allOperations().values());
+                data.operationLog(data.fileUnitId()).all().values(),
+                data.operationLog(data.syncUnitId()).all().values());
         data.fileSystem = state.fileSystem;
         data.contacts = state.contacts;
         var handle = new NodeUserHandle(this, data);
@@ -1186,7 +1189,8 @@ public class Node implements AutoCloseable {
                 data.homeSyncUnitId = SyncUnitId.fromBytes(response.getHomeSyncUnitId().toByteArray());
             initializeUserOperationTrees(data);
             for (var entry : response.getMaxOperationClockList()) {
-                data.maxOperationClock.put(entry.getNodeId(), 0L);
+                var unitId = SyncUnitId.fromBytes(entry.getSyncUnitId().toByteArray());
+                data.maxOperationClock(unitId).put(entry.getNodeId(), 0L);
                 data.clock = Math.max(data.clock, entry.getClock());
                 clock = Math.max(clock, entry.getClock());
             }
@@ -1200,7 +1204,8 @@ public class Node implements AutoCloseable {
             data.snapshotState = UserState.materializeSnapshot(dataStorage, data.guidMapper, data.userId(),
                     data.snapshotState);
             var state = UserState.replayFromState(dataStorage, data.guidMapper, data.snapshotState,
-                    data.userId(), data.allOperations().values());
+                    data.userId(), data.operationLog(data.fileUnitId()).all().values(),
+                    data.operationLog(data.syncUnitId()).all().values());
             data.fileSystem = state.fileSystem;
             data.contacts = state.contacts;
             persistState();
@@ -1208,7 +1213,9 @@ public class Node implements AutoCloseable {
         }
         while (response.getMaxOperationClockList().stream().anyMatch(entry -> {
             synchronized (this) {
-                return handle.data.maxOperationClock.getOrDefault(entry.getNodeId(), 0L) < entry.getClock();
+                return handle.data.maxOperationClock(
+                        SyncUnitId.fromBytes(entry.getSyncUnitId().toByteArray()))
+                        .getOrDefault(entry.getNodeId(), 0L) < entry.getClock();
             }
         }))
             handle.syncFrom(remotePeerId);
@@ -1349,7 +1356,7 @@ public class Node implements AutoCloseable {
         var result = new java.util.ArrayList<UserMessageEntry>();
         for (var stored : user.inboxMessages.values())
             result.add(new UserMessageEntry(stored.message, false, stored.operationId.clock));
-        for (var operation : user.allOperations().values()) {
+        for (var operation : user.operationLog(user.syncUnitId()).all().values()) {
             var message = parseOutgoingMessage(user.userId(), operation);
             if (message != null)
                 result.add(new UserMessageEntry(message, true, operation.id.clock));
@@ -1362,7 +1369,7 @@ public class Node implements AutoCloseable {
     public synchronized List<Sync.UserMessageProto> getOutboxMessages(UserId userId) {
         var user = requireConfiguredUser(userId);
         var result = new java.util.TreeMap<String, Sync.UserMessageProto>();
-        for (var operation : user.allOperations().values()) {
+        for (var operation : user.operationLog(user.syncUnitId()).all().values()) {
             var message = parseOutgoingMessage(user.userId(), operation);
             if (message != null && !user.deliveredMessageIds.contains(message.getMessageId()))
                 result.put(message.getMessageId(), message);
@@ -1444,7 +1451,7 @@ public class Node implements AutoCloseable {
     }
 
     private synchronized java.util.Collection<Operation> messageOperations(NodeUserData sender) {
-        return sender.allOperations().values();
+        return sender.operationLog(sender.syncUnitId()).all().values();
     }
 
     private synchronized java.util.Set<String> deliveredMessages(NodeUserData sender) {
@@ -1515,7 +1522,7 @@ public class Node implements AutoCloseable {
     }
 
     synchronized void rebuildInboxMessages(NodeUserData user) {
-        for (var operation : user.allOperations().values()) {
+        for (var operation : user.operationLog(user.syncUnitId()).all().values()) {
             Sync.UserOperationProto receipt;
             try {
                 receipt = Sync.UserOperationProto.parseFrom(operation.payload);
@@ -1716,7 +1723,7 @@ public class Node implements AutoCloseable {
                 if (sourceUnit == null)
                     throw new UnknownSyncUnitException("Remote peer does not host an invitation to this SyncUnit");
             }
-        } while (response.getSyncUnit().hasAuthorizationOperation());
+        } while (response.hasSyncUnitOperationTransfer());
         synchronized (this) {
             syncUnits.putIfAbsent(id, sourceUnit);
             var localUnit = requireSyncUnit(id);
@@ -1749,30 +1756,55 @@ public class Node implements AutoCloseable {
             }
             return;
         }
-        OperationId authorizationCursor = null;
-        boolean moreAuthorization;
+        OperationId sentThrough = null;
+        OperationId sendingId = null;
+        String sendingClockKey = null;
+        int sendingOffset = 0;
+        Map<String, Long> peerClocks = Map.of();
+        boolean more;
         do {
             Sync.RemoteSyncRequestProto request;
             SyncUnitData update;
             UserId localMember;
-            SyncUnitAuthorization.Operation outgoingAuthorization;
+            SyncUnitOperationTransfer outgoingTransfer;
+            String outgoingClockKey;
             synchronized (this) {
                 update = requireSyncUnit(id);
                 localMember = localMemberId(update);
-                outgoingAuthorization = update.authorizationOperations.nextAfter(authorizationCursor);
-                if (outgoingAuthorization != null)
-                    authorizationCursor = new OperationId(outgoingAuthorization.lamportClock(),
-                            outgoingAuthorization.nodeId());
-                request = buildRemoteSyncUnitRequest(id, localMember, update, outgoingAuthorization);
+                if (sendingId == null) {
+                    var next = update.nextOperationToSend(sentThrough, peerClocks);
+                    if (next != null) {
+                        sendingId = next.id;
+                        sendingClockKey = (next.authorization == null ? "c:" : "a:") + next.id.nodeKey;
+                    }
+                }
+                outgoingTransfer = sendingId == null ? null
+                        : update.createTransfer(sendingId, sendingOffset, 1_000_000);
+                outgoingClockKey = sendingClockKey;
+                request = buildRemoteSyncUnitRequest(id, localMember, update, outgoingTransfer);
             }
             var response = exchangeRemote(sourcePeerId, request);
             synchronized (this) {
                 applyRemoteSyncUnitResponseAndMerge(sourcePeerId, id, response, update, localMember);
             }
-            moreAuthorization = outgoingAuthorization != null
-                    || response.getSyncUnitFound() && response.getSyncUnit().hasAuthorizationOperation()
-                    || response.hasContentTransfer();
-        } while (moreAuthorization);
+            peerClocks = response.getSyncUnitOperationClockList().stream()
+                    .collect(java.util.stream.Collectors.toMap(Sync.OperationClockProto::getNodeId,
+                            Sync.OperationClockProto::getClock, Math::max));
+            if (outgoingTransfer != null) {
+                if (peerClocks.getOrDefault(outgoingClockKey, 0L)
+                        >= outgoingTransfer.id.clock) {
+                    sentThrough = outgoingTransfer.id;
+                    sendingId = null;
+                    sendingClockKey = null;
+                    sendingOffset = 0;
+                } else if (outgoingTransfer.complete) {
+                    throw new IllegalStateException("Remote peer did not retain a complete SyncUnit operation");
+                } else {
+                    sendingOffset += outgoingTransfer.bytes.length;
+                }
+            }
+            more = outgoingTransfer != null || response.hasSyncUnitOperationTransfer();
+        } while (more);
     }
 
     private void syncLocalSyncUnit(Node source, SyncUnitId id) {
@@ -1812,23 +1844,21 @@ public class Node implements AutoCloseable {
             throw new UnknownSyncUnitException("Remote peer does not host this SyncUnit");
         mergeSyncUnit(result.unit(), nodeIdFor(sourcePeerId));
         var localUnit = requireSyncUnit(id);
-        localUnit.partialContentOperations.keySet().removeAll(result.unit().contentOperations.keySet());
-        localUnit.partialContentOperations.putAll(result.unit().partialContentOperations);
+        for (var partialId : new java.util.ArrayList<>(localUnit.partialOperations.keySet()))
+            if (localUnit.operationTree.contains(partialId))
+                localUnit.partialOperations.remove(partialId);
+        localUnit.partialOperations.putAll(result.unit().partialOperations);
         updateUnitLeaving(localUnit);
         persistState();
     }
 
-    /**
-     * Advances a non-user SyncUnit's leaving protocol. Content operations are
-     * keyed by source node, so the per-source content clock is the clock used to
-     * confirm that a leaving node's operations have been retrieved.
-     */
+    /** Advances a non-user SyncUnit's leaving protocol using its unified operation log. */
     private void updateUnitLeaving(SyncUnitData unit) {
         if (unit.home || unit.type == SyncUnitAuthorization.Type.USER)
             return;
         var clocks = new TreeMap<String, Long>();
-        for (var operation : unit.contentOperations.values())
-            clocks.merge(operation.nodeId().hex(), operation.lamportClock(), Math::max);
+        for (var operation : unit.operations())
+            clocks.merge(operation.id.nodeKey, operation.id.clock, Math::max);
         if (unit.activeNodeSet.updateLeaving(nodeId, clocks, () -> ++unit.clock))
             clock = Math.max(clock, unit.clock);
     }
@@ -1837,30 +1867,27 @@ public class Node implements AutoCloseable {
     }
 
     private Sync.RemoteSyncRequestProto buildRemoteSyncUnitRequest(SyncUnitId id, UserId requesterId,
-            SyncUnitData update, SyncUnitAuthorization.Operation authorizationOperation) {
+            SyncUnitData update, SyncUnitOperationTransfer outgoingTransfer) {
         var requester = requireConfiguredUser(requesterId);
         var request = Sync.RemoteSyncRequestProto.newBuilder()
                 .setSyncUnitId(com.google.protobuf.ByteString.copyFrom(id.bytes()))
                 .setRequesterUserPublicKey(
-                        com.google.protobuf.ByteString.copyFrom(requester.userKey.publicKey().bytes()));
+                        com.google.protobuf.ByteString.copyFrom(requester.userKey.publicKey().bytes()))
+                .setByteBudget(1_000_000);
         if (update != null) {
-            var storedUpdate = persist(update).toBuilder();
-            if (authorizationOperation != null)
-                storedUpdate.setAuthorizationOperation(persistAuthOperation(authorizationOperation));
-            request.setSyncUnitUpdate(storedUpdate);
+            request.setSyncUnitUpdate(persist(update));
             for (var clock : maxOperationClocks(update).entrySet())
                 request.addFromClock(Sync.OperationClockProto.newBuilder()
                         .setNodeId(clock.getKey()).setClock(clock.getValue()));
-            for (var clock : update.maxAuthorizationClocks().entrySet())
-                request.addFromClock(Sync.OperationClockProto.newBuilder()
-                        .setNodeId(clock.getKey()).setClock(clock.getValue()));
-            for (var partial : update.partialContentOperations.values()) {
-                request.addContentOffsets(Sync.SyncUnitContentOffsetProto.newBuilder()
+            for (var partial : update.partialOperations.values()) {
+                request.addSyncUnitOperationOffsets(Sync.SyncUnitOperationOffsetProto.newBuilder()
                         .setNodeId(partial.id.nodeId.hex())
                         .setLamportClock(partial.id.clock)
                         .setOffset(partial.receivedLength));
             }
         }
+        if (outgoingTransfer != null)
+            request.setSyncUnitOperationTransfer(toProto(outgoingTransfer));
         return signRemoteRequest(request.build(), requester.userKey);
     }
 
@@ -1870,19 +1897,13 @@ public class Node implements AutoCloseable {
                 ? deserializeSyncUnit(response.getSyncUnit())
                 : null;
         if (unit != null && update != null) {
-            for (var operation : update.authorizationOperations) {
-                var id = new OperationId(operation.lamportClock(), operation.nodeId());
-                var previous = unit.authorizationOperations.get(id);
-                if (previous != null && !sameAuthorizationOperation(previous, operation))
-                    throw new IllegalArgumentException("Conflicting authorization operations share an ID");
-                if (previous == null)
-                    unit.authorizationOperations.add(operation);
-            }
-            unit.replayAuthorization();
-            unit.partialContentOperations.putAll(update.partialContentOperations);
+            for (var operation : update.operations())
+                unit.putOperation(operation);
+            unit.partialOperations.putAll(update.partialOperations);
+            unit.replayOperations();
         }
-        if (unit != null && response.hasContentTransfer())
-            unit.receiveContent(fromProto(response.getContentTransfer()));
+        if (unit != null && response.hasSyncUnitOperationTransfer())
+            unit.receiveOperation(fromProto(response.getSyncUnitOperationTransfer()));
         return new RemoteSyncUnitResult(unit, response.getSyncUnitRevoked());
     }
 
@@ -1919,20 +1940,19 @@ public class Node implements AutoCloseable {
 
     private SyncUnitData copySyncUnit(SyncUnitData source, boolean includeContent,
             boolean includePartialContent) {
-        var copy = new SyncUnitData(source.id, source.type, source.creator,
-                new OperationTree(dataStorage), new OperationTree(dataStorage));
+        var copy = new SyncUnitData(source.id, source.type, source.creator, new OperationTree(dataStorage));
+        copy.partialOperations = new PartialSyncUnitOperationTree(new OperationTree(dataStorage));
         copy.clock = source.clock;
         copy.entityCounter = source.entityCounter;
         copy.nextNodeId = source.nextNodeId;
         if (!source.id.equals(SyncUnitId.forUser(source.creator)))
             copy.activeNodeSet = source.activeNodeSet.copy();
-        copy.authorizationOperations.addAll(source.authorizationOperations);
-        copy.replayAuthorization();
-        if (includeContent)
-            copy.contentOperations.putAll(source.contentOperations);
+        for (var operation : source.operations())
+            if (includeContent || operation.authorization != null)
+                copy.putOperation(operation);
         if (includePartialContent)
-            copy.partialContentOperations.putAll(source.partialContentOperations);
-        copy.replayContent();
+            copy.partialOperations.putAll(source.partialOperations);
+        copy.replayOperations();
         return copy;
     }
 
@@ -1944,42 +1964,24 @@ public class Node implements AutoCloseable {
         }
         if (local.type != incoming.type || !local.creator.equals(incoming.creator))
             throw new IllegalArgumentException("SyncUnit identity metadata does not match");
-        var validation = new SyncUnitData(local.id, local.type, local.creator,
-                new OperationTree(dataStorage), new OperationTree(dataStorage));
-        validation.authorizationOperations.addAll(local.authorizationOperations);
-        for (var operation : incoming.authorizationOperations) {
-            var id = new OperationId(operation.lamportClock(), operation.nodeId());
-            var previous = validation.authorizationOperations.get(id);
-            if (previous != null && !sameAuthorizationOperation(previous, operation))
-                throw new IllegalArgumentException("Conflicting authorization operations share an ID");
-            if (previous == null)
-                validation.authorizationOperations.add(operation);
-        }
-        validation.replayAuthorization();
+        var validation = new SyncUnitData(local.id, local.type, local.creator, new OperationTree(dataStorage));
+        for (var operation : local.operations())
+            validation.putOperation(operation);
+        for (var operation : incoming.operations())
+            validation.putOperation(operation);
+        validation.replayOperations();
         boolean member = users.values().stream()
                 .anyMatch(user -> validation.authorization.members().containsKey(user.userId()));
         if (!member)
             throw new IllegalArgumentException("This node is not a member of the SyncUnit");
-        validation.contentOperations.putAll(local.contentOperations);
-        for (var entry : incoming.contentOperations.entrySet()) {
-            var previous = validation.contentOperations.putIfAbsent(entry.getKey(), entry.getValue());
-            if (previous != null && !sameContentOperation(previous, entry.getValue()))
-                throw new IllegalArgumentException("Conflicting content operations share an ID");
+        for (var operation : validation.operations()) {
+            if (local.operation(operation.id) != null)
+                continue;
+            local.putOperation(operation);
+            if (operation.content != null && local.type == SyncUnitAuthorization.Type.SHARED_FOLDER)
+                applySharedFolderContent(operation.content);
         }
-        validation.replayContent();
-
-        for (var operation : validation.authorizationOperations) {
-            var id = new OperationId(operation.lamportClock(), operation.nodeId());
-            if (local.authorizationOperations.get(id) == null)
-                local.authorizationOperations.add(operation);
-        }
-        local.replayAuthorization();
-        for (var entry : validation.contentOperations.entrySet()) {
-            if (local.contentOperations.putIfAbsent(entry.getKey(), entry.getValue()) == null
-                    && local.type == SyncUnitAuthorization.Type.SHARED_FOLDER)
-                applySharedFolderContent(entry.getValue());
-        }
-        local.replayContent();
+        local.replayOperations();
         local.clock = Math.max(local.clock, incoming.clock);
         var targetUnit = local;
         if (!targetUnit.id.equals(SyncUnitId.forUser(targetUnit.creator)))
@@ -1991,18 +1993,16 @@ public class Node implements AutoCloseable {
 
     private static Map<String, Long> maxOperationClocks(SyncUnitData unit) {
         var result = new TreeMap<String, Long>();
-        for (var operation : unit.contentOperations.values())
-            result.merge("c:" + operation.nodeId().hex(), operation.lamportClock(), Math::max);
+        for (var operation : unit.operations()) {
+            String prefix = operation.authorization == null ? "c:" : "a:";
+            result.merge(prefix + operation.id.nodeKey, operation.id.clock, Math::max);
+        }
         return result;
     }
 
     private static long maxSyncUnitClock(SyncUnitData unit) {
-        long result = 0;
-        for (var operation : unit.authorizationOperations)
-            result = Math.max(result, operation.lamportClock());
-        if (!unit.contentOperations.isEmpty())
-            result = Math.max(result, unit.contentOperations.lastKey().clock);
-        return result;
+        var lastId = unit.operationTree.lastId();
+        return lastId == null ? 0 : lastId.clock;
     }
 
     private static boolean sameAuthorizationOperation(SyncUnitAuthorization.Operation left,
@@ -2017,6 +2017,14 @@ public class Node implements AutoCloseable {
         return left.unitId().equals(right.unitId()) && left.author().equals(right.author())
                 && left.kind() == right.kind() && left.key().equals(right.key())
                 && Arrays.equals(left.payload(), right.payload()) && Arrays.equals(left.signature(), right.signature());
+    }
+
+    private static boolean sameSyncUnitOperation(SyncUnitOperation left, SyncUnitOperation right) {
+        return left.id.equals(right.id)
+                && (left.authorization != null && right.authorization != null
+                        ? sameAuthorizationOperation(left.authorization, right.authorization)
+                        : left.content != null && right.content != null
+                                && sameContentOperation(left.content, right.content));
     }
 
     public synchronized void putSharedFile(SyncUnitId id, UserId authorId, String path, byte[] content) {
@@ -2194,8 +2202,10 @@ public class Node implements AutoCloseable {
     public synchronized List<ChannelMessageEntry> getChannelMessages(SyncUnitId id, UserId readerId) {
         var unit = requireSyncUnitType(id, SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
         requireSyncUnitAccess(unit, readerId, SyncUnitAuthorization.Action.VIEW);
-        return unit.contentOperations.values().stream()
-                .filter(operation -> operation.kind() == SyncUnitContentOperation.Kind.CHANNEL_MESSAGE)
+        return java.util.stream.StreamSupport.stream(unit.operations().spliterator(), false)
+                .map(operation -> operation.content)
+                .filter(operation -> operation != null
+                        && operation.kind() == SyncUnitContentOperation.Kind.CHANNEL_MESSAGE)
                 .map(operation -> {
                     try {
                         return new ChannelMessageEntry(operation.key(), UserId.fromPublicKey(operation.author()),
@@ -2226,8 +2236,8 @@ public class Node implements AutoCloseable {
         requireSyncUnitAccess(unit, authorId, action);
         var operation = SyncUnitContentOperation.sign(id, ++unit.clock, nodeId, author.userKey,
                 kind, key, payload);
-        unit.contentOperations.put(new OperationId(operation.lamportClock(), operation.nodeId()), operation);
-        unit.replayContent();
+        unit.putOperation(SyncUnitOperation.content(operation));
+        unit.replayOperations();
         if (unit.type == SyncUnitAuthorization.Type.SHARED_FOLDER)
             applySharedFolderContent(operation);
         persistState();
@@ -2262,10 +2272,11 @@ public class Node implements AutoCloseable {
         var actor = requireConfiguredUser(actorId);
         var operation = SyncUnitAuthorization.Operation.sign(id, ++unit.clock, nodeId, actor.userKey,
                 action, subject, role);
-        unit.authorizationOperations.add(operation);
+        var syncUnitOperation = SyncUnitOperation.authorization(operation);
+        unit.putOperation(syncUnitOperation);
         unit.replayAuthorization();
         if (!unit.authorization.lastOperationAccepted()) {
-            unit.authorizationOperations.remove(unit.authorizationOperations.size() - 1);
+            unit.removeOperation(syncUnitOperation.id);
             unit.replayAuthorization();
             throw new IllegalArgumentException("User is not authorized to " + action + " this " + unit.type);
         }
@@ -2312,12 +2323,12 @@ public class Node implements AutoCloseable {
     }
 
     private void initializeSyncUnitOperationTrees(SyncUnitData unit) {
-        if (unit.authorizationOperations == null)
-            unit.authorizationOperations = new AuthorizationOperationStore(new OperationTree(dataStorage,
-                    unitRoots.get(unit.id, UnitRootStore.AUTHORIZATION_OPERATIONS)));
-        if (unit.contentOperations == null)
-            unit.contentOperations = new ContentOperationStore(new OperationTree(dataStorage,
-                    unitRoots.get(unit.id, UnitRootStore.CONTENT_OPERATIONS)));
+        if (unit.operationTree == null)
+            unit.initializeOperationTree(new OperationTree(dataStorage,
+                    unitRoots.get(unit.id, UnitRootStore.SYNC_UNIT_OPERATIONS)));
+        if (!(unit.partialOperations instanceof PartialSyncUnitOperationTree))
+            unit.partialOperations = new PartialSyncUnitOperationTree(new OperationTree(dataStorage,
+                    unitRoots.get(unit.id, UnitRootStore.PARTIAL_SYNC_UNIT_OPERATIONS)));
     }
 
     private void initializeUserOperationTrees(NodeUserData user) {
@@ -2330,6 +2341,9 @@ public class Node implements AutoCloseable {
             user.userStagingTree = new OperationTree(dataStorage, unitRoots.get(userUnit,
                     UnitRootStore.STAGING_OPERATIONS));
         }
+        if (user.retrievalTree == null)
+            user.retrievalTree = new PartialOperationTree(new OperationTree(dataStorage,
+                    unitRoots.get(userUnit, UnitRootStore.PARTIAL_OPERATIONS)));
         if (user.homeSyncUnitId != null && user.homeOperationTree == null) {
             var homeUnit = user.homeSyncUnitId;
             user.homeOperationTree = new OperationTree(dataStorage, unitRoots.get(homeUnit,
@@ -2339,12 +2353,9 @@ public class Node implements AutoCloseable {
             user.homeStagingTree = new OperationTree(dataStorage, unitRoots.get(homeUnit,
                     UnitRootStore.STAGING_OPERATIONS));
         }
-        if (user.homeOperationTree != null) {
-            user.operationTree = new CombinedOperationTree(user.userOperationTree, user.homeOperationTree);
-            user.localOperationTree = new CombinedOperationTree(user.userLocalOperationTree,
-                    user.homeLocalOperationTree);
-            user.stagingTree = new CombinedOperationTree(user.userStagingTree, user.homeStagingTree);
-        }
+        if (user.homeSyncUnitId != null && user.homeRetrievalTree == null)
+            user.homeRetrievalTree = new PartialOperationTree(new OperationTree(dataStorage,
+                    unitRoots.get(user.homeSyncUnitId, UnitRootStore.PARTIAL_OPERATIONS)));
     }
 
     private void ensureUnitMapper(SyncUnitData unit) {
@@ -2376,7 +2387,8 @@ public class Node implements AutoCloseable {
         var home = syncUnits.get(user.homeSyncUnitId);
         if (home == null || home.activeNodeSet == user.activeNodeSet)
             return;
-        if (home.activeNodeSet.startLeaving(leavingNodeId, processId, user.maxOperationClock, nodeId,
+        if (home.activeNodeSet.startLeaving(leavingNodeId, processId,
+                user.maxOperationClock(user.homeSyncUnitId), nodeId,
                 () -> ++home.clock))
             clock = Math.max(clock, home.clock);
     }
@@ -2391,12 +2403,12 @@ public class Node implements AutoCloseable {
         if (home == null || home.activeNodeSet == user.activeNodeSet)
             return;
         home.activeNodeSet.mergeFrom(remote, nodeId, senderNodeId, () -> ++home.clock);
-        home.activeNodeSet.updateLeaving(nodeId, user.maxOperationClock, () -> ++home.clock);
+        home.activeNodeSet.updateLeaving(nodeId, user.maxOperationClock(user.homeSyncUnitId), () -> ++home.clock);
         clock = Math.max(clock, home.clock);
     }
 
     synchronized void applyParticipationOperations(NodeUserData user) {
-        for (var operation : user.allOperations().values()) {
+        for (var operation : user.operationLog(user.syncUnitId()).all().values()) {
             try {
                 var userOperation = Sync.UserOperationProto.parseFrom(operation.payload);
                 if (userOperation.getKind() == Sync.UserOperationProto.Kind.SET_SHARED_FOLDER_LABEL) {
@@ -2532,8 +2544,16 @@ public class Node implements AutoCloseable {
 
     public synchronized List<UserStatus> listUsers() {
         return users.values().stream()
-                .map(user -> new UserStatus(user.userId(), user.localName, user.activeNodeSet.nodes.size(),
-                        user.localOperationTree.size(), user.stagingTree.size() + user.retrievalTree.size()))
+                .map(user -> {
+                    var log = user.operationLog(user.syncUnitId());
+                    int localOperationCount = user.operationUnitIds().stream()
+                            .map(user::operationLog)
+                            .mapToInt(unitLog -> unitLog.local().size())
+                            .sum();
+                    return new UserStatus(user.userId(), user.localName, user.activeNodeSet.nodes.size(),
+                            localOperationCount,
+                            log.staging().size() + user.retrievalCount());
+                })
                 .sorted(Comparator.comparing(UserStatus::localName))
                 .toList();
     }
@@ -2631,8 +2651,10 @@ public class Node implements AutoCloseable {
         clock = Math.max(clock, data.clock);
         var id = new OperationId(next, nodeId);
         byte[] signature = data.userKey.sign(operationSigningBytes(id, payload));
-        data.localOperationTree.put(id, new Operation(id, payload, signature));
-        data.maxOperationClock.put(nodeKey, id.clock);
+        var operationUnit = unitForOperation(data, payload);
+        var operationLog = data.operationLog(operationUnit.id);
+        operationLog.local().put(id, new Operation(id, payload, signature));
+        data.maxOperationClock(operationUnit.id).put(nodeKey, id.clock);
         persistState();
     }
 
@@ -2790,12 +2812,15 @@ public class Node implements AutoCloseable {
 
     private void persistUserOperationTrees() {
         for (var user : users.values()) {
+            initializeUserOperationTrees(user);
             unitRoots.put(user.syncUnitId(), UnitRootStore.ACCEPTED_OPERATIONS,
                     user.userOperationTree.rootOffset());
             unitRoots.put(user.syncUnitId(), UnitRootStore.LOCAL_OPERATIONS,
                     user.userLocalOperationTree.rootOffset());
             unitRoots.put(user.syncUnitId(), UnitRootStore.STAGING_OPERATIONS,
                     user.userStagingTree.rootOffset());
+            unitRoots.put(user.syncUnitId(), UnitRootStore.PARTIAL_OPERATIONS,
+                    user.retrievalTree.rootOffset());
             if (user.homeSyncUnitId != null) {
                 unitRoots.put(user.homeSyncUnitId, UnitRootStore.ACCEPTED_OPERATIONS,
                         user.homeOperationTree.rootOffset());
@@ -2803,21 +2828,24 @@ public class Node implements AutoCloseable {
                         user.homeLocalOperationTree.rootOffset());
                 unitRoots.put(user.homeSyncUnitId, UnitRootStore.STAGING_OPERATIONS,
                         user.homeStagingTree.rootOffset());
+                unitRoots.put(user.homeSyncUnitId, UnitRootStore.PARTIAL_OPERATIONS,
+                        user.homeRetrievalTree.rootOffset());
             }
         }
     }
 
     private void persistSyncUnitOperationTrees() {
         for (var unit : syncUnits.values()) {
-            unitRoots.put(unit.id, UnitRootStore.AUTHORIZATION_OPERATIONS, unit.authorizationOperations.rootOffset());
-            unitRoots.put(unit.id, UnitRootStore.CONTENT_OPERATIONS, unit.contentOperations.rootOffset());
+            initializeSyncUnitOperationTrees(unit);
+            unitRoots.put(unit.id, UnitRootStore.SYNC_UNIT_OPERATIONS, unit.operationRootOffset());
+            unitRoots.put(unit.id, UnitRootStore.PARTIAL_SYNC_UNIT_OPERATIONS,
+                    ((PartialSyncUnitOperationTree) unit.partialOperations).rootOffset());
         }
     }
 
     private void loadSyncUnitOperationTrees(SyncUnitData unit) {
         initializeSyncUnitOperationTrees(unit);
-        unit.replayAuthorization();
-        unit.replayContent();
+        unit.replayOperations();
     }
 
     private void loadUserOperationTrees(NodeUserData user) {
@@ -2866,18 +2894,11 @@ public class Node implements AutoCloseable {
                     Sync.SharedFolderLabelProto.newBuilder()
                             .setSyncUnitId(com.google.protobuf.ByteString.copyFrom(HexFormat.of().parseHex(unitId)))
                             .setLabel(label)));
-            user.maxOperationClock.forEach((source, value) -> storedUser.addMaxOperationClock(
-                    Sync.OperationClockProto.newBuilder().setNodeId(source).setClock(value)));
             storedUser.setActiveNodeSet(persist(user.activeNodeSet));
-            user.retrievalTree.forEach((source, partial) -> storedUser.addRetrievalTree(
-                    Sync.PartialOperationStateProto.newBuilder()
-                            .setSourceNodeId(source)
-                            .setLamportClock(partial.id.clock)
-                            .setNodeId(com.google.protobuf.ByteString.copyFrom(partial.id.nodeId.bytes()))
-                            .setTotalLength(partial.payload.length)
-                            .setReceivedBytes(com.google.protobuf.ByteString.copyFrom(partial.payload, 0,
-                                    partial.receivedLength))
-                            .setSignature(com.google.protobuf.ByteString.copyFrom(partial.signature))));
+            user.maxOperationClocks.forEach((unitId, clocks) -> clocks.forEach((source, value) ->
+                    storedUser.addMaxOperationClock(Sync.OperationClockProto.newBuilder()
+                            .setSyncUnitId(com.google.protobuf.ByteString.copyFrom(unitId.bytes()))
+                            .setNodeId(source).setClock(value))));
             user.participatingSyncUnitIds.forEach(id -> storedUser.addParticipatingSyncUnitIds(
                     com.google.protobuf.ByteString.copyFrom(HexFormat.of().parseHex(id))));
             user.deliveredMessageIds.forEach(storedUser::addDeliveredMessageIds);
@@ -2910,35 +2931,26 @@ public class Node implements AutoCloseable {
                 .build();
     }
 
-    private static Sync.RemoteSyncUnitContentTransferProto toProto(ContentTransfer transfer) {
-        return Sync.RemoteSyncUnitContentTransferProto.newBuilder()
+    private static Sync.RemoteSyncUnitOperationTransferProto toProto(SyncUnitOperationTransfer transfer) {
+        return Sync.RemoteSyncUnitOperationTransferProto.newBuilder()
                 .setUnitId(com.google.protobuf.ByteString.copyFrom(transfer.unitId.bytes()))
                 .setLamportClock(transfer.id.clock)
                 .setNodeId(com.google.protobuf.ByteString.copyFrom(transfer.id.nodeId.bytes()))
-                .setAuthorPublicKey(com.google.protobuf.ByteString.copyFrom(transfer.author.bytes()))
-                .setKind(transfer.kind.ordinal())
-                .setKey(transfer.key)
                 .setTotalLength(transfer.totalLength)
                 .setOffset(transfer.offset)
                 .setBytes(com.google.protobuf.ByteString.copyFrom(transfer.bytes))
-                .setSignature(com.google.protobuf.ByteString.copyFrom(transfer.signature))
                 .setComplete(transfer.complete)
                 .build();
     }
 
-    private static ContentTransfer fromProto(Sync.RemoteSyncUnitContentTransferProto transfer) {
-        int kind = transfer.getKind();
-        if (kind < 0 || kind >= SyncUnitContentOperation.Kind.values().length)
-            throw new IllegalArgumentException("Invalid SyncUnit content transfer kind");
-        return new ContentTransfer(SyncUnitId.fromBytes(transfer.getUnitId().toByteArray()),
+    private static SyncUnitOperationTransfer fromProto(Sync.RemoteSyncUnitOperationTransferProto transfer) {
+        return new SyncUnitOperationTransfer(SyncUnitId.fromBytes(transfer.getUnitId().toByteArray()),
                 new OperationId(transfer.getLamportClock(), NodeId.fromBytes(transfer.getNodeId().toByteArray())),
-                PubKey.from(transfer.getAuthorPublicKey().toByteArray()),
-                SyncUnitContentOperation.Kind.values()[kind], transfer.getKey(), transfer.getTotalLength(),
-                transfer.getOffset(), transfer.getBytes().toByteArray(), transfer.getSignature().toByteArray(),
+                transfer.getTotalLength(), transfer.getOffset(), transfer.getBytes().toByteArray(),
                 transfer.getComplete());
     }
 
-    private static String contentOffsetKey(OperationId id) {
+    private static String operationOffsetKey(OperationId id) {
         return id.nodeId.hex() + ":" + id.clock;
     }
 
@@ -2952,38 +2964,7 @@ public class Node implements AutoCloseable {
                 .setActiveNodeSet(persist(unit.activeNodeSet))
                 .setHome(unit.home)
                 .setNextNodeId(unit.nextNodeId);
-        unit.partialContentOperations.values().forEach(partial -> result.addPartialContentOperations(
-                Sync.PartialSyncUnitContentOperationStateProto.newBuilder()
-                        .setUnitId(com.google.protobuf.ByteString.copyFrom(partial.unitId.bytes()))
-                        .setLamportClock(partial.id.clock)
-                        .setNodeId(com.google.protobuf.ByteString.copyFrom(partial.id.nodeId.bytes()))
-                        .setAuthorPublicKey(com.google.protobuf.ByteString.copyFrom(partial.author.bytes()))
-                        .setKind(partial.kind.ordinal())
-                        .setKey(partial.key)
-                        .setTotalLength(partial.payload.length)
-                        .setReceivedBytes(com.google.protobuf.ByteString.copyFrom(partial.payload, 0,
-                                partial.receivedLength))
-                        .setSignature(com.google.protobuf.ByteString.copyFrom(partial.signature))));
         return result.build();
-    }
-
-    private static PartialContentOperation loadPartialContentOperation(
-            Sync.PartialSyncUnitContentOperationStateProto stored) {
-        int kind = stored.getKind();
-        if (kind < 0 || kind >= SyncUnitContentOperation.Kind.values().length)
-            throw new IllegalStateException("Invalid persisted partial SyncUnit content operation");
-        byte[] received = stored.getReceivedBytes().toByteArray();
-        if (received.length > stored.getTotalLength())
-            throw new IllegalStateException("Invalid persisted partial SyncUnit content operation");
-        var unitId = SyncUnitId.fromBytes(stored.getUnitId().toByteArray());
-        var id = new OperationId(stored.getLamportClock(), NodeId.fromBytes(stored.getNodeId().toByteArray()));
-        var partial = new PartialContentOperation(unitId, id,
-                PubKey.from(stored.getAuthorPublicKey().toByteArray()),
-                SyncUnitContentOperation.Kind.values()[kind], stored.getKey(), stored.getTotalLength(),
-                stored.getSignature().toByteArray());
-        System.arraycopy(received, 0, partial.payload, 0, received.length);
-        partial.receivedLength = received.length;
-        return partial;
     }
 
     private static SyncUnitData deserializeSyncUnitMetadata(Sync.PersistedSyncUnitProto stored) {
@@ -2997,11 +2978,6 @@ public class Node implements AutoCloseable {
         unit.home = stored.getHome();
         unit.nextNodeId = stored.getNextNodeId();
         loadActiveNodeSet(stored.getActiveNodeSet(), unit.activeNodeSet);
-        for (var partial : stored.getPartialContentOperationsList()) {
-            var loaded = loadPartialContentOperation(partial);
-            if (!loaded.unitId.equals(id) || unit.partialContentOperations.put(loaded.id, loaded) != null)
-                throw new IllegalStateException("Invalid persisted partial SyncUnit content operation");
-        }
         return unit;
     }
 
@@ -3070,6 +3046,31 @@ public class Node implements AutoCloseable {
                     stored.getPayload().toByteArray(), stored.getSignature().toByteArray());
         } catch (com.google.protobuf.InvalidProtocolBufferException e) {
             throw new IllegalStateException("Invalid persisted SyncUnit content operation", e);
+        }
+    }
+
+    private static Sync.PersistedSyncUnitOperationProto persistSyncUnitOperation(SyncUnitOperation operation) {
+        var result = Sync.PersistedSyncUnitOperationProto.newBuilder();
+        if (operation.authorization != null)
+            result.setAuthorization(persistAuthOperation(operation.authorization));
+        else
+            result.setContent(persistContentOperation(operation.content));
+        return result.build();
+    }
+
+    private static SyncUnitOperation parseSyncUnitOperation(byte[] payload) {
+        try {
+            var stored = Sync.PersistedSyncUnitOperationProto.parseFrom(payload);
+            return switch (stored.getOperationCase()) {
+                case AUTHORIZATION -> SyncUnitOperation.authorization(
+                        parseAuthOperation(stored.getAuthorization().toByteArray()));
+                case CONTENT -> SyncUnitOperation.content(
+                        parseContentOperation(stored.getContent().toByteArray()));
+                case OPERATION_NOT_SET ->
+                    throw new IllegalStateException("Persisted SyncUnit operation has no variant");
+            };
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+            throw new IllegalStateException("Invalid persisted SyncUnit operation", e);
         }
     }
 
@@ -3143,9 +3144,9 @@ public class Node implements AutoCloseable {
                 user.clock = storedUser.getClock();
                 user.entityCounter = storedUser.getEntityCounter();
                 for (var entry : storedUser.getMaxOperationClockList())
-                    user.maxOperationClock.put(entry.getNodeId(), entry.getClock());
+                    user.maxOperationClock(SyncUnitId.fromBytes(entry.getSyncUnitId().toByteArray()))
+                            .put(entry.getNodeId(), entry.getClock());
                 loadActiveNodeSet(storedUser.getActiveNodeSet(), user.activeNodeSet);
-                loadPartialOperations(storedUser.getRetrievalTreeList(), user.retrievalTree);
                 for (var participatingId : storedUser.getParticipatingSyncUnitIdsList()) {
                     if (participatingId.size() != SyncUnitId.LENGTH)
                         throw new IllegalStateException("Invalid persisted SyncUnit ID");
@@ -3169,13 +3170,15 @@ public class Node implements AutoCloseable {
                             user.rootDirectoryGuid, fileTreeRoot);
                 else {
                     user.fileSystem = UserState.replayFromState(dataStorage, user.guidMapper,
-                            user.snapshotState, user.userId(), user.allOperations().values()).fileSystem;
+                            user.snapshotState, user.userId(),
+                            user.operationLog(user.fileUnitId()).all().values(),
+                            user.operationLog(user.syncUnitId()).all().values()).fileSystem;
                     rebuiltFileTree = true;
                 }
                 rebuildInboxMessages(user);
-                if (!user.allOperations().isEmpty()) {
+                if (!user.operationLog(user.syncUnitId()).all().isEmpty()) {
                     var replayed = UserState.contactsFromState(user.snapshotState, user.userId());
-                    for (var operation : user.allOperations().values())
+                    for (var operation : user.operationLog(user.syncUnitId()).all().values())
                         replayed.apply(parseUserOperation(operation));
                     user.contacts = replayed;
                 }
@@ -3201,36 +3204,13 @@ public class Node implements AutoCloseable {
         var id = SyncUnitId.fromBytes(stored.getId().toByteArray());
         var unit = new SyncUnitData(id, SyncUnitAuthorization.Type.values()[stored.getType()],
                 UserId.fromBytes(stored.getCreatorUserId().toByteArray()),
-                new OperationTree(dataStorage), new OperationTree(dataStorage));
+                new OperationTree(dataStorage));
         unit.clock = stored.getClock();
         unit.entityCounter = stored.getEntityCounter();
         unit.home = stored.getHome();
         unit.nextNodeId = stored.getNextNodeId();
         loadActiveNodeSet(stored.getActiveNodeSet(), unit.activeNodeSet);
-        if (stored.hasAuthorizationOperation()) {
-            var storedOperation = stored.getAuthorizationOperation();
-            int action = storedOperation.getAction();
-            int role = storedOperation.getRole();
-            if (action < 0 || action >= SyncUnitAuthorization.Action.values().length
-                    || role < 0 || role > SyncUnitAuthorization.Role.values().length)
-                throw new IllegalStateException("Invalid persisted SyncUnit authorization operation");
-            var subjectBytes = storedOperation.getSubjectUserId().toByteArray();
-            var operation = new SyncUnitAuthorization.Operation(
-                    SyncUnitId.fromBytes(storedOperation.getUnitId().toByteArray()),
-                    storedOperation.getLamportClock(), NodeId.fromBytes(storedOperation.getNodeId().toByteArray()),
-                    PubKey.from(storedOperation.getAuthorPublicKey().toByteArray()),
-                    SyncUnitAuthorization.Action.values()[action],
-                    subjectBytes.length == 0 ? null : UserId.fromBytes(subjectBytes),
-                    role == 0 ? null : SyncUnitAuthorization.Role.values()[role - 1],
-                    storedOperation.getSignature().toByteArray());
-            if (!operation.unitId().equals(id) || !operation.hasValidSignature())
-                throw new IllegalStateException("Invalid persisted SyncUnit authorization signature");
-            if (!operation.unitId().equals(id) || !operation.hasValidSignature())
-                throw new IllegalStateException("Invalid persisted SyncUnit authorization signature");
-            unit.authorizationOperations.add(operation);
-        }
-        unit.replayAuthorization();
-        unit.replayContent();
+        unit.replayOperations();
         return unit;
     }
 
@@ -3281,23 +3261,6 @@ public class Node implements AutoCloseable {
                     : NodeId.fromBytes(saved.getLastOperationClockSourceNode().toByteArray());
             saved.getConfirmedByList().forEach(id -> process.confirmedBy.add(NodeId.fromBytes(id.toByteArray())));
             target.leavingProcess = process;
-        }
-    }
-
-    private static void loadPartialOperations(Iterable<Sync.PartialOperationStateProto> stored,
-            Map<String, PartialOperation> target) {
-        for (var partial : stored) {
-            int totalLength = partial.getTotalLength();
-            byte[] received = partial.getReceivedBytes().toByteArray();
-            if (received.length > totalLength)
-                throw new IllegalStateException("Invalid persisted partial operation");
-            var id = new OperationId(partial.getLamportClock(), NodeId.fromBytes(partial.getNodeId().toByteArray()));
-            var value = new PartialOperation(id, totalLength, partial.getSignature().toByteArray());
-            System.arraycopy(received, 0, value.payload, 0, received.length);
-            value.receivedLength = received.length;
-            if (!partial.getSourceNodeId().equals(id.nodeKey))
-                throw new IllegalStateException("Persisted partial operation source does not match its ID");
-            target.put(partial.getSourceNodeId(), value);
         }
     }
 

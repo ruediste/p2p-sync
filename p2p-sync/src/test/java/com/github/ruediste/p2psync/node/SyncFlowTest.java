@@ -88,13 +88,43 @@ public class SyncFlowTest {
                 handleA.modify(root -> root.userStatusMessage = "x".repeat(128));
 
                 handleB.syncFrom(nodeA.peerId, 10, 24);
-                assertTrue(handleB.data.operationTree.isEmpty());
-                assertEquals(24, handleB.data.retrievalTree.values().iterator().next().receivedLength);
+                assertTrue(new CombinedOperationTree(
+                                handleB.data.operationLog(handleB.data.fileUnitId()).accepted()).isEmpty());
+                assertEquals(24, handleB.data.retrievalTree(handleB.data.fileUnitId())
+                                .values().iterator().next().receivedLength);
 
                 handleB.syncFrom(nodeA.peerId, 10, 512);
-                assertTrue(handleB.data.retrievalTree.isEmpty());
+                assertTrue(handleB.data.retrievalTree(handleB.data.fileUnitId()).isEmpty());
                 assertEquals("x".repeat(128), handleB.read(root -> root.userStatusMessage));
-                assertEquals(handleA.data.localOperationTree.keySet(), handleB.data.operationTree.keySet());
+                assertEquals(
+                                new CombinedOperationTree(handleA.data.operationLog(handleA.data.fileUnitId()).local())
+                                                .keySet(),
+                                new CombinedOperationTree(handleB.data.operationLog(handleB.data.fileUnitId())
+                                                .accepted()).keySet());
+        }
+
+        /**
+         * Verifies a later USER-unit clock does not skip an earlier home-folder
+         * operation when each unit is synchronized independently.
+         */
+        @Test
+        public void userAndHomeOperationClocksAdvanceIndependently() {
+                var handleB = nodeB.join(handleA.data.userKey);
+                handleA.modify(root -> root.userStatusMessage = "home first");
+                handleA.createContact(null, "Ada", "Lovelace", "", "", "");
+
+                handleB.syncFrom(nodeA.peerId, 1, 1_000_000);
+                assertEquals(1, new CombinedOperationTree(
+                                handleB.data.operationLog(handleB.data.syncUnitId()).accepted()).size());
+                assertTrue(new CombinedOperationTree(
+                                handleB.data.operationLog(handleB.data.fileUnitId()).accepted()).isEmpty());
+                assertEquals(2L, handleB.data.maxOperationClock(handleB.data.syncUnitId())
+                                .get(nodeA.nodeKey()));
+
+                handleB.syncFrom(nodeA.peerId, 1, 1_000_000);
+                assertEquals("home first", handleB.read(root -> root.userStatusMessage));
+                assertEquals(1L, handleB.data.maxOperationClock(handleB.data.fileUnitId())
+                                .get(nodeA.nodeKey()));
         }
 
         /**
@@ -105,15 +135,17 @@ public class SyncFlowTest {
         public void invalidUserOperationSignatureIsRejectedBeforeStaging() {
                 var handleB = nodeB.join(handleA.data.userKey);
                 handleA.modify(root -> root.userStatusMessage = "authenticated");
-                var operation = handleA.data.localOperationTree.firstEntry().getValue();
+                var operation = new CombinedOperationTree(
+                                handleA.data.operationLog(handleA.data.fileUnitId()).local()).firstEntry().getValue();
                 byte[] invalidSignature = operation.signature.clone();
                 invalidSignature[0] ^= 1;
 
                 assertThrows(IllegalArgumentException.class, () -> handleB.data.receive(
-                                new Node.Transfer(operation.id, operation.payload.length, 0, operation.payload,
-                                                invalidSignature, true),
+                                new Node.Transfer(handleB.data.fileUnitId(), operation.id, operation.payload.length,
+                                                0, operation.payload, invalidSignature, true),
                                 nodeB));
-                assertTrue(handleB.data.stagingTree.isEmpty());
+                assertTrue(new CombinedOperationTree(
+                                handleB.data.operationLog(handleB.data.fileUnitId()).staging()).isEmpty());
         }
 
         /**
@@ -132,7 +164,11 @@ public class SyncFlowTest {
                 String statusA = handleA.read(root -> root.userStatusMessage);
                 String statusB = handleB.read(root -> root.userStatusMessage);
                 assertEquals(statusA, statusB);
-                assertEquals(handleA.data.operationTree.keySet(), handleB.data.operationTree.keySet());
+                assertEquals(new CombinedOperationTree(
+                                handleA.data.operationLog(handleA.data.fileUnitId()).accepted()).keySet(),
+                                new CombinedOperationTree(
+                                                handleB.data.operationLog(handleB.data.fileUnitId()).accepted())
+                                                .keySet());
         }
 
         /** Verifies the two-phase leave process converges among the remaining peers. */
@@ -214,7 +250,11 @@ public class SyncFlowTest {
                                 java.nio.charset.StandardCharsets.UTF_8));
                 assertEquals("beta",
                                 new String(handleB.readFile("/beta.txt"), java.nio.charset.StandardCharsets.UTF_8));
-                assertEquals(handleA.data.operationTree.keySet(), handleB.data.operationTree.keySet());
+                assertEquals(new CombinedOperationTree(
+                                handleA.data.operationLog(handleA.data.fileUnitId()).accepted()).keySet(),
+                                new CombinedOperationTree(
+                                                handleB.data.operationLog(handleB.data.fileUnitId()).accepted())
+                                                .keySet());
         }
 
         /** Verifies user-tree rename, move, truncate, and delete operations. */
@@ -256,7 +296,9 @@ public class SyncFlowTest {
                         largeContent[index] = (byte) (index * 17);
                 handle.createFile("/docs/large.bin");
                 handle.writeFile("/docs/large.bin", 0, largeContent);
-                int operationCount = handle.data.operationTree.size() + handle.data.localOperationTree.size();
+                var log = handle.data.operationLog(handle.data.fileUnitId());
+                int operationCount = new CombinedOperationTree(log.accepted()).size()
+                                + new CombinedOperationTree(log.local()).size();
                 first.close();
                 assertTrue(Files.exists(dataFile));
                 assertFalse(Files.exists(tempDir.resolve("node/node.db")));
@@ -272,7 +314,10 @@ public class SyncFlowTest {
                                 java.nio.charset.StandardCharsets.UTF_8));
                 assertArrayEquals(largeContent, restored.readFile("/docs/large.bin"));
                 assertEquals(operationCount,
-                                restored.data.operationTree.size() + restored.data.localOperationTree.size());
+                                new CombinedOperationTree(restored.data.operationLog(restored.data.fileUnitId())
+                                                .accepted()).size()
+                                                + new CombinedOperationTree(restored.data.operationLog(
+                                                                restored.data.fileUnitId()).local()).size());
                 reopened.close();
         }
 
@@ -328,7 +373,7 @@ public class SyncFlowTest {
                 handleA.createFile("/budget.txt");
                 handleA.writeFile("/budget.txt", 0, "payload".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
-                var transfer = handleA.data.serveOne(
+                var transfer = handleA.data.serveOne(handleA.data.fileUnitId(),
                                 java.util.Map.of(nodeA.nodeKey(), 0L), java.util.Map.of(), 0);
 
                 assertEquals(null, transfer, "an empty budget must not create a zero-length transfer");
@@ -368,12 +413,15 @@ public class SyncFlowTest {
                 var response = Sync.RemoteSyncResponseProto.newBuilder()
                                 .setUserFound(true)
                                 .addMaxOperationClock(Sync.OperationClockProto.newBuilder()
+                                                .setSyncUnitId(com.google.protobuf.ByteString.copyFrom(
+                                                                handleB.data.syncUnitId().bytes()))
                                                 .setNodeId(unknownSource).setClock(7L))
                                 .build();
 
                 handleB.applyRemoteSyncResponse(nodeA.peerId, response);
 
-                var entry = handleB.buildRemoteSyncRequest(10, 1_000).getFromClockList().stream()
+                var entry = handleB.buildRemoteSyncRequest(handleB.data.syncUnitId(), 10, 1_000)
+                                .getFromClockList().stream()
                                 .filter(clock -> clock.getNodeId().equals(unknownSource))
                                 .findFirst().orElseThrow();
                 assertEquals(0L, entry.getClock());
@@ -402,7 +450,8 @@ public class SyncFlowTest {
                 assertTrue(handleA.truncateStableLog());
                 assertTrue(handleB.truncateStableLog());
 
-                assertTrue(handleB.data.allOperations().values().stream().anyMatch(operation -> {
+                assertTrue(handleB.data.operationLog(handleB.data.syncUnitId()).all().values().stream()
+                                .anyMatch(operation -> {
                         try {
                                 return Sync.UserOperationProto.parseFrom(operation.payload)
                                                 .getKind() == Sync.UserOperationProto.Kind.RECEIVE_MESSAGE;
@@ -410,7 +459,8 @@ public class SyncFlowTest {
                                 throw new IllegalStateException(e);
                         }
                 }));
-                assertTrue(handleA.data.allOperations().values().stream().anyMatch(operation -> {
+                assertTrue(handleA.data.operationLog(handleA.data.syncUnitId()).all().values().stream()
+                                .anyMatch(operation -> {
                         try {
                                 return Sync.UserOperationProto.parseFrom(operation.payload)
                                                 .getKind() == Sync.UserOperationProto.Kind.SET_SHARED_FOLDER_LABEL;
@@ -725,7 +775,8 @@ public class SyncFlowTest {
                 assertEquals("queued while offline", inbox.get(0).getBody());
                 assertEquals(3, inbox.get(0).getAttachments(0).getContent().size());
                 assertEquals(1, resumedRecipientReplicaNode.getInboxMessages(recipientId).size());
-                assertTrue(resumedRecipientReplica.data.allOperations().values().stream().anyMatch(operation -> {
+                assertTrue(resumedRecipientReplica.data.operationLog(resumedRecipientReplica.data.syncUnitId())
+                                .all().values().stream().anyMatch(operation -> {
                         try {
                                 return Sync.UserOperationProto.parseFrom(operation.payload)
                                                 .getKind() == Sync.UserOperationProto.Kind.RECEIVE_MESSAGE;
@@ -774,7 +825,8 @@ public class SyncFlowTest {
 
                 assertTrue(handleA.truncateStableLog());
                 assertTrue(handleB.truncateStableLog());
-                assertTrue(handleA.data.operationTree.size() < 4);
+                assertTrue(new CombinedOperationTree(
+                                handleA.data.operationLog(handleA.data.fileUnitId()).accepted()).size() < 4);
 
                 var nodeC = new Node(network);
                 var handleC = nodeC.join(handleA.data.userKey, "joined");
@@ -818,7 +870,15 @@ public class SyncFlowTest {
 
                         assertArrayEquals(content,
                                         remoteB.readSharedFile(folder, recipient.data.userId(), "large.bin"));
-                        assertTrue(remoteB.syncUnits.get(folder).partialContentOperations.isEmpty());
+                        assertTrue(remoteB.syncUnits.get(folder).partialOperations.isEmpty());
+
+                        byte[] reply = new byte[1_200_000];
+                        for (int index = 0; index < reply.length; index++)
+                                reply[index] = (byte) (index * 23);
+                        remoteB.putSharedFile(folder, recipient.data.userId(), "reply.bin", reply);
+                        remoteB.syncSyncUnitFrom(remoteA.peerId, folder);
+                        assertArrayEquals(reply,
+                                        remoteA.readSharedFile(folder, owner.data.userId(), "reply.bin"));
                 } finally {
                         remoteA.close();
                         remoteB.close();

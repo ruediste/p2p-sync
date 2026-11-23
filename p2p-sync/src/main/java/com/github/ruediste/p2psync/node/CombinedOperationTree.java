@@ -6,74 +6,12 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 
-import com.github.ruediste.p2psync.proto.Sync;
-
 /** A lazy, ordered view over one or more persisted operation trees. */
 final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Operation> {
     private final OperationTree[] trees;
 
     CombinedOperationTree(OperationTree... trees) {
         this.trees = trees.clone();
-    }
-
-    static boolean isFileOperation(Node.Operation operation) {
-        try {
-            return switch (Sync.UserOperationProto.parseFrom(operation.payload).getKind()) {
-                case SET_STATUS, CREATE_DIRECTORY, CREATE_FILE, WRITE_FILE, TRUNCATE_FILE, MOVE, RENAME,
-                        DELETE ->
-                    true;
-                default -> false;
-            };
-        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
-            return false;
-        }
-    }
-
-    private OperationTree target(Node.Operation value) {
-        if (trees.length == 1)
-            return trees[0];
-        if (trees.length != 2)
-            throw new UnsupportedOperationException("This operation view is read-only");
-        return isFileOperation(value) ? trees[1] : trees[0];
-    }
-
-    @Override
-    public Node.Operation put(Node.OperationId key, Node.Operation value) {
-        var previous = get(key);
-        var destination = target(value);
-        for (var tree : trees)
-            if (tree != destination)
-                tree.remove(key);
-        destination.put(key, value);
-        return previous;
-    }
-
-    @Override
-    public Node.Operation remove(Object key) {
-        if (!(key instanceof Node.OperationId id))
-            return null;
-        Node.Operation result = null;
-        for (var tree : trees) {
-            var removed = tree.get(id);
-            if (removed != null) {
-                if (result == null)
-                    result = removed;
-                tree.remove(id);
-            }
-        }
-        return result;
-    }
-
-    @Override
-    public void putAll(Map<? extends Node.OperationId, ? extends Node.Operation> map) {
-        map.forEach(this::put);
-    }
-
-    @Override
-    public void clear() {
-        for (var tree : trees)
-            for (var operation : tree.operations())
-                tree.remove(operation.id);
     }
 
     @Override

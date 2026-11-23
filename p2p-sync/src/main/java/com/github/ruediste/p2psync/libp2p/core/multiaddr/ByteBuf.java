@@ -6,16 +6,8 @@ import java.util.Arrays;
  * Minimal growable byte buffer with independent reader/writer cursors.
  *
  * <p>
- * This project used to depend on Netty's {@code io.netty.buffer.ByteBuf}/{@code Unpooled} for
- * exactly this purpose. Netty has since been dropped entirely (the transport/stream layer now
- * uses plain blocking JDK I/O on virtual threads instead; see
- * {@code doc/transport-streams-threading.md}), so this class reimplements the tiny subset of that API
- * actually used here: sequential big-endian writes with auto-growth, sequential reads with a
- * rewindable reader index (needed by {@link Varint#readUvarint} to "un-read" an incomplete
- * varint), and a couple of read-only view helpers used by tests.
- *
- * <p>
- * Not thread-safe; instances are short-lived, single-use encode/decode scratch buffers.
+ * Not thread-safe; instances are short-lived, single-use encode/decode scratch
+ * buffers.
  */
 public final class ByteBuf {
 
@@ -40,7 +32,8 @@ public final class ByteBuf {
     }
 
     /**
-     * A read-only view over {@code bytes} (not copied): reader index starts at {@code 0},
+     * A read-only view over {@code bytes} (not copied): reader index starts at
+     * {@code 0},
      * writer index (i.e. the readable limit) is {@code bytes.length}.
      */
     public static ByteBuf wrappedBuffer(byte[] bytes) {
@@ -100,7 +93,10 @@ public final class ByteBuf {
         return (hi << 8) | lo;
     }
 
-    /** Fills {@code dst} completely from the current reader index and advances past it. */
+    /**
+     * Fills {@code dst} completely from the current reader index and advances past
+     * it.
+     */
     public void readBytes(byte[] dst) {
         System.arraycopy(array, readerIndex, dst, 0, dst.length);
         readerIndex += dst.length;
@@ -111,7 +107,10 @@ public final class ByteBuf {
         return array[index] & 0xFF;
     }
 
-    /** Read-only copy of {@code [index, index + length)}, with its own fresh reader index of 0. */
+    /**
+     * Read-only copy of {@code [index, index + length)}, with its own fresh reader
+     * index of 0.
+     */
     public ByteBuf slice(int index, int length) {
         return wrappedBuffer(Arrays.copyOfRange(array, index, index + length));
     }

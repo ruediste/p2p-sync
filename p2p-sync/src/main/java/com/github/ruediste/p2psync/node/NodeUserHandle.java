@@ -329,19 +329,23 @@ public class NodeUserHandle {
         if (peer == null) {
             int transferCount = 0;
             int bytesTransferred = 0;
-            while (transferCount < maxOperations && bytesTransferred < byteBudget) {
-                Sync.RemoteSyncRequestProto request;
-                synchronized (node) {
-                    request = buildRemoteSyncRequest(1, byteBudget - bytesTransferred);
+            for (var unitId : data.operationUnitIds()) {
+                while (transferCount < maxOperations && bytesTransferred < byteBudget) {
+                    Sync.RemoteSyncRequestProto request;
+                    synchronized (node) {
+                        request = buildRemoteSyncRequest(unitId, 1, byteBudget - bytesTransferred);
+                    }
+                    var response = node.exchangeRemote(otherId, request);
+                    synchronized (node) {
+                        applyRemoteSyncResponse(otherId, response);
+                    }
+                    transferCount += response.hasTransfer() ? 1 : 0;
+                    if (response.hasTransfer())
+                        bytesTransferred += response.getTransfer().getBytes().size();
+                    if (!response.hasTransfer() || !hasMissingRemoteOperations(response, unitId))
+                        break;
                 }
-                var response = node.exchangeRemote(otherId, request);
-                synchronized (node) {
-                    applyRemoteSyncResponse(otherId, response);
-                }
-                transferCount += response.hasTransfer() ? 1 : 0;
-                if (response.hasTransfer())
-                    bytesTransferred += response.getTransfer().getBytes().size();
-                if (!response.hasTransfer() || !hasMissingRemoteOperations(response))
+                if (transferCount >= maxOperations || bytesTransferred >= byteBudget)
                     break;
             }
             node.deliverPendingMessages();
@@ -353,10 +357,12 @@ public class NodeUserHandle {
         node.deliverPendingMessages();
     }
 
-    private boolean hasMissingRemoteOperations(Sync.RemoteSyncResponseProto response) {
+    private boolean hasMissingRemoteOperations(Sync.RemoteSyncResponseProto response, SyncUnitId unitId) {
         synchronized (node) {
             return response.getMaxOperationClockList().stream()
-                    .anyMatch(entry -> data.maxOperationClock.getOrDefault(entry.getNodeId(), 0L) < entry.getClock());
+                    .filter(entry -> SyncUnitId.fromBytes(entry.getSyncUnitId().toByteArray()).equals(unitId))
+                    .anyMatch(entry -> data.maxOperationClock(unitId).getOrDefault(entry.getNodeId(), 0L)
+                            < entry.getClock());
         }
     }
 
@@ -365,56 +371,62 @@ public class NodeUserHandle {
         if (peerData == null)
             throw new IllegalArgumentException("Peer does not host user " + data.userId());
 
-        var sources = new java.util.TreeSet<String>();
-        sources.addAll(data.maxOperationClock.keySet());
-        sources.addAll(data.operationSources());
-        sources.addAll(peerData.operationSources());
-        var fromClock = new java.util.TreeMap<String, Long>();
-        var offsets = new java.util.HashMap<String, Integer>();
-        for (var source : sources) {
-            fromClock.put(source, data.maxOperationClock.getOrDefault(source, 0L));
-            var partial = data.retrievalTree.get(source);
-            if (partial != null)
-                offsets.put(source, partial.receivedLength);
-        }
         int transferCount = 0;
         int bytesTransferred = 0;
-        while (transferCount < maxOperations && bytesTransferred < byteBudget) {
-            var transfer = peerData.serveOne(fromClock, offsets, byteBudget - bytesTransferred);
-            if (transfer == null)
+        for (var unitId : data.operationUnitIds()) {
+            var sources = new java.util.TreeSet<String>();
+            sources.addAll(data.maxOperationClock(unitId).keySet());
+            sources.addAll(data.operationSources(unitId));
+            sources.addAll(peerData.operationSources(unitId));
+            var fromClock = new java.util.TreeMap<String, Long>();
+            var offsets = new java.util.HashMap<String, Integer>();
+            for (var source : sources) {
+                fromClock.put(source, data.maxOperationClock(unitId).getOrDefault(source, 0L));
+                var partial = data.retrievalTree(unitId).get(source);
+                if (partial != null)
+                    offsets.put(source, partial.receivedLength);
+            }
+            while (transferCount < maxOperations && bytesTransferred < byteBudget) {
+                var transfer = peerData.serveOne(unitId, fromClock, offsets, byteBudget - bytesTransferred);
+                if (transfer == null)
+                    break;
+                data.receive(transfer, node);
+                transferCount++;
+                bytesTransferred += transfer.bytes.length;
+                if (!transfer.complete)
+                    break;
+                fromClock.put(transfer.id.nodeKey,
+                        data.maxOperationClock(unitId).getOrDefault(transfer.id.nodeKey, 0L));
+                offsets.remove(transfer.id.nodeKey);
+            }
+            if (transferCount >= maxOperations || bytesTransferred >= byteBudget)
                 break;
-            data.receive(transfer, node);
-            transferCount++;
-            bytesTransferred += transfer.bytes.length;
-            if (!transfer.complete)
-                break;
-            fromClock.put(transfer.id.nodeKey, data.maxOperationClock.getOrDefault(transfer.id.nodeKey, 0L));
-            offsets.remove(transfer.id.nodeKey);
         }
         mergeStaging();
         data.activeNodeSet.mergeFrom(peerData.activeNodeSet, node.nodeId(), peer.nodeId(), node::nextClock);
-        data.activeNodeSet.updateLeaving(node.nodeId(), data.maxOperationClock, node::nextClock);
+        data.activeNodeSet.updateLeaving(node.nodeId(), data.maxOperationClock(data.syncUnitId()), node::nextClock);
         node.syncHomeActiveNodeSet(data, peerData.activeNodeSet, peer.nodeId());
         node.persistState();
     }
 
-    Sync.RemoteSyncRequestProto buildRemoteSyncRequest(int maxOperations, int byteBudget) {
+    Sync.RemoteSyncRequestProto buildRemoteSyncRequest(SyncUnitId unitId, int maxOperations, int byteBudget) {
         synchronized (node) {
             var sources = new java.util.TreeSet<String>();
             data.activeNodeSet.nodes.stream().map(NodeId::hex).forEach(sources::add);
-            sources.addAll(data.maxOperationClock.keySet());
-            sources.addAll(data.operationSources());
+            sources.addAll(data.maxOperationClock(unitId).keySet());
+            sources.addAll(data.operationSources(unitId));
             var request = Sync.RemoteSyncRequestProto.newBuilder()
                     .setUserId(com.google.protobuf.ByteString.copyFrom(data.userId().bytes()))
                     .setRequesterUserPublicKey(
                             com.google.protobuf.ByteString.copyFrom(data.userKey.publicKey().bytes()))
+                    .setOperationSyncUnitId(com.google.protobuf.ByteString.copyFrom(unitId.bytes()))
                     .setMaxOperations(maxOperations)
                     .setByteBudget(byteBudget);
             for (String source : sources) {
                 request.addFromClock(Sync.OperationClockProto.newBuilder()
                         .setNodeId(source)
-                        .setClock(data.maxOperationClock.getOrDefault(source, 0L)));
-                var partial = data.retrievalTree.get(source);
+                        .setClock(data.maxOperationClock(unitId).getOrDefault(source, 0L)));
+                var partial = data.retrievalTree(unitId).get(source);
                 if (partial != null)
                     request.addOffsets(Sync.OperationOffsetProto.newBuilder()
                             .setNodeId(source)
@@ -438,11 +450,13 @@ public class NodeUserHandle {
         // their operations; a non-zero value would incorrectly claim they are already
         // present locally.
         for (var entry : response.getMaxOperationClockList())
-            data.maxOperationClock.putIfAbsent(entry.getNodeId(), 0L);
+            data.maxOperationClock(SyncUnitId.fromBytes(entry.getSyncUnitId().toByteArray()))
+                    .putIfAbsent(entry.getNodeId(), 0L);
         if (response.hasTransfer()) {
             var remote = response.getTransfer();
             var id = new Node.OperationId(remote.getLamportClock(), NodeId.fromBytes(remote.getNodeId().toByteArray()));
-            data.receive(new Node.Transfer(id, remote.getTotalLength(), remote.getOffset(),
+            data.receive(new Node.Transfer(SyncUnitId.fromBytes(remote.getSyncUnitId().toByteArray()), id,
+                    remote.getTotalLength(), remote.getOffset(),
                     remote.getBytes().toByteArray(), remote.getSignature().toByteArray(), remote.getComplete()), node);
         }
         var activeNodeSet = new ActiveNodeSet();
@@ -450,7 +464,7 @@ public class NodeUserHandle {
         mergeStaging();
         var senderNodeId = node.nodeIdFor(peerId);
         data.activeNodeSet.mergeFrom(activeNodeSet, node.nodeId(), senderNodeId, node::nextClock);
-        data.activeNodeSet.updateLeaving(node.nodeId(), data.maxOperationClock, node::nextClock);
+        data.activeNodeSet.updateLeaving(node.nodeId(), data.maxOperationClock(data.syncUnitId()), node::nextClock);
         node.syncHomeActiveNodeSet(data, activeNodeSet, senderNodeId);
         node.persistState();
     }
@@ -622,24 +636,30 @@ public class NodeUserHandle {
                 throw new IllegalArgumentException("Peer is not active for this user");
             String processId = UUID.randomUUID().toString();
             if (data.activeNodeSet.startLeaving(leavingNode.nodeId(), processId,
-                    data.maxOperationClock, node.nodeId(), node::nextClock))
+                    data.maxOperationClock(data.syncUnitId()), node.nodeId(), node::nextClock))
                 node.mirrorStartLeaving(data, leavingNode.nodeId(), processId);
             node.persistState();
         }
     }
 
     private void mergeStaging() {
-        if (data.stagingTree.isEmpty() && data.localOperationTree.isEmpty())
+        if (data.operationUnitIds().stream().map(data::operationLog)
+                .allMatch(log -> log.staging().isEmpty() && log.local().isEmpty()))
             return;
-        var merged = data.allOperations();
         var state = UserState.replayFromState(node.dataStorage, data.guidMapper, data.snapshotState, data.userId(),
-                merged.values());
+                data.operationLog(data.fileUnitId()).all().values(),
+                data.operationLog(data.syncUnitId()).all().values());
         data.fileSystem = state.fileSystem;
         data.contacts = state.contacts;
-        data.operationTree.putAll(data.localOperationTree);
-        data.operationTree.putAll(data.stagingTree);
-        data.localOperationTree.clear();
-        data.stagingTree.clear();
+        for (var unitId : data.operationUnitIds()) {
+            var log = data.operationLog(unitId);
+            for (var operation : log.local().operations())
+                log.accepted().put(operation.id, operation);
+            for (var operation : log.staging().operations())
+                log.accepted().put(operation.id, operation);
+            log.local().clear();
+            log.staging().clear();
+        }
         node.applyParticipationOperations(data);
         node.rebuildInboxMessages(data);
     }
@@ -647,7 +667,8 @@ public class NodeUserHandle {
     void rebuildCurrentState() {
         synchronized (node) {
             var state = UserState.replayFromState(node.dataStorage, data.guidMapper, data.snapshotState,
-                    data.userId(), data.allOperations().values());
+                    data.userId(), data.operationLog(data.fileUnitId()).all().values(),
+                    data.operationLog(data.syncUnitId()).all().values());
             data.fileSystem = state.fileSystem;
             data.contacts = state.contacts;
         }
@@ -660,28 +681,52 @@ public class NodeUserHandle {
     }
 
     private boolean truncateStableLogLocked() {
-        Node.OperationId stable = null;
-        for (NodeId source : data.activeNodeSet.nodes) {
-            var candidate = new Node.OperationId(data.maxOperationClock.getOrDefault(source.hex(), 0L), source);
-            if (stable == null || candidate.compareTo(stable) < 0)
-                stable = candidate;
+        for (var unitId : data.operationUnitIds()) {
+            var activeNodes = unitId.equals(data.syncUnitId())
+                    ? data.activeNodeSet
+                    : node.syncUnits.get(unitId).activeNodeSet;
+            Node.OperationId stable = null;
+            for (NodeId source : activeNodes.nodes) {
+                long sourceClock = data.maxKnownOperationClock(source.hex());
+                if (sourceClock == 0)
+                    continue;
+                var candidate = new Node.OperationId(
+                        sourceClock, source);
+                if (stable == null || candidate.compareTo(stable) < 0)
+                    stable = candidate;
+            }
+            if (stable == null)
+                continue;
+            var stableId = stable;
+            var accepted = data.operationLog(unitId).accepted();
+            Iterable<Node.Operation> removable = () -> java.util.stream.StreamSupport
+                    .stream(accepted.operations().spliterator(), false)
+                    .filter(operation -> operation.id.compareTo(stableId) < 0)
+                    .filter(NodeUserHandle::isTruncatableOperation).iterator();
+            if (!removable.iterator().hasNext())
+                continue;
+            Iterable<Node.Operation> fileOperations;
+            Iterable<Node.Operation> userOperations;
+            if (unitId.equals(data.fileUnitId()) && unitId.equals(data.syncUnitId())) {
+                fileOperations = removable;
+                userOperations = removable;
+            } else if (unitId.equals(data.fileUnitId())) {
+                fileOperations = removable;
+                userOperations = List.of();
+            } else {
+                fileOperations = List.of();
+                userOperations = removable;
+            }
+            var snapshot = UserState.replayFromState(node.dataStorage, data.guidMapper, data.snapshotState,
+                    data.userId(), fileOperations, userOperations);
+            data.snapshotState = snapshot.serializeState();
+            for (var operation : removable)
+                accepted.remove(operation.id);
+            rebuildCurrentState();
+            node.persistState();
+            return true;
         }
-        if (stable == null)
-            return false;
-        var stableId = stable;
-        Iterable<Node.Operation> removable = () -> data.operationTree.headMap(stableId, false).values().stream()
-                .filter(NodeUserHandle::isTruncatableOperation).iterator();
-        var iterator = removable.iterator();
-        if (!iterator.hasNext())
-            return false;
-        var snapshot = UserState.replayFromState(node.dataStorage, data.guidMapper, data.snapshotState, data.userId(),
-                removable);
-        data.snapshotState = snapshot.serializeState();
-        for (var operation : removable)
-            data.operationTree.remove(operation.id);
-        rebuildCurrentState();
-        node.persistState();
-        return true;
+        return false;
     }
 
     private static boolean isTruncatableOperation(Node.Operation operation) {

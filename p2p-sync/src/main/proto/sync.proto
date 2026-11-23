@@ -6,11 +6,11 @@ import "libp2p.proto";
 message NodeUserConfigurationProto {
 	bytes storageKey = 1;
 
-	optional bytes dataKey = 5;
-	optional PrivateKeyProto DataSigningKeyPrivate = 6;
+	optional bytes dataKey = 2;
+	optional PrivateKeyProto DataSigningKeyPrivate = 3;
 
 	// Key material; UserId is derived from these canonical public-key bytes.
-	PublicKeyProto DataSigningKeyPublic = 7;
+	PublicKeyProto DataSigningKeyPublic = 4;
 }
 
 // <<xxx, yyy>> means: encrypted with xxx-key (symmetric), signed with yyy-key
@@ -115,11 +115,9 @@ message UserOperationProto {
 message NodeStateProto {
 	bytes nodeId = 1;
 	uint64 clock = 2;
-	reserved 3;
-	repeated NodeUserStateProto users = 4;
-	bytes peerPrivateKey = 5;
-	repeated PersistedSyncUnitProto syncUnits = 6;
-	reserved 7;
+	repeated NodeUserStateProto users = 3;
+	bytes peerPrivateKey = 4;
+	repeated PersistedSyncUnitProto syncUnits = 5;
 }
 
 message UserCredentialProto {
@@ -135,21 +133,19 @@ message SharedFolderLabelProto {
 
 message NodeUserStateProto {
 	bytes userPrivateKey = 1;
-	reserved 2, 3;
-	string localName = 4;
-	bytes rootDirectoryGuid = 6;
-	repeated OperationClockProto maxOperationClock = 10;
-	ActiveNodeSetStateProto activeNodeSet = 11;
-	repeated PartialOperationStateProto retrievalTree = 12;
-	bytes snapshotState = 13;
-	repeated bytes participatingSyncUnitIds = 14;
-	repeated string deliveredMessageIds = 15;
-	repeated StoredUserMessageProto inboxMessages = 16;
-	uint64 nextNodeId = 17;
-	uint64 clock = 18;
-	uint64 entityCounter = 19;
-	bytes homeSyncUnitId = 20;
-	repeated SharedFolderLabelProto sharedFolderLabels = 21;
+	string localName = 2;
+	bytes rootDirectoryGuid = 3;
+	repeated OperationClockProto maxOperationClock = 4;
+	ActiveNodeSetStateProto activeNodeSet = 5;
+	bytes snapshotState = 6;
+	repeated bytes participatingSyncUnitIds = 7;
+	repeated string deliveredMessageIds = 8;
+	repeated StoredUserMessageProto inboxMessages = 9;
+	uint64 nextNodeId = 10;
+	uint64 clock = 11;
+	uint64 entityCounter = 12;
+	bytes homeSyncUnitId = 13;
+	repeated SharedFolderLabelProto sharedFolderLabels = 14;
 }
 
 message UserMessageProto {
@@ -168,7 +164,6 @@ message UserMessageProto {
 	string body = 6;
 	repeated SyncUnitAttachmentProto attachments = 7;
 	bytes invitedSyncUnitId = 8;
-	reserved 9;
 }
 
 message StoredUserMessageProto {
@@ -185,26 +180,19 @@ message PersistedSyncUnitProto {
 	bytes id = 1;
 	int32 type = 2;
 	bytes creatorUserId = 3;
-	reserved 4, 5;
-	uint64 clock = 6;
-	uint64 entityCounter = 7;
-	ActiveNodeSetStateProto activeNodeSet = 8;
-	bool home = 9;
-	uint64 nextNodeId = 10;
-	repeated PartialSyncUnitContentOperationStateProto partialContentOperations = 11;
-	PersistedSyncUnitAuthorizationOperationProto authorizationOperation = 12;
+	uint64 clock = 4;
+	uint64 entityCounter = 5;
+	ActiveNodeSetStateProto activeNodeSet = 6;
+	bool home = 7;
+	uint64 nextNodeId = 8;
 }
 
-message PartialSyncUnitContentOperationStateProto {
+message PartialSyncUnitOperationStateProto {
 	bytes unitId = 1;
 	uint64 lamportClock = 2;
 	bytes nodeId = 3;
-	bytes authorPublicKey = 4;
-	int32 kind = 5;
-	string key = 6;
-	uint32 totalLength = 7;
-	bytes receivedBytes = 8;
-	bytes signature = 9;
+	uint32 totalLength = 4;
+	bytes receivedBytes = 5;
 }
 
 message PersistedSyncUnitAuthorizationOperationProto {
@@ -229,6 +217,13 @@ message PersistedSyncUnitContentOperationProto {
 	bytes signature = 8;
 }
 
+message PersistedSyncUnitOperationProto {
+	oneof operation {
+		PersistedSyncUnitAuthorizationOperationProto authorization = 1;
+		PersistedSyncUnitContentOperationProto content = 2;
+	}
+}
+
 message SyncUnitMessageProto {
 	string text = 1;
 	repeated SyncUnitAttachmentProto attachments = 2;
@@ -250,6 +245,7 @@ message PersistedOperationProto {
 message OperationClockProto {
 	string nodeId = 1;
 	uint64 clock = 2;
+	bytes syncUnitId = 3;
 }
 
 message PartialOperationStateProto {
@@ -265,9 +261,8 @@ message ActiveNodeSetStateProto {
 	bytes versionNodeId = 1;
 	uint64 versionClock = 2;
 	repeated bytes nodeIds = 3;
-	reserved 4;
-	LeavingProcessStateProto leavingProcess = 5;
-	repeated bytes removedNodeIds = 6;
+	LeavingProcessStateProto leavingProcess = 4;
+	repeated bytes removedNodeIds = 5;
 }
 
 message LeavingProcessStateProto {
@@ -291,12 +286,14 @@ message RemoteSyncRequestProto {
 	bytes syncUnitId = 9;
 	bytes requesterUserPublicKey = 10;
 	PersistedSyncUnitProto syncUnitUpdate = 11;
-	repeated SyncUnitContentOffsetProto contentOffsets = 12;
+	repeated SyncUnitOperationOffsetProto syncUnitOperationOffsets = 12;
 	bytes requesterSignature = 13;
 	bool userLookup = 14;
+	bytes operationSyncUnitId = 15;
+	RemoteSyncUnitOperationTransferProto syncUnitOperationTransfer = 16;
 }
 
-message SyncUnitContentOffsetProto {
+message SyncUnitOperationOffsetProto {
 	string nodeId = 1;
 	uint64 lamportClock = 2;
 	uint32 offset = 3;
@@ -320,39 +317,35 @@ message RemoteOperationTransferProto {
 	bytes bytes = 5;
 	bytes signature = 6;
 	bool complete = 7;
+	bytes syncUnitId = 8;
 }
 
 message RemoteSyncResponseProto {
 	bool userFound = 1;
-	reserved 2, 6, 16;
-	reserved 3;
-	repeated OperationClockProto maxOperationClock = 4;
-	ActiveNodeSetStateProto activeNodeSet = 5;
-	uint64 nodeClock = 7;
-	bool directMessageStored = 8;
-	bool syncUnitFound = 9;
-	PersistedSyncUnitProto syncUnit = 10;
-	bool syncUnitRevoked = 11;
-	bytes homeSyncUnitId = 12;
-	repeated UserTreeEntryProto fileTreeEntries = 13;
-	bytes fileTreeRootId = 14;
-	string fileTreeStatus = 15;
-	repeated ContactProto contacts = 17;
-	RemoteOperationTransferProto transfer = 18;
-	RemoteSyncUnitContentTransferProto contentTransfer = 19;
+	repeated OperationClockProto maxOperationClock = 2;
+	ActiveNodeSetStateProto activeNodeSet = 3;
+	uint64 nodeClock = 4;
+	bool directMessageStored = 5;
+	bool syncUnitFound = 6;
+	PersistedSyncUnitProto syncUnit = 7;
+	bool syncUnitRevoked = 8;
+	bytes homeSyncUnitId = 9;
+	repeated UserTreeEntryProto fileTreeEntries = 10;
+	bytes fileTreeRootId = 11;
+	string fileTreeStatus = 12;
+	repeated ContactProto contacts = 13;
+	RemoteOperationTransferProto transfer = 14;
+	RemoteSyncUnitOperationTransferProto syncUnitOperationTransfer = 15;
+	repeated OperationClockProto syncUnitOperationClock = 16;
 }
 
-message RemoteSyncUnitContentTransferProto {
+message RemoteSyncUnitOperationTransferProto {
 	bytes unitId = 1;
 	uint64 lamportClock = 2;
 	bytes nodeId = 3;
-	bytes authorPublicKey = 4;
-	int32 kind = 5;
-	string key = 6;
-	uint32 totalLength = 7;
-	uint32 offset = 8;
-	bytes bytes = 9;
-	bytes signature = 10;
-	bool complete = 11;
+	uint32 totalLength = 4;
+	uint32 offset = 5;
+	bytes bytes = 6;
+	bool complete = 7;
 }
 

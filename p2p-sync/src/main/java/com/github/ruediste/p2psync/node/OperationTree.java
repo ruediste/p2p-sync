@@ -1,7 +1,6 @@
 package com.github.ruediste.p2psync.node;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
@@ -21,10 +20,7 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
 final class OperationTree {
     static final int KEY_SIZE = Long.BYTES + 32;
 
-    /**
-     * Marker for the chained-value format. A legacy value started with the
-     * non-negative payload length, so a negative first int is unambiguous.
-     */
+    /** Marker for the chained-value format. */
     private static final int CHAINED_VALUE_MAGIC = 0xC0DE_1A75;
 
     private static final class ChainBlock implements BlockType.BlockInstance<ChainBlock> {
@@ -75,58 +71,28 @@ final class OperationTree {
     private static final class OperationValue {
         final int payloadLength;
         final byte[] signature;
-        /** First block of the chained format, 0 for an empty payload. */
         final long firstPayloadBlock;
-        /** Previous inline block list format, null for chained values. */
-        final long[] payloadBlocks;
 
-        private OperationValue(int payloadLength, byte[] signature, long firstPayloadBlock, long[] payloadBlocks) {
+        private OperationValue(int payloadLength, byte[] signature, long firstPayloadBlock) {
             this.payloadLength = payloadLength;
             this.signature = signature;
             this.firstPayloadBlock = firstPayloadBlock;
-            this.payloadBlocks = payloadBlocks;
         }
 
         static OperationValue chained(int payloadLength, byte[] signature, long firstPayloadBlock) {
-            return new OperationValue(payloadLength, signature, firstPayloadBlock, null);
-        }
-
-        // todo: remove legacy support
-        static OperationValue legacy(int payloadLength, byte[] signature, long[] payloadBlocks) {
-            return new OperationValue(payloadLength, signature, 0, payloadBlocks);
-        }
-
-        boolean chained() {
-            return payloadBlocks == null;
+            return new OperationValue(payloadLength, signature, firstPayloadBlock);
         }
     }
 
     private static final BlockType<OperationValue> VALUE_TYPE = new BlockType<>() {
         @Override
         public List<BlockRef> getReferencedBlocks(OperationValue value, DataStorage storage) {
-            if (!value.chained()) {
-                var result = new ArrayList<BlockRef>(value.payloadBlocks.length);
-                for (long offset : value.payloadBlocks)
-                    result.add(new BlockRef(offset, Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
-                return result;
-            }
             return value.firstPayloadBlock == 0 ? List.of()
                     : List.of(new BlockRef(value.firstPayloadBlock, Area.DATA, CHAIN_TYPE));
         }
 
         @Override
         public ByteBuffer serialize(OperationValue value) {
-            if (!value.chained()) {
-                ByteBuffer buffer = ByteBuffer.allocate(Integer.BYTES * 3 + value.signature.length
-                        + value.payloadBlocks.length * Long.BYTES);
-                buffer.putInt(value.payloadLength);
-                buffer.putInt(value.signature.length);
-                buffer.put(value.signature);
-                buffer.putInt(value.payloadBlocks.length);
-                for (long offset : value.payloadBlocks)
-                    buffer.putLong(offset);
-                return buffer.flip();
-            }
             return ByteBuffer.allocate(Integer.BYTES * 3 + value.signature.length + Long.BYTES)
                     .putInt(CHAINED_VALUE_MAGIC)
                     .putInt(value.payloadLength)
@@ -138,39 +104,18 @@ final class OperationTree {
 
         @Override
         public OperationValue deserialize(ByteBuffer buffer) {
-            if (buffer.remaining() < Integer.BYTES * 2)
-                throw new IllegalStateException("Invalid operation value");
-            int first = buffer.getInt();
-            if (first == CHAINED_VALUE_MAGIC) {
-                int payloadLength = buffer.getInt();
-                if (buffer.remaining() < Integer.BYTES)
-                    throw new IllegalStateException("Invalid operation value signature length");
-                int signatureLength = buffer.getInt();
-                if (payloadLength < 0 || signatureLength < 0 || signatureLength > buffer.remaining())
-                    throw new IllegalStateException("Invalid operation value lengths");
-                byte[] signature = new byte[signatureLength];
-                buffer.get(signature);
-                if (buffer.remaining() != Long.BYTES)
-                    throw new IllegalStateException("Invalid chained operation value");
-                return OperationValue.chained(payloadLength, signature, buffer.getLong());
-            }
-            if (first < 0)
-                throw new IllegalStateException("Invalid legacy operation value length");
-            int payloadLength = first;
+            if (buffer.remaining() < Integer.BYTES * 3 + Long.BYTES
+                    || buffer.getInt() != CHAINED_VALUE_MAGIC)
+                throw new IllegalStateException("Invalid chained operation value");
+            int payloadLength = buffer.getInt();
             int signatureLength = buffer.getInt();
             if (payloadLength < 0 || signatureLength < 0 || signatureLength > buffer.remaining())
                 throw new IllegalStateException("Invalid operation value lengths");
             byte[] signature = new byte[signatureLength];
             buffer.get(signature);
-            if (buffer.remaining() < Integer.BYTES)
-                throw new IllegalStateException("Invalid operation value block count");
-            int blockCount = buffer.getInt();
-            if (blockCount < 0 || blockCount > buffer.remaining() / Long.BYTES)
-                throw new IllegalStateException("Invalid operation value block count");
-            long[] blocks = new long[blockCount];
-            for (int i = 0; i < blockCount; i++)
-                blocks[i] = buffer.getLong();
-            return OperationValue.legacy(payloadLength, signature, blocks);
+            if (buffer.remaining() != Long.BYTES)
+                throw new IllegalStateException("Invalid chained operation value");
+            return OperationValue.chained(payloadLength, signature, buffer.getLong());
         }
     };
 
@@ -192,6 +137,25 @@ final class OperationTree {
 
     long rootOffset() {
         return tree.rootOffset;
+    }
+
+    int size() {
+        int result = 0;
+        var entries = tree.iterator();
+        while (entries.hasNext()) {
+            entries.next();
+            result++;
+        }
+        return result;
+    }
+
+    boolean isEmpty() {
+        return !tree.iterator().hasNext();
+    }
+
+    void clear() {
+        for (var operation : operations())
+            remove(operation.id);
     }
 
     void put(Node.OperationId id, Node.Operation operation) {
@@ -267,26 +231,7 @@ final class OperationTree {
     }
 
     private Node.Operation toOperation(Node.OperationId id, OperationValue value) {
-        byte[] payload;
-        if (value.chained())
-            payload = readChain(value.firstPayloadBlock, value.payloadLength);
-        else if (value.payloadBlocks.length == 0) {
-            if (value.payloadLength != 0)
-                throw new IllegalStateException("Operation payload blocks are missing");
-            payload = new byte[0];
-        } else {
-            payload = new byte[value.payloadLength];
-            int position = 0;
-            for (long offset : value.payloadBlocks) {
-                byte[] block = dataStorage.readBlock(offset, Area.DATA,
-                        DataStorage.BYTE_ARRAY_BLOCK_TYPE).data();
-                int count = Math.min(block.length, payload.length - position);
-                System.arraycopy(block, 0, payload, position, count);
-                position += count;
-            }
-            if (position != payload.length)
-                throw new IllegalStateException("Operation payload blocks are incomplete");
-        }
+        byte[] payload = readChain(value.firstPayloadBlock, value.payloadLength);
         return new Node.Operation(id, payload, value.signature);
     }
 

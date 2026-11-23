@@ -21,12 +21,13 @@ final class UnitRootStore {
     static final int ACCEPTED_OPERATIONS = 0;
     static final int LOCAL_OPERATIONS = 1;
     static final int STAGING_OPERATIONS = 2;
-    static final int AUTHORIZATION_OPERATIONS = 3;
-    static final int CONTENT_OPERATIONS = 4;
-    static final int FILE_TREE = 5;
-    static final int GUID_FORWARD = 6;
-    static final int GUID_REVERSE = 7;
-    static final int SNAPSHOT_FILE_TREE = 8;
+    static final int SYNC_UNIT_OPERATIONS = 3;
+    static final int FILE_TREE = 4;
+    static final int GUID_FORWARD = 5;
+    static final int GUID_REVERSE = 6;
+    static final int SNAPSHOT_FILE_TREE = 7;
+    static final int PARTIAL_OPERATIONS = 8;
+    static final int PARTIAL_SYNC_UNIT_OPERATIONS = 9;
 
     private record RootRef(long offset) {
     }
@@ -59,7 +60,7 @@ final class UnitRootStore {
     private static BlockType<BTree.NodeBlock> blockTypeForKind(int kind) {
         return switch (kind) {
             case ACCEPTED_OPERATIONS, LOCAL_OPERATIONS, STAGING_OPERATIONS,
-                    AUTHORIZATION_OPERATIONS, CONTENT_OPERATIONS ->
+                    SYNC_UNIT_OPERATIONS, PARTIAL_OPERATIONS, PARTIAL_SYNC_UNIT_OPERATIONS ->
                 OperationTree.BLOCK_TYPE;
             case FILE_TREE, SNAPSHOT_FILE_TREE -> FileTree.BLOCK_TYPE;
             case GUID_FORWARD, GUID_REVERSE -> GuidTree.BLOCK_TYPE;

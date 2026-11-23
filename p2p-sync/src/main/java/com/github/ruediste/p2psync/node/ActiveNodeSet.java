@@ -8,6 +8,24 @@ import java.util.function.LongSupplier;
 
 import com.github.ruediste.p2psync.identity.NodeId;
 
+/**
+ * Replicated set of active node IDs of one SyncUnit, versioned by the last
+ * writing node ID and a Lamport clock so peers exchange it only when their
+ * versions differ.
+ *
+ * <p>
+ * Removing a node uses a three-phase confirmation protocol so every active node
+ * has retrieved the leaving node's operations before it disappears:
+ * <ul>
+ * <li>{@link Phase#A}: the node is still active while the others confirm they
+ * have seen operations up to its last clock.</li>
+ * <li>{@link Phase#B}: once all confirmed, the node is removed from
+ * {@link #nodes} and recorded in {@link #removedNodes}; the others confirm the
+ * removal.</li>
+ * <li>{@link Phase#I}: the removal is complete and the process remains as a
+ * tombstone until the next update round clears it.</li>
+ * </ul>
+ */
 final class ActiveNodeSet {
     enum Phase {
         A, B, I

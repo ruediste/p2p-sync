@@ -29,20 +29,17 @@ final class UserState {
     }
 
     static UserState replayFromState(DataStorage storage, GuidMapper mapper, byte[] state, UserId owner,
-            Iterable<Node.Operation> operations) {
+            Iterable<Node.Operation> fileOperations, Iterable<Node.Operation> userOperations) {
         try {
             var stored = Sync.UserSnapshotProto.parseFrom(state);
-            var operationsList = new java.util.ArrayList<Node.Operation>();
-            for (var operation : operations)
-                operationsList.add(operation);
             long rootOffset = stored.getFileTreeRootOffset();
             var fileSystem = rootOffset != 0
                     ? UserFileTree.fromRoot(storage, mapper, stored.getFileTreeState().toByteArray(), rootOffset)
                     : UserFileTree.fromState(storage, mapper, stored.getFileTreeState().toByteArray());
-            for (var operation : operationsList)
+            for (var operation : fileOperations)
                 applyOperation(fileSystem, operation);
             var contacts = ContactList.from(owner, stored.getContactsList());
-            for (var operation : operationsList) {
+            for (var operation : userOperations) {
                 try {
                     contacts.apply(Sync.UserOperationProto.parseFrom(operation.payload));
                 } catch (InvalidProtocolBufferException invalidOperation) {
