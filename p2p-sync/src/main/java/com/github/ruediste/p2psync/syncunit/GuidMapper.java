@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.syncunit;
 
 import java.nio.ByteBuffer;
 
@@ -12,7 +12,7 @@ import com.github.ruediste.p2psync.util.ShortGuid;
  * ({@code NodeId[32] + counter[8]}) and the short GUIDs used by
  * {@link com.github.ruediste.p2psync.storage.FileTree}.
  */
-final class GuidMapper {
+public final class GuidMapper {
     private final UnitRootStore unitRoots;
     private final SyncUnitId unitId;
     private final GuidTree forward;
@@ -21,7 +21,7 @@ final class GuidMapper {
     private boolean nextNodeIdComputed;
     private boolean dirty;
 
-    GuidMapper(DataStorage dataStorage, UnitRootStore unitRoots, SyncUnitId unitId, long nextNodeId) {
+    public GuidMapper(DataStorage dataStorage, UnitRootStore unitRoots, SyncUnitId unitId, long nextNodeId) {
         this.unitRoots = unitRoots;
         this.unitId = unitId;
         this.nextNodeId = nextNodeId;
@@ -29,7 +29,7 @@ final class GuidMapper {
         reverse = new GuidTree(dataStorage, unitRoots.get(unitId, UnitRootStore.GUID_REVERSE));
     }
 
-    long nextNodeId() {
+    public long nextNodeId() {
         if (!nextNodeIdComputed) {
             long max = -1;
             for (byte[] key : reverse.shortNodeIds()) {
@@ -42,7 +42,7 @@ final class GuidMapper {
         return nextNodeId;
     }
 
-    ShortGuid toShort(FullGuid fullId) {
+    public ShortGuid toShort(FullGuid fullId) {
         NodeId nodeId = fullId.nodeId();
         long counter = fullId.counter();
         long shortNodeId = forward.getNodeId(nodeId);
@@ -62,18 +62,18 @@ final class GuidMapper {
         return result;
     }
 
-    ShortGuid toShort(byte[] fullId) {
+    public ShortGuid toShort(byte[] fullId) {
         return toShort(FullGuid.fromBytes(fullId));
     }
 
-    FullGuid toFull(ShortGuid guid) {
+    public FullGuid toFull(ShortGuid guid) {
         NodeId nodeId = reverse.getNodeIdForShortId(Integer.toUnsignedLong(guid.shortNodeId));
         if (nodeId == null)
             throw new IllegalStateException("Missing reverse GUID mapping");
         return new FullGuid(nodeId, guid.counter);
     }
 
-    void flush() {
+    public void flush() {
         if (!dirty)
             return;
         unitRoots.put(unitId, UnitRootStore.GUID_FORWARD, forward.rootOffset());
@@ -81,11 +81,11 @@ final class GuidMapper {
         dirty = false;
     }
 
-    static FullGuid fullId(NodeId nodeId, long counter) {
+    public static FullGuid fullId(NodeId nodeId, long counter) {
         return new FullGuid(nodeId, counter);
     }
 
-    static String hex(FullGuid fullId) {
+    public static String hex(FullGuid fullId) {
         return fullId.hex();
     }
 }

@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.syncunit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

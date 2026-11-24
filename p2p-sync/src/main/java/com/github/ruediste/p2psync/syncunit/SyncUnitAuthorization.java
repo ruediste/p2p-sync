@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.syncunit;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -156,7 +156,7 @@ public final class SyncUnitAuthorization {
     }
 
     /** Replays an already ordered storage cursor in one pass. */
-    static State replayOrdered(SyncUnitId unitId, Type type, UserId creator, Iterable<Operation> operations) {
+    public static State replayOrdered(SyncUnitId unitId, Type type, UserId creator, Iterable<Operation> operations) {
         return replay(unitId, type, creator, operations, true);
     }
 
@@ -198,11 +198,11 @@ public final class SyncUnitAuthorization {
         return replay.state();
     }
 
-    static Replay newReplay(SyncUnitId unitId, Type type, UserId creator) {
+    public static Replay newReplay(SyncUnitId unitId, Type type, UserId creator) {
         return new Replay(unitId, type, creator);
     }
 
-    static final class Replay {
+    public static final class Replay {
         private final SyncUnitId unitId;
         private final Type type;
         private final UserId creator;
@@ -219,7 +219,7 @@ public final class SyncUnitAuthorization {
             members.put(creator, initialRole(type));
         }
 
-        boolean apply(Operation operation) {
+        public boolean apply(Operation operation) {
             if (!operation.unitId().equals(unitId))
                 return true;
             UserId subject = operation.subject();
@@ -274,11 +274,11 @@ public final class SyncUnitAuthorization {
             lastAccepted = false;
         }
 
-        boolean isAuthorized(PubKey author, Action action) {
+        public boolean isAuthorized(PubKey author, Action action) {
             return SyncUnitAuthorization.isAuthorized(type, creator, members, author, action);
         }
 
-        State state() {
+        public State state() {
             return new State(members, pending, acceptedCount, rejectedCount, lastAccepted);
         }
     }

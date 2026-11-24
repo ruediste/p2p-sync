@@ -11,6 +11,9 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.sharedfolder.SharedFolderUnit;
+
 import jnr.ffi.Pointer;
 import jnr.posix.POSIXFactory;
 import ru.serce.jnrfuse.ErrorCodes;
@@ -200,15 +203,21 @@ public class NodeFuseFS extends FuseStubFS {
         return entry != null && entry.directory();
     }
 
-    private Node.SharedEntry sharedEntry(NodeUserHandle user, Node.RootEntry root, String path) {
-        String key = sharedKey(path);
-        if (key.isEmpty())
-            return new Node.SharedEntry(true, 0);
-        return node.sharedEntry(root.unitId(), user.data.userId(), key);
+    /** The shared folder of a root entry; the home root is not a shared folder. */
+    private SharedFolderUnit sharedFolder(Node.RootEntry root) {
+        return node.syncUnits().sharedFolder(root.unitId());
     }
 
-    private List<Node.SharedEntryInfo> sharedDirectoryEntries(NodeUserHandle user, Node.RootEntry root, String path) {
-        var entries = node.listSharedDirectory(root.unitId(), user.data.userId(), sharedKey(path));
+    private SharedFolderUnit.Stat sharedEntry(NodeUserHandle user, Node.RootEntry root, String path) {
+        String key = sharedKey(path);
+        if (key.isEmpty())
+            return new SharedFolderUnit.Stat(true, 0);
+        return sharedFolder(root).stat(user.data.userId(), key);
+    }
+
+    private List<SharedFolderUnit.Entry> sharedDirectoryEntries(NodeUserHandle user, Node.RootEntry root,
+            String path) {
+        var entries = sharedFolder(root).listDirectory(user.data.userId(), sharedKey(path));
         if (entries == null)
             throw new FsError(ErrorCodes.ENOTDIR());
         return entries;
@@ -308,14 +317,13 @@ public class NodeFuseFS extends FuseStubFS {
             if (directory) {
                 if (existing != null)
                     throw new FsError(ErrorCodes.EEXIST());
-                node.createSharedDirectory(target.root().unitId(), target.user().data.userId(),
-                        sharedKey(fullPath));
+                sharedFolder(target.root()).createDirectory(target.user().data.userId(), sharedKey(fullPath));
             } else {
                 if (existing != null && existing.directory())
                     throw new FsError(ErrorCodes.EISDIR());
                 if (existing == null)
-                    node.putSharedFile(target.root().unitId(), target.user().data.userId(),
-                            sharedKey(fullPath), new byte[0]);
+                    sharedFolder(target.root()).putFile(target.user().data.userId(), sharedKey(fullPath),
+                            new byte[0]);
             }
         }
     }
@@ -404,8 +412,7 @@ public class NodeFuseFS extends FuseStubFS {
                 return null;
             return target.user().readFile(target.path());
         }
-        return node.readSharedFile(target.root().unitId(), target.user().data.userId(),
-                sharedKey(target.path()));
+        return sharedFolder(target.root()).readFile(target.user().data.userId(), sharedKey(target.path()));
     }
 
     /**
@@ -432,8 +439,7 @@ public class NodeFuseFS extends FuseStubFS {
                     throw new FsError(ErrorCodes.EBUSY());
                 if (sharedDirectoryExists(target.user(), target.root(), target.path()))
                     throw new FsError(ErrorCodes.EISDIR());
-                node.putSharedFile(target.root().unitId(), target.user().data.userId(),
-                        sharedKey(target.path()), bytes);
+                sharedFolder(target.root()).putFile(target.user().data.userId(), sharedKey(target.path()), bytes);
             }
             return null;
         });
@@ -489,12 +495,12 @@ public class NodeFuseFS extends FuseStubFS {
         if (entry == null)
             throw new FsError(ErrorCodes.ENOENT());
         if (!entry.directory()) {
-            node.deleteSharedFile(target.root().unitId(), target.user().data.userId(), key);
+            sharedFolder(target.root()).deleteFile(target.user().data.userId(), key);
             return;
         }
         if (!recursive && !sharedDirectoryEntries(target.user(), target.root(), target.path()).isEmpty())
             throw new FsError(ErrorCodes.ENOTEMPTY());
-        node.deleteSharedDirectory(target.root().unitId(), target.user().data.userId(), key);
+        sharedFolder(target.root()).deleteDirectory(target.user().data.userId(), key);
     }
 
     /** Moves or renames an entry through the combined root view. */
@@ -582,15 +588,14 @@ public class NodeFuseFS extends FuseStubFS {
             if (target.root().home()) {
                 target.user().writeFile(target.path(), offset, bytes);
             } else {
-                byte[] current = node.readSharedFile(target.root().unitId(), target.user().data.userId(),
-                        sharedKey(target.path()));
+                var folder = sharedFolder(target.root());
+                byte[] current = folder.readFile(target.user().data.userId(), sharedKey(target.path()));
                 if (current == null)
                     throw new FsError(ErrorCodes.ENOENT());
                 int end = (int) (offset + bytes.length);
                 byte[] updated = current.length >= end ? current.clone() : java.util.Arrays.copyOf(current, end);
                 System.arraycopy(bytes, 0, updated, (int) offset, bytes.length);
-                node.putSharedFile(target.root().unitId(), target.user().data.userId(),
-                        sharedKey(target.path()), updated);
+                folder.putFile(target.user().data.userId(), sharedKey(target.path()), updated);
             }
             return bytes.length;
         });
@@ -608,14 +613,13 @@ public class NodeFuseFS extends FuseStubFS {
             if (target.root().home()) {
                 target.user().truncateFile(target.path(), size);
             } else {
-                byte[] current = node.readSharedFile(target.root().unitId(), target.user().data.userId(),
-                        sharedKey(target.path()));
+                var folder = sharedFolder(target.root());
+                byte[] current = folder.readFile(target.user().data.userId(), sharedKey(target.path()));
                 if (current == null)
                     throw new FsError(ErrorCodes.ENOENT());
                 byte[] updated = current.length == size ? current.clone()
                         : java.util.Arrays.copyOf(current, (int) size);
-                node.putSharedFile(target.root().unitId(), target.user().data.userId(),
-                        sharedKey(target.path()), updated);
+                folder.putFile(target.user().data.userId(), sharedKey(target.path()), updated);
             }
             return 0;
         });
@@ -638,8 +642,7 @@ public class NodeFuseFS extends FuseStubFS {
                     throw new FsError(sharedDirectoryExists(target.user(), target.root(), target.path())
                             ? ErrorCodes.EISDIR()
                             : ErrorCodes.ENOENT());
-                node.deleteSharedFile(target.root().unitId(), target.user().data.userId(),
-                        sharedKey(target.path()));
+                sharedFolder(target.root()).deleteFile(target.user().data.userId(), sharedKey(target.path()));
             }
             return 0;
         });
@@ -667,8 +670,7 @@ public class NodeFuseFS extends FuseStubFS {
                     throw new FsError(ErrorCodes.ENOTDIR());
                 if (!sharedDirectoryEntries(target.user(), target.root(), target.path()).isEmpty())
                     throw new FsError(ErrorCodes.ENOTEMPTY());
-                node.deleteSharedDirectory(target.root().unitId(), target.user().data.userId(),
-                        sharedKey(target.path()));
+                sharedFolder(target.root()).deleteDirectory(target.user().data.userId(), sharedKey(target.path()));
             }
             return 0;
         });
@@ -736,43 +738,43 @@ public class NodeFuseFS extends FuseStubFS {
         if (entry == null)
             return;
         if (entry.directory())
-            node.deleteSharedDirectory(root.unitId(), user.data.userId(), sharedKey(path));
+            sharedFolder(root).deleteDirectory(user.data.userId(), sharedKey(path));
         else
-            node.deleteSharedFile(root.unitId(), user.data.userId(), sharedKey(path));
+            sharedFolder(root).deleteFile(user.data.userId(), sharedKey(path));
     }
 
     private void moveSharedTree(NodeUserHandle user, Node.RootEntry root, String source, String target) {
         var entry = sharedEntry(user, root, source);
         if (entry == null)
             return;
+        var folder = sharedFolder(root);
+        var userId = user.data.userId();
         String sourceKey = sharedKey(source);
         String targetKey = sharedKey(target);
         if (!entry.directory()) {
-            byte[] content = node.readSharedFile(root.unitId(), user.data.userId(), sourceKey);
-            node.putSharedFile(root.unitId(), user.data.userId(), sharedKey(target), content);
-            node.deleteSharedFile(root.unitId(), user.data.userId(), sharedKey(source));
+            byte[] content = folder.readFile(userId, sourceKey);
+            folder.putFile(userId, sharedKey(target), content);
+            folder.deleteFile(userId, sharedKey(source));
             return;
         }
         String sourcePrefix = sourceKey + "/";
-        var entries = node.listSharedEntries(root.unitId(), user.data.userId());
+        var entries = folder.listEntries(userId);
         var directories = entries.stream()
                 .filter(entryInfo -> entryInfo.directory() && entryInfo.path().startsWith(sourcePrefix))
-                .sorted(Comparator.comparingInt((Node.SharedEntryInfo entryInfo) -> depth(entryInfo.path()))
-                        .thenComparing(Node.SharedEntryInfo::path))
+                .sorted(Comparator.comparingInt((SharedFolderUnit.Entry entryInfo) -> depth(entryInfo.path()))
+                        .thenComparing(SharedFolderUnit.Entry::path))
                 .toList();
         var files = entries.stream()
                 .filter(entryInfo -> !entryInfo.directory() && entryInfo.path().startsWith(sourcePrefix))
                 .toList();
         for (var directory : directories) {
-            node.createSharedDirectory(root.unitId(), user.data.userId(),
-                    targetKey + "/" + directory.path().substring(sourcePrefix.length()));
+            folder.createDirectory(userId, targetKey + "/" + directory.path().substring(sourcePrefix.length()));
         }
         for (var file : files) {
-            byte[] content = node.readSharedFile(root.unitId(), user.data.userId(), file.path());
-            node.putSharedFile(root.unitId(), user.data.userId(),
-                    targetKey + "/" + file.path().substring(sourcePrefix.length()), content);
+            byte[] content = folder.readFile(userId, file.path());
+            folder.putFile(userId, targetKey + "/" + file.path().substring(sourcePrefix.length()), content);
         }
-        node.deleteSharedDirectory(root.unitId(), user.data.userId(), sourceKey);
+        folder.deleteDirectory(userId, sourceKey);
     }
 
     private static int depth(String path) {

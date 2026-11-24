@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.syncunit;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;

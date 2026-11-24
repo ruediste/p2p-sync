@@ -107,16 +107,24 @@ in the node's DataStorage state. Existing mechanisms include:
   and creates causally stable snapshots. Participation changes and direct
   messages are signed User SyncUnit operations; direct-message events are kept
   out of stable-log truncation until message history is materialized elsewhere.
-- [`Node`](../src/main/java/com/github/ruediste/p2psync/node/Node.java) creates
-  and synchronizes shared units, applies role checks to file/todo/message
-  operations, removes revoked local unit copies, and persists the SyncUnit
-  registry and signed logs. Remote unit synchronization uses the existing
-  framed TCP, Noise, and Yamux protocol.
-- [`SyncUnitAuthorization`](../src/main/java/com/github/ruediste/p2psync/node/SyncUnitAuthorization.java)
+- [`SyncUnitRegistry`](../src/main/java/com/github/ruediste/p2psync/node/SyncUnitRegistry.java),
+  reached through `Node.syncUnits()`, creates, joins and synchronizes shared units and
+  removes revoked local unit copies. [`SyncUnit`](../src/main/java/com/github/ruediste/p2psync/syncunit/SyncUnit.java)
+  holds what every unit type shares: the signed log, the membership with its role
+  checks, and the transfer of operations. Each type lives in a package of its own and
+  offers the typed API that the UI and the FUSE adapter call:
+  [`SharedFolderUnit`](../src/main/java/com/github/ruediste/p2psync/syncunit/sharedfolder/SharedFolderUnit.java),
+  [`TodoListUnit`](../src/main/java/com/github/ruediste/p2psync/syncunit/todolist/TodoListUnit.java),
+  [`MessageChannelUnit`](../src/main/java/com/github/ruediste/p2psync/syncunit/messagechannel/MessageChannelUnit.java)
+  and the `syncunit.user` package (user unit, home folder unit, inbox). Signed logs,
+  unfinished transfers, the inbox and the todo item indexes are B-trees of the node's
+  DataStorage and are never held in memory; `Node` persists the registry metadata.
+  Remote unit synchronization uses the existing framed TCP, Noise, and Yamux protocol.
+- [`SyncUnitAuthorization`](../src/main/java/com/github/ruediste/p2psync/syncunit/SyncUnitAuthorization.java)
   replays signed membership operations in deterministic Lamport/`NodeId`
   order. Channel Members can view and send; Managers can also manage other
   members and Managers, with a last-Manager safeguard.
-- [`SyncUnitContentOperation`](../src/main/java/com/github/ruediste/p2psync/node/SyncUnitContentOperation.java)
+- [`SyncUnitContentOperation`](../src/main/java/com/github/ruediste/p2psync/syncunit/SyncUnitContentOperation.java)
   signs and stores shared-file, todo-item, and channel-message content events,
   including attachment bytes.
 - [`ContactList`](../src/main/java/com/github/ruediste/p2psync/node/ContactList.java)

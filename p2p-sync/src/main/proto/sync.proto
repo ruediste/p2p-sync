@@ -139,8 +139,6 @@ message NodeUserStateProto {
 	ActiveNodeSetStateProto activeNodeSet = 5;
 	bytes snapshotState = 6;
 	repeated bytes participatingSyncUnitIds = 7;
-	repeated string deliveredMessageIds = 8;
-	repeated StoredUserMessageProto inboxMessages = 9;
 	uint64 nextNodeId = 10;
 	uint64 clock = 11;
 	uint64 entityCounter = 12;
@@ -185,14 +183,6 @@ message PersistedSyncUnitProto {
 	ActiveNodeSetStateProto activeNodeSet = 6;
 	bool home = 7;
 	uint64 nextNodeId = 8;
-}
-
-message PartialSyncUnitOperationStateProto {
-	bytes unitId = 1;
-	uint64 lamportClock = 2;
-	bytes nodeId = 3;
-	uint32 totalLength = 4;
-	bytes receivedBytes = 5;
 }
 
 message PersistedSyncUnitAuthorizationOperationProto {
@@ -246,15 +236,6 @@ message OperationClockProto {
 	string nodeId = 1;
 	uint64 clock = 2;
 	bytes syncUnitId = 3;
-}
-
-message PartialOperationStateProto {
-	string sourceNodeId = 1;
-	uint64 lamportClock = 2;
-	bytes nodeId = 3;
-	uint32 totalLength = 4;
-	bytes receivedBytes = 5;
-	bytes signature = 6;
 }
 
 message ActiveNodeSetStateProto {

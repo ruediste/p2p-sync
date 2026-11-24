@@ -30,9 +30,12 @@ import javax.swing.table.AbstractTableModel;
 
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.SyncUnitAuthorization;
-import com.github.ruediste.p2psync.node.SyncUnitId;
+import com.github.ruediste.p2psync.node.SyncUnitRegistry;
 import com.github.ruediste.p2psync.proto.Sync;
+import com.github.ruediste.p2psync.syncunit.SyncUnit;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.SyncUnitId;
+import com.github.ruediste.p2psync.syncunit.sharedfolder.SharedFolderUnit;
 
 /** Inline management of shared folders, todo lists and message channels. */
 final class UnitsPanel extends JPanel {
@@ -91,7 +94,7 @@ final class UnitsPanel extends JPanel {
         JButton button = Theme.secondaryButton(label);
         button.addActionListener(event -> {
             UserId userId = user.userId();
-            Background.run("create unit", () -> node.createSyncUnit(userId, type), id -> {
+            Background.run("create unit", () -> node.syncUnits().create(userId, type), id -> {
                 status.accept(Theme.unitType(type) + " created");
                 refresh();
                 select(id);
@@ -149,7 +152,7 @@ final class UnitsPanel extends JPanel {
     void refresh() {
         if (selectedId == null && unitTable.getSelectedRow() >= 0)
             selectedId = unitModel.units.get(unitTable.convertRowIndexToModel(unitTable.getSelectedRow())).id();
-        List<Node.SyncUnitStatus> units = node.listSyncUnits(user.userId()).stream()
+        List<SyncUnitRegistry.Status> units = node.syncUnits().list(user.userId()).stream()
                 .filter(unit -> unit.type() != SyncUnitAuthorization.Type.USER)
                 .toList();
         refreshing = true;
@@ -161,7 +164,7 @@ final class UnitsPanel extends JPanel {
         if (selectedId == null || units.stream().noneMatch(unit -> unit.id().equals(selectedId))) {
             selectedId = units.stream()
                     .filter(unit -> !unit.pendingInvitation())
-                    .map(Node.SyncUnitStatus::id)
+                    .map(SyncUnitRegistry.Status::id)
                     .findFirst()
                     .orElse(units.isEmpty() ? null : units.get(0).id());
         }
@@ -190,8 +193,8 @@ final class UnitsPanel extends JPanel {
         }
     }
 
-    private Node.SyncUnitStatus findUnit(SyncUnitId id) {
-        return node.listSyncUnits(user.userId()).stream()
+    private SyncUnitRegistry.Status findUnit(SyncUnitId id) {
+        return node.syncUnits().list(user.userId()).stream()
                 .filter(unit -> unit.id().equals(id))
                 .findFirst()
                 .orElse(null);
@@ -206,7 +209,7 @@ final class UnitsPanel extends JPanel {
     }
 
     private void showUnit(SyncUnitId id) {
-        Node.SyncUnitStatus unit = findUnit(id);
+        SyncUnitRegistry.Status unit = findUnit(id);
         if (unit == null) {
             showEmpty();
             return;
@@ -245,7 +248,7 @@ final class UnitsPanel extends JPanel {
         panel.add(component);
     }
 
-    private JPanel buildUnitHeader(Node.SyncUnitStatus unit) {
+    private JPanel buildUnitHeader(SyncUnitRegistry.Status unit) {
         JPanel panel = new JPanel(new BorderLayout(10, 0));
         panel.setBackground(Theme.PAPER);
         JPanel titles = Theme.column();
@@ -264,7 +267,7 @@ final class UnitsPanel extends JPanel {
         return panel;
     }
 
-    private JPanel buildChannel(Node.SyncUnitStatus unit) {
+    private JPanel buildChannel(SyncUnitRegistry.Status unit) {
         JPanel panel = Theme.card();
         panel.setAlignmentX(LEFT_ALIGNMENT);
         panel.add(Theme.subheading("Message channel"));
@@ -274,7 +277,7 @@ final class UnitsPanel extends JPanel {
         return panel;
     }
 
-    private JPanel buildSharedFolder(Node.SyncUnitStatus unit) {
+    private JPanel buildSharedFolder(SyncUnitRegistry.Status unit) {
         boolean canModify = unit.role() == SyncUnitAuthorization.Role.EDITOR
                 || unit.role() == SyncUnitAuthorization.Role.MANAGER;
         JPanel panel = Theme.card();
@@ -313,7 +316,7 @@ final class UnitsPanel extends JPanel {
         FileTableModel model = new FileTableModel();
         JTable table = new JTable(model);
         styleInnerTable(table);
-        model.setInfos(node.listSharedFileInfos(unit.id(), user.userId()));
+        model.setInfos(node.syncUnits().sharedFolder(unit.id()).listFiles(user.userId()));
         JScrollPane scroll = Theme.scroll(table);
         scroll.setPreferredSize(new Dimension(500, 180));
         scroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 180));
@@ -362,8 +365,9 @@ final class UnitsPanel extends JPanel {
                         : sharedPath.getText().trim();
                 UserId userId = user.userId();
                 Background.run("upload file", () -> {
-                    node.putSharedFile(unit.id(), userId, path, Theme.readFileLimited(file));
-                    return node.listSharedFileInfos(unit.id(), userId);
+                    var folder = node.syncUnits().sharedFolder(unit.id());
+                    folder.putFile(userId, path, Theme.readFileLimited(file));
+                    return folder.listFiles(userId);
                 }, infos -> {
                     localPath.setText("");
                     sharedPath.setText("");
@@ -428,7 +432,7 @@ final class UnitsPanel extends JPanel {
             UserId userId = user.userId();
             Path destination = target;
             Background.run("download file", () -> {
-                Files.write(destination, node.readSharedFile(unit.id(), userId, path));
+                Files.write(destination, node.syncUnits().sharedFolder(unit.id()).readFile(userId, path));
                 return null;
             }, ignored -> status.accept("Saved " + destination),
                     error -> status.accept("Could not download file: " + error.getMessage()));
@@ -445,8 +449,9 @@ final class UnitsPanel extends JPanel {
                 String path = model.paths.get(table.convertRowIndexToModel(row));
                 UserId userId = user.userId();
                 Background.run("delete file", () -> {
-                    node.deleteSharedFile(unit.id(), userId, path);
-                    return node.listSharedFileInfos(unit.id(), userId);
+                    var folder = node.syncUnits().sharedFolder(unit.id());
+                    folder.deleteFile(userId, path);
+                    return folder.listFiles(userId);
                 }, model::setInfos, error -> status.accept("Could not delete file: " + error.getMessage()));
             });
             downloadRow.add(delete);
@@ -456,7 +461,7 @@ final class UnitsPanel extends JPanel {
         return panel;
     }
 
-    private JPanel buildTodoList(Node.SyncUnitStatus unit) {
+    private JPanel buildTodoList(SyncUnitRegistry.Status unit) {
         JPanel panel = Theme.card();
         panel.setAlignmentX(LEFT_ALIGNMENT);
         panel.add(Theme.subheading("Todo items"));
@@ -465,7 +470,7 @@ final class UnitsPanel extends JPanel {
         TodoTableModel model = new TodoTableModel();
         JTable table = new JTable(model);
         styleInnerTable(table);
-        model.setItems(node.listTodoItems(unit.id(), user.userId()));
+        model.setItems(node.syncUnits().todoList(unit.id()).listItems(user.userId()));
         JScrollPane scroll = Theme.scroll(table);
         scroll.setPreferredSize(new Dimension(500, 160));
         scroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 160));
@@ -500,8 +505,9 @@ final class UnitsPanel extends JPanel {
             String id = itemId.getText().trim();
             byte[] bytes = content.getText().getBytes(StandardCharsets.UTF_8);
             Background.run("save todo item", () -> {
-                node.putTodoItem(unit.id(), userId, id, bytes);
-                return node.listTodoItems(unit.id(), userId);
+                var todoList = node.syncUnits().todoList(unit.id());
+                todoList.putItem(userId, id, bytes);
+                return todoList.listItems(userId);
             }, items -> {
                 model.setItems(items);
                 status.accept("Todo item saved");
@@ -515,8 +521,9 @@ final class UnitsPanel extends JPanel {
             UserId userId = user.userId();
             String id = itemId.getText().trim();
             Background.run("delete todo item", () -> {
-                node.deleteTodoItem(unit.id(), userId, id);
-                return node.listTodoItems(unit.id(), userId);
+                var todoList = node.syncUnits().todoList(unit.id());
+                todoList.deleteItem(userId, id);
+                return todoList.listItems(userId);
             }, items -> {
                 itemId.setText("");
                 content.setText("");
@@ -528,7 +535,7 @@ final class UnitsPanel extends JPanel {
         return panel;
     }
 
-    private JPanel buildMembers(Node.SyncUnitStatus unit) {
+    private JPanel buildMembers(SyncUnitRegistry.Status unit) {
         JPanel panel = Theme.card();
         panel.setAlignmentX(LEFT_ALIGNMENT);
         panel.add(Theme.subheading("Members"));
@@ -537,7 +544,7 @@ final class UnitsPanel extends JPanel {
         MemberTableModel model = new MemberTableModel();
         JTable table = new JTable(model);
         styleInnerTable(table);
-        model.setMembers(node.listSyncUnitMembers(unit.id()));
+        model.setMembers(node.syncUnits().get(unit.id()).members());
         JScrollPane scroll = Theme.scroll(table);
         scroll.setPreferredSize(new Dimension(500, 140));
         scroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 140));
@@ -570,7 +577,8 @@ final class UnitsPanel extends JPanel {
             SyncUnitAuthorization.Role role = (SyncUnitAuthorization.Role) roleBox.getSelectedItem();
             UserId userId = user.userId();
             Background.run("invite user", () -> {
-                node.inviteToSyncUnit(unit.id(), userId, key, role);
+                var syncUnit = node.syncUnits().get(unit.id());
+                syncUnit.invite(userId, key, role);
                 var messageType = switch (unit.type()) {
                     case SHARED_FOLDER -> Sync.UserMessageProto.Type.SHARED_FOLDER_INVITATION;
                     case TODO_LIST -> Sync.UserMessageProto.Type.TODO_LIST_INVITATION;
@@ -581,7 +589,7 @@ final class UnitsPanel extends JPanel {
                     node.getUser(userId).sendMessage(key, messageType, "SyncUnit invitation",
                             "You were invited to " + Theme.unitType(unit.type()).toLowerCase() + ".", List.of(),
                             unit.id());
-                return node.listSyncUnitMembers(unit.id());
+                return syncUnit.members();
             }, members -> {
                 invitee.clearSelection();
                 model.setMembers(members);
@@ -619,8 +627,9 @@ final class UnitsPanel extends JPanel {
             UserId userId = user.userId();
             SyncUnitAuthorization.Role role = (SyncUnitAuthorization.Role) changeBox.getSelectedItem();
             Background.run("change role", () -> {
-                node.changeSyncUnitRole(unit.id(), userId, member.userId(), role);
-                return node.listSyncUnitMembers(unit.id());
+                var syncUnit = node.syncUnits().get(unit.id());
+                syncUnit.changeRole(userId, member.userId(), role);
+                return syncUnit.members();
             }, members -> {
                 model.setMembers(members);
                 refreshWithoutDetailReset();
@@ -638,8 +647,9 @@ final class UnitsPanel extends JPanel {
             UserId userId = user.userId();
             UserId memberId = model.members.get(table.convertRowIndexToModel(row)).userId();
             Background.run("remove member", () -> {
-                node.removeFromSyncUnit(unit.id(), userId, memberId);
-                return node.listSyncUnitMembers(unit.id());
+                var syncUnit = node.syncUnits().get(unit.id());
+                syncUnit.removeMember(userId, memberId);
+                return syncUnit.members();
             }, members -> {
                 model.setMembers(members);
                 refreshWithoutDetailReset();
@@ -652,7 +662,7 @@ final class UnitsPanel extends JPanel {
     }
 
     private void refreshWithoutDetailReset() {
-        List<Node.SyncUnitStatus> units = node.listSyncUnits(user.userId()).stream()
+        List<SyncUnitRegistry.Status> units = node.syncUnits().list(user.userId()).stream()
                 .filter(unit -> unit.type() != SyncUnitAuthorization.Type.USER)
                 .toList();
         unitModel.setUnits(units);
@@ -683,9 +693,9 @@ final class UnitsPanel extends JPanel {
 
     private final class UnitTableModel extends AbstractTableModel {
         private static final String[] COLUMNS = { "Unit", "Type", "Role", "Members" };
-        private List<Node.SyncUnitStatus> units = List.of();
+        private List<SyncUnitRegistry.Status> units = List.of();
 
-        void setUnits(List<Node.SyncUnitStatus> units) {
+        void setUnits(List<SyncUnitRegistry.Status> units) {
             this.units = List.copyOf(units);
             fireTableDataChanged();
         }
@@ -721,19 +731,19 @@ final class UnitsPanel extends JPanel {
 
     private static final class FileTableModel extends AbstractTableModel {
         private static final String[] COLUMNS = { "Path", "Size" };
-        private List<Node.SharedFileInfo> files = List.of();
+        private List<SharedFolderUnit.FileInfo> files = List.of();
         List<String> paths = List.of();
 
-        void setInfos(List<Node.SharedFileInfo> files) {
+        void setInfos(List<SharedFolderUnit.FileInfo> files) {
             this.files = files;
-            paths = files.stream().map(Node.SharedFileInfo::path).toList();
+            paths = files.stream().map(SharedFolderUnit.FileInfo::path).toList();
             fireTableDataChanged();
         }
 
         long sizeOf(String path) {
             return files.stream()
                     .filter(file -> file.path().equals(path))
-                    .mapToLong(Node.SharedFileInfo::size)
+                    .mapToLong(SharedFolderUnit.FileInfo::size)
                     .findFirst()
                     .orElse(0);
         }
@@ -795,9 +805,9 @@ final class UnitsPanel extends JPanel {
 
     private final class MemberTableModel extends AbstractTableModel {
         private static final String[] COLUMNS = { "Member", "Role", "Status" };
-        private List<Node.SyncUnitMemberStatus> members = List.of();
+        private List<SyncUnit.MemberStatus> members = List.of();
 
-        void setMembers(List<Node.SyncUnitMemberStatus> members) {
+        void setMembers(List<SyncUnit.MemberStatus> members) {
             this.members = List.copyOf(members);
             fireTableDataChanged();
         }

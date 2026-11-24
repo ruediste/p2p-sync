@@ -7,6 +7,8 @@ import java.util.List;
 import com.github.ruediste.p2psync.proto.Sync;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.FileTree;
+import com.github.ruediste.p2psync.syncunit.GuidMapper;
+import com.github.ruediste.p2psync.syncunit.Operation;
 import com.github.ruediste.p2psync.util.FullGuid;
 import com.github.ruediste.p2psync.util.ShortGuid;
 import com.google.protobuf.ByteString;
@@ -101,7 +103,7 @@ final class UserFileTree {
     }
 
     static UserFileTree replay(DataStorage storage, GuidMapper mapper, byte[] rootId,
-            Iterable<Node.Operation> operations) {
+            Iterable<Operation> operations) {
         var result = new UserFileTree(storage, mapper, rootId, 0);
         for (var operation : operations) {
             try {

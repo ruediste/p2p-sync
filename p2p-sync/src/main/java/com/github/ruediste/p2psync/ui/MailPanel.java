@@ -28,8 +28,8 @@ import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.SyncUnitId;
 import com.github.ruediste.p2psync.proto.Sync;
+import com.github.ruediste.p2psync.syncunit.SyncUnitId;
 
 /**
  * Email-client style mail view: folders, message list, reading and compose

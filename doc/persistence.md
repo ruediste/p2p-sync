@@ -23,8 +23,20 @@ the node synchronizes the units in those lists.
 SyncUnit types are `USER`, `SHARED_FOLDER`, `TODO_LIST` and `MESSAGE_CHANNEL`.
 Each user also has a special home `SHARED_FOLDER` unit that owns the user's file
 tree. The `USER` unit carries contacts, messages, participation and labels. Shared
-folders carry a path/content file map and a per-user label; todo lists and message
+folders carry a file tree and a per-user label; todo lists and message
 channels carry their own content operations.
+
+In the code, SyncUnits live in the `syncunit` package. `SyncUnit` is the base class: it owns
+the operation log, the membership derived from it, the transfer of operations and their
+persistence. Each unit type is a subclass in a package of its own (`syncunit.user` with the
+`USER` and home units, `syncunit.sharedfolder`, `syncunit.todolist`,
+`syncunit.messagechannel`) that defines what its content operations mean and offers the typed
+API the UI and the FUSE adapter call. `Node` owns the users and the `SyncUnitRegistry`
+(`Node.syncUnits()`) and has no per-type API of its own.
+
+No operation log is ever held in memory, and neither is any other data that can grow
+with the amount of user data (6.5). Operations, unfinished transfers, received messages, todo
+items and file content are read from and written to B-trees of the data file.
 
 Any user may create a normal SyncUnit and invite other users. Each received
 operation is authenticated by its author's signature and authorized against the
@@ -74,7 +86,7 @@ breaker. The complete operation ID is `lamportClock[8] | NodeId[32]`.
 
 | Artifact | Produced by | Content |
 | --- | --- | --- |
-| `node.db` (any path given to `DesktopMain`) | `Node` | Complete node state: node key pair, users, signed operation logs in per-SyncUnit B-trees, SyncUnit registry and histories, active node sets, inbox, and the home and shared-folder file trees. A single `DataStorage` file. |
+| `node.db` (any path given to `DesktopMain`) | `Node` | Complete node state: node key pair, users, SyncUnit registry metadata, active node sets, and in per-SyncUnit B-trees the signed operation logs, unfinished operation transfers, the inbox, the delivered-message and todo item indexes, and the home and shared-folder file trees. A single `DataStorage` file. |
 | `files.db` (any path given to `SimpleFuseMain`) | `SimpleFuseFS` | One `FileTree` in a `DataStorage` file. Standalone prototype, unrelated to `Node`. |
 | exported user credential file | `Node.exportUserKey` | protobuf `UserCredential` (`ciphertext`, `salt`, `iv`), written with POSIX permissions `600`. Passphrase-derived AES-GCM; the passphrase may be empty. |
 | attachment export (UI) | `UnitsPanel` / mail view | plain user-chosen files, not node state |
@@ -92,13 +104,14 @@ has not changed.
 
 ```
 UI / NodeFuseFS / SimpleFuseFS
-        |  operations (signed protobuf events) or FileTree calls
+        |  typed unit handles (node.syncUnits()), user operations or FileTree calls
         v
-Node: NodeState metadata blob, per-SyncUnit root registry, OperationTree logs,
-      GuidMapper trees, home/shared-folder FileTrees
+Node, SyncUnitRegistry, SyncUnit subclasses: NodeState metadata blob, per-SyncUnit
+      root registry, OperationTree logs, PartialOperationStore, OperationIndex,
+      UserInbox, GuidMapper trees, home/shared-folder FileTrees
         |
         v
-BlobStorage: B-tree indexed, caller-identified blobs (currently NodeState only)
+BlobStorage / BlobTree / BlockChain: blobs of any size behind small B-tree entries
         |
         v
 DataStorage: single-file copy-on-write block store
@@ -110,7 +123,8 @@ DataStorage: single-file copy-on-write block store
 Two independent applications sit on `DataStorage`:
 
 - `Node` stores a small protobuf metadata document, per-SyncUnit operation
-  B-trees, GUID mappings, and `FileTree` file data.
+  B-trees, unfinished transfers, the inbox and item indexes, GUID mappings, and
+  `FileTree` file data.
 - `SimpleFuseFS` stores a B+tree of binary key/value entries (`FileTree`) and never
   uses protobuf.
 
@@ -379,22 +393,28 @@ the received value. The clock is stored with the unit, not as a root-block field
 
 ## 6. Application formats
 
-### 6.1 `BlobStorage` — caller-identified blobs
+### 6.1 `BlockChain`, `BlobTree` and `BlobStorage` — blobs of any size
 
-`BlobStorage` (handle 1) is a B-tree keyed by a 32-byte caller identifier. Its
-only current user is `Node`, which stores the `NodeState` metadata document under
-the all-zero key `NODE_STATE_ID`.
+`BlockChain` stores a byte string as a singly linked list of DATA blocks. Each
+block stores the offset of its successor, the length of its chunk and the chunk. The
+chain is written back to front, so its head is known before the owning entry is
+written. The owner (a B-tree value) reports the head as a referenced block, so
+`DataStorage` reference counting frees the whole chain together with the entry.
+`BlockChain.read` is strict: it needs the announced length and fails on a chain
+that ends early, runs on or contains an empty block.
 
-A blob is a linked list of DATA blocks. Each chain block stores the offset of the
-next block, its own length, and the data. The last block has no successor. The
-B-tree value stores the total length and the first block offset. Because the
-B-tree owns the reference to the chain, replacing or removing a blob releases the
-old chain through normal `DataStorage` reference counting. No content hashing,
-deduplication, manifest tree or application-level garbage collection is involved.
+`BlobTree` is a B-tree keyed by a 32-byte caller identifier. A value holds the
+total length and the head of the chain. Replacing or removing a blob releases the
+old chain through normal reference counting. No content hashing, deduplication,
+manifest tree or application-level garbage collection is involved. The root
+offset is owned by the caller, and a blob may be of any size.
 
-The helper is intentionally small: it is for opaque serialized protobuf messages
-and other small blobs, not for user file content. File content belongs in
-`FileTree`; operation payloads belong in `OperationTree`.
+`BlobStorage` (handle 1) is a `BlobTree` with a root handle of its own. `Node`
+stores the `NodeState` metadata document in it under the all-zero key
+`NODE_STATE_ID`. The inbox of a user is a `BlobTree` as well (6.2), and the
+payloads of `OperationTree` entries use `BlockChain` directly.
+
+File content belongs in `FileTree`; operation payloads belong in `OperationTree`.
 
 ### 6.2 Node state, per-SyncUnit operation trees and file trees
 
@@ -402,18 +422,24 @@ and other small blobs, not for user file content. File content belongs in
 transaction:
 
 1. `NodeState` metadata through `BlobStorage`: `NodeId` and node key material, local
-   users and their private keys, SyncUnit metadata, per-user snapshots, active
-   node sets, inbox state and counters.
-2. Per-SyncUnit operation trees through `UnitRootStore` and `OperationTree`.
+   users and their private keys, per-user snapshots, clocks and counters, participation
+   lists, labels, active node sets, and the metadata of every SyncUnit (clock, entity
+   counter, active node set).
+2. The roots of the per-SyncUnit B-trees (operation logs, unfinished transfers, item
+   indexes, inbox, file trees, GUID mappings) through `UnitRootStore`.
 3. The current user file tree through `FileTree`, for each local user.
 
-`NodeState` no longer contains operation lists or the legacy `rootId` graph.
+`NodeState` only contains small metadata. It contains no operation lists, no received
+messages, no todo items and no unfinished transfers: those exist only as the B-trees
+listed below. `Node.persistState()` is the only place that commits.
+
 Operation histories are split into separate B-trees per SyncUnit:
 
 - User/home units: accepted, local and staging operation trees. The USER unit
   holds contacts, messages, participation and labels; the home unit holds
   file-system operations.
-- Other SyncUnits: authorization and content operation trees.
+- Other SyncUnits: one operation tree holding the authorization and the content
+  operations.
 
 Each B-tree key is `lamportClock (8 bytes, big-endian) | NodeId (32 bytes)`.
 Values store the signature inline plus a single reference to a linked chain of
@@ -424,16 +450,23 @@ when loaded.
 `UnitRootStore` is a node-level B-tree, rooted by handle 2, keyed by
 `SyncUnitId (32 bytes) | rootKind (1 byte)`. It stores the root offsets for:
 
-| Root kind | Tree |
-| --- | --- |
-| accepted/local/staging operations | `OperationTree` |
-| authorization/content operations | `OperationTree` |
-| file tree | `FileTree` |
-| snapshot file tree | `FileTree` |
-| forward/reverse GUID mapping | `GuidTree` |
+| Kind | Root kind | Tree | Content |
+| --- | --- | --- | --- |
+| 0, 1, 2 | `ACCEPTED_OPERATIONS`, `LOCAL_OPERATIONS`, `STAGING_OPERATIONS` | `OperationTree` | operation history of a user or home unit |
+| 3 | `SYNC_UNIT_OPERATIONS` | `OperationTree` | authorization and content operations of any other unit |
+| 4 | `FILE_TREE` | `FileTree` | home folder or shared folder content |
+| 5, 6 | `GUID_FORWARD`, `GUID_REVERSE` | `GuidTree` | forward/reverse GUID mapping |
+| 7 | `SNAPSHOT_FILE_TREE` | `FileTree` | file tree of the local snapshot |
+| 8, 9 | `PARTIAL_OPERATIONS`, `PARTIAL_SYNC_UNIT_OPERATIONS` | `PartialOperationStore` | operations that are still being received (user and home unit, any other unit) |
+| 10 | `CONTENT_INDEX` | `OperationIndex` | todo list: item key to the operation that defines the item |
+| 11 | `INBOX` | `BlobTree` | direct messages a user received |
+| 12 | `DELIVERED_MESSAGES` | `OperationIndex` | messages a user sent that were delivered |
 
 Every entry declares its referenced root block in `getReferencedBlocks`, so root
-ownership and `StorageCheck` continue to work.
+ownership and `StorageCheck` continue to work; an entry with offset 0 references
+nothing. `SyncUnit.dispose()` sets the roots of a unit the node stops hosting
+(a revoked membership, a removed sibling copy) to 0, so the blocks of its log,
+transfers and derived state are freed with the next commit.
 
 `GuidMapper` implements the per-SyncUnit, node-local short-GUID mapping:
 
@@ -474,7 +507,7 @@ the existing API still sees one history.
 Shared-folder labels are USER-unit operations, and
 `Node.listRootEntries`/`NodeUserHandle.listRoot` combine the home entry with
 accepted shared folders, resolving label collisions by the lowest `SyncUnitId`.
-Shared-folder content is backed by one `FileTree` per shared-folder SyncUnit,
+Shared-folder content (`SharedFolderUnit`) is backed by one `FileTree` per shared-folder SyncUnit,
 rooted through that unit's `FILE_TREE` root entry and its own `GuidMapper`.
 Directories are real `FileTree` entries, so empty directories persist and
 synchronize. Entity GUIDs are derived from the unit ID and the path, making the
@@ -488,18 +521,40 @@ Initial remote sync transfers the file-tree snapshot as a list of
 The local `snapshotState` blob is not sent; the receiver materializes the entries
 into its own `FileTree`.
 
-### 6.3 SyncUnit histories
+### 6.3 SyncUnit histories and derived state
 
-The in-memory `SyncUnitData` still exposes authorization operations as a list and
-content operations as a sorted map. `Node.persistState()` mirrors both into
-`OperationTree`s and `Node.restoreState()` reconstructs the in-memory form from
-them. Authorization operations are replayed before content operations, exactly as
-before.
+A `SyncUnit` reads and writes the operation tree of its unit directly; there is no
+in-memory copy of the log. `openPersistent()` attaches the operation tree and the
+`PartialOperationStore` of the unit from the unit-root store and replays the log,
+and every change of the log replays it again (`replayOperations`). A replay applies
+the authorization operations and the content operations in log order, verifies the
+signature and the authorization of every operation, and rebuilds the derived state.
+Remote operations are checked before they change a unit: `mergeFrom` validates the
+combined log on a scratch unit first, and `receiveOperation` removes an operation
+again if the replay rejects it.
+
+A unit keeps only small metadata in memory: the clock, the entity counter, the
+active node set and the authorization state (members, roles, pending invitations)
+derived from the authorization operations. The state derived from the *content*
+operations lives in the data file:
+
+| Unit | Derived state |
+| --- | --- |
+| `SharedFolderUnit` | files and directories in a `FileTree` with its `GuidMapper` (kinds 4–6), updated in place by accepted content operations |
+| `TodoListUnit` | an `OperationIndex` (kind 10) from the SHA-256 of the item key to the operation that defines the item. A replay builds a new index and swaps it in only after the whole log was accepted. The item content is read from the operation when requested. |
+| `MessageChannelUnit` | none; messages are read from the operation log on request |
+| `UserUnit`, `HomeUnit` | none; their operations live in the operation trees of the user |
+
+A unit is bound to the `DataStorage` of its host. `SyncUnit.copyTo` writes a copy of
+a unit into the storage of the node that receives it, and `mergeFrom` merges the
+operations of a received copy into the registered unit in place, which keeps the
+GUID mapping and the other derived state of the registered unit.
 
 Incremental unit synchronization filters content operations by per-source content
 clocks and by the request byte budget while always transferring authorization
 operations. Content transfers are segmented with per-operation offsets and the
-receiver persists partial payloads so a large operation resumes across requests.
+receiver persists partial payloads in a `PartialOperationStore`, so a large
+operation resumes across requests.
 
 ### 6.4 `FileTree` — binary inode tree
 
@@ -528,6 +583,35 @@ on `flush`/`fsync`, every 5 seconds from a scheduler thread, and when the mount 
 shut down after the kernel flushes it. Its `close()` does not commit a dirty tree,
 so an abrupt exit can lose up to five seconds of changes. A failed periodic
 commit permanently fails the mount (later operations return `EIO`).
+
+### 6.5 What is held in memory
+
+Nothing that grows with the amount of user data is held in memory. A value is read
+from its B-tree when it is needed, and only an API call that returns a collection
+by design (`TodoListUnit.listItems`, `MessageChannelUnit.messages`, the inbox and
+message-log listings of `NodeUserHandle`) collects its result.
+
+| Data | Where it lives |
+| --- | --- |
+| signed operations of all units | `OperationTree` (kinds 0–3) |
+| operations that are still being received | `PartialOperationStore` (kinds 8, 9). Every segment becomes DATA blocks linked to the previous segments, so receiving a segment only writes its own bytes. |
+| todo items | `OperationIndex` (kind 10) plus the defining operation |
+| received direct messages and attachments | `UserInbox`, a `BlobTree` (kind 11) |
+| delivery marks of sent messages | `OperationIndex` (kind 12) |
+| files and directories | `FileTree` (kind 4, 7) |
+
+Deliberately kept in memory is metadata of bounded size per node, user or unit: the
+clocks and entity counters, the active node sets, the authorization state of a unit
+(members and roles), the registry of units, the participation list, the highest
+operation clock per source node and the shared-folder labels of a user, the root
+directory GUID, and the header of the user's `snapshotState` (the snapshot file tree
+itself is referenced by its root offset).
+
+Known limits: an operation is handled as one byte array when it is served in
+segments (`createTransfer`) or assembled from its partial segments, so a single
+operation must fit into memory; the file-tree snapshot of a join response is one
+message; and every replay of a unit's log (startup, merge, local content operation)
+reads the whole log and verifies every signature.
 
 ## 7. Synchronization
 
@@ -559,16 +643,19 @@ a node tracks the maximum retrieved clock per source.
 The user/home SyncUnit history is split internally into accepted, local and staging
 operation trees. A single public view combines them. Retrieved complete operations
 go to staging and are periodically reconciled into the accepted tree; the last
-operation of a response may be partial and is stored in the retrieval tree until
-the remaining bytes arrive. User-operation transfers are byte-budgeted and
-segmented with per-operation offsets.
+operation of a response may be partial and is stored in the user's `PartialOperationStore`
+(kind 8, slotted by source node) until the remaining bytes arrive. User-operation
+transfers are byte-budgeted and segmented with per-operation offsets.
 
-SyncUnit authorization and content operations are stored in their own B-trees.
+The authorization and content operations of every other SyncUnit are stored in the
+operation B-tree of the unit.
 Responses always carry authorization operations and transfer content operations
 incrementally using per-source content clocks and the request byte budget.
 Content transfers are segmented with per-operation offsets: an oversized
 operation is split across responses and the receiver persists the partial payload
-and resumes from the stored received length.
+in the `PartialOperationStore` of the unit (kind 9, slotted by operation ID) and
+resumes from the stored received length. A completed operation is verified and added
+to the log, and only then is its partial dropped.
 
 ### 7.3 Initial synchronization and snapshots
 
@@ -601,7 +688,7 @@ The node writes new tree roots and rewrites the `NodeState` metadata blob on
 every persist. Each shared-folder tree is updated in place by accepted content
 operations and its root is stored in the unit-root table; all unit roots are
 flushed with the rest of the state. User file trees are updated copy-on-write. The state is already written when an
-operation is recorded; derived state is rebuilt in memory without an extra
+operation is recorded; derived state (file trees, todo item indexes) is rebuilt in the data file without an extra
 commit, and a sync batch commits once at its end.
 
 ## 9. Security properties of the stored data

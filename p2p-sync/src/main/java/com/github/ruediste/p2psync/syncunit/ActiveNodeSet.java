@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.syncunit;
 
 import java.util.Map;
 import java.util.Objects;
@@ -7,6 +7,8 @@ import java.util.TreeSet;
 import java.util.function.LongSupplier;
 
 import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.proto.Sync;
+import com.google.protobuf.ByteString;
 
 /**
  * Replicated set of active node IDs of one SyncUnit, versioned by the last
@@ -26,14 +28,14 @@ import com.github.ruediste.p2psync.identity.NodeId;
  * tombstone until the next update round clears it.</li>
  * </ul>
  */
-final class ActiveNodeSet {
-    enum Phase {
+public final class ActiveNodeSet {
+    public enum Phase {
         A, B, I
     }
 
-    static final class Version {
-        final NodeId nodeId;
-        final long clock;
+    public static final class Version {
+        public final NodeId nodeId;
+        public final long clock;
 
         Version(NodeId nodeId, long clock) {
             this.nodeId = nodeId;
@@ -45,15 +47,15 @@ final class ActiveNodeSet {
         }
     }
 
-    static final class LeavingProcess {
-        Phase phase;
-        String processId;
-        NodeId leavingNodeId;
-        long lastOperationClock;
-        NodeId lastOperationClockSourceNode;
-        final Set<NodeId> confirmedBy = new TreeSet<>();
+    public static final class LeavingProcess {
+        public Phase phase;
+        public String processId;
+        public NodeId leavingNodeId;
+        public long lastOperationClock;
+        public NodeId lastOperationClockSourceNode;
+        public final Set<NodeId> confirmedBy = new TreeSet<>();
 
-        LeavingProcess copy() {
+        public LeavingProcess copy() {
             var result = new LeavingProcess();
             result.phase = phase;
             result.processId = processId;
@@ -65,12 +67,12 @@ final class ActiveNodeSet {
         }
     }
 
-    Version version;
-    LeavingProcess leavingProcess;
-    final Set<NodeId> nodes = new TreeSet<>();
-    final Set<NodeId> removedNodes = new TreeSet<>();
+    public Version version;
+    public LeavingProcess leavingProcess;
+    public final Set<NodeId> nodes = new TreeSet<>();
+    public final Set<NodeId> removedNodes = new TreeSet<>();
 
-    ActiveNodeSet copy() {
+    public ActiveNodeSet copy() {
         var result = new ActiveNodeSet();
         result.version = version;
         result.leavingProcess = leavingProcess == null ? null : leavingProcess.copy();
@@ -79,11 +81,56 @@ final class ActiveNodeSet {
         return result;
     }
 
-    void setVersion(NodeId nodeId, long clock) {
+    public void setVersion(NodeId nodeId, long clock) {
         version = new Version(nodeId, clock);
     }
 
-    boolean mergeFrom(ActiveNodeSet other, NodeId localNodeId, NodeId senderNodeId, LongSupplier nextClock) {
+    public Sync.ActiveNodeSetStateProto toProto() {
+        var result = Sync.ActiveNodeSetStateProto.newBuilder();
+        if (version != null)
+            result.setVersionNodeId(ByteString.copyFrom(version.nodeId.bytes()))
+                    .setVersionClock(version.clock);
+        nodes.forEach(id -> result.addNodeIds(ByteString.copyFrom(id.bytes())));
+        removedNodes.forEach(id -> result.addRemovedNodeIds(ByteString.copyFrom(id.bytes())));
+        if (leavingProcess != null) {
+            var process = leavingProcess;
+            var saved = Sync.LeavingProcessStateProto.newBuilder()
+                    .setPhase(process.phase.ordinal())
+                    .setProcessId(process.processId)
+                    .setLeavingNodeId(ByteString.copyFrom(process.leavingNodeId.bytes()))
+                    .setLastOperationClock(process.lastOperationClock)
+                    .setLastOperationClockSourceNode(ByteString.copyFrom(process.lastOperationClockSourceNode.bytes()));
+            process.confirmedBy.forEach(id -> saved.addConfirmedBy(ByteString.copyFrom(id.bytes())));
+            result.setLeavingProcess(saved);
+        }
+        return result.build();
+    }
+
+    /** Adds the persisted state to this (normally empty) set. */
+    public void loadFrom(Sync.ActiveNodeSetStateProto stored) {
+        if (stored.getVersionClock() != 0 || !stored.getVersionNodeId().isEmpty())
+            setVersion(NodeId.fromBytes(stored.getVersionNodeId().toByteArray()), stored.getVersionClock());
+        stored.getNodeIdsList().forEach(id -> nodes.add(NodeId.fromBytes(id.toByteArray())));
+        stored.getRemovedNodeIdsList().forEach(id -> removedNodes.add(NodeId.fromBytes(id.toByteArray())));
+        if (stored.hasLeavingProcess()) {
+            var saved = stored.getLeavingProcess();
+            int phase = saved.getPhase();
+            if (phase < 0 || phase >= Phase.values().length)
+                throw new IllegalStateException("Invalid persisted leaving phase");
+            var process = new LeavingProcess();
+            process.phase = Phase.values()[phase];
+            process.processId = saved.getProcessId();
+            process.leavingNodeId = saved.getLeavingNodeId().isEmpty() ? null
+                    : NodeId.fromBytes(saved.getLeavingNodeId().toByteArray());
+            process.lastOperationClock = saved.getLastOperationClock();
+            process.lastOperationClockSourceNode = saved.getLastOperationClockSourceNode().isEmpty() ? null
+                    : NodeId.fromBytes(saved.getLastOperationClockSourceNode().toByteArray());
+            saved.getConfirmedByList().forEach(id -> process.confirmedBy.add(NodeId.fromBytes(id.toByteArray())));
+            leavingProcess = process;
+        }
+    }
+
+    public boolean mergeFrom(ActiveNodeSet other, NodeId localNodeId, NodeId senderNodeId, LongSupplier nextClock) {
         if (senderNodeId == null)
             return false;
         if (!nodes.contains(senderNodeId) && !other.nodes.contains(senderNodeId))
@@ -191,7 +238,7 @@ final class ActiveNodeSet {
                 && left.confirmedBy.equals(right.confirmedBy);
     }
 
-    boolean startLeaving(NodeId leavingNodeId, String processId, Map<String, Long> maxOperationClock,
+    public boolean startLeaving(NodeId leavingNodeId, String processId, Map<String, Long> maxOperationClock,
             NodeId localNodeId, LongSupplier nextClock) {
         if (removedNodes.contains(leavingNodeId))
             return false;
@@ -209,7 +256,7 @@ final class ActiveNodeSet {
         return true;
     }
 
-    boolean updateLeaving(NodeId localNodeId, Map<String, Long> maxOperationClock, LongSupplier nextClock) {
+    public boolean updateLeaving(NodeId localNodeId, Map<String, Long> maxOperationClock, LongSupplier nextClock) {
         var process = leavingProcess;
         if (process == null)
             return false;

@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.syncunit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -488,7 +488,7 @@ class ActiveNodeSetTest {
         startProcess(original, ActiveNodeSet.Phase.B, "p", "C", "A", 9, "A", "B");
 
         var loaded = new ActiveNodeSet();
-        Node.loadActiveNodeSet(Node.persist(original), loaded);
+        loaded.loadFrom(original.toProto());
 
         assertEquals(ids("D"), loaded.removedNodes);
         assertEquals(id("A"), loaded.version.nodeId);

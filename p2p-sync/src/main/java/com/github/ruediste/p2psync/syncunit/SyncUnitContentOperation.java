@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.syncunit;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;

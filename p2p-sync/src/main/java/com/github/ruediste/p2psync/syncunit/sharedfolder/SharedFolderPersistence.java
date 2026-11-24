@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.syncunit.sharedfolder;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -11,6 +11,11 @@ import com.github.ruediste.p2psync.libp2p.security.CryptoUtils;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.FileTree;
 import com.github.ruediste.p2psync.storage.FileTree.FileMeta;
+import com.github.ruediste.p2psync.syncunit.GuidMapper;
+import com.github.ruediste.p2psync.syncunit.SyncUnitId;
+import com.github.ruediste.p2psync.syncunit.UnitRootStore;
+import com.github.ruediste.p2psync.syncunit.sharedfolder.SharedFolderUnit.Entry;
+import com.github.ruediste.p2psync.syncunit.sharedfolder.SharedFolderUnit.Stat;
 import com.github.ruediste.p2psync.util.ShortGuid;
 
 /**
@@ -20,14 +25,6 @@ import com.github.ruediste.p2psync.util.ShortGuid;
  * synchronization.
  */
 final class SharedFolderPersistence {
-    /** A file or directory below the shared-folder root. */
-    record Entry(String path, boolean directory, long size) {
-    }
-
-    /** The result of stat-ing a shared-folder path. */
-    record Stat(boolean directory, long size) {
-    }
-
     private SharedFolderPersistence() {
     }
 
@@ -127,14 +124,6 @@ final class SharedFolderPersistence {
         roots.put(unitId, UnitRootStore.FILE_TREE, tree.getRootOffset());
     }
 
-    static void deleteUnit(DataStorage storage, UnitRootStore roots, GuidMapper mapper, SyncUnitId unitId) {
-        var tree = existingTree(storage, roots, mapper, unitId);
-        if (tree == null)
-            return;
-        tree.delete(mapper.toShort(rootId(unitId)));
-        roots.put(unitId, UnitRootStore.FILE_TREE, tree.getRootOffset());
-    }
-
     static Stat stat(DataStorage storage, UnitRootStore roots, GuidMapper mapper, SyncUnitId unitId, String path) {
         var components = components(path);
         if (components.isEmpty())
@@ -194,23 +183,6 @@ final class SharedFolderPersistence {
         if (file == null || file.directory())
             return null;
         return tree.read(file.guid());
-    }
-
-    static long fileSize(DataStorage storage, UnitRootStore roots, GuidMapper mapper, SyncUnitId unitId,
-            String path) {
-        var tree = existingTree(storage, roots, mapper, unitId);
-        if (tree == null)
-            return -1;
-        var components = components(path);
-        if (components.isEmpty())
-            return -1;
-        ShortGuid parent = resolveDirectory(tree, mapper, unitId, components.subList(0, components.size() - 1));
-        if (parent == null)
-            return -1;
-        var file = tree.lookup(parent, components.get(components.size() - 1));
-        if (file == null || file.directory())
-            return -1;
-        return fileSize(tree, file.guid());
     }
 
     static void forEachFile(DataStorage storage, UnitRootStore roots, GuidMapper mapper, SyncUnitId unitId,

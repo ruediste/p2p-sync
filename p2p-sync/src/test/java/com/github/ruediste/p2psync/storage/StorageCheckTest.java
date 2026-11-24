@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
 import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 
@@ -154,8 +154,8 @@ class StorageCheckTest {
         Path file = tempDir.resolve("node.db");
         try (var node = new Node(new Node.Network(), file)) {
             var handle = node.createNewUser("alice");
-            node.createSyncUnit(handle.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
-            node.createSyncUnit(handle.data.userId(), SyncUnitAuthorization.Type.TODO_LIST);
+            node.syncUnits().create(handle.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+            node.syncUnits().create(handle.data.userId(), SyncUnitAuthorization.Type.TODO_LIST);
         }
 
         var out = new ByteArrayOutputStream();

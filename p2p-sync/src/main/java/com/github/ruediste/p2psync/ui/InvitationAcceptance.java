@@ -10,7 +10,7 @@ import javax.swing.JTextField;
 
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.SyncUnitId;
+import com.github.ruediste.p2psync.syncunit.SyncUnitId;
 
 /** Shared inline form for accepting a pending SyncUnit invitation. */
 final class InvitationAcceptance {
@@ -33,9 +33,9 @@ final class InvitationAcceptance {
             String peerText = peer.getText().trim();
             Background.run("accept invitation", () -> {
                 if (peerText.isEmpty())
-                    node.joinSyncUnit(id, user.userId());
+                    node.syncUnits().join(id, user.userId());
                 else
-                    node.joinSyncUnit(PeerId.fromBase58(peerText), id, user.userId());
+                    node.syncUnits().join(PeerId.fromBase58(peerText), id, user.userId());
                 return null;
             }, ignored -> {
                 status.accept("Invitation accepted");

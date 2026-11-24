@@ -34,9 +34,9 @@ import javax.swing.border.EmptyBorder;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeUserHandle;
-import com.github.ruediste.p2psync.node.SyncUnitAuthorization;
-import com.github.ruediste.p2psync.node.SyncUnitId;
 import com.github.ruediste.p2psync.proto.Sync;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.SyncUnitId;
 
 /**
  * Traditional chat view with a conversation list on the left and bubbles on the
@@ -251,7 +251,7 @@ final class ChatPanel extends JPanel {
     private List<Conversation> conversations() {
         NodeUserHandle handle = node.getUser(user.userId());
         List<Conversation> result = new ArrayList<>();
-        for (var unit : node.listSyncUnits(user.userId())) {
+        for (var unit : node.syncUnits().list(user.userId())) {
             if (unit.type() == SyncUnitAuthorization.Type.MESSAGE_CHANNEL && !unit.pendingInvitation())
                 result.add(new Conversation("channel:" + unit.id(),
                         "Channel " + Theme.shortId(unit.id()),
@@ -302,7 +302,7 @@ final class ChatPanel extends JPanel {
         boolean atBottom = isAtBottom();
         messagesPanel.removeAll();
         if (conversation.channelId() != null) {
-            for (var entry : node.getChannelMessages(conversation.channelId(), user.userId())) {
+            for (var entry : node.syncUnits().messageChannel(conversation.channelId()).messages(user.userId())) {
                 boolean outgoing = entry.author().equals(user.userId());
                 String sender = outgoing ? "You" : senderLabel(entry.author());
                 addBubble(outgoing, sender, entry.message().getText(), entry.message().getAttachmentsList());
@@ -465,7 +465,7 @@ final class ChatPanel extends JPanel {
             if (conversation.channelId() != null) {
                 var message = Sync.SyncUnitMessageProto.newBuilder().setText(text);
                 toSend.forEach(message::addAttachments);
-                node.sendChannelMessage(conversation.channelId(), userId, message.build());
+                node.syncUnits().messageChannel(conversation.channelId()).send(userId, message.build());
             } else {
                 node.getUser(userId).sendChatMessage(conversation.contact(), text, toSend);
             }

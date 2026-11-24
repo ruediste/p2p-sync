@@ -20,6 +20,7 @@ import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.syncunit.ActiveNodeSet;
 
 /**
  * In-memory mock of the node algorithm described in the wiki: active node set

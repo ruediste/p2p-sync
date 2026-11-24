@@ -11,7 +11,7 @@ import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
 
 class WorkspacePanelSmokeTest {
     /**
@@ -23,9 +23,9 @@ class WorkspacePanelSmokeTest {
         try (var node = new Node(new Node.Network())) {
             var handle = node.createNewUser("alice");
             var userId = handle.data.userId();
-            node.createSyncUnit(userId, SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
-            node.createSyncUnit(userId, SyncUnitAuthorization.Type.SHARED_FOLDER);
-            node.createSyncUnit(userId, SyncUnitAuthorization.Type.TODO_LIST);
+            node.syncUnits().create(userId, SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
+            node.syncUnits().create(userId, SyncUnitAuthorization.Type.SHARED_FOLDER);
+            node.syncUnits().create(userId, SyncUnitAuthorization.Type.TODO_LIST);
             var user = node.listUsers().get(0);
 
             SwingUtilities.invokeAndWait(() -> {

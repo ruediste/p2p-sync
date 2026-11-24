@@ -13,6 +13,12 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.node.Node.NodeUserData;
 import com.github.ruediste.p2psync.proto.Sync;
+import com.github.ruediste.p2psync.syncunit.ActiveNodeSet;
+import com.github.ruediste.p2psync.syncunit.Operation;
+import com.github.ruediste.p2psync.syncunit.OperationId;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.SyncUnitId;
+import com.github.ruediste.p2psync.syncunit.Transfer;
 import com.github.ruediste.p2psync.util.FullGuid;
 
 public class NodeUserHandle {
@@ -102,7 +108,7 @@ public class NodeUserHandle {
             if (invitation != (invitedSyncUnitId != null))
                 throw new IllegalArgumentException("Invitation messages require exactly one SyncUnit ID");
             if (invitation) {
-                var unit = node.syncUnits.get(invitedSyncUnitId);
+                var unit = node.syncUnits().find(invitedSyncUnitId);
                 var expectedType = switch (type) {
                     case SHARED_FOLDER_INVITATION -> SyncUnitAuthorization.Type.SHARED_FOLDER;
                     case TODO_LIST_INVITATION -> SyncUnitAuthorization.Type.TODO_LIST;
@@ -110,11 +116,10 @@ public class NodeUserHandle {
                     default -> throw new IllegalArgumentException("Not a SyncUnit invitation message");
                 };
                 if (unit == null || unit.type != expectedType
-                        || !unit.authorization.pendingInvitations().containsKey(recipientUserId))
+                        || !unit.authorization().pendingInvitations().containsKey(recipientUserId))
                     throw new IllegalArgumentException(
                             "Invitation message requires a pending invitation for its recipient");
-                SyncUnitAuthorization.requireAuthorized(unit.type, unit.creator, unit.authorization.members(),
-                        data.userKey.publicKey(), SyncUnitAuthorization.Action.INVITE);
+                unit.requireAccess(data.userId(), SyncUnitAuthorization.Action.INVITE);
             }
             messageId = UUID.randomUUID().toString();
             var message = Sync.UserMessageProto.newBuilder()
@@ -146,14 +151,6 @@ public class NodeUserHandle {
     public String sendMailMessage(UserId recipientUserId, String subject, String body,
             java.util.List<Sync.SyncUnitAttachmentProto> attachments) {
         return sendMessage(recipientUserId, Sync.UserMessageProto.Type.MAIL, subject, body, attachments, null);
-    }
-
-    public void forEachSharedFile(SyncUnitId unitId, java.util.function.BiConsumer<String, Long> consumer) {
-        node.forEachSharedFile(unitId, data.userId(), consumer);
-    }
-
-    public List<Node.SharedFileInfo> listSharedFileInfos(SyncUnitId unitId) {
-        return node.listSharedFileInfos(unitId, data.userId());
     }
 
     public void setSharedFolderLabel(SyncUnitId unitId, String label) {
@@ -382,9 +379,9 @@ public class NodeUserHandle {
             var offsets = new java.util.HashMap<String, Integer>();
             for (var source : sources) {
                 fromClock.put(source, data.maxOperationClock(unitId).getOrDefault(source, 0L));
-                var partial = data.retrievalTree(unitId).get(source);
+                var partial = data.retrievalProgress(unitId, source);
                 if (partial != null)
-                    offsets.put(source, partial.receivedLength);
+                    offsets.put(source, partial.receivedLength());
             }
             while (transferCount < maxOperations && bytesTransferred < byteBudget) {
                 var transfer = peerData.serveOne(unitId, fromClock, offsets, byteBudget - bytesTransferred);
@@ -426,11 +423,11 @@ public class NodeUserHandle {
                 request.addFromClock(Sync.OperationClockProto.newBuilder()
                         .setNodeId(source)
                         .setClock(data.maxOperationClock(unitId).getOrDefault(source, 0L)));
-                var partial = data.retrievalTree(unitId).get(source);
+                var partial = data.retrievalProgress(unitId, source);
                 if (partial != null)
                     request.addOffsets(Sync.OperationOffsetProto.newBuilder()
                             .setNodeId(source)
-                            .setOffset(partial.receivedLength));
+                            .setOffset(partial.receivedLength()));
             }
             return Node.signRemoteRequest(request.build(), data.userKey);
         }
@@ -454,13 +451,13 @@ public class NodeUserHandle {
                     .putIfAbsent(entry.getNodeId(), 0L);
         if (response.hasTransfer()) {
             var remote = response.getTransfer();
-            var id = new Node.OperationId(remote.getLamportClock(), NodeId.fromBytes(remote.getNodeId().toByteArray()));
-            data.receive(new Node.Transfer(SyncUnitId.fromBytes(remote.getSyncUnitId().toByteArray()), id,
+            var id = new OperationId(remote.getLamportClock(), NodeId.fromBytes(remote.getNodeId().toByteArray()));
+            data.receive(new Transfer(SyncUnitId.fromBytes(remote.getSyncUnitId().toByteArray()), id,
                     remote.getTotalLength(), remote.getOffset(),
                     remote.getBytes().toByteArray(), remote.getSignature().toByteArray(), remote.getComplete()), node);
         }
         var activeNodeSet = new ActiveNodeSet();
-        Node.loadActiveNodeSet(response.getActiveNodeSet(), activeNodeSet);
+        activeNodeSet.loadFrom(response.getActiveNodeSet());
         mergeStaging();
         var senderNodeId = node.nodeIdFor(peerId);
         data.activeNodeSet.mergeFrom(activeNodeSet, node.nodeId(), senderNodeId, node::nextClock);
@@ -684,13 +681,13 @@ public class NodeUserHandle {
         for (var unitId : data.operationUnitIds()) {
             var activeNodes = unitId.equals(data.syncUnitId())
                     ? data.activeNodeSet
-                    : node.syncUnits.get(unitId).activeNodeSet;
-            Node.OperationId stable = null;
+                    : node.syncUnits().get(unitId).activeNodeSet();
+            OperationId stable = null;
             for (NodeId source : activeNodes.nodes) {
                 long sourceClock = data.maxKnownOperationClock(source.hex());
                 if (sourceClock == 0)
                     continue;
-                var candidate = new Node.OperationId(
+                var candidate = new OperationId(
                         sourceClock, source);
                 if (stable == null || candidate.compareTo(stable) < 0)
                     stable = candidate;
@@ -699,14 +696,14 @@ public class NodeUserHandle {
                 continue;
             var stableId = stable;
             var accepted = data.operationLog(unitId).accepted();
-            Iterable<Node.Operation> removable = () -> java.util.stream.StreamSupport
+            Iterable<Operation> removable = () -> java.util.stream.StreamSupport
                     .stream(accepted.operations().spliterator(), false)
                     .filter(operation -> operation.id.compareTo(stableId) < 0)
                     .filter(NodeUserHandle::isTruncatableOperation).iterator();
             if (!removable.iterator().hasNext())
                 continue;
-            Iterable<Node.Operation> fileOperations;
-            Iterable<Node.Operation> userOperations;
+            Iterable<Operation> fileOperations;
+            Iterable<Operation> userOperations;
             if (unitId.equals(data.fileUnitId()) && unitId.equals(data.syncUnitId())) {
                 fileOperations = removable;
                 userOperations = removable;
@@ -729,7 +726,7 @@ public class NodeUserHandle {
         return false;
     }
 
-    private static boolean isTruncatableOperation(Node.Operation operation) {
+    private static boolean isTruncatableOperation(Operation operation) {
         try {
             var kind = Sync.UserOperationProto.parseFrom(operation.payload).getKind();
             return kind != Sync.UserOperationProto.Kind.DIRECT_MESSAGE

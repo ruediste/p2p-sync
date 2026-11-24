@@ -15,6 +15,8 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.keys.Ed25519PrivateKey;
 import com.github.ruediste.p2psync.proto.Sync;
+import com.github.ruediste.p2psync.syncunit.CombinedOperationTree;
+import com.github.ruediste.p2psync.syncunit.Operation;
 
 class ContactsTest {
     @TempDir
@@ -195,7 +197,7 @@ class ContactsTest {
                 .map(Contact::contactId).toList();
     }
 
-    private static Sync.UserOperationProto.Kind kind(Node.Operation operation) {
+    private static Sync.UserOperationProto.Kind kind(Operation operation) {
         try {
             return Sync.UserOperationProto.parseFrom(operation.payload).getKind();
         } catch (com.google.protobuf.InvalidProtocolBufferException e) {

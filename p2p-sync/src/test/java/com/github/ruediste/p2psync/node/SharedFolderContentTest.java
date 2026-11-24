@@ -13,6 +13,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.SyncUnitId;
+import com.github.ruediste.p2psync.syncunit.sharedfolder.SharedFolderUnit;
 
 class SharedFolderContentTest {
     @TempDir
@@ -26,14 +29,15 @@ class SharedFolderContentTest {
     void deleteNestedFile() {
         try (var node = new Node(new Node.Network())) {
             var handle = node.createNewUser("alice");
-            var folder = node.createSyncUnit(handle.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
-            node.putSharedFile(folder, handle.data.userId(), "notes/todo.txt", "shared todo".getBytes());
-            assertArrayEquals("shared todo".getBytes(),
-                    node.readSharedFile(folder, handle.data.userId(), "notes/todo.txt"));
-            assertEquals(1, node.listSharedFileInfos(folder, handle.data.userId()).size());
-            node.deleteSharedFile(folder, handle.data.userId(), "notes/todo.txt");
-            assertEquals(0, node.listSharedFileInfos(folder, handle.data.userId()).size());
-            assertNull(node.readSharedFile(folder, handle.data.userId(), "notes/todo.txt"));
+            var userId = handle.data.userId();
+            var folder = node.syncUnits().sharedFolder(
+                    node.syncUnits().create(userId, SyncUnitAuthorization.Type.SHARED_FOLDER));
+            folder.putFile(userId, "notes/todo.txt", "shared todo".getBytes());
+            assertArrayEquals("shared todo".getBytes(), folder.readFile(userId, "notes/todo.txt"));
+            assertEquals(1, folder.listFiles(userId).size());
+            folder.deleteFile(userId, "notes/todo.txt");
+            assertEquals(0, folder.listFiles(userId).size());
+            assertNull(folder.readFile(userId, "notes/todo.txt"));
         }
     }
 
@@ -50,24 +54,26 @@ class SharedFolderContentTest {
         try (var node = new Node(new Node.Network(), dataFile)) {
             var handle = node.createNewUser("alice");
             userId = handle.data.userId();
-            folder = node.createSyncUnit(userId, SyncUnitAuthorization.Type.SHARED_FOLDER);
-            node.createSharedDirectory(folder, userId, "docs");
-            node.createSharedDirectory(folder, userId, "docs/empty");
+            folder = node.syncUnits().create(userId, SyncUnitAuthorization.Type.SHARED_FOLDER);
+            var shared = node.syncUnits().sharedFolder(folder);
+            shared.createDirectory(userId, "docs");
+            shared.createDirectory(userId, "docs/empty");
 
-            assertTrue(node.sharedEntry(folder, userId, "docs").directory());
-            assertTrue(node.sharedEntry(folder, userId, "docs/empty").directory());
-            List<Node.SharedEntryInfo> rootEntries = node.listSharedDirectory(folder, userId, "");
+            assertTrue(shared.stat(userId, "docs").directory());
+            assertTrue(shared.stat(userId, "docs/empty").directory());
+            List<SharedFolderUnit.Entry> rootEntries = shared.listDirectory(userId, "");
             assertEquals(1, rootEntries.size());
             assertEquals("docs", rootEntries.get(0).path());
-            List<Node.SharedEntryInfo> docsEntries = node.listSharedDirectory(folder, userId, "docs");
+            List<SharedFolderUnit.Entry> docsEntries = shared.listDirectory(userId, "docs");
             assertEquals(1, docsEntries.size());
             assertEquals("docs/empty", docsEntries.get(0).path());
         }
 
         try (var node = new Node(new Node.Network(), dataFile)) {
-            assertTrue(node.sharedEntry(folder, userId, "docs/empty").directory());
-            node.deleteSharedDirectory(folder, userId, "docs");
-            assertNull(node.sharedEntry(folder, userId, "docs"));
+            var shared = node.syncUnits().sharedFolder(folder);
+            assertTrue(shared.stat(userId, "docs/empty").directory());
+            shared.deleteDirectory(userId, "docs");
+            assertNull(shared.stat(userId, "docs"));
         }
     }
 
@@ -81,18 +87,18 @@ class SharedFolderContentTest {
         try (var nodeA = new Node(network); var nodeB = new Node(network)) {
             var owner = nodeA.createNewUser("owner");
             var member = nodeB.createNewUser("member");
-            var folder = nodeA.createSyncUnit(owner.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
-            nodeA.inviteToSyncUnit(folder, owner.data.userId(), member.data.userId(),
+            var folder = nodeA.syncUnits().create(owner.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+            nodeA.syncUnits().get(folder).invite(owner.data.userId(), member.data.userId(),
                     SyncUnitAuthorization.Role.EDITOR);
-            nodeB.joinSyncUnit(nodeA.peerId, folder, member.data.userId());
+            nodeB.syncUnits().join(nodeA.peerId, folder, member.data.userId());
 
-            nodeA.createSharedDirectory(folder, owner.data.userId(), "docs/empty");
+            nodeA.syncUnits().sharedFolder(folder).createDirectory(owner.data.userId(), "docs/empty");
             nodeB.syncKnownPeers();
-            assertTrue(nodeB.sharedEntry(folder, member.data.userId(), "docs/empty").directory());
+            assertTrue(nodeB.syncUnits().sharedFolder(folder).stat(member.data.userId(), "docs/empty").directory());
 
-            nodeB.deleteSharedDirectory(folder, member.data.userId(), "docs");
+            nodeB.syncUnits().sharedFolder(folder).deleteDirectory(member.data.userId(), "docs");
             nodeA.syncKnownPeers();
-            assertNull(nodeA.sharedEntry(folder, owner.data.userId(), "docs"));
+            assertNull(nodeA.syncUnits().sharedFolder(folder).stat(owner.data.userId(), "docs"));
         }
     }
 
@@ -112,13 +118,14 @@ class SharedFolderContentTest {
         try (var node = new Node(new Node.Network(), dataFile)) {
             var handle = node.createNewUser("alice");
             userId = handle.data.userId();
-            folder = node.createSyncUnit(userId, SyncUnitAuthorization.Type.SHARED_FOLDER);
-            node.putSharedFile(folder, userId, "big.bin", content);
+            folder = node.syncUnits().create(userId, SyncUnitAuthorization.Type.SHARED_FOLDER);
+            node.syncUnits().sharedFolder(folder).putFile(userId, "big.bin", content);
         }
 
         try (var node = new Node(new Node.Network(), dataFile)) {
-            assertNotNull(node.sharedEntry(folder, userId, "big.bin"));
-            assertArrayEquals(content, node.readSharedFile(folder, userId, "big.bin"));
+            var shared = node.syncUnits().sharedFolder(folder);
+            assertNotNull(shared.stat(userId, "big.bin"));
+            assertArrayEquals(content, shared.readFile(userId, "big.bin"));
         }
     }
 }

@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.syncunit;
 
 import java.util.AbstractMap;
 import java.util.AbstractSet;
@@ -7,16 +7,16 @@ import java.util.Map;
 import java.util.Set;
 
 /** A lazy, ordered view over one or more persisted operation trees. */
-final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Operation> {
+public final class CombinedOperationTree extends AbstractMap<OperationId, Operation> {
     private final OperationTree[] trees;
 
-    CombinedOperationTree(OperationTree... trees) {
+    public CombinedOperationTree(OperationTree... trees) {
         this.trees = trees.clone();
     }
 
     @Override
-    public Node.Operation get(Object key) {
-        if (!(key instanceof Node.OperationId id))
+    public Operation get(Object key) {
+        if (!(key instanceof OperationId id))
             return null;
         for (int i = trees.length - 1; i >= 0; i--) {
             var operation = trees[i].get(id);
@@ -28,7 +28,7 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
 
     @Override
     public boolean containsKey(Object key) {
-        if (!(key instanceof Node.OperationId id))
+        if (!(key instanceof OperationId id))
             return false;
         for (var tree : trees)
             if (tree.contains(id))
@@ -39,8 +39,8 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
     @Override
     public int size() {
         int result = 0;
-        Node.OperationId last = null;
-        Node.OperationId next;
+        OperationId last = null;
+        OperationId next;
         while ((next = nextIdAfter(last)) != null) {
             last = next;
             result++;
@@ -54,12 +54,12 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
     }
 
     @Override
-    public Set<Node.OperationId> keySet() {
+    public Set<OperationId> keySet() {
         return new AbstractSet<>() {
             @Override
-            public Iterator<Node.OperationId> iterator() {
+            public Iterator<OperationId> iterator() {
                 return new Iterator<>() {
-                    private Node.OperationId last;
+                    private OperationId last;
 
                     @Override
                     public boolean hasNext() {
@@ -67,7 +67,7 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
                     }
 
                     @Override
-                    public Node.OperationId next() {
+                    public OperationId next() {
                         var next = nextIdAfter(last);
                         if (next == null)
                             throw new java.util.NoSuchElementException();
@@ -84,7 +84,7 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
         };
     }
 
-    Entry<Node.OperationId, Node.Operation> firstEntry() {
+    public Entry<OperationId, Operation> firstEntry() {
         var iterator = operations().iterator();
         if (!iterator.hasNext())
             return null;
@@ -92,15 +92,15 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
         return Map.entry(operation.id, operation);
     }
 
-    Entry<Node.OperationId, Node.Operation> lastEntry() {
-        Entry<Node.OperationId, Node.Operation> result = null;
+    public Entry<OperationId, Operation> lastEntry() {
+        Entry<OperationId, Operation> result = null;
         for (var entry : entrySet())
             result = entry;
         return result;
     }
 
-    Node.OperationId lastKey() {
-        Node.OperationId result = null;
+    public OperationId lastKey() {
+        OperationId result = null;
         for (var tree : trees) {
             var candidate = tree.lastId();
             if (candidate != null && (result == null || candidate.compareTo(result) > 0))
@@ -111,14 +111,14 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
         return result;
     }
 
-    long rootOffset() {
+    public long rootOffset() {
         if (trees.length != 1)
             throw new IllegalStateException("A combined operation view has no single root");
         return trees[0].rootOffset();
     }
 
-    Node.OperationId nextIdAfter(Node.OperationId id) {
-        Node.OperationId result = null;
+    public OperationId nextIdAfter(OperationId id) {
+        OperationId result = null;
         for (var tree : trees) {
             var candidate = tree.nextIdAfter(id);
             if (candidate != null && (result == null || candidate.compareTo(result) < 0))
@@ -127,16 +127,16 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
         return result;
     }
 
-    Map<Node.OperationId, Node.Operation> headMap(Node.OperationId toKey, boolean inclusive) {
+    public Map<OperationId, Operation> headMap(OperationId toKey, boolean inclusive) {
         return new AbstractMap<>() {
             @Override
-            public Set<Entry<Node.OperationId, Node.Operation>> entrySet() {
+            public Set<Entry<OperationId, Operation>> entrySet() {
                 return new AbstractSet<>() {
                     @Override
-                    public Iterator<Entry<Node.OperationId, Node.Operation>> iterator() {
+                    public Iterator<Entry<OperationId, Operation>> iterator() {
                         var source = CombinedOperationTree.this.entrySet().iterator();
                         return new Iterator<>() {
-                            Entry<Node.OperationId, Node.Operation> next;
+                            Entry<OperationId, Operation> next;
 
                             private void advance() {
                                 while (next == null && source.hasNext()) {
@@ -156,7 +156,7 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
                             }
 
                             @Override
-                            public Entry<Node.OperationId, Node.Operation> next() {
+                            public Entry<OperationId, Operation> next() {
                                 advance();
                                 var result = next;
                                 next = null;
@@ -180,9 +180,9 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
         };
     }
 
-    private Iterable<Node.Operation> operations() {
+    private Iterable<Operation> operations() {
         return () -> new Iterator<>() {
-            private Node.OperationId last;
+            private OperationId last;
 
             @Override
             public boolean hasNext() {
@@ -190,7 +190,7 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
             }
 
             @Override
-            public Node.Operation next() {
+            public Operation next() {
                 var id = nextId();
                 if (id == null)
                     throw new java.util.NoSuchElementException();
@@ -203,17 +203,17 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
                 throw new IllegalStateException("Operation disappeared during iteration");
             }
 
-            private Node.OperationId nextId() {
+            private OperationId nextId() {
                 return CombinedOperationTree.this.nextIdAfter(last);
             }
         };
     }
 
     @Override
-    public Set<Entry<Node.OperationId, Node.Operation>> entrySet() {
+    public Set<Entry<OperationId, Operation>> entrySet() {
         return new AbstractSet<>() {
             @Override
-            public Iterator<Entry<Node.OperationId, Node.Operation>> iterator() {
+            public Iterator<Entry<OperationId, Operation>> iterator() {
                 var operations = CombinedOperationTree.this.operations().iterator();
                 return new Iterator<>() {
                     @Override
@@ -222,7 +222,7 @@ final class CombinedOperationTree extends AbstractMap<Node.OperationId, Node.Ope
                     }
 
                     @Override
-                    public Entry<Node.OperationId, Node.Operation> next() {
+                    public Entry<OperationId, Operation> next() {
                         var operation = operations.next();
                         return Map.entry(operation.id, operation);
                     }

@@ -22,6 +22,9 @@ import com.github.ruediste.p2psync.node.Node.Network;
 import com.github.ruediste.p2psync.proto.Sync;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.syncunit.CombinedOperationTree;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.Transfer;
 
 public class SyncFlowTest {
         @TempDir
@@ -91,7 +94,7 @@ public class SyncFlowTest {
                 assertTrue(new CombinedOperationTree(
                                 handleB.data.operationLog(handleB.data.fileUnitId()).accepted()).isEmpty());
                 assertEquals(24, handleB.data.retrievalTree(handleB.data.fileUnitId())
-                                .values().iterator().next().receivedLength);
+                                .partials().get(0).receivedLength());
 
                 handleB.syncFrom(nodeA.peerId, 10, 512);
                 assertTrue(handleB.data.retrievalTree(handleB.data.fileUnitId()).isEmpty());
@@ -141,7 +144,7 @@ public class SyncFlowTest {
                 invalidSignature[0] ^= 1;
 
                 assertThrows(IllegalArgumentException.class, () -> handleB.data.receive(
-                                new Node.Transfer(handleB.data.fileUnitId(), operation.id, operation.payload.length,
+                                new Transfer(handleB.data.fileUnitId(), operation.id, operation.payload.length,
                                                 0, operation.payload, invalidSignature, true),
                                 nodeB));
                 assertTrue(new CombinedOperationTree(
@@ -385,21 +388,21 @@ public class SyncFlowTest {
          */
         @Test
         public void clocksAndCountersArePerSyncUnit() {
-                var userUnit = nodeA.syncUnits.get(handleA.data.syncUnitId());
-                var homeUnit = nodeA.syncUnits.get(handleA.data.fileUnitId());
-                assertFalse(homeUnit.activeNodeSet == handleA.data.activeNodeSet);
+                var userUnit = nodeA.syncUnits().get(handleA.data.syncUnitId());
+                var homeUnit = nodeA.syncUnits().get(handleA.data.fileUnitId());
+                assertFalse(homeUnit.activeNodeSet() == handleA.data.activeNodeSet);
 
-                long userCounter = userUnit.entityCounter;
-                long homeCounter = homeUnit.entityCounter;
+                long userCounter = userUnit.entityCounter();
+                long homeCounter = homeUnit.entityCounter();
                 nodeA.nextEntityId(handleA.data, handleA.data.fileUnitId());
-                assertEquals(userCounter, userUnit.entityCounter);
-                assertEquals(homeCounter + 1, homeUnit.entityCounter);
+                assertEquals(userCounter, userUnit.entityCounter());
+                assertEquals(homeCounter + 1, homeUnit.entityCounter());
 
                 handleA.modify(root -> root.userStatusMessage = "home operation");
-                assertEquals(1L, homeUnit.clock);
+                assertEquals(1L, homeUnit.clock());
                 handleA.createContact(null, "Ada", "Lovelace", "", "", "");
-                assertEquals(2L, userUnit.clock);
-                assertEquals(1L, homeUnit.clock);
+                assertEquals(2L, userUnit.clock());
+                assertEquals(1L, homeUnit.clock());
         }
 
         /**
@@ -434,7 +437,7 @@ public class SyncFlowTest {
         @Test
         public void truncationKeepsMessageReceiptsAndSharedFolderLabels() {
                 var handleB = nodeB.join(handleA.data.userKey);
-                var folder = nodeA.createSyncUnit(handleA.data.userId(),
+                var folder = nodeA.syncUnits().create(handleA.data.userId(),
                                 SyncUnitAuthorization.Type.SHARED_FOLDER);
                 handleA.modify(root -> root.userStatusMessage = "trim me");
                 nodeA.setSharedFolderLabel(handleA.data.userId(), folder, "shared");
@@ -541,28 +544,30 @@ public class SyncFlowTest {
                 var first = new Node(new Network(), dataFile);
                 var owner = first.createNewUser("owner");
                 var member = first.createNewUser("member");
-                var channelId = first.createSyncUnit(owner.data.userId(), SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
-                first.inviteToSyncUnit(channelId, owner.data.userId(), member.data.userId(),
+                var channelId = first.syncUnits().create(owner.data.userId(),
+                                SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
+                first.syncUnits().get(channelId).invite(owner.data.userId(), member.data.userId(),
                                 SyncUnitAuthorization.Role.MANAGER);
-                first.acceptSyncUnitInvitation(channelId, member.data.userId());
-                String messageId = first.sendChannelMessage(channelId, member.data.userId(),
+                first.syncUnits().get(channelId).acceptInvitation(member.data.userId());
+                String messageId = first.syncUnits().messageChannel(channelId).send(member.data.userId(),
                                 Sync.SyncUnitMessageProto.newBuilder().setText("persisted message")
                                                 .addAttachments(Sync.SyncUnitAttachmentProto.newBuilder()
                                                                 .setName("note.txt").setMediaType("text/plain")
                                                                 .setContent(com.google.protobuf.ByteString
                                                                                 .copyFromUtf8("attachment")))
                                                 .build());
-                var folderId = first.createSyncUnit(owner.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
-                first.inviteToSyncUnit(folderId, owner.data.userId(), member.data.userId(),
+                var folderId = first.syncUnits().create(owner.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+                first.syncUnits().get(folderId).invite(owner.data.userId(), member.data.userId(),
                                 SyncUnitAuthorization.Role.EDITOR);
-                first.acceptSyncUnitInvitation(folderId, member.data.userId());
-                first.putSharedFile(folderId, owner.data.userId(), "notes/readme.txt", "stored file".getBytes());
-                var todoId = first.createSyncUnit(owner.data.userId(), SyncUnitAuthorization.Type.TODO_LIST);
-                first.putTodoItem(todoId, owner.data.userId(), "task-1", "finish sync".getBytes());
+                first.syncUnits().get(folderId).acceptInvitation(member.data.userId());
+                first.syncUnits().sharedFolder(folderId).putFile(owner.data.userId(), "notes/readme.txt",
+                                "stored file".getBytes());
+                var todoId = first.syncUnits().create(owner.data.userId(), SyncUnitAuthorization.Type.TODO_LIST);
+                first.syncUnits().todoList(todoId).putItem(owner.data.userId(), "task-1", "finish sync".getBytes());
                 first.close();
 
                 var reopened = new Node(new Network(), dataFile);
-                var authorization = reopened.getSyncUnitAuthorization(channelId);
+                var authorization = reopened.syncUnits().get(channelId).authorization();
                 assertEquals(SyncUnitAuthorization.Role.MANAGER, authorization.members().get(owner.data.userId()));
                 assertEquals(SyncUnitAuthorization.Role.MANAGER, authorization.members().get(member.data.userId()));
                 assertTrue(reopened.users.get(owner.data.userId()).participatingSyncUnitIds
@@ -572,21 +577,22 @@ public class SyncFlowTest {
                 assertTrue(reopened.users.get(member.data.userId()).participatingSyncUnitIds
                                 .contains(folderId.toString()));
                 assertArrayEquals("stored file".getBytes(),
-                                reopened.readSharedFile(folderId, member.data.userId(), "notes/readme.txt"));
+                                reopened.syncUnits().sharedFolder(folderId).readFile(member.data.userId(),
+                                                "notes/readme.txt"));
                 assertArrayEquals("finish sync".getBytes(),
-                                reopened.readTodoItem(todoId, owner.data.userId(), "task-1"));
-                var messages = reopened.getChannelMessages(channelId, member.data.userId());
+                                reopened.syncUnits().todoList(todoId).readItem(owner.data.userId(), "task-1"));
+                var messages = reopened.syncUnits().messageChannel(channelId).messages(member.data.userId());
                 assertEquals(1, messages.size());
                 assertEquals(messageId, messages.get(0).messageId());
                 assertEquals("persisted message", messages.get(0).message().getText());
                 assertEquals("attachment", messages.get(0).message().getAttachments(0).getContent().toStringUtf8());
 
-                reopened.removeFromSyncUnit(channelId, owner.data.userId(), member.data.userId());
+                reopened.syncUnits().get(channelId).removeMember(owner.data.userId(), member.data.userId());
                 reopened.close();
 
                 var reopenedAfterRemoval = new Node(new Network(), dataFile);
                 assertFalse(
-                                reopenedAfterRemoval.getSyncUnitAuthorization(channelId).members()
+                                reopenedAfterRemoval.syncUnits().get(channelId).authorization().members()
                                                 .containsKey(member.data.userId()));
                 assertFalse(reopenedAfterRemoval.users.get(member.data.userId()).participatingSyncUnitIds
                                 .contains(channelId.toString()));
@@ -602,38 +608,43 @@ public class SyncFlowTest {
         @Test
         public void sharedUnitsSyncContentAndRemoveRevokedCopies() {
                 var recipient = nodeB.createNewUser("recipient");
-                var folderId = nodeA.createSyncUnit(handleA.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
-                nodeA.putSharedFile(folderId, handleA.data.userId(), "readme.txt", "before invite".getBytes());
-                nodeA.inviteToSyncUnit(folderId, handleA.data.userId(), recipient.data.userId(),
+                var folderId = nodeA.syncUnits().create(handleA.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+                nodeA.syncUnits().sharedFolder(folderId).putFile(handleA.data.userId(), "readme.txt",
+                                "before invite".getBytes());
+                nodeA.syncUnits().get(folderId).invite(handleA.data.userId(), recipient.data.userId(),
                                 SyncUnitAuthorization.Role.VIEWER);
-                assertTrue(nodeB.syncUnits.containsKey(folderId));
-                nodeB.joinSyncUnit(nodeA.peerId, folderId, recipient.data.userId());
+                assertTrue(nodeB.syncUnits().hosts(folderId));
+                nodeB.syncUnits().join(nodeA.peerId, folderId, recipient.data.userId());
                 assertArrayEquals("before invite".getBytes(),
-                                nodeB.readSharedFile(folderId, recipient.data.userId(), "readme.txt"));
+                                nodeB.syncUnits().sharedFolder(folderId).readFile(recipient.data.userId(),
+                                                "readme.txt"));
                 assertThrows(IllegalArgumentException.class,
-                                () -> nodeB.putSharedFile(folderId, recipient.data.userId(), "blocked.txt",
-                                                new byte[0]));
+                                () -> nodeB.syncUnits().sharedFolder(folderId).putFile(recipient.data.userId(),
+                                                "blocked.txt", new byte[0]));
 
-                var channelId = nodeA.createSyncUnit(handleA.data.userId(), SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
-                nodeA.inviteToSyncUnit(channelId, handleA.data.userId(), recipient.data.userId(),
+                var channelId = nodeA.syncUnits().create(handleA.data.userId(),
+                                SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
+                nodeA.syncUnits().get(channelId).invite(handleA.data.userId(), recipient.data.userId(),
                                 SyncUnitAuthorization.Role.MEMBER);
-                nodeB.joinSyncUnit(nodeA.peerId, channelId, recipient.data.userId());
-                String messageId = nodeB.sendChannelMessage(channelId, recipient.data.userId(),
+                nodeB.syncUnits().join(nodeA.peerId, channelId, recipient.data.userId());
+                String messageId = nodeB.syncUnits().messageChannel(channelId).send(recipient.data.userId(),
                                 Sync.SyncUnitMessageProto.newBuilder().setText("hello channel").build());
                 nodeA.syncKnownPeers();
-                assertEquals(messageId, nodeA.getChannelMessages(channelId, handleA.data.userId()).get(0).messageId());
+                assertEquals(messageId, nodeA.syncUnits().messageChannel(channelId)
+                                .messages(handleA.data.userId()).get(0).messageId());
 
-                nodeA.changeSyncUnitRole(channelId, handleA.data.userId(), recipient.data.userId(),
+                nodeA.syncUnits().get(channelId).changeRole(handleA.data.userId(), recipient.data.userId(),
                                 SyncUnitAuthorization.Role.MANAGER);
                 nodeB.syncKnownPeers();
                 assertEquals(SyncUnitAuthorization.Role.MANAGER,
-                                nodeB.getSyncUnitAuthorization(channelId).members().get(recipient.data.userId()));
+                                nodeB.syncUnits().get(channelId).authorization().members()
+                                                .get(recipient.data.userId()));
 
-                nodeA.removeFromSyncUnit(channelId, handleA.data.userId(), recipient.data.userId());
-                assertFalse(nodeB.syncUnits.containsKey(channelId));
+                nodeA.syncUnits().get(channelId).removeMember(handleA.data.userId(), recipient.data.userId());
+                assertFalse(nodeB.syncUnits().hosts(channelId));
                 assertFalse(recipient.data.participatingSyncUnitIds.contains(channelId.toString()));
                 assertThrows(IllegalArgumentException.class,
-                                () -> nodeB.syncSyncUnitFrom(nodeA.peerId, channelId));
+                                () -> nodeB.syncUnits().syncFrom(nodeA.peerId, channelId));
         }
 
         /**
@@ -643,15 +654,17 @@ public class SyncFlowTest {
         @Test
         public void joinSyncUnitProbesKnownPeers() {
                 var recipient = nodeB.createNewUser("recipient");
-                var folderId = nodeA.createSyncUnit(handleA.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
-                nodeA.putSharedFile(folderId, handleA.data.userId(), "probe.txt", "probed".getBytes());
-                nodeA.inviteToSyncUnit(folderId, handleA.data.userId(), recipient.data.userId(),
+                var folderId = nodeA.syncUnits().create(handleA.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+                nodeA.syncUnits().sharedFolder(folderId).putFile(handleA.data.userId(), "probe.txt",
+                                "probed".getBytes());
+                nodeA.syncUnits().get(folderId).invite(handleA.data.userId(), recipient.data.userId(),
                                 SyncUnitAuthorization.Role.VIEWER);
 
-                nodeB.joinSyncUnit(folderId, recipient.data.userId());
+                nodeB.syncUnits().join(folderId, recipient.data.userId());
 
                 assertArrayEquals("probed".getBytes(),
-                                nodeB.readSharedFile(folderId, recipient.data.userId(), "probe.txt"));
+                                nodeB.syncUnits().sharedFolder(folderId).readFile(recipient.data.userId(),
+                                                "probe.txt"));
         }
 
         /**
@@ -664,17 +677,20 @@ public class SyncFlowTest {
                         var alice = node.createNewUser("alice");
                         var bob = node.createNewUser("bob");
                         node.createNewUser("charlie");
-                        var folderId = node.createSyncUnit(alice.data.userId(),
+                        var folderId = node.syncUnits().create(alice.data.userId(),
                                         SyncUnitAuthorization.Type.SHARED_FOLDER);
-                        node.putSharedFile(folderId, alice.data.userId(), "notes.txt", "hello".getBytes());
-                        node.inviteToSyncUnit(folderId, alice.data.userId(), bob.data.userId(),
+                        node.syncUnits().sharedFolder(folderId).putFile(alice.data.userId(), "notes.txt",
+                                        "hello".getBytes());
+                        node.syncUnits().get(folderId).invite(alice.data.userId(), bob.data.userId(),
                                         SyncUnitAuthorization.Role.VIEWER);
 
-                        node.joinSyncUnit(folderId, bob.data.userId());
+                        node.syncUnits().join(folderId, bob.data.userId());
 
-                        assertTrue(node.getSyncUnitAuthorization(folderId).members().containsKey(bob.data.userId()));
+                        assertTrue(node.syncUnits().get(folderId).authorization().members()
+                                        .containsKey(bob.data.userId()));
                         assertArrayEquals("hello".getBytes(),
-                                        node.readSharedFile(folderId, bob.data.userId(), "notes.txt"));
+                                        node.syncUnits().sharedFolder(folderId).readFile(bob.data.userId(),
+                                                        "notes.txt"));
                 }
         }
 
@@ -687,19 +703,19 @@ public class SyncFlowTest {
                 var recipient = nodeB.createNewUser("recipient");
                 var recipientReplicaNode = new Node(network);
                 var recipientReplica = recipientReplicaNode.join(recipient.data.userKey, "recipient-replica");
-                var folderId = nodeA.createSyncUnit(handleA.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
-                nodeA.putSharedFile(folderId, handleA.data.userId(), "shared.txt",
+                var folderId = nodeA.syncUnits().create(handleA.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+                nodeA.syncUnits().sharedFolder(folderId).putFile(handleA.data.userId(), "shared.txt",
                                 "replicated participation".getBytes());
-                nodeA.inviteToSyncUnit(folderId, handleA.data.userId(), recipient.data.userId(),
+                nodeA.syncUnits().get(folderId).invite(handleA.data.userId(), recipient.data.userId(),
                                 SyncUnitAuthorization.Role.VIEWER);
 
-                nodeB.joinSyncUnit(nodeA.peerId, folderId, recipient.data.userId());
+                nodeB.syncUnits().join(nodeA.peerId, folderId, recipient.data.userId());
                 recipientReplica.syncFrom(nodeB.peerId);
                 assertTrue(recipientReplica.data.participatingSyncUnitIds.contains(folderId.toString()));
                 recipientReplica.getNode().syncKnownPeers();
                 assertArrayEquals("replicated participation".getBytes(),
-                                recipientReplica.getNode().readSharedFile(folderId, recipient.data.userId(),
-                                                "shared.txt"));
+                                recipientReplica.getNode().syncUnits().sharedFolder(folderId)
+                                                .readFile(recipient.data.userId(), "shared.txt"));
                 recipientReplicaNode.close();
         }
 
@@ -720,10 +736,11 @@ public class SyncFlowTest {
                 assertEquals(1, nodeB.getUserMessageLog(recipient.data.userId()).size());
                 assertFalse(nodeB.getUserMessageLog(recipient.data.userId()).get(0).outgoing());
 
-                var channelId = nodeA.createSyncUnit(handleA.data.userId(), SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
-                nodeA.sendChannelMessage(channelId, handleA.data.userId(),
+                var channelId = nodeA.syncUnits().create(handleA.data.userId(),
+                                SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
+                nodeA.syncUnits().messageChannel(channelId).send(handleA.data.userId(),
                                 Sync.SyncUnitMessageProto.newBuilder().setText("channel hello").build());
-                var channel = nodeA.getChannelMessages(channelId, handleA.data.userId());
+                var channel = nodeA.syncUnits().messageChannel(channelId).messages(handleA.data.userId());
                 assertEquals(1, channel.size());
                 assertEquals(handleA.data.userId(), channel.get(0).author());
         }
@@ -788,9 +805,9 @@ public class SyncFlowTest {
                 assertEquals(1, resumedRecipientNode.getInboxMessages(recipientId).size());
 
                 String mailId = resumedSender.sendMailMessage(recipientId, "subject", "mail body", List.of());
-                var channelId = resumedSenderNode.createSyncUnit(resumedSender.data.userId(),
+                var channelId = resumedSenderNode.syncUnits().create(resumedSender.data.userId(),
                                 SyncUnitAuthorization.Type.MESSAGE_CHANNEL);
-                resumedSenderNode.inviteToSyncUnit(channelId, resumedSender.data.userId(), recipientId,
+                resumedSenderNode.syncUnits().get(channelId).invite(resumedSender.data.userId(), recipientId,
                                 SyncUnitAuthorization.Role.MEMBER);
                 String invitationId = resumedSender.sendMessage(recipientId,
                                 Sync.UserMessageProto.Type.MESSAGE_CHANNEL_INVITATION, "channel invite", "join channel",
@@ -853,32 +870,34 @@ public class SyncFlowTest {
                         remoteB.startRemote("/ip4/127.0.0.1/tcp/0", false);
                         remoteB.addRemoteAddress(remoteA.peerId, addressesA.get(0));
 
-                        var folder = remoteA.createSyncUnit(owner.data.userId(),
+                        var folder = remoteA.syncUnits().create(owner.data.userId(),
                                         SyncUnitAuthorization.Type.SHARED_FOLDER);
                         byte[] content = new byte[1_200_000];
                         for (int index = 0; index < content.length; index++)
                                 content[index] = (byte) (index * 17);
-                        remoteA.putSharedFile(folder, owner.data.userId(), "large.bin", content);
-                        remoteA.inviteToSyncUnit(folder, owner.data.userId(), recipient.data.userId(),
+                        remoteA.syncUnits().sharedFolder(folder).putFile(owner.data.userId(), "large.bin", content);
+                        remoteA.syncUnits().get(folder).invite(owner.data.userId(), recipient.data.userId(),
                                         SyncUnitAuthorization.Role.EDITOR);
 
-                        remoteB.joinSyncUnit(remoteA.peerId, folder, recipient.data.userId());
+                        remoteB.syncUnits().join(remoteA.peerId, folder, recipient.data.userId());
                         for (int round = 0; round < 5
-                                        && remoteB.readSharedFile(folder, recipient.data.userId(),
-                                                        "large.bin") == null; round++)
+                                        && remoteB.syncUnits().sharedFolder(folder)
+                                                        .readFile(recipient.data.userId(), "large.bin") == null; round++)
                                 remoteB.syncKnownPeers();
 
                         assertArrayEquals(content,
-                                        remoteB.readSharedFile(folder, recipient.data.userId(), "large.bin"));
-                        assertTrue(remoteB.syncUnits.get(folder).partialOperations.isEmpty());
+                                        remoteB.syncUnits().sharedFolder(folder).readFile(recipient.data.userId(),
+                                                        "large.bin"));
+                        assertTrue(remoteB.syncUnits().get(folder).partials().isEmpty());
 
                         byte[] reply = new byte[1_200_000];
                         for (int index = 0; index < reply.length; index++)
                                 reply[index] = (byte) (index * 23);
-                        remoteB.putSharedFile(folder, recipient.data.userId(), "reply.bin", reply);
-                        remoteB.syncSyncUnitFrom(remoteA.peerId, folder);
+                        remoteB.syncUnits().sharedFolder(folder).putFile(recipient.data.userId(), "reply.bin", reply);
+                        remoteB.syncUnits().syncFrom(remoteA.peerId, folder);
                         assertArrayEquals(reply,
-                                        remoteA.readSharedFile(folder, owner.data.userId(), "reply.bin"));
+                                        remoteA.syncUnits().sharedFolder(folder).readFile(owner.data.userId(),
+                                                        "reply.bin"));
                 } finally {
                         remoteA.close();
                         remoteB.close();
@@ -915,12 +934,12 @@ public class SyncFlowTest {
                         assertEquals(1, remoteB.getInboxMessages(recipient.data.userId()).size());
 
                         var folderOwner = remoteA.createNewUser("folder-owner");
-                        var folderId = remoteA.createSyncUnit(folderOwner.data.userId(),
+                        var folderId = remoteA.syncUnits().create(folderOwner.data.userId(),
                                         SyncUnitAuthorization.Type.SHARED_FOLDER);
-                        remoteA.putSharedFile(folderId, folderOwner.data.userId(), "shared.txt",
+                        remoteA.syncUnits().sharedFolder(folderId).putFile(folderOwner.data.userId(), "shared.txt",
                                         "from owner".getBytes());
-                        remoteA.inviteToSyncUnit(folderId, folderOwner.data.userId(), recipient.data.userId(),
-                                        SyncUnitAuthorization.Role.EDITOR);
+                        remoteA.syncUnits().get(folderId).invite(folderOwner.data.userId(),
+                                        recipient.data.userId(), SyncUnitAuthorization.Role.EDITOR);
                         var folderOwnerHandle = remoteA.getUserByName("folder-owner");
                         folderOwnerHandle.sendMessage(recipient.data.userId(),
                                         Sync.UserMessageProto.Type.SHARED_FOLDER_INVITATION, "folder invite",
@@ -930,18 +949,22 @@ public class SyncFlowTest {
                                         .anyMatch(message -> message.getInvitedSyncUnitId()
                                                         .equals(com.google.protobuf.ByteString
                                                                         .copyFrom(folderId.bytes()))));
-                        remoteB.joinSyncUnit(remoteA.peerId, folderId, recipient.data.userId());
+                        remoteB.syncUnits().join(remoteA.peerId, folderId, recipient.data.userId());
                         assertArrayEquals("from owner".getBytes(),
-                                        remoteB.readSharedFile(folderId, recipient.data.userId(), "shared.txt"));
-                        remoteB.putSharedFile(folderId, recipient.data.userId(), "reply.txt", "from editor".getBytes());
+                                        remoteB.syncUnits().sharedFolder(folderId).readFile(recipient.data.userId(),
+                                                        "shared.txt"));
+                        remoteB.syncUnits().sharedFolder(folderId).putFile(recipient.data.userId(), "reply.txt",
+                                        "from editor".getBytes());
                         remoteA.syncKnownPeers();
                         assertArrayEquals("from editor".getBytes(),
-                                        remoteA.readSharedFile(folderId, folderOwner.data.userId(), "reply.txt"));
-                        remoteA.removeFromSyncUnit(folderId, folderOwner.data.userId(), recipient.data.userId());
-                        assertFalse(remoteA.getSyncUnitAuthorization(folderId).members()
+                                        remoteA.syncUnits().sharedFolder(folderId).readFile(
+                                                        folderOwner.data.userId(), "reply.txt"));
+                        remoteA.syncUnits().get(folderId).removeMember(folderOwner.data.userId(),
+                                        recipient.data.userId());
+                        assertFalse(remoteA.syncUnits().get(folderId).authorization().members()
                                         .containsKey(recipient.data.userId()));
                         remoteB.syncKnownPeers();
-                        assertFalse(remoteB.syncUnits.containsKey(folderId));
+                        assertFalse(remoteB.syncUnits().hosts(folderId));
 
                         userA.modify(root -> root.userStatusMessage = "sent remotely");
                         remoteB.syncKnownPeers();

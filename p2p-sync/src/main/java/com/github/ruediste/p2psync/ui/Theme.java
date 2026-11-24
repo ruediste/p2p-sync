@@ -38,9 +38,9 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
-import com.github.ruediste.p2psync.node.SyncUnitAuthorization;
-import com.github.ruediste.p2psync.node.SyncUnitId;
 import com.github.ruediste.p2psync.proto.Sync;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.SyncUnitId;
 
 /** Shared colors, typography, and small component factories for the desktop UI. */
 public final class Theme {

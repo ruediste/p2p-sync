@@ -8,10 +8,12 @@ holding it, and the patterns used at blocking boundaries.
 
 A node owns two kinds of mutable state that are **not thread-safe**:
 
-- in-memory collections and materialized views (`users`, `syncUnits`, operation trees, the
-  per-user `UserFileTree` and `ContactList`, Lamport clocks and counters), and
+- in-memory collections and materialized views (`users`, the `SyncUnitRegistry` with its hosted
+  units, operation trees, the per-user `UserFileTree` and `ContactList`, Lamport clocks and
+  counters), and
 - storage structures in the node's `DataStorage` file (`BTree` roots, `UnitRootStore`,
-  `BlobStorage`, and the short-GUID mappings in `GuidMapper`/`GuidTree`).
+  `BlobStorage`, the short-GUID mappings in `GuidMapper`/`GuidTree`, and the per-unit B-trees:
+  operation logs, partial-transfer stores, content indexes, the user inbox).
 
 A `DataStorage` file is opened by exactly one `Node`, so storage operations do not have their
 own lock. In addition, some logically read-only paths mutate these structures lazily: resolving
@@ -43,10 +45,16 @@ independent:
 
 | Owner | Guarded state |
 | --- | --- |
-| `Node` | `users`, `syncUnits`, `clock`, `syncUnitCounter`, `sharedFolderMapper`, `sharedFolderNextNodeId`, `remoteAddresses` |
-| `Node.NodeUserData` | all operation trees and staging/retrieval maps, `snapshotState`, `fileSystem`, `guidMapper`, `contacts`, inbox/outbox and delivery state, counters, labels |
-| `Node.SyncUnitData` | authorization state, content maps (`todoItems`, `channelMessages`), operation trees, `guidMapper`, clocks and counters |
+| `Node` | `users`, `syncUnits` (the `SyncUnitRegistry`), `clock`, `remoteAddresses` |
+| `Node.NodeUserData` | the operation trees and partial-transfer stores of the user and home units, `snapshotState`, `fileSystem`, `guidMapper`, `contacts`, the inbox and delivered-message B-trees, counters, labels |
+| `SyncUnitRegistry` | the map of hosted units, the unit ID counter |
+| `SyncUnit` and its subclasses | authorization state, clock and entity counter, active node set, the operation tree and partial store, the typed content state (`GuidMapper`/file tree of a shared folder, content index of a todo list) |
 | storage | every `DataStorage`/`BTree`/`UnitRootStore`/`BlobStorage`/`GuidMapper` structure reachable from the node |
+
+A `SyncUnit` has no lock of its own: it synchronizes on `SyncUnitHost.lock()`, which the
+registry implements as the `Node` instance, so the node monitor stays the only lock. Units are
+bound to the `DataStorage` of their host. A copy for another node is created in the receiving
+node's storage (`SyncUnit.copyTo`) and merged in place (`SyncUnit.mergeFrom`).
 
 ### Independent state
 
@@ -85,15 +93,17 @@ The following is intentionally outside the node lock:
    this pattern:
    - `NodeUserHandle.syncFrom`: build the request and apply the response inside
      `synchronized (node)`; the `exchangeRemote` call is outside.
-   - `Node.joinSyncUnit` / `Node.syncSyncUnitFrom`: the same structure.
+   - `SyncUnitRegistry.join` / `SyncUnitRegistry.syncFrom`: the same structure.
    - `Node.handleRemoteSyncRequest`: only the request/response computation is locked; the
      libp2p stream exchange is not.
 5. **Do not acquire another node's lock while holding this node's lock.** In production a
    process hosts one `Node`, so this mostly means "do not call back into another node while
    holding the lock". Read a peer's state through its synchronized accessors (`hostsUser`,
-   `hostsSyncUnit`) before taking this node's lock, or after releasing it. The in-process
+   `SyncUnitRegistry.hosts`) before taking this node's lock, or after releasing it. The in-process
    `Node.Network` has a few test-only paths that mutate a peer directly while this node's lock is
-   held; they are not safe for concurrent multi-node tests and are called out in the limitations
+   held (for example the sibling-node methods `receiveInvitation`, `install` and `drop` of
+   `SyncUnitRegistry`, which deliberately do not take the peer's monitor); they are not safe for
+   concurrent multi-node tests and are called out in the limitations
    below.
 6. **Persist as part of a mutation.** `Node.persistState()` acquires the node lock and snapshots
    the in-memory state, so the persisted image matches what is currently materialized. Call it
@@ -118,8 +128,19 @@ The following is intentionally outside the node lock:
 - `NodeFuseFS.execute` — wraps every FUSE request in `synchronized (node)`. Unexpected runtime
   exceptions are still logged and returned as `EIO`; with the lock they indicate a real defect
   rather than a race.
-- `Node.syncKnownPeers` — decides which user/unit/peer combinations need syncing under the lock,
-  then runs each sync outside it.
+- `Node.syncKnownPeers` — decides which user/unit/peer combinations need syncing under the lock
+  (users itself, units through `SyncUnitRegistry.planPeerSync`), then runs each sync outside it
+  (`SyncUnitRegistry.runPeerSync`).
+- `SyncUnitRegistry` — its public methods (`create`, `list`, `get`, `hosts`, `join`, `syncFrom`)
+  lock the node; the methods run on a sibling node of the in-process network do not (see
+  rule 5). Remote requests are answered by `SyncUnitRegistry.handleRemoteRequest`, called from
+  `Node.handleRemoteSyncRequest` under the lock.
+- `SyncUnit` — its methods expect the caller to hold the node lock; the ones that take user
+  input acquire it themselves through `host.lock()` (the node monitor): membership changes
+  (`invite`, `acceptInvitation`, `changeRole`, `removeMember`, `members`) and the content calls
+  of the typed handles (`SharedFolderUnit`, `TodoListUnit`, `MessageChannelUnit`). The UI, the
+  FUSE adapter and the tests call these handles directly, so the lock is taken inside them and
+  not by `Node`.
 - `SimpleFuseFS` — an independent tool over its own `DataStorage`; it serializes callbacks with
   `synchronized` and performs periodic commits under that lock. It is not a second lock in the
   node hierarchy.
@@ -128,6 +149,11 @@ The following is intentionally outside the node lock:
 
 - If the operation touches node-owned state, make the public `Node`/`NodeUserHandle` method
   `synchronized` or wrap the state access in `synchronized (node)`.
+- If the operation is a new kind of sync-unit content, add it to the typed unit class
+  (`SharedFolderUnit`, `TodoListUnit`, `MessageChannelUnit`) and record it through the unit's
+  content-operation path, which takes the lock and persists; do not add a pass-through method to
+  `Node`. Keep unbounded data (file content, items, messages) in the unit's B-trees
+  (`BlobTree`, `OperationIndex`, `UnitRootStore` kinds) rather than in memory.
 - If the operation is a multi-step adapter call (filesystem, RPC, UI command), hold the lock for
   the whole logical operation and keep the callback short.
 - If the operation needs network or blocking I/O, split it into a locked prepare phase, an

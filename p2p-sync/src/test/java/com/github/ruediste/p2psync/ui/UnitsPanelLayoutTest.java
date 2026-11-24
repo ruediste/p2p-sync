@@ -18,7 +18,7 @@ import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
 
 class UnitsPanelLayoutTest {
     /**
@@ -32,7 +32,7 @@ class UnitsPanelLayoutTest {
         try (var node = new Node(new Node.Network())) {
             var handle = node.createNewUser("alice");
             var userId = handle.data.userId();
-            node.createSyncUnit(userId, SyncUnitAuthorization.Type.SHARED_FOLDER);
+            node.syncUnits().create(userId, SyncUnitAuthorization.Type.SHARED_FOLDER);
             var user = node.listUsers().get(0);
 
             SwingUtilities.invokeAndWait(() -> {
@@ -65,12 +65,12 @@ class UnitsPanelLayoutTest {
         try (var node = new Node(new Node.Network())) {
             var bob = node.createNewUser("bob");
             var alice = node.createNewUser("alice");
-            var folder = node.createSyncUnit(bob.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
-            node.putSharedFile(folder, bob.data.userId(), "notes.txt",
+            var folder = node.syncUnits().create(bob.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+            node.syncUnits().sharedFolder(folder).putFile(bob.data.userId(), "notes.txt",
                     "hello".getBytes(StandardCharsets.UTF_8));
-            node.inviteToSyncUnit(folder, bob.data.userId(), alice.data.userId(),
+            node.syncUnits().get(folder).invite(bob.data.userId(), alice.data.userId(),
                     SyncUnitAuthorization.Role.VIEWER);
-            node.joinSyncUnit(folder, alice.data.userId());
+            node.syncUnits().join(folder, alice.data.userId());
 
             var aliceStatus = node.listUsers().stream()
                     .filter(user -> user.localName().equals("alice"))

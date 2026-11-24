@@ -12,6 +12,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
+
 import jnr.ffi.Memory;
 import jnr.ffi.Pointer;
 import jnr.ffi.Runtime;
@@ -91,7 +93,7 @@ class NodeFuseFSTest {
         var node = new Node(network);
         try {
             var handle = node.createNewUser("alice");
-            var folder = node.createSyncUnit(handle.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+            var folder = node.syncUnits().create(handle.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
             node.setSharedFolderLabel(handle.data.userId(), folder, "team");
             var fs = new NodeFuseFS(node);
 
@@ -103,7 +105,7 @@ class NodeFuseFSTest {
             assertEquals(content.length,
                     fs.write("/alice/team/notes/todo.txt", buffer(content), content.length, 0, null));
             assertArrayEquals(content,
-                    node.readSharedFile(folder, handle.data.userId(), "notes/todo.txt"));
+                    node.syncUnits().sharedFolder(folder).readFile(handle.data.userId(), "notes/todo.txt"));
 
             FileStat stat = new FileStat(Runtime.getSystemRuntime());
             assertEquals(0, fs.getattr("/alice/team/notes/todo.txt", stat));
@@ -121,7 +123,7 @@ class NodeFuseFSTest {
             assertArrayEquals(content, actual);
 
             assertEquals(0, fs.unlink("/alice/team/notes/todo.txt"));
-            assertNull(node.readSharedFile(folder, handle.data.userId(), "notes/todo.txt"));
+            assertNull(node.syncUnits().sharedFolder(folder).readFile(handle.data.userId(), "notes/todo.txt"));
         } finally {
             node.close();
         }
@@ -165,12 +167,12 @@ class NodeFuseFSTest {
         try {
             var bob = node.createNewUser("bob");
             var alice = node.createNewUser("alice");
-            var folder = node.createSyncUnit(bob.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
-            node.putSharedFile(folder, bob.data.userId(), "notes.txt",
+            var folder = node.syncUnits().create(bob.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+            node.syncUnits().sharedFolder(folder).putFile(bob.data.userId(), "notes.txt",
                     "hello".getBytes(StandardCharsets.UTF_8));
-            node.inviteToSyncUnit(folder, bob.data.userId(), alice.data.userId(),
+            node.syncUnits().get(folder).invite(bob.data.userId(), alice.data.userId(),
                     SyncUnitAuthorization.Role.VIEWER);
-            node.joinSyncUnit(folder, alice.data.userId());
+            node.syncUnits().join(folder, alice.data.userId());
             node.setSharedFolderLabel(alice.data.userId(), folder, "team");
             var fs = new NodeFuseFS(node);
 
@@ -200,7 +202,7 @@ class NodeFuseFSTest {
         var node = new Node(network);
         try {
             var handle = node.createNewUser("alice");
-            var folder = node.createSyncUnit(handle.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+            var folder = node.syncUnits().create(handle.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
             node.setSharedFolderLabel(handle.data.userId(), folder, "team");
             var fs = new NodeFuseFS(node);
 
@@ -243,7 +245,7 @@ class NodeFuseFSTest {
         var node = new Node(network);
         try {
             var handle = node.createNewUser("alice");
-            var folder = node.createSyncUnit(handle.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
+            var folder = node.syncUnits().create(handle.data.userId(), SyncUnitAuthorization.Type.SHARED_FOLDER);
             node.setSharedFolderLabel(handle.data.userId(), folder, "team");
             var fs = new NodeFuseFS(node);
 

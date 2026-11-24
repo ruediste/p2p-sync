@@ -3,6 +3,8 @@ package com.github.ruediste.p2psync.node;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync;
 import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.syncunit.GuidMapper;
+import com.github.ruediste.p2psync.syncunit.Operation;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
@@ -29,7 +31,7 @@ final class UserState {
     }
 
     static UserState replayFromState(DataStorage storage, GuidMapper mapper, byte[] state, UserId owner,
-            Iterable<Node.Operation> fileOperations, Iterable<Node.Operation> userOperations) {
+            Iterable<Operation> fileOperations, Iterable<Operation> userOperations) {
         try {
             var stored = Sync.UserSnapshotProto.parseFrom(state);
             long rootOffset = stored.getFileTreeRootOffset();
@@ -52,7 +54,7 @@ final class UserState {
         }
     }
 
-    private static void applyOperation(UserFileTree fileSystem, Node.Operation operation) {
+    private static void applyOperation(UserFileTree fileSystem, Operation operation) {
         try {
             fileSystem.apply(Sync.UserOperationProto.parseFrom(operation.payload));
         } catch (InvalidProtocolBufferException e) {

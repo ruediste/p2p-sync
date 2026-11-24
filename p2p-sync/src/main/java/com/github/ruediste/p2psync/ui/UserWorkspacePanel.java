@@ -16,8 +16,8 @@ import javax.swing.JPanel;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.SyncUnitAuthorization;
-import com.github.ruediste.p2psync.node.SyncUnitId;
+import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
+import com.github.ruediste.p2psync.syncunit.SyncUnitId;
 
 /** The workspace of one user: overview, chat, mail, units and account. */
 final class UserWorkspacePanel extends JPanel {
@@ -249,8 +249,8 @@ final class UserWorkspacePanel extends JPanel {
     }
 
     private void refreshOverview() {
-        long units = node.listSyncUnits(user.userId()).size();
-        long channels = node.listSyncUnits(user.userId()).stream()
+        long units = node.syncUnits().list(user.userId()).size();
+        long channels = node.syncUnits().list(user.userId()).stream()
                 .filter(unit -> unit.type() == SyncUnitAuthorization.Type.MESSAGE_CHANNEL
                         && !unit.pendingInvitation())
                 .count();
