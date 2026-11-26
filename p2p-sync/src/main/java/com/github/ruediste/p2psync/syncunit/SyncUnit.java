@@ -29,6 +29,8 @@ import com.google.protobuf.ByteString;
  * log). All methods expect the {@linkplain SyncUnitHost#lock() node lock}; the
  * methods taking user input acquire it themselves.
  */
+// todo: the SyncUnit should define the contract of a sync unit. Shared logic
+// should be moved into helper methods, or to classes managing the sync units.
 public abstract class SyncUnit {
     /** A member, or a user with a pending invitation, of a unit. */
     public record MemberStatus(UserId userId, SyncUnitAuthorization.Role role, boolean pendingInvitation) {
@@ -85,7 +87,10 @@ public abstract class SyncUnit {
     protected void applyContent(SyncUnitContentOperation operation) {
     }
 
-    /** Starts rebuilding derived state from the log, or returns null if there is none. */
+    /**
+     * Starts rebuilding derived state from the log, or returns null if there is
+     * none.
+     */
     protected ContentReplay startContentReplay() {
         return null;
     }
@@ -103,7 +108,9 @@ public abstract class SyncUnit {
         return true;
     }
 
-    /** The next short node ID of the unit's GUID mapper, for units that have one. */
+    /**
+     * The next short node ID of the unit's GUID mapper, for units that have one.
+     */
     protected long nextNodeId() {
         return 0;
     }
@@ -156,7 +163,10 @@ public abstract class SyncUnit {
         return partials;
     }
 
-    /** The users who are members of the unit, followed by those who are only invited. */
+    /**
+     * The users who are members of the unit, followed by those who are only
+     * invited.
+     */
     public final List<MemberStatus> members() {
         synchronized (host.lock()) {
             var result = new ArrayList<MemberStatus>();
@@ -227,7 +237,10 @@ public abstract class SyncUnit {
                 .build();
     }
 
-    /** Restores the metadata written by {@link #toProto()}; the operations are separate. */
+    /**
+     * Restores the metadata written by {@link #toProto()}; the operations are
+     * separate.
+     */
     public final void loadMetadata(Sync.PersistedSyncUnitProto stored) {
         clock = stored.getClock();
         entityCounter = stored.getEntityCounter();
@@ -238,6 +251,7 @@ public abstract class SyncUnit {
     // ---- the operation log ----
 
     public final Iterable<SyncUnitOperation> operations() {
+        // todo: tree can be null? Why not always initialized?
         if (operationTree == null)
             return List.of();
         return () -> new Iterator<>() {
@@ -335,9 +349,14 @@ public abstract class SyncUnit {
      * checking every operation. Nothing changes if an operation is rejected.
      */
     final void replayOperations() {
+        // todo: separate replay? I would have expected the sync unit to store and
+        // manage its member state. The sync unit itself is responsible for maintaining
+        // the correct state based on the operations in the logs.
         var authorizationReplay = SyncUnitAuthorization.newReplay(id, type, creator);
         var contentReplay = startContentReplay();
+        // todo: spurious if, operations() is empty if tree is null
         if (operationTree != null) {
+            // todo: always start at the beginning? Consider log truncation
             for (var operation : operations()) {
                 if (operation.authorization != null) {
                     if (!operation.authorization.unitId().equals(id))
@@ -376,7 +395,9 @@ public abstract class SyncUnit {
 
     // ---- local changes ----
 
-    /** Fails unless the user is configured on this node and may perform the action. */
+    /**
+     * Fails unless the user is configured on this node and may perform the action.
+     */
     public final void requireAccess(UserId userId, SyncUnitAuthorization.Action action) {
         var userKey = host.userKey(userId);
         SyncUnitAuthorization.requireAuthorized(type, creator, authorization.members(), userKey.publicKey(),
@@ -445,7 +466,9 @@ public abstract class SyncUnit {
         }
     }
 
-    /** Fails if a key of an item of the unit (a path, an item ID) is not acceptable. */
+    /**
+     * Fails if a key of an item of the unit (a path, an item ID) is not acceptable.
+     */
     protected static String validateKey(String key) {
         if (key == null || key.isBlank() || key.indexOf('\0') >= 0)
             throw new IllegalArgumentException("SyncUnit item key must not be blank or contain NUL");
@@ -564,7 +587,10 @@ public abstract class SyncUnit {
         return null;
     }
 
-    /** The first operation after {@code after} that a peer with the given clocks does not have. */
+    /**
+     * The first operation after {@code after} that a peer with the given clocks
+     * does not have.
+     */
     public final SyncUnitOperation nextOperationToSend(OperationId after, Map<String, Long> peerClocks) {
         for (var operation : operations()) {
             if (after != null && operation.id.compareTo(after) <= 0)

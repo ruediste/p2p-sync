@@ -15,6 +15,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * content operation. The serialized form is what an {@link OperationTree}
  * stores.
  */
+// todo: use inheritance instead of two fields
 public final class SyncUnitOperation {
     public final OperationId id;
     public final SyncUnitAuthorization.Operation authorization;

@@ -134,6 +134,7 @@ public final class SyncUnitAuthorization {
         if (role == null)
             return false;
 
+        // todo: this logic belongs to the specific sync unit
         return switch (type) {
             case USER -> throw new AssertionError("USER handled above");
             case SHARED_FOLDER, TODO_LIST -> switch (action) {
@@ -150,6 +151,7 @@ public final class SyncUnitAuthorization {
         };
     }
 
+    // todo: strange, seems only to be used for tests and with an empty list
     /** Replays authenticated operations in deterministic unit order. */
     public static State replay(SyncUnitId unitId, Type type, UserId creator, Iterable<Operation> operations) {
         return replay(unitId, type, creator, operations, false);
