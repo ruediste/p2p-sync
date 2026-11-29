@@ -173,7 +173,7 @@ class BulkStateStorageTest {
             assertEquals(1, recipientNode.getInboxMessages(recipientId).size());
             assertTrue(senderNode.getOutboxMessages(senderId).isEmpty());
             for (var node : List.of(senderNode, recipientNode)) {
-                int stateSize = node.storage.get(BlobStorage.NODE_STATE_ID).orElseThrow().length;
+                int stateSize = node.storage.get().orElseThrow().length;
                 assertTrue(stateSize < payload.length / 10,
                         "node state of " + stateSize + " bytes holds payload data");
             }

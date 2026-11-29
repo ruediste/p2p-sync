@@ -11,6 +11,7 @@ import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
 import com.github.ruediste.p2psync.syncunit.SyncUnitContentOperation;
 import com.github.ruediste.p2psync.syncunit.SyncUnitHost;
 import com.github.ruediste.p2psync.syncunit.SyncUnitId;
+import com.github.ruediste.p2psync.syncunit.SyncUnitOperation;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
@@ -48,8 +49,10 @@ public final class MessageChannelUnit extends SyncUnit {
         synchronized (host.lock()) {
             requireAccess(readerId, SyncUnitAuthorization.Action.VIEW);
             return java.util.stream.StreamSupport.stream(operations().spliterator(), false)
-                    .map(operation -> operation.content)
-                    .filter(content -> content != null && content.kind() == SyncUnitContentOperation.Kind.CHANNEL_MESSAGE)
+                    .filter(SyncUnitOperation.ContentOperation.class::isInstance)
+                    .map(SyncUnitOperation.ContentOperation.class::cast)
+                    .map(SyncUnitOperation.ContentOperation::payload)
+                    .filter(content -> content.kind() == SyncUnitContentOperation.Kind.CHANNEL_MESSAGE)
                     .map(content -> {
                         try {
                             return new Message(content.key(), UserId.fromPublicKey(content.author()),

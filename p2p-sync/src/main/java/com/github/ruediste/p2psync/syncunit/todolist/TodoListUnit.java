@@ -12,6 +12,7 @@ import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
 import com.github.ruediste.p2psync.syncunit.SyncUnitContentOperation;
 import com.github.ruediste.p2psync.syncunit.SyncUnitHost;
 import com.github.ruediste.p2psync.syncunit.SyncUnitId;
+import com.github.ruediste.p2psync.syncunit.SyncUnitOperation;
 import com.github.ruediste.p2psync.syncunit.UnitRootStore;
 
 /**
@@ -109,8 +110,8 @@ public final class TodoListUnit extends SyncUnit {
 
     private SyncUnitContentOperation definingContent(OperationId operationId) {
         var operation = operation(operationId);
-        if (operation == null || operation.content == null)
+        if (!(operation instanceof SyncUnitOperation.ContentOperation contentOperation))
             throw new IllegalStateException("The content index refers to a missing operation");
-        return operation.content;
+        return contentOperation.payload();
     }
 }

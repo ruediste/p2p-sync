@@ -539,8 +539,8 @@ public final class SyncUnitRegistry {
                 if (sendingId == null) {
                     var next = update.nextOperationToSend(sentThrough, peerClocks);
                     if (next != null) {
-                        sendingId = next.id;
-                        sendingClockKey = (next.authorization == null ? "c:" : "a:") + next.id.nodeKey;
+                        sendingId = next.id();
+                        sendingClockKey = next.clockPrefix() + next.id().nodeKey;
                     }
                 }
                 outgoingTransfer = sendingId == null ? null

@@ -3,7 +3,6 @@ package com.github.ruediste.p2psync.syncunit;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -151,51 +150,21 @@ public final class SyncUnitAuthorization {
         };
     }
 
-    // todo: strange, seems only to be used for tests and with an empty list
-    /** Replays authenticated operations in deterministic unit order. */
-    public static State replay(SyncUnitId unitId, Type type, UserId creator, Iterable<Operation> operations) {
-        return replay(unitId, type, creator, operations, false);
+    /** The initial authorization state before any operations are replayed. */
+    public static State initialState(Type type, UserId creator) {
+        Objects.requireNonNull(type);
+        Objects.requireNonNull(creator);
+        return new State(Map.of(creator, initialRole(type)), Map.of(), 0, 0, true);
     }
 
     /** Replays an already ordered storage cursor in one pass. */
     public static State replayOrdered(SyncUnitId unitId, Type type, UserId creator, Iterable<Operation> operations) {
-        return replay(unitId, type, creator, operations, true);
-    }
-
-    private static State replay(SyncUnitId unitId, Type type, UserId creator, Iterable<Operation> operations,
-            boolean ordered) {
         Objects.requireNonNull(unitId);
         Objects.requireNonNull(type);
         var replay = new Replay(unitId, type, creator);
-        Operation previous = null;
-        var orderedIterator = ordered ? operations.iterator() : null;
-        while (true) {
-            Operation operation = null;
-            if (ordered) {
-                while (orderedIterator.hasNext()) {
-                    var candidate = orderedIterator.next();
-                    if (candidate.unitId().equals(unitId)) {
-                        operation = candidate;
-                        break;
-                    }
-                }
-            } else {
-                for (var candidate : operations) {
-                    if (!candidate.unitId().equals(unitId)
-                            || previous != null && compare(candidate, previous) <= 0)
-                        continue;
-                    if (operation == null || compare(candidate, operation) < 0) {
-                        operation = candidate;
-                    } else if (compare(candidate, operation) == 0 && !sameOperation(operation, candidate)) {
-                        throw new IllegalArgumentException("Conflicting authorization operations share an ID");
-                    }
-                }
-            }
-            if (operation == null)
-                break;
-            if (!ordered)
-                previous = operation;
-            replay.apply(operation);
+        for (var operation : operations) {
+            if (operation.unitId().equals(unitId))
+                replay.apply(operation);
         }
         return replay.state();
     }
@@ -285,11 +254,6 @@ public final class SyncUnitAuthorization {
         }
     }
 
-    private static int compare(Operation left, Operation right) {
-        int clockOrder = Long.compare(left.lamportClock(), right.lamportClock());
-        return clockOrder != 0 ? clockOrder : left.nodeId().compareTo(right.nodeId());
-    }
-
     private static Role initialRole(Type type) {
         return switch (type) {
             case USER -> Role.OWNER;
@@ -312,12 +276,6 @@ public final class SyncUnitAuthorization {
                 || replacementRole == Role.MANAGER)
             return false;
         return members.values().stream().filter(role -> role == Role.MANAGER).count() <= 1;
-    }
-
-    private static boolean sameOperation(Operation left, Operation right) {
-        return left.unitId().equals(right.unitId()) && left.author().equals(right.author())
-                && left.action() == right.action() && Objects.equals(left.subject(), right.subject())
-                && left.role() == right.role() && Arrays.equals(left.signature(), right.signature());
     }
 
     public static void requireAuthorized(Type type, UserId creator, Map<UserId, Role> members,

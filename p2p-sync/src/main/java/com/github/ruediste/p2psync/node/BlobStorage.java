@@ -1,54 +1,89 @@
 package com.github.ruediste.p2psync.node;
 
+import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.Optional;
 
-import com.github.ruediste.p2psync.storage.BTree;
-import com.github.ruediste.p2psync.storage.BlobTree;
+import com.github.ruediste.p2psync.storage.BlockChain;
+import com.github.ruediste.p2psync.storage.BlockType;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
-import com.google.protobuf.GeneratedMessage;
 
 /**
- * Caller-identified blob storage with a root handle of its own, used for the
- * node state. The blobs live in a {@link BlobTree}; using a B-tree (rather
- * than a bare root handle) keeps the block ownership bookkeeping of
- * {@link DataStorage} intact when a blob is replaced or removed.
+ * Storage for the node's single replaceable state blob. The root block owns
+ * the payload chain so replacing or removing the blob releases its old blocks.
  */
 public class BlobStorage {
-    public static final byte[] NODE_STATE_ID = new byte[32];
+    private record BlobRoot(long length, long head) implements BlockType.BlockInstance<BlobRoot> {
+        @Override
+        public BlockType<BlobRoot> getBlockType() {
+            return ROOT_TYPE;
+        }
+    }
+
+    private static final BlockType<BlobRoot> ROOT_TYPE = new BlockType<>() {
+        @Override
+        public List<BlockRef> getReferencedBlocks(BlobRoot value, DataStorage storage) {
+            return BlockChain.refs(value.head);
+        }
+
+        @Override
+        public ByteBuffer serialize(BlobRoot value) {
+            validateRoot(value.length, value.head);
+            return ByteBuffer.allocate(Long.BYTES * 2)
+                    .putLong(value.length)
+                    .putLong(value.head)
+                    .flip();
+        }
+
+        @Override
+        public BlobRoot deserialize(ByteBuffer buffer) {
+            if (buffer.remaining() < Long.BYTES * 2)
+                throw new IllegalStateException("Invalid blob root");
+            long length = buffer.getLong();
+            long head = buffer.getLong();
+            validateRoot(length, head);
+            return new BlobRoot(length, head);
+        }
+    };
 
     private final DataStorage dataStorage;
-    private final DataStorage.RootRefHandle<BTree.NodeBlock> indexRoot;
-    private BlobTree blobs;
+    private final DataStorage.RootRefHandle<BlobRoot> rootHandle;
+    private BlobRoot root;
 
     public BlobStorage(DataStorage dataStorage, int rootHandleId) {
         this.dataStorage = dataStorage;
-        indexRoot = dataStorage.getRootRefHandle(rootHandleId, Area.META, BlobTree.BLOCK_TYPE);
-        blobs = new BlobTree(dataStorage);
+        rootHandle = dataStorage.getRootRefHandle(rootHandleId, Area.META, ROOT_TYPE);
     }
 
     public void restoreRoot() {
-        blobs = new BlobTree(dataStorage, indexRoot.blockOffset);
+        root = rootHandle.blockOffset == 0 ? null
+                : dataStorage.readBlock(rootHandle.blockOffset, Area.META, ROOT_TYPE);
     }
 
     public void commit() {
-        indexRoot.blockOffset = blobs.rootOffset();
         dataStorage.commit();
     }
 
-    public Optional<byte[]> get(byte[] id) {
-        return blobs.get(id);
+    public Optional<byte[]> get() {
+        return root == null ? Optional.empty()
+                : Optional.of(BlockChain.read(dataStorage, root.head, root.length));
     }
 
-    public void put(byte[] id, byte[] data) {
-        blobs.put(id, data);
+    public void put(byte[] data) {
+        long head = BlockChain.write(dataStorage, data);
+        var newRoot = new BlobRoot(data.length, head);
+        rootHandle.write(newRoot);
+        root = newRoot;
     }
 
-    public void put(byte[] id, GeneratedMessage message) {
-        put(id, message.toByteArray());
+    public void remove() {
+        root = null;
+        rootHandle.blockOffset = 0;
     }
 
-    public void remove(byte[] id) {
-        blobs.remove(id);
+    private static void validateRoot(long length, long head) {
+        if (length < 0 || head < 0 || (length == 0) != (head == 0))
+            throw new IllegalStateException("Invalid blob root (length " + length + ", head " + head + ")");
     }
 }

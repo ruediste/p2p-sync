@@ -15,46 +15,81 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * content operation. The serialized form is what an {@link OperationTree}
  * stores.
  */
-// todo: use inheritance instead of two fields
-public final class SyncUnitOperation {
-    public final OperationId id;
-    public final SyncUnitAuthorization.Operation authorization;
-    public final SyncUnitContentOperation content;
+public sealed interface SyncUnitOperation
+        permits SyncUnitOperation.AuthorizationOperation, SyncUnitOperation.ContentOperation {
 
-    private SyncUnitOperation(OperationId id, SyncUnitAuthorization.Operation authorization,
-            SyncUnitContentOperation content) {
-        this.id = id;
-        this.authorization = authorization;
-        this.content = content;
-        if ((authorization == null) == (content == null))
-            throw new IllegalArgumentException("A SyncUnit operation must have exactly one payload");
+    record AuthorizationOperation(OperationId id, SyncUnitAuthorization.Operation payload)
+            implements SyncUnitOperation {
+        public AuthorizationOperation {
+            Objects.requireNonNull(id);
+            Objects.requireNonNull(payload);
+            if (!id.equals(operationId(payload.lamportClock(), payload.nodeId())))
+                throw new IllegalArgumentException("Authorization operation ID does not match its payload");
+        }
+
+        @Override
+        public String clockPrefix() {
+            return "a:";
+        }
+
+        @Override
+        public byte[] signature() {
+            return payload.signature();
+        }
+
+        @Override
+        public Operation toStoredOperation() {
+            var stored = Sync.PersistedSyncUnitOperationProto.newBuilder()
+                    .setAuthorization(persistAuthorization(payload))
+                    .build();
+            return new Operation(id, stored.toByteArray(), signature());
+        }
     }
 
-    public static SyncUnitOperation authorization(SyncUnitAuthorization.Operation operation) {
-        return new SyncUnitOperation(new OperationId(operation.lamportClock(), operation.nodeId()),
-                operation, null);
+    record ContentOperation(OperationId id, SyncUnitContentOperation payload) implements SyncUnitOperation {
+        public ContentOperation {
+            Objects.requireNonNull(id);
+            Objects.requireNonNull(payload);
+            if (!id.equals(operationId(payload.lamportClock(), payload.nodeId())))
+                throw new IllegalArgumentException("Content operation ID does not match its payload");
+        }
+
+        @Override
+        public String clockPrefix() {
+            return "c:";
+        }
+
+        @Override
+        public byte[] signature() {
+            return payload.signature();
+        }
+
+        @Override
+        public Operation toStoredOperation() {
+            var stored = Sync.PersistedSyncUnitOperationProto.newBuilder()
+                    .setContent(persistContent(payload))
+                    .build();
+            return new Operation(id, stored.toByteArray(), signature());
+        }
     }
 
-    public static SyncUnitOperation content(SyncUnitContentOperation operation) {
-        return new SyncUnitOperation(new OperationId(operation.lamportClock(), operation.nodeId()),
-                null, operation);
+    OperationId id();
+
+    String clockPrefix();
+
+    byte[] signature();
+
+    Operation toStoredOperation();
+
+    static SyncUnitOperation authorization(SyncUnitAuthorization.Operation operation) {
+        return new AuthorizationOperation(operationId(operation.lamportClock(), operation.nodeId()), operation);
     }
 
-    public byte[] signature() {
-        return authorization != null ? authorization.signature() : content.signature();
+    static SyncUnitOperation content(SyncUnitContentOperation operation) {
+        return new ContentOperation(operationId(operation.lamportClock(), operation.nodeId()), operation);
     }
 
-    /** The stored form: the serialized payload and the signature. */
-    public Operation toStoredOperation() {
-        var result = Sync.PersistedSyncUnitOperationProto.newBuilder();
-        if (authorization != null)
-            result.setAuthorization(persistAuthorization(authorization));
-        else
-            result.setContent(persistContent(content));
-        return new Operation(id, result.build().toByteArray(), signature());
-    }
-
-    public static SyncUnitOperation parse(byte[] payload) {
+    static SyncUnitOperation parse(byte[] payload) {
         try {
             var stored = Sync.PersistedSyncUnitOperationProto.parseFrom(payload);
             return switch (stored.getOperationCase()) {
@@ -68,25 +103,15 @@ public final class SyncUnitOperation {
         }
     }
 
-    /** Whether two operations carry the same ID and the same content. */
-    public static boolean same(SyncUnitOperation left, SyncUnitOperation right) {
-        if (!left.id.equals(right.id))
-            return false;
-        if (left.authorization != null && right.authorization != null) {
-            var a = left.authorization;
-            var b = right.authorization;
-            return a.unitId().equals(b.unitId()) && a.author().equals(b.author())
-                    && a.action() == b.action() && Objects.equals(a.subject(), b.subject())
-                    && a.role() == b.role() && Arrays.equals(a.signature(), b.signature());
-        }
-        if (left.content != null && right.content != null) {
-            var a = left.content;
-            var b = right.content;
-            return a.unitId().equals(b.unitId()) && a.author().equals(b.author())
-                    && a.kind() == b.kind() && a.key().equals(b.key())
-                    && Arrays.equals(a.payload(), b.payload()) && Arrays.equals(a.signature(), b.signature());
-        }
-        return false;
+    /** Whether two operations carry the same ID, variant, and serialized payload. */
+    static boolean same(SyncUnitOperation left, SyncUnitOperation right) {
+        return left == right || left != null && right != null && left.getClass() == right.getClass()
+                && left.id().equals(right.id())
+                && Arrays.equals(left.toStoredOperation().payload, right.toStoredOperation().payload);
+    }
+
+    private static OperationId operationId(long clock, NodeId nodeId) {
+        return new OperationId(clock, nodeId);
     }
 
     private static Sync.PersistedSyncUnitAuthorizationOperationProto persistAuthorization(

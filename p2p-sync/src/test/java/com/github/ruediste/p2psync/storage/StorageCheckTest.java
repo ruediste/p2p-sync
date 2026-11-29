@@ -146,7 +146,7 @@ class StorageCheckTest {
 
     /**
      * Verifies the standalone checker recognizes a node data file and registers
-     * both node root handles (blob index and unit-root registry), rather than
+     * both node root handles (blob root and unit-root registry), rather than
      * misreading it as a SimpleFuseFS file.
      */
     @Test

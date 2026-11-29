@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.node;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,9 +21,32 @@ import com.github.ruediste.p2psync.syncunit.SyncUnit;
 import com.github.ruediste.p2psync.syncunit.SyncUnitAuthorization;
 import com.github.ruediste.p2psync.syncunit.SyncUnitContentOperation;
 import com.github.ruediste.p2psync.syncunit.SyncUnitId;
+import com.github.ruediste.p2psync.syncunit.SyncUnitOperation;
 import com.github.ruediste.p2psync.syncunit.SyncUnitOperationTransfer;
+import com.github.ruediste.p2psync.syncunit.todolist.TodoListUnit;
 
 class SyncUnitTransferTest {
+    /**
+     * Verifies a newly constructed unit exposes an empty log and that opening a
+     * scratch log permits replay of its empty content state.
+     */
+    @Test
+    void newUnitStartsWithAnEmptyLogAndReplaysAfterOpeningScratch() {
+        try (var node = new Node(new Node.Network())) {
+            var handle = node.createNewUser("alice");
+            var id = SyncUnitId.create();
+            var unit = new TodoListUnit(node.syncUnits().host(), id, handle.data.userId());
+            var emptySource = new TodoListUnit(node.syncUnits().host(), id, handle.data.userId());
+
+            assertFalse(unit.operations().iterator().hasNext());
+            assertNull(unit.lastOperationId());
+
+            unit.openScratch(null);
+            unit.absorb(emptySource);
+            assertTrue(unit.listItems(handle.data.userId()).isEmpty());
+        }
+    }
+
     /**
      * Verifies a large content operation is served in budgeted segments and
      * resumes from the stored per-operation offset until it is complete.
@@ -46,8 +70,7 @@ class SyncUnitTransferTest {
             while (contentOperations(receiver).size() < contentOperations(source).size()) {
                 var fromClock = new TreeMap<String, Long>();
                 for (var operation : receiver.operations()) {
-                    String prefix = operation.authorization == null ? "c:" : "a:";
-                    fromClock.merge(prefix + operation.id.nodeKey, operation.id.clock, Math::max);
+                    fromClock.merge(operation.clockPrefix() + operation.id().nodeKey, operation.id().clock, Math::max);
                 }
                 var offsets = new TreeMap<String, Integer>();
                 receiver.partials().partials().forEach(partial -> offsets.put(
@@ -98,7 +121,8 @@ class SyncUnitTransferTest {
             var receiver = receiverWithAuthorizationOnly(node, source);
             var clocks = new TreeMap<String, Long>();
             for (var operation : receiver.operations())
-                clocks.merge("a:" + operation.id.nodeKey, operation.id.clock, Math::max);
+                if (operation instanceof SyncUnitOperation.AuthorizationOperation)
+                    clocks.merge(operation.clockPrefix() + operation.id().nodeKey, operation.id().clock, Math::max);
 
             var first = source.serveOperation(clocks, Map.of(), 64);
             var id = first.id;
@@ -186,7 +210,7 @@ class SyncUnitTransferTest {
             var contentClock = Map.of("c:" + first.id.nodeKey, first.id.clock);
             var next = source.serveOperation(contentClock, Map.of(), Integer.MAX_VALUE);
             assertTrue(next != null);
-            assertTrue(source.operation(next.id).authorization != null);
+            assertTrue(source.operation(next.id) instanceof SyncUnitOperation.AuthorizationOperation);
         }
     }
 
@@ -211,8 +235,8 @@ class SyncUnitTransferTest {
     private static List<SyncUnitContentOperation> contentOperations(SyncUnit unit) {
         var result = new ArrayList<SyncUnitContentOperation>();
         for (var operation : unit.operations())
-            if (operation.content != null)
-                result.add(operation.content);
+            if (operation instanceof SyncUnitOperation.ContentOperation contentOperation)
+                result.add(contentOperation.payload());
         return result;
     }
 }

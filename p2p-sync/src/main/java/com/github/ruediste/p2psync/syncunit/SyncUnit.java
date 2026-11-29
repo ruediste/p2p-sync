@@ -53,6 +53,7 @@ public abstract class SyncUnit {
     public final UserId creator;
 
     private OperationTree operationTree;
+    private boolean storageOpened;
     /**
      * Unfinished incoming operations; a unit and its scratch copies may share one
      * store, see {@link #copyTo}.
@@ -68,7 +69,8 @@ public abstract class SyncUnit {
         this.id = id;
         this.type = type;
         this.creator = creator;
-        authorization = SyncUnitAuthorization.replay(id, type, creator, List.of());
+        operationTree = new OperationTree(host.dataStorage());
+        authorization = SyncUnitAuthorization.initialState(type, creator);
     }
 
     // ---- what a subclass defines ----
@@ -185,12 +187,11 @@ public abstract class SyncUnit {
      * in the node data file and verifies the log by replaying it.
      */
     public final void openPersistent() {
-        if (operationTree == null)
-            operationTree = new OperationTree(host.dataStorage(),
-                    host.unitRoots().get(id, UnitRootStore.SYNC_UNIT_OPERATIONS));
-        if (partials == null)
-            partials = new PartialOperationStore(host.dataStorage(),
-                    host.unitRoots().get(id, UnitRootStore.PARTIAL_SYNC_UNIT_OPERATIONS));
+        requireStorageNotOpened();
+        operationTree = new OperationTree(host.dataStorage(),
+                host.unitRoots().get(id, UnitRootStore.SYNC_UNIT_OPERATIONS));
+        partials = new PartialOperationStore(host.dataStorage(),
+                host.unitRoots().get(id, UnitRootStore.PARTIAL_SYNC_UNIT_OPERATIONS));
         replayOperations();
     }
 
@@ -201,8 +202,15 @@ public abstract class SyncUnit {
      * of the node.
      */
     public final void openScratch(PartialOperationStore partials) {
+        requireStorageNotOpened();
         operationTree = new OperationTree(host.dataStorage());
         this.partials = partials;
+    }
+
+    private void requireStorageNotOpened() {
+        if (storageOpened)
+            throw new IllegalStateException("SyncUnit storage can only be opened once");
+        storageOpened = true;
     }
 
     /**
@@ -251,9 +259,6 @@ public abstract class SyncUnit {
     // ---- the operation log ----
 
     public final Iterable<SyncUnitOperation> operations() {
-        // todo: tree can be null? Why not always initialized?
-        if (operationTree == null)
-            return List.of();
         return () -> new Iterator<>() {
             private final Iterator<Operation> source = operationTree.operations().iterator();
 
@@ -270,17 +275,17 @@ public abstract class SyncUnit {
     }
 
     public final SyncUnitOperation operation(OperationId id) {
-        var stored = operationTree == null ? null : operationTree.get(id);
+        var stored = operationTree.get(id);
         return stored == null ? null : SyncUnitOperation.parse(stored.payload);
     }
 
     public final boolean hasOperation(OperationId id) {
-        return operationTree != null && operationTree.contains(id);
+        return operationTree.contains(id);
     }
 
     /** The last operation of the log, or null if it is empty. */
     public final OperationId lastOperationId() {
-        return operationTree == null ? null : operationTree.lastId();
+        return operationTree.lastId();
     }
 
     /** The Lamport clock of the last operation of the log, 0 if it is empty. */
@@ -290,12 +295,12 @@ public abstract class SyncUnit {
     }
 
     public final byte[] operationPayload(OperationId id) {
-        var operation = operationTree == null ? null : operationTree.get(id);
+        var operation = operationTree.get(id);
         return operation == null ? null : operation.payload;
     }
 
     public final long operationRootOffset() {
-        return operationTree == null ? 0 : operationTree.rootOffset();
+        return operationTree.rootOffset();
     }
 
     /**
@@ -305,8 +310,7 @@ public abstract class SyncUnit {
     public final Map<String, Long> maxOperationClocks() {
         var result = new TreeMap<String, Long>();
         for (var operation : operations()) {
-            String prefix = operation.authorization == null ? "c:" : "a:";
-            result.merge(prefix + operation.id.nodeKey, operation.id.clock, Math::max);
+            result.merge(operation.clockPrefix() + operation.id().nodeKey, operation.id().clock, Math::max);
         }
         return result;
     }
@@ -318,15 +322,13 @@ public abstract class SyncUnit {
      * @throws IllegalArgumentException if a different operation has the same ID
      */
     final SyncUnitOperation putOperation(SyncUnitOperation operation) {
-        if (operationTree == null)
-            throw new IllegalStateException("SyncUnit operation tree is not initialized");
-        var previous = operation(operation.id);
+        var previous = operation(operation.id());
         if (previous != null) {
             if (!SyncUnitOperation.same(previous, operation))
                 throw new IllegalArgumentException("Conflicting SyncUnit operations share an ID");
             return previous;
         }
-        operationTree.put(operation.id, operation.toStoredOperation());
+        operationTree.put(operation.id(), operation.toStoredOperation());
         return null;
     }
 
@@ -354,31 +356,29 @@ public abstract class SyncUnit {
         // the correct state based on the operations in the logs.
         var authorizationReplay = SyncUnitAuthorization.newReplay(id, type, creator);
         var contentReplay = startContentReplay();
-        // todo: spurious if, operations() is empty if tree is null
-        if (operationTree != null) {
-            // todo: always start at the beginning? Consider log truncation
-            for (var operation : operations()) {
-                if (operation.authorization != null) {
-                    if (!operation.authorization.unitId().equals(id))
-                        throw new IllegalArgumentException("SyncUnit authorization operation belongs to "
-                                + operation.authorization.unitId() + ", expected " + id);
-                    authorizationReplay.apply(operation.authorization);
-                    continue;
-                }
-                var content = operation.content;
-                if (!content.unitId().equals(id))
-                    throw new IllegalArgumentException("SyncUnit content operation belongs to "
-                            + content.unitId() + ", expected " + id);
-                if (!content.hasValidSignature())
-                    throw new IllegalArgumentException("Invalid SyncUnit content operation signature");
-                var action = contentAction(content.kind());
-                if (action == null)
-                    throw new IllegalArgumentException("Content operation does not match SyncUnit type");
-                if (!authorizationReplay.isAuthorized(content.author(), action))
-                    throw new IllegalArgumentException("User is not authorized for SyncUnit content operation");
-                if (contentReplay != null)
-                    contentReplay.accept(operation.id, content);
+        // todo: always start at the beginning? Consider log truncation
+        for (var operation : operations()) {
+            if (operation instanceof SyncUnitOperation.AuthorizationOperation authorizationOperation) {
+                var authorization = authorizationOperation.payload();
+                if (!authorization.unitId().equals(id))
+                    throw new IllegalArgumentException("SyncUnit authorization operation belongs to "
+                            + authorization.unitId() + ", expected " + id);
+                authorizationReplay.apply(authorization);
+                continue;
             }
+            var content = ((SyncUnitOperation.ContentOperation) operation).payload();
+            if (!content.unitId().equals(id))
+                throw new IllegalArgumentException("SyncUnit content operation belongs to "
+                        + content.unitId() + ", expected " + id);
+            if (!content.hasValidSignature())
+                throw new IllegalArgumentException("Invalid SyncUnit content operation signature");
+            var action = contentAction(content.kind());
+            if (action == null)
+                throw new IllegalArgumentException("Content operation does not match SyncUnit type");
+            if (!authorizationReplay.isAuthorized(content.author(), action))
+                throw new IllegalArgumentException("User is not authorized for SyncUnit content operation");
+            if (contentReplay != null)
+                contentReplay.accept(operation.id(), content);
         }
         authorization = authorizationReplay.state();
         if (contentReplay != null)
@@ -388,8 +388,8 @@ public abstract class SyncUnit {
     private void replayAuthorization() {
         var authorizationOperations = new ArrayList<SyncUnitAuthorization.Operation>();
         for (var operation : operations())
-            if (operation.authorization != null)
-                authorizationOperations.add(operation.authorization);
+            if (operation instanceof SyncUnitOperation.AuthorizationOperation authorizationOperation)
+                authorizationOperations.add(authorizationOperation.payload());
         authorization = SyncUnitAuthorization.replayOrdered(id, type, creator, authorizationOperations);
     }
 
@@ -429,7 +429,7 @@ public abstract class SyncUnit {
         putOperation(syncUnitOperation);
         replayAuthorization();
         if (!authorization.lastOperationAccepted()) {
-            removeOperation(syncUnitOperation.id);
+            removeOperation(syncUnitOperation.id());
             replayAuthorization();
             throw new IllegalArgumentException("User is not authorized to " + action + " this " + type);
         }
@@ -497,7 +497,7 @@ public abstract class SyncUnit {
         if (usesActiveNodeSet())
             copy.activeNodeSet = activeNodeSet.copy();
         for (var operation : operations())
-            if (includeContent || operation.authorization != null)
+            if (includeContent || operation instanceof SyncUnitOperation.AuthorizationOperation)
                 copy.putOperation(operation);
         copy.replayOperations();
         return copy;
@@ -531,11 +531,11 @@ public abstract class SyncUnit {
             if (validation.authorization.members().keySet().stream().noneMatch(host::hostsUser))
                 throw new IllegalArgumentException("This node is not a member of the SyncUnit");
             for (var operation : validation.operations()) {
-                if (operation(operation.id) != null)
+                if (operation(operation.id()) != null)
                     continue;
                 putOperation(operation);
-                if (operation.content != null)
-                    applyContent(operation.content);
+                if (operation instanceof SyncUnitOperation.ContentOperation contentOperation)
+                    applyContent(contentOperation.payload());
             }
             replayOperations();
             advanceClock(incoming.clock);
@@ -567,7 +567,7 @@ public abstract class SyncUnit {
                 return;
             var clocks = new TreeMap<String, Long>();
             for (var operation : operations())
-                clocks.merge(operation.id.nodeKey, operation.id.clock, Math::max);
+                clocks.merge(operation.id().nodeKey, operation.id().clock, Math::max);
             if (activeNodeSet.updateLeaving(host.nodeId(), clocks, this::tick))
                 host.observeClock(clock);
         }
@@ -578,10 +578,10 @@ public abstract class SyncUnit {
     /** The first authorization operation beyond the given per-source clocks. */
     public final SyncUnitOperation nextAuthorization(Map<String, Long> fromClock) {
         for (var operation : operations()) {
-            if (operation.authorization == null)
+            if (!(operation instanceof SyncUnitOperation.AuthorizationOperation))
                 continue;
-            String source = "a:" + operation.id.nodeKey;
-            if (operation.id.clock > fromClock.getOrDefault(source, 0L))
+            String source = operation.clockPrefix() + operation.id().nodeKey;
+            if (operation.id().clock > fromClock.getOrDefault(source, 0L))
                 return operation;
         }
         return null;
@@ -593,10 +593,10 @@ public abstract class SyncUnit {
      */
     public final SyncUnitOperation nextOperationToSend(OperationId after, Map<String, Long> peerClocks) {
         for (var operation : operations()) {
-            if (after != null && operation.id.compareTo(after) <= 0)
+            if (after != null && operation.id().compareTo(after) <= 0)
                 continue;
-            String source = (operation.authorization == null ? "c:" : "a:") + operation.id.nodeKey;
-            if (operation.id.clock > peerClocks.getOrDefault(source, 0L))
+            String source = operation.clockPrefix() + operation.id().nodeKey;
+            if (operation.id().clock > peerClocks.getOrDefault(source, 0L))
                 return operation;
         }
         return null;
@@ -605,8 +605,8 @@ public abstract class SyncUnit {
     public final SyncUnitOperationTransfer serveOperation(Map<String, Long> fromClock,
             Map<String, Integer> offsets, int byteBudget) {
         for (var operation : operations()) {
-            var operationId = operation.id;
-            String source = (operation.authorization == null ? "c:" : "a:") + operationId.nodeKey;
+            var operationId = operation.id();
+            String source = operation.clockPrefix() + operationId.nodeKey;
             if (operationId.clock <= fromClock.getOrDefault(source, 0L))
                 continue;
             int offset = offsets.getOrDefault(operationId.offsetKey(), 0);
@@ -620,8 +620,8 @@ public abstract class SyncUnit {
         var operation = nextAuthorization(fromClock);
         if (operation == null)
             return null;
-        int offset = offsets.getOrDefault(operation.id.offsetKey(), 0);
-        return createTransfer(operation.id, offset, byteBudget);
+        int offset = offsets.getOrDefault(operation.id().offsetKey(), 0);
+        return createTransfer(operation.id(), offset, byteBudget);
     }
 
     /** A segment of an operation; null if no byte fits into the budget. */
@@ -686,7 +686,7 @@ public abstract class SyncUnit {
         if (payload.length != transfer.totalLength)
             throw new IllegalArgumentException("Incomplete SyncUnit operation marked complete");
         var operation = SyncUnitOperation.parse(payload);
-        if (!operation.id.equals(transfer.id))
+        if (!operation.id().equals(transfer.id))
             throw new IllegalArgumentException("SyncUnit operation ID does not match its transfer");
         var previous = putOperation(operation);
         try {

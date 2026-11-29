@@ -49,9 +49,6 @@ public class Node implements AutoCloseable {
     public PeerId peerId;
     private PrivKey peerPrivateKey;
     public DataStorage dataStorage;
-    // todo: for just a single binary blob, which is replaced on every write, a
-    // linked list of
-    // blocks would be simpler and more efficient
     public BlobStorage storage;
     private UnitRootStore unitRoots;
     private SyncUnitRegistry syncUnits;
@@ -102,7 +99,7 @@ public class Node implements AutoCloseable {
             dataStorage.open(dataFile.toString());
             storage.restoreRoot();
             unitRoots.restoreRoot();
-            var stateBytes = storage.get(BlobStorage.NODE_STATE_ID);
+            var stateBytes = storage.get();
             if (stateBytes.isEmpty()) {
                 network.nodes.put(peerId, this);
                 persistState();
@@ -1636,7 +1633,7 @@ public class Node implements AutoCloseable {
         }
         persistUserOperationTrees();
         syncUnits.addMetadata(state);
-        storage.put(BlobStorage.NODE_STATE_ID, state.build());
+        storage.put(state.build().toByteArray());
         unitRoots.flush();
         storage.commit();
     }

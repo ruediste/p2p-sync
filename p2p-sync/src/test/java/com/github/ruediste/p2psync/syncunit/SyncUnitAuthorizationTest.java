@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -116,7 +117,7 @@ class SyncUnitAuthorizationTest {
                 var lastManagerTriesToLeave = operation(8, manager, SyncUnitAuthorization.Action.REMOVE_MEMBER,
                                 managerId, null);
 
-                var state = SyncUnitAuthorization.replay(sharedUnitId, SyncUnitAuthorization.Type.MESSAGE_CHANNEL,
+                var state = SyncUnitAuthorization.replayOrdered(sharedUnitId, SyncUnitAuthorization.Type.MESSAGE_CHANNEL,
                                 creatorId, List.of(inviteMember, acceptMember, inviteManager, acceptManager,
                                                 managerRemovesOtherManager, removedManagerTriesToSend,
                                                 memberTriesToInvite,
@@ -161,14 +162,16 @@ class SyncUnitAuthorizationTest {
                                 strangerId,
                                 SyncUnitAuthorization.Role.EDITOR);
 
-                var inOrder = SyncUnitAuthorization.replay(sharedUnitId, SyncUnitAuthorization.Type.SHARED_FOLDER,
+                var inOrder = SyncUnitAuthorization.replayOrdered(sharedUnitId,
+                                SyncUnitAuthorization.Type.SHARED_FOLDER,
                                 creatorId,
-                                List.of(invite, accept, modifyBeforeRoleChange, unauthorizedRoleChange, demote,
+                                ordered(invite, accept, modifyBeforeRoleChange, unauthorizedRoleChange, demote,
                                                 modifyAfterDemotion, remove, viewAfterRemoval, foreignUnitInvite));
-                var outOfOrder = SyncUnitAuthorization.replay(sharedUnitId, SyncUnitAuthorization.Type.SHARED_FOLDER,
+                var outOfOrder = SyncUnitAuthorization.replayOrdered(sharedUnitId,
+                                SyncUnitAuthorization.Type.SHARED_FOLDER,
                                 creatorId,
-                                List.of(viewAfterRemoval, remove, modifyAfterDemotion, demote, unauthorizedRoleChange,
-                                                modifyBeforeRoleChange, accept, invite));
+                                ordered(viewAfterRemoval, remove, modifyAfterDemotion, demote,
+                                                unauthorizedRoleChange, modifyBeforeRoleChange, accept, invite));
 
                 assertEquals(inOrder.members(), outOfOrder.members());
                 assertEquals(inOrder.pendingInvitations(), outOfOrder.pendingInvitations());
@@ -182,6 +185,14 @@ class SyncUnitAuthorizationTest {
                 return SyncUnitAuthorization.Operation.sign(sharedUnitId, clock, NodeId.fromBytes(new byte[32]),
                                 privateKeys.get(author),
                                 action, subject, role);
+        }
+
+        private static List<SyncUnitAuthorization.Operation> ordered(
+                        SyncUnitAuthorization.Operation... operations) {
+                return java.util.Arrays.stream(operations)
+                                .sorted(Comparator.comparingLong(SyncUnitAuthorization.Operation::lamportClock)
+                                                .thenComparing(SyncUnitAuthorization.Operation::nodeId))
+                                .toList();
         }
 
         private static boolean authorized(SyncUnitAuthorization.Type type, UserId creator,

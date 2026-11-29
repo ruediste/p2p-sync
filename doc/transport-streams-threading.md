@@ -19,10 +19,7 @@ talks to at most a few hundred peers, each peer connection carrying a modest num
 multiplexed streams): a virtual thread blocked on a socket read consumes no OS thread while
 parked, so "one thread per connection, one thread per stream" scales to the numbers this system
 actually needs, while letting every layer — multistream-select, the Noise handshake, the Yamux
-muxer — be written as plain, sequential, blocking Java code. A 3-message Noise handshake is
-_inherently_ three blocking round-trips; writing it as a Netty handler reacting to
-`channelRead` events is not simpler than `NoiseXXHandshake.run(in, out)`, and virtual threads
-mean it doesn't cost anything either.
+muxer — be written as plain, sequential, blocking Java code.
 
 Consequently: **no Netty dependency anywhere in this project.** No `ByteBuf`/`Unpooled`, no
 `Channel`/`ChannelPipeline`/`ChannelHandler`, no `EventLoopGroup`/`Bootstrap`/`ServerBootstrap`,
