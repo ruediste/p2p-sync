@@ -3,22 +3,6 @@
   "configurations": [
     {
       "type": "java",
-      "name": "Simple FUSE Filesystem",
-      "request": "launch",
-      "mainClass": "com.github.ruediste.p2psync.storage.SimpleFuseMain",
-      "preLaunchTask": "Build p2p-sync for launch",
-      "classPaths": [
-        "${workspaceFolder}/p2p-sync/target/classes",
-        "${workspaceFolder}/p2p-sync/target/dependency/*"
-      ],
-      "modulePaths": [],
-      "cwd": "${workspaceFolder}",
-      "console": "integratedTerminal",
-      // "args": ["${input:fuseBackingFile}", "${input:fuseMountDirectory}"]
-      "args": ["files.db", "mount"]
-    },
-    {
-      "type": "java",
       "name": "FSCK",
       "request": "launch",
       "mainClass": "com.github.ruediste.p2psync.storage.StorageCheckMain",
@@ -47,7 +31,8 @@
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       // "args": ["${input:nodeDataDirectory}", "${input:nodeMountDirectory}"]
-      "args": ["--drive", "9222", "node.db", "mount"]
+      // "args": ["--drive", "9222", "node.db", "mount"]
+      "args": ["--drive", "9222"]
     },
     {
       "type": "java",
@@ -64,14 +49,6 @@
       "console": "integratedTerminal",
       // "args": ["${input:nodeDataDirectory}", "${input:nodeMountDirectory}"]
       "args": ["node2.db", "mount2"]
-    },
-    {
-      "type": "java",
-      "name": "JReact Storybook",
-      "request": "launch",
-      "mainClass": "com.github.ruediste.jreact.storybook.Storybook",
-      "projectName": "jreact-storybook",
-      "vmArgs": "-XX:+EnableDynamicAgentLoading"
     }
   ],
   "inputs": [

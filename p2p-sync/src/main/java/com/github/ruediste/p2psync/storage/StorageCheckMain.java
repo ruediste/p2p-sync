@@ -4,8 +4,6 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import com.github.ruediste.p2psync.node.Node;
-
 /**
  * Runs a read-only {@link StorageCheck} on a SimpleFuseFS backing file or a
  * node data file and prints the result and block statistics. Do not run on a
@@ -33,31 +31,10 @@ public class StorageCheckMain {
             return 2;
         }
         var storage = new DataStorage();
-        if (isNodeFile(backingFile)) {
-            Node.registerStorageCheckHandles(storage);
-        } else {
-            storage.getRootRefHandle(SimpleFuseFS.TREE_ROOT_HANDLE_ID, DataStorage.Area.META,
-                    FileTree.BLOCK_TYPE);
-        }
+        // todo: register storage check handles
         var report = StorageCheck.check(storage, backingFile.toString());
         report.print(out);
         return report.isOk() ? 0 : 1;
     }
 
-    /**
-     * Node data files register reference handle 2 (the unit-root registry) and
-     * long handle 3 (the SyncUnit counter); SimpleFuseFS files only use handle 1.
-     */
-    private static boolean isNodeFile(Path backingFile) {
-        var probe = new DataStorage();
-        try {
-            probe.openReadOnly(backingFile.toString());
-            return probe.rootBlock.refHandles.handleIds.contains(2)
-                    || probe.rootBlock.longHandleIds.values.contains(3);
-        } catch (RuntimeException e) {
-            return false;
-        } finally {
-            probe.close();
-        }
-    }
 }

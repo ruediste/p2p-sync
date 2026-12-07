@@ -32,15 +32,12 @@ import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JList;
-import javax.swing.JTable;
 import javax.swing.JTabbedPane;
+import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 
-import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.NodeFuseFS;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -54,30 +51,20 @@ public final class SwingDriveServer implements AutoCloseable {
     private static final long EDT_TIMEOUT_SECONDS = 10;
 
     private final Supplier<? extends Component> rootSupplier;
-    private final NodeFuseFS filesystem;
-    private final Node node;
     private final HttpServer server;
     private final ExecutorService executor;
 
-    private SwingDriveServer(Supplier<? extends Component> rootSupplier, NodeFuseFS filesystem, Node node, int port)
-            throws IOException {
+    private SwingDriveServer(Supplier<? extends Component> rootSupplier, int port) throws IOException {
         this.rootSupplier = Objects.requireNonNull(rootSupplier, "rootSupplier");
-        this.filesystem = Objects.requireNonNull(filesystem, "filesystem");
-        this.node = node;
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         executor = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(executor);
         server.createContext("/", this::handle);
     }
 
-    public static SwingDriveServer start(int port, Supplier<? extends Component> rootSupplier,
-            NodeFuseFS filesystem) throws IOException {
-        return start(port, rootSupplier, filesystem, null);
-    }
-
-    public static SwingDriveServer start(int port, Supplier<? extends Component> rootSupplier,
-            NodeFuseFS filesystem, Node node) throws IOException {
-        var result = new SwingDriveServer(rootSupplier, filesystem, node, port);
+    public static SwingDriveServer start(int port, Supplier<? extends Component> rootSupplier)
+            throws IOException {
+        var result = new SwingDriveServer(rootSupplier, port);
         result.server.start();
         return result;
     }
@@ -104,44 +91,18 @@ public final class SwingDriveServer implements AutoCloseable {
                         "description", "Development HTTP bridge for the p2p-sync Swing UI",
                         "endpoints", List.of(
                                 "GET /state",
-                                "GET /peer",
-                                "POST /network/pause",
-                                "POST /network/resume",
                                 "GET /ui",
                                 "GET /screenshot",
-                                "GET /ui/query?role=button&text=Sync%20now",
+                                "GET /ui/query?role=button&text=Quit",
                                 "POST /ui/click",
                                 "POST /ui/type",
                                 "POST /ui/select",
-                                "POST /ui/key",
-                                "GET /fs/list?path=/alice",
-                                "GET /fs/stat?path=/alice/home",
-                                "GET /fs/content?path=/alice/home/file.txt",
-                                "PUT /fs/content?path=/alice/home/file.txt",
-                                "POST /fs/file?path=/alice/home/new.txt",
-                                "POST /fs/directory?path=/alice/home/new-dir",
-                                "POST /fs/move?from=/a&to=/b",
-                                "DELETE /fs?path=/a&recursive=true")));
+                                "POST /ui/key")));
                 return;
             }
             if (path.equals("/state")) {
                 requireMethod(method, "GET");
                 sendJson(exchange, 200, state());
-                return;
-            }
-            if (path.equals("/peer")) {
-                requireMethod(method, "GET");
-                sendJson(exchange, 200, networkState());
-                return;
-            }
-            if (path.equals("/network/pause")) {
-                requireMethod(method, "POST");
-                sendJson(exchange, 200, pauseNetwork());
-                return;
-            }
-            if (path.equals("/network/resume")) {
-                requireMethod(method, "POST");
-                sendJson(exchange, 200, resumeNetwork());
                 return;
             }
             if (path.equals("/ui")) {
@@ -181,66 +142,9 @@ public final class SwingDriveServer implements AutoCloseable {
                 sendJson(exchange, 200, key(request, query));
                 return;
             }
-            if (path.equals("/fs/list")) {
-                requireMethod(method, "GET");
-                sendJson(exchange, 200, listFilesystem(query));
-                return;
-            }
-            if (path.equals("/fs/stat")) {
-                requireMethod(method, "GET");
-                var stat = filesystem.stat(required(query, "path"));
-                sendJson(exchange, 200, entryMap(stat));
-                return;
-            }
-            if (path.equals("/fs/content")) {
-                if (method.equals("GET")) {
-                    byte[] content = filesystem.readFile(required(query, "path"));
-                    sendBytes(exchange, 200, "application/octet-stream", content);
-                    return;
-                }
-                if (method.equals("PUT")) {
-                    byte[] content = readBody(exchange);
-                    String file = required(query, "path");
-                    filesystem.writeFile(file, content);
-                    sendJson(exchange, 200, Map.of("ok", true, "path", file, "size", content.length));
-                    return;
-                }
-                throw new ApiException(405, "Use GET or PUT for /fs/content");
-            }
-            if (path.equals("/fs/file")) {
-                requireMethod(method, "POST");
-                String file = required(query, "path");
-                filesystem.createFile(file);
-                sendJson(exchange, 200, entryMap(filesystem.stat(file)));
-                return;
-            }
-            if (path.equals("/fs/directory")) {
-                requireMethod(method, "POST");
-                String directory = required(query, "path");
-                filesystem.createDirectory(directory);
-                sendJson(exchange, 200, entryMap(filesystem.stat(directory)));
-                return;
-            }
-            if (path.equals("/fs/move")) {
-                requireMethod(method, "POST");
-                filesystem.move(required(query, "from"), required(query, "to"));
-                sendJson(exchange, 200, Map.of("ok", true));
-                return;
-            }
-            if (path.equals("/fs")) {
-                requireMethod(method, "DELETE");
-                String target = required(query, "path");
-                filesystem.delete(target, Boolean.parseBoolean(query.getOrDefault("recursive", "false")));
-                sendJson(exchange, 200, Map.of("ok", true, "path", target));
-                return;
-            }
             throw new ApiException(404, "Unknown endpoint " + path);
         } catch (ApiException error) {
             sendJson(exchange, error.status, Map.of("error", error.getMessage()));
-        } catch (NodeFuseFS.FsException error) {
-            sendJson(exchange, httpStatus(error.errno()), Map.of(
-                    "error", "Filesystem error " + error.errno(),
-                    "errno", error.errno()));
         } catch (IllegalArgumentException error) {
             sendJson(exchange, 400, Map.of("error", error.getMessage() == null ? "Bad request" : error.getMessage()));
         } catch (Throwable error) {
@@ -249,19 +153,6 @@ public final class SwingDriveServer implements AutoCloseable {
         } finally {
             exchange.close();
         }
-    }
-
-    private static int httpStatus(int errno) {
-        if (errno == ru.serce.jnrfuse.ErrorCodes.ENOENT())
-            return 404;
-        if (errno == ru.serce.jnrfuse.ErrorCodes.EACCES() || errno == ru.serce.jnrfuse.ErrorCodes.EPERM())
-            return 403;
-        if (errno == ru.serce.jnrfuse.ErrorCodes.EEXIST()
-                || errno == ru.serce.jnrfuse.ErrorCodes.ENOTEMPTY())
-            return 409;
-        if (errno == ru.serce.jnrfuse.ErrorCodes.EIO())
-            return 500;
-        return 400;
     }
 
     private Component root() {
@@ -331,78 +222,10 @@ public final class SwingDriveServer implements AutoCloseable {
                 window.put("height", frame.getHeight());
             }
             result.put("window", window);
-
-            findNamed(root, "status").map(SwingUiInspector::componentText).ifPresent(text -> result.put("status", text));
-            findNamed(root, "pending").map(SwingUiInspector::componentText).ifPresent(text -> result.put("pending", text));
-            findNamed(root, "peer").map(SwingUiInspector::componentText).ifPresent(text -> result.put("peer", text));
-            findNamed(root, "users").ifPresent(component -> result.put("users", listState(component)));
-            findNamed(root, "workspace-sections")
-                    .ifPresent(component -> result.put("workspaceSections", listState(component)));
-            findNamed(root, "sync-now")
-                    .ifPresent(component -> result.put("syncEnabled", component.isEnabled()));
-            if (node != null) {
-                result.put("peerId", node.peerId.toBase58());
-                result.put("networkPaused", node.isRemotePaused());
-            }
+            findNamed(root, "status").map(SwingUiInspector::componentText)
+                    .ifPresent(text -> result.put("status", text));
             return result;
         });
-    }
-
-    private Map<String, Object> networkState() {
-        Node node = requireNode();
-        var result = new LinkedHashMap<String, Object>();
-        result.put("peerId", node.peerId.toBase58());
-        result.put("started", node.isRemoteStarted());
-        result.put("paused", node.isRemotePaused());
-        result.put("listenAddresses", node.remoteListenAddresses().stream().map(Multiaddr::toString).toList());
-        return result;
-    }
-
-    private Map<String, Object> pauseNetwork() {
-        Node node = requireNode();
-        try {
-            node.pauseRemote();
-        } catch (IllegalStateException error) {
-            throw new ApiException(409, error.getMessage());
-        }
-        var result = networkState();
-        result.put("ok", true);
-        return result;
-    }
-
-    private Map<String, Object> resumeNetwork() {
-        Node node = requireNode();
-        try {
-            node.resumeRemote();
-        } catch (IllegalStateException error) {
-            throw new ApiException(409, error.getMessage());
-        }
-        var result = networkState();
-        result.put("ok", true);
-        return result;
-    }
-
-    private Node requireNode() {
-        if (node == null)
-            throw new ApiException(501, "Network control is not available; start SwingDrive with a node");
-        return node;
-    }
-
-    private static Map<String, Object> listState(Component component) {
-        var result = new LinkedHashMap<String, Object>();
-        if (component instanceof JList<?> list) {
-            result.put("count", list.getModel().getSize());
-            result.put("selectedIndex", list.getSelectedIndex());
-            var items = new ArrayList<String>();
-            for (int index = 0; index < list.getModel().getSize(); index++)
-                items.add(SwingUiInspector.listItemText(list, index));
-            result.put("items", items);
-            if (list.getSelectedIndex() >= 0 && list.getSelectedIndex() < items.size())
-                result.put("selectedText", items.get(list.getSelectedIndex()));
-        } else {
-            result.put("text", SwingUiInspector.componentText(component));
-        }
-        return result;
     }
 
     private static java.util.Optional<Component> findNamed(Component root, String name) {
@@ -650,30 +473,6 @@ public final class SwingDriveServer implements AutoCloseable {
         return result;
     }
 
-    private Object listFilesystem(Map<String, String> query) {
-        String path = required(query, "path");
-        NodeFuseFS.FsEntry stat = filesystem.stat(path);
-        var result = new LinkedHashMap<String, Object>();
-        result.put("path", path);
-        result.put("kind", stat.directory() ? "directory" : "file");
-        result.put("size", stat.size());
-        if (stat.directory()) {
-            var entries = new ArrayList<Map<String, Object>>();
-            for (var entry : filesystem.list(path))
-                entries.add(entryMap(entry));
-            result.put("entries", entries);
-        }
-        return result;
-    }
-
-    private static Map<String, Object> entryMap(NodeFuseFS.FsEntry entry) {
-        var result = new LinkedHashMap<String, Object>();
-        result.put("name", entry.name());
-        result.put("kind", entry.directory() ? "directory" : "file");
-        result.put("size", entry.size());
-        return result;
-    }
-
     private static boolean hasSelector(Map<String, Object> request, Map<String, String> query) {
         if (request.get("selector") != null)
             return true;
@@ -783,13 +582,6 @@ public final class SwingDriveServer implements AutoCloseable {
                 throw new ApiException(413, "Request body exceeds " + MAX_BODY_BYTES + " bytes");
             return body;
         }
-    }
-
-    private static String required(Map<String, String> query, String key) {
-        String value = query.get(key);
-        if (value == null || value.isEmpty())
-            throw new ApiException(400, "Missing query parameter '" + key + "'");
-        return value;
     }
 
     private static void requireMethod(String actual, String expected) {
