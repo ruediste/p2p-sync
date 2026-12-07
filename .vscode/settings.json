@@ -184,5 +184,6 @@
     "iex": false,
     "javap": true,
     "set": true
-  }
+  },
+  "markdown.validate.enabled": true
 }

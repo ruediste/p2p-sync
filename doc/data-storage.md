@@ -1,205 +1,142 @@
-# DataStorage file format
+## Data Storage
 
-`DataStorage` is a btrfs-inspired, copy-on-write, single-writer store. Classes:
-`DataStorage`, `RootBlock`, `SlotBlock`, `BlockType`, `BTree`, `RefCountUpdates`,
-`RefMode` (package `com.github.ruediste.p2psync.storage`).
+The system uses a custom storage system designed to provide crash protection and snapshot features. The whole system is designed around a single writer/multiple readers model. The system follows a copy-on-write approach, conceptually heavily inspired by btrfs. The main primitive used is a B+ tree with dynamic value size and shadowing.
 
-## Superblock (offset 0, 4096 bytes)
+The following main concepts are used:
 
-| Field | Type | Notes |
-| --- | --- | --- |
-| magic | 16 bytes | `d6 1b 52 d5 6d c6 7e 4f fd 40 c6 d8 f5 ee 03 db` |
-| version | uint64 | `FORMAT_VERSION = 1`; a mismatch refuses to open |
-| rootBlock | uint64 | file offset of the committed root block |
-| dataBlockSize | int32 | default 4096 |
-| metaBlockSize | int32 | default 16384 |
-| systemBlockSize | int32 | default 4096 |
+- `FreeSpaceTree`s: There are separate free space trees for data, metadata, and system blocks. They keep track of the free space in the respective area.
+- `RefCountTree`: Keeps track of the reference counts for each block, ensuring that blocks are not prematurely freed while still in use.
 
-Block sizes live in the superblock (they are needed to read the root block).
-All structs are encoded with `ByteBuffer` default order, i.e.
-**big-endian**, except B+tree node blocks, whose structural fields are
-**little-endian**. There is **no padding/alignment inside blocks**.
+### Data Areas
 
-## Areas and file layout
+The storage is organized into three different areas: system, meta and data. Each area has its own block size and its own free space tree. When an area runs out of free blocks, the data file is extended and the new blocks are added to the respective free space tree.
 
-Three areas with their own block size and free-space tree:
+### Data File and Root Structures
 
-| Area | Block size | Initial size | Holds |
-| --- | --- | --- | --- |
-| `SYSTEM` | 4 KiB | 32 KiB | root block, info block |
-| `META` | 16 KiB | 2 MiB | all trees (free-space trees, ref-count tree, operation trees, GUID maps, FileTree nodes, unit root registry, deferred lists) |
-| `DATA` | 4 KiB | 8 MiB | file data/extents, operation payload blocks, blob chain blocks |
+All data is stored in a single data file. It starts with the superblock:
 
-`format(...)` lays the areas out contiguously after the superblock, sets the file
-length to the end of `DATA`, seeds a small META bootstrap pool (up to 256 blocks)
-and stores the rest of the initial space as free extents in the free-space trees.
-When an area runs out of blocks, `extend(area)` appends at least 1 MiB (and at
-least 256 blocks) to the end of the file and records it as a free extent. Because
-areas are appended in the order they grow, a file is not area-partitioned over
-its whole life — only the free-space trees know which blocks belong to which
-area.
-
-## Root block
-
-There is a new root block for every commit. It is a `SlotBlock` (see `Typed blocks, slots and blocking`) with
-the following slots, in serialization order:
-
-```
-dataFreeSpaceTree      uint64  (EXCLUSIVE, uncounted root pointer)
-metaFreeSpaceTree      uint64
-systemFreeSpaceTree    uint64
-refCountTree           uint64
-infoBlock              uint64  (counted ref, Area.SYSTEM)
-fileLength             uint64  committed file length
-systemDeferredFreeBlockList    uint64
-metaDeferredFreeBlockList      uint64
-dataDeferredFreeBlockList      uint64
-pendingMetaFreeTreeRemovalList uint64
-refHandles             uint16 handle id count, then uint16 handle ids,
-                       then uint16 offset count, then uint64 offsets
-longHandleIds          uint16 count + uint16 ids
-longHandles            uint16 count + uint64 values
+```C
+// padded to 4KB, located at the beginning of the data file
+struct Superblock {
+    byte magic[16]; // 0xd61b52d56dc67e4ffd40c6d8f5ee03db
+    uint64_t version; // Version of the file format
+    uint64_t rootBlock;   // offset of the root block within the file
+};
 ```
 
-The fixed payload before any handles is 88 bytes. Every registered ref or
-long handle adds 10 bytes (a uint16 id plus a uint64 value/offset), so the
-SYSTEM block size must be at least `88 + 10 * handleCount`. Format, open and
-commit validate the actual root block size against the SYSTEM block size.
+The root block contains pointers to the various trees and the info block. A new root block is created whenever a transaction is commited. The commit happens at the moment the superblock is updated with the offset of the new root block.
 
-`refHandles`/`longHandles` are how applications persist their own roots: the
-application registers `getRootRefHandle(id, area, blockType)`, writes the block
-through the handle, and the handle's offset is stored in the root block. 
+```C
+// system space
+struct RootBlock {
+    uint64_t dataFreeSpaceTree;
+    uint64_t dataFreeList;
+    uint64_t dataReservedList;
 
-## Info block
+    uint64_t metaFreeSpaceTree;
+    uint64_t metaFreeList;
+    uint64_t metaReservedList;
 
-Currently only one field: `inlineDataThreshold` (int32, 16384). It is separated
-from the root block because it changes rarely, and it is what `FileTree` uses to
-decide between inline and extent storage for file data.
+    uint64_t systemFreeSpaceTree;
+    uint64_t systemFreeList;
+    uint64_t systemReservedList;
 
-## Typed blocks, slots and blocking
+    uint64_t systemKvTree;
+    uint64_t refCountTree;
+    uint64_t infoBlock;
 
-- `BlockType<T>` (extends `BlockSerializer<T>`) decouples the byte codec from the
-  memory object and adds `getReferencedBlocks(value, storage)`, which enumerates
-  the outgoing block references of a block. These references are what the
-  reference-count bookkeeping and `StorageCheck` work with.
-- `BlockInstance<TSelf>` marks an in-memory value as a block (it returns its
-  `BlockType`).
-- `SlotBlock<TSelf>` builds the codec from a list of typed slots
-  (`RefSlot`, `RefsSlot`, `IntSlot`, `LongSlot`, `LongsSlot`, `UInt16Slot`,
-  `UInt16sSlot`, `BytesSlot`), so simple structs do not need hand-written
-  serialization. `SlotBlockType` serializes slots back to back with no header and
-  no length prefix; the block size comes from the area, so a block's payload must
-  fit into its area's block size.
-- Blocks referenced through `BlockType.BYTES`, `DataStorage.BYTE_ARRAY_BLOCK_TYPE`
-  and `LONG_BLOCK_TYPE` are raw payloads without a header.
-
-## B+tree nodes
-
-`BTree<K, V>` is a copy-on-write B+tree with variable-sized values.
-
-```
-node := int32 itemCount          (4 bytes, little-endian)
-        uint8 level              (0 = leaf)
-        items...
-internal item := key[keySize] , uint64 childOffset (little-endian)
-leaf item     := key[keySize] , int32 valueOffset (little-endian) , int32 valueSize (little-endian)
-                 ... value bytes stored after the item array
+    // various data per sub system
+};
 ```
 
-- The node header, item counts, value offsets/sizes and child offsets are
-  little-endian (they are written through a little-endian `ByteBuffer`). Key
-  bytes and entry values are opaque serialized data; numeric key serializers
-  such as `KeySerializer.longs()` use big-endian.
+The info block is separated from the root block as it does not change frequently. It contains core metadata about the file system.
 
-- Keys have a fixed serialized size per tree and are ordered by unsigned
-  lexicographic comparison of their serialized bytes; internal nodes store the
-  smallest key of the subtree they point to.
-- `BTree.BYTE_ARRAY_ENTRY_TYPE` stores the value verbatim; `BTree.entryType(t)`
-  adapts a value-only type (deserialized entries then have a `null` key, which is
-  how `FileTree` and `OperationTree` work).
-- Tree blocks declare their child references through `BTree.blockType(...)`, so
-  refcounts and `StorageCheck` see internal pointers and entry references.
+```C
+// system space
+struct InfoBlock {
+    uint32_t dataBlockSize; // typically 4KB
+    uint32_t metaBlockSize; // typically 16KB
+    uint32_t systemBlockSize; // typically 4KB
 
-## Reference counting and ownership
+    // various data per sub system
+};
+```
 
-- `refCountTree`: B+tree `key = block offset (int64)`, `value = count (int64)`,
-  stored in META.
-- Within a transaction, counts are kept as **absolute** pending values in
-  `RefCountUpdates`, not as deltas. A new block starts at 0, the first update
-  reads the persisted count, and updates that return to the persisted value are
-  dropped. A block allocated in the current transaction that reaches 0 is freed
-  immediately (recursively releasing its references, reading the block from disk
-  to enumerate them if necessary). A previously committed block that reaches 0
-  is released while the commit applies the pending updates: its references are
-  released, but the block itself is only put on the deferred free list, because
-  the previous superblock can still reach it until the commit point.
-- `RefMode` selects who owns the edges along a modified path: `EXCLUSIVE`
-  (structural ownership without refcount entries, used by the allocator trees),
-  `TRANSFER` (move one incoming counted edge; shared children are copied) and
-  `SHARE` (keep the source, publish a copy).
-- Blocks freed in the current transaction are **not** returned to a free-space
-  tree immediately. They go on per-area *deferred free* linked lists, because the
-  previous superblock can still reach them until the commit point.
+### Free Space Trees
 
-## Deferred bookkeeping blocks (all in META)
+The free space trees simply keep track of the free areas within the data file. Free space is allocated in chunks. The space managed by a single free space tree is split into equal sized blocks to avoid fragmentation issues. Separate free space trees are maintained different purposes, allowing appropriate block sizes to be used and to group related data.
 
-| Structure | Purpose |
-| --- | --- |
-| deferred free block lists (`system`/`meta`/`data`) | linked list of blocks that became free in the last transaction; head offsets in the root block; applied at the start of the next transaction |
-| pending META free-tree removal list | blocks allocated in the last transaction that still have to be removed from the META free-space tree; kept pending so allocation never hands them out before the removal is done |
+```C
+struct FreeSpaceKey {
+    uint64_t offset; // offset of the free block within the data file
+};
+struct FreeSpaceEntry {
+    uint64_t size;   // size of the free block, in bytes. Multiple of the block size managed by this free space tree.
+};
+```
 
-## Commit sequence (`DataStorage.commit()`)
+When allocating space, the space is allocated from the beginning of the tree. When blocks are freed, neighboring free blocks are merged to form larger contiguous free areas, reducing the number of entries in the free space tree.
 
-1. `beforeCommit` event (registered handles may write their root block).
-2. `flushRootBlockHandles()` — copy handle ids/values into the root block.
-3. Allocate and write a **new** root block in SYSTEM, increment its refcount,
-   decrement the previous root block's refcount.
-4. Apply pending refcount updates and drain pending META free-tree removals.
-5. Persist the pending-META-removal list and the deferred free-block heads,
-   writing the root block repeatedly until all allocations have settled
-   (`DeferredPersistor` loop, so commit cannot run out of blocks).
-6. Write the final root block, then flush **all modified blocks** to disk, then
-   write the 4096-byte superblock with the new root offset. The superblock write
-   is the commit point.
-7. Reset the transaction: clear `modifiedBlocks`, start empty free-block pools,
-   switch to new deferred free lists, and fold the previous transaction's
-   deferred frees plus the list blocks into the free-space trees.
+### Free Space Tree Block Allocation
 
-Block writes are normally buffered in `modifiedBlocks` (data + reference list)
-and only hit the file in step 6; `readBlock` serves transaction-local data from
-that buffer. The `writeBlockDirect` / `writeNewBlockDirect` variants bypass this
-buffer and write the block to disk immediately, before the commit point.
+All free space trees are stored in the meta area. When modifying the meta area free space tree, new blocks from within the meta area are required, which in turn would require modifying the meta area free space tree. To break this cycle, blocks for the meta area free space tree are allocated using "reserved meta blocks". While a transaction is running, this is simply a set of block offsets in RAM. These blocks are always marked as free in the free space tree and never allocated for other purposes.
 
-## Open, validation and crash behavior
+On commit, the reserved block list is stored as linked list. This happens very late in the transaction process and uses some additional reserved blocks. Before writing the list, it is ensured that there are enough free blocks available to complete the operation (writing the linked list). Otherwise, the meta area is grown before starting to write the list.
 
-`open(path)` formats the file if it is missing or empty, otherwise it reads the
-superblock and root block and immediately truncates the file to
-`rootBlock.fileLength`, which discards bytes written by a transaction that never
-committed. It then reads the info block, free-space trees, and ref-count tree and
-replays the pending-removal list and the deferred free lists. `openReadOnly`
-loads only the committed state for inspection.
+When the number of reserved blocks reaches a threshold, block allocation switches to a new set of reserved blocks. The old reserved blocks are then removed from the free space tree. (while doing so, the old reserved blocks still count as non-free for allocation purposes)
 
-Validation performed while opening: magic, format version, block sizes, root
-block size, root block offset, committed file length, list cycles, duplicate
-pending blocks and long-handle ids. Corrupt input fails the open instead of
-being silently reused.
+### Freeing Blocks
 
-Durability caveat: the file is accessed through `RandomAccessFile` and there is
-**no `FileDescriptor.sync()`/`fsync` anywhere**, and blocks are written before the
-superblock without ordering barriers. The design gives crash *consistency* for
-process crashes and page-cache-visible writes (the old superblock still points at
-an intact tree, partly freed blocks are kept on deferred lists), but a power loss
-can lose the last commits and can leave a file that needs the inspection tool.
+When a block is no longer referenced (refcount hits 0), it can be freed. However, care has to be taken not to reuse this block in the current transaction, as the block is still used by the last committed transaction. Therefore, free blocks are tracked in a separate list (persisted on disk). The list is committed as well. When a transaction starts, first all free blocks from the last transaction are added back into the corresponding free tree.
 
-## Inspection and consistency checking
+### Reference Count Tree
 
-`StorageCheck.check(storage, path)` opens the file read-only and verifies that
+The reference count tree simply keeps track of the reference counts of blocks within the data file. Each entry in the tree corresponds to a block and stores the number of references to that block.
 
-- every block with a stored refcount is reachable from the root block,
-- stored refcounts match the number of observed references,
-- every block in the file is accounted for exactly once: allocated, on a
-  deferred free list, or inside its area's free-space tree (full coverage check),
-- free extents are aligned, non-empty and within the committed file length.
+```C
+struct RefCountKey {
+    uint64_t offset; // offset of the block within the data file
+};
+struct RefCountEntry {
+    uint64_t refCount; // reference count of the block
+};
+```
 
-`StorageCheckMain` runs it from the command line for a node file or a
-`files.db`; `StorageCheckTest` covers normal and broken files.
+### Blob Data Storage
+
+For various purposes, data blobs need to be stored efficiently, either as inlined data for small blobs or in external blocks for larger blobs. This is accomplished by using keys with the following structure
+
+```C
+struct BlobDataKey {
+    uint8_t id[];    // some identifier, depending on the containing tree
+    uint8_t type;
+    uint32_t offset;  // byte offset within the blob
+};
+```
+
+Then there are two types defined: an `INLINE` and a `EXTENT` type. The exact values and names depend again on tree and purpose.
+
+For short data, the blob content can be stored directly within the B-tree leaf as inlined data, avoiding the need for external block references. The size of the inlined data is captured by the B-tree item itself.
+
+```C
+// max 4KB
+struct InlineData {
+    byte data[];    // the file content
+};
+```
+
+Multiple inline data items can exist for a single blob, using the offset in the key to indicate the byte position within the blob.
+
+For data larger blobs (typically above 16KB), the blob content is stored in external blocks, referenced through extent items.
+
+```C
+struct ExtentData {
+    uint64_t blockOffsets[]; // array of offsets to the data blocks containing the file content
+};
+```
+
+The number of block offsets is derived from the size of the data stored in the B-tree item. The end of the blob in the last block is determined by some metadata.
+
+### Transactions and Storage
+
+The system groups multiple writes into transactions. During a transaction, modifications of B-tree blocks are kept in-memory. Also, refcount updates are deferred until the transaction is committed. Once the transaction is committed, all changes are flushed to the storage, and the refcount updates are applied atomically.
