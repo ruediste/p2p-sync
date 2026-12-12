@@ -7,7 +7,7 @@ import java.util.List;
 
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 
-public abstract class BlockType<T> implements BlockSerializer<T> {
+public abstract class BlockType<T> implements BinarySerializer<T> {
     private RuntimeException ex = new RuntimeException();
 
     public static final BlockType<byte[]> BYTES = new BlockType<>() {

@@ -11,12 +11,13 @@ import java.util.Optional;
 import java.util.function.BiConsumer;
 
 import com.github.ruediste.p2psync.storage.BlockType.BlockInstance;
+import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
 
 /**
  * Service for managing B-Trees within the data storage system. The tree
  * follows the B-Tree implementation of BTRFS.
  *
- * <p>
+ * <p/>
  * A tree is a copy-on-write B+ tree with variable sized values. Keys have a
  * fixed serialized size per tree. Internal nodes only store keys and child
  * pointers,
@@ -26,7 +27,7 @@ import com.github.ruediste.p2psync.storage.BlockType.BlockInstance;
  * the smallest key
  * reachable in the child's subtree.
  *
- * <p>
+ * <p/>
  * Modifications copy existing tree blocks, but may overwrite blocks modified in
  * the current transaction. Blocks are managed through {@link Storage}.
  * A {@link BTree} therefore references the root of a
@@ -45,51 +46,58 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     }
 
     private final Storage storage;
-    private final KeySerializer<K> keySerializer;
-    private final BlockType<Entry<K, V>> entryType;
+    private final KeyType<K> keyType;
+    private final ValueType<? super K, V> valueType;
     public final int keySize;
     public long rootOffset;
     private final RefMode defaultRefMode;
 
     public final BlockType<NodeBlock> blockType;
 
-    public static final BlockType<Entry<byte[], byte[]>> BYTE_ARRAY_ENTRY_TYPE = entryType(BlockType.BYTES);
+    public static final ValueType<Object, byte[]> BYTE_ARRAY_VALUE_TYPE = valueType(BlockType.BYTES);
 
-    /** Adapts a value-only codec; deserialized entries have a null key. */
-    public static <K, V> BlockType<Entry<K, V>> entryType(BlockType<V> valueType) {
-        return new BlockType<>() {
+    public interface ValueType<K, V> {
+        ByteBuffer serialize(K key, V value);
+
+        V deserialize(K key, ByteBuffer buffer);
+
+        List<BlockRef> getReferencedBlocks(K key, V value, DataStorage storage);
+    }
+
+    public static <V> ValueType<Object, V> valueType(BlockType<V> blockType) {
+        return new ValueType<>() {
             @Override
-            public List<BlockRef> getReferencedBlocks(Entry<K, V> entry, DataStorage storage) {
-                return valueType.getReferencedBlocks(entry.value, storage);
+            public ByteBuffer serialize(Object key, V value) {
+                return blockType.serialize(value);
             }
 
             @Override
-            public ByteBuffer serialize(Entry<K, V> entry) {
-                return valueType.serialize(entry.value);
+            public V deserialize(Object key, ByteBuffer buffer) {
+                return blockType.deserialize(buffer);
             }
 
             @Override
-            public Entry<K, V> deserialize(ByteBuffer buffer) {
-                return new Entry<>(null, valueType.deserialize(buffer));
+            public List<BlockRef> getReferencedBlocks(Object key, V value, DataStorage storage) {
+                return blockType.getReferencedBlocks(value, storage);
             }
         };
     }
 
-    public static interface KeySerializer<T> extends BlockSerializer<T> {
+    public interface KeyType<T> extends BinarySerializer<T> {
         int keySize();
 
-        static KeySerializer<byte[]> bytes(int size) {
+        static KeyType<byte[]> bytes(int size) {
             if (size <= 0)
                 throw new IllegalArgumentException("Key size must be positive");
             return new ByteArrayKeySerializer(size);
         }
 
-        static KeySerializer<Long> longs() {
+        static KeyType<Long> longs() {
             return new LongKeySerializer();
         }
     }
 
-    private record LongKeySerializer() implements KeySerializer<Long> {
+    private record LongKeySerializer() implements KeyType<Long> {
         @Override
         public int keySize() {
             return Long.BYTES;
@@ -111,7 +119,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         }
     }
 
-    private record ByteArrayKeySerializer(int keySize) implements KeySerializer<byte[]> {
+    private record ByteArrayKeySerializer(int keySize) implements KeyType<byte[]> {
         @Override
         public ByteBuffer serialize(byte[] value) {
             if (value.length != keySize)
@@ -172,8 +180,8 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         }
     }
 
-    public static <K, V> BlockType<NodeBlock> blockType(KeySerializer<K> keySerializer,
-            DataStorage.Area area, BlockType<Entry<K, V>> entryType) {
+    public static <K, V> BlockType<NodeBlock> blockType(KeyType<K> keySerializer,
+            DataStorage.Area area, ValueType<? super K, V> valueType) {
         int keySize = keySerializer.keySize();
         return new NodeBlockType(keySize) {
             @Override
@@ -195,9 +203,9 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
                         int dataOffset = buffer.getInt(itemOffset + keySize);
                         int dataSize = buffer.getInt(itemOffset + keySize + 4);
                         K itemKey = keySerializer.deserialize(ByteBuffer.wrap(value.data, itemOffset, keySize).slice());
-                        Entry<K, V> item = entryType
-                                .deserialize(ByteBuffer.wrap(value.data, dataOffset, dataSize).slice());
-                        references.addAll(entryType.getReferencedBlocks(new Entry<>(itemKey, item.value), storage));
+                        V itemValue = valueType
+                                .deserialize(itemKey, ByteBuffer.wrap(value.data, dataOffset, dataSize).slice());
+                        references.addAll(valueType.getReferencedBlocks(itemKey, itemValue, storage));
                     }
                     return references;
                 }
@@ -275,8 +283,8 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
      *                  returns
      *                  entries with a null key, which the tree restores separately
      */
-    public BTree(Storage storage, KeySerializer<K> keySerializer, BlockType<Entry<K, V>> entryType) {
-        this(storage, keySerializer, entryType, 0);
+    public BTree(Storage storage, KeyType<K> keySerializer, ValueType<? super K, V> valueType) {
+        this(storage, keySerializer, valueType, 0);
     }
 
     /**
@@ -288,18 +296,18 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
      *                  returns
      *                  entries with a null key, which the tree restores separately
      */
-    public BTree(Storage storage, KeySerializer<K> keySerializer, BlockType<Entry<K, V>> entryType, long rootOffset) {
-        this(storage, keySerializer, entryType, rootOffset, RefMode.TRANSFER);
+    public BTree(Storage storage, KeyType<K> keyType, ValueType<? super K, V> valueType, long rootOffset) {
+        this(storage, keyType, valueType, rootOffset, RefMode.TRANSFER);
     }
 
-    public BTree(Storage storage, KeySerializer<K> keySerializer, BlockType<Entry<K, V>> entryType,
+    public BTree(Storage storage, KeyType<K> keyType, ValueType<? super K, V> valueType,
             long rootOffset, RefMode defaultRefMode) {
         this.storage = storage;
         this.defaultRefMode = java.util.Objects.requireNonNull(defaultRefMode);
-        this.keySerializer = java.util.Objects.requireNonNull(keySerializer);
-        this.entryType = java.util.Objects.requireNonNull(entryType);
-        this.keySize = keySerializer.keySize();
-        this.blockType = blockType(keySerializer, storage.area(), entryType);
+        this.keyType = java.util.Objects.requireNonNull(keyType);
+        this.valueType = java.util.Objects.requireNonNull(valueType);
+        this.keySize = keyType.keySize();
+        this.blockType = blockType(keyType, storage.area(), valueType);
         this.rootOffset = rootOffset;
     }
 
@@ -330,7 +338,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     /** Returns the value associated with {@code key}, or {@code null}. */
     public V get(K key) {
         byte[] value = getSerialized(serializeKey(key));
-        return value == null ? null : entryType.deserialize(ByteBuffer.wrap(value)).value;
+        return value == null ? null : valueType.deserialize(key, ByteBuffer.wrap(value));
     }
 
     private byte[] getSerialized(byte[] key) {
@@ -373,7 +381,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
      */
     public void put(K key, V value, RefMode mode) {
         storage.mutate(() -> {
-            putSerialized(serializeKey(key), bytes(entryType.serialize(new Entry<>(key, value))), mode);
+            putSerialized(serializeKey(key), bytes(valueType.serialize(key, value)), mode);
             return null;
         });
     }
@@ -1100,14 +1108,15 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     }
 
     private byte[] serializeKey(K key) {
-        byte[] result = bytes(keySerializer.serialize(key));
+        byte[] result = bytes(keyType.serialize(key));
         checkKeyLength(result);
         return result;
     }
 
     private Entry<K, V> deserializeEntry(SerializedEntry entry) {
-        return new Entry<>(keySerializer.deserialize(ByteBuffer.wrap(entry.key)),
-                entryType.deserialize(ByteBuffer.wrap(entry.value)).value);
+        var key = keyType.deserialize(ByteBuffer.wrap(entry.key));
+        return new Entry<>(key,
+                valueType.deserialize(key, ByteBuffer.wrap(entry.value)));
     }
 
     private static byte[] bytes(ByteBuffer buffer) {

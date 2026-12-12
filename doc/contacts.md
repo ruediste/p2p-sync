@@ -64,13 +64,8 @@ possible even when the matching text is not part of the display name.
 
 ## Replication
 
-Contact changes are signed User SyncUnit operations authored by the owning user,
-like status, file-system, direct-message, and participation operations. The
-existing operation receive path verifies that the signature belongs to the
-User SyncUnit's user, so a contact operation authored by any other user is
-rejected.
-
-The operation kinds are:
+Contact changes are User SyncUnit operations authored by the owning user. The
+operation kinds are:
 
 - `CONTACT_CREATE`: creates a contact with its initial field values. The
   operation carries the complete contact record and is the only operation that
@@ -83,6 +78,11 @@ The operation kinds are:
 
 Using per-field updates avoids replacing unrelated fields when two nodes edit
 the same contact concurrently.
+
+# Snapshot Data Format
+
+Snapshots are represented as B-Trees, using the `ShortGuid` of the contact as key,
+and the protobuf serialized contact as value.
 
 ## Conflict Resolution
 

@@ -117,8 +117,8 @@ class DataStorageAllocatorTest {
                     tree(storage.blockSize(DataStorage.Area.META), Map.of(start, 4L * 16384)));
 
             var adapter = storage.new BTreeStorage(DataStorage.Area.META);
-            var type = BTree.blockType(BTree.KeySerializer.bytes(Long.BYTES), DataStorage.Area.META,
-                    BTree.BYTE_ARRAY_ENTRY_TYPE);
+            var type = BTree.blockType(BTree.KeyType.bytes(Long.BYTES), DataStorage.Area.META,
+                    BTree.BYTE_ARRAY_VALUE_TYPE);
             long reserved = adapter.writeNewBlock(new BTree.NodeBlock(new byte[16384], type), RefMode.TRANSFER);
 
             assertTrue(storage.pendingFreeTreeRemovals.get(DataStorage.Area.META).contains(reserved));
@@ -317,8 +317,8 @@ class DataStorageAllocatorTest {
             assertEquals(1, storage.getRefPersistedCount(blockOffset));
 
             storage.decrementRefCount(new BlockType.BlockRef(blockOffset, DataStorage.Area.META,
-                    BTree.blockType(BTree.KeySerializer.bytes(Long.BYTES), DataStorage.Area.META,
-                            BTree.BYTE_ARRAY_ENTRY_TYPE)));
+                    BTree.blockType(BTree.KeyType.bytes(Long.BYTES), DataStorage.Area.META,
+                            BTree.BYTE_ARRAY_VALUE_TYPE)));
             storage.commit();
 
             assertEquals(0, storage.getRefPersistedCount(blockOffset));
@@ -526,7 +526,7 @@ class DataStorageAllocatorTest {
 
     private static BTree<byte[], byte[]> tree(int blockSize, Map<Long, Long> extents) {
         BTree<byte[], byte[]> tree = new BTree<>(new MemoryTreeStorage(blockSize),
-                BTree.KeySerializer.bytes(Long.BYTES), BTree.BYTE_ARRAY_ENTRY_TYPE);
+                BTree.KeyType.bytes(Long.BYTES), BTree.BYTE_ARRAY_VALUE_TYPE);
         extents.forEach((offset, size) -> tree.put(u64(offset), u64(size)));
         return tree;
     }

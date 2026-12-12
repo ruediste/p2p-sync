@@ -1,11 +1,11 @@
-package com.github.ruediste.p2psync.util;
+package com.github.ruediste.p2psync.identity;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.storage.BTree.KeyType;
 
 /**
  * A full entity id consisting of a 32-byte NodeId followed by an 8-byte
@@ -13,8 +13,28 @@ import com.github.ruediste.p2psync.identity.NodeId;
  * user operations and file-tree state.
  */
 public final class FullGuid {
-    public static final int LENGTH = 40;
-    private static final int NODE_ID_LENGTH = NodeId.LENGTH;
+    public static final int LENGTH = NodeId.LENGTH + Long.BYTES;
+
+    public static KeyType<FullGuid> KEY_TYPE = new KeyType<FullGuid>() {
+
+        @Override
+        public ByteBuffer serialize(FullGuid value) {
+            return ByteBuffer.wrap(value.bytes());
+        }
+
+        @Override
+        public FullGuid deserialize(ByteBuffer buffer) {
+            var bytes = new byte[LENGTH];
+            buffer.get(bytes);
+            return fromBytes(bytes);
+        }
+
+        @Override
+        public int keySize() {
+            return LENGTH;
+        }
+
+    };
 
     private final NodeId nodeId;
     private final long counter;
@@ -28,8 +48,8 @@ public final class FullGuid {
         Objects.requireNonNull(bytes, "bytes");
         if (bytes.length != LENGTH)
             throw new IllegalArgumentException("Full entity id must contain 40 bytes");
-        return new FullGuid(NodeId.fromBytes(Arrays.copyOfRange(bytes, 0, NODE_ID_LENGTH)),
-                ByteBuffer.wrap(bytes, NODE_ID_LENGTH, Long.BYTES).getLong());
+        return new FullGuid(NodeId.fromBytes(Arrays.copyOfRange(bytes, 0, NodeId.LENGTH)),
+                ByteBuffer.wrap(bytes, NodeId.LENGTH, Long.BYTES).getLong());
     }
 
     public static FullGuid fromHex(String hex) {

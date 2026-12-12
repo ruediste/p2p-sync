@@ -41,15 +41,14 @@ class BTreeStorageTest {
     }
 
     /**
-     * Verifies the entry adapter serializes only the value and leaves the decoded
-     * key null.
+     * Verifies the byte-array value adapter serializes only the value and
+     * round-trips it unchanged.
      */
     @Test
-    void entryTypeDeserializesWithoutKey() {
-        var type = BTree.BYTE_ARRAY_ENTRY_TYPE;
-        var entry = type.deserialize(type.serialize(new BTree.Entry<>(key(1), key(257))));
-        org.junit.jupiter.api.Assertions.assertNull(entry.key);
-        assertArrayEquals(key(257), entry.value);
+    void valueTypeRoundTripsBytes() {
+        var type = BTree.BYTE_ARRAY_VALUE_TYPE;
+        byte[] value = type.deserialize(key(1), type.serialize(key(1), key(257)));
+        assertArrayEquals(key(257), value);
     }
 
     /**
@@ -58,7 +57,7 @@ class BTreeStorageTest {
      */
     @Test
     void byteKeySerializerEnforcesFixedSize() {
-        var serializer = BTree.KeySerializer.bytes(2);
+        var serializer = BTree.KeyType.bytes(2);
         assertArrayEquals(key(257), serializer.deserialize(serializer.serialize(key(257))));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> serializer.serialize(new byte[1]));
@@ -230,11 +229,11 @@ class BTreeStorageTest {
     @Test
     void sharePreservesTransactionLocalSource() {
         var storage = new MemoryStorage();
-        var tree = new BTree<>(storage, BTree.KeySerializer.bytes(2), BTree.BYTE_ARRAY_ENTRY_TYPE);
+        var tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
         for (int index = 0; index < 100; index++)
             put(storage, tree, key(index), key(index));
         long source = tree.rootOffset;
-        var snapshot = new BTree<>(storage, BTree.KeySerializer.bytes(2), BTree.BYTE_ARRAY_ENTRY_TYPE, source);
+        var snapshot = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE, source);
 
         tree.put(key(50), key(500), RefMode.SHARE);
         storage.publishRoot(0, tree.rootOffset);
@@ -251,12 +250,12 @@ class BTreeStorageTest {
     @Test
     void transferPreservesSharedTransactionLocalRoot() {
         var storage = new MemoryStorage();
-        var tree = new BTree<>(storage, BTree.KeySerializer.bytes(2), BTree.BYTE_ARRAY_ENTRY_TYPE);
+        var tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
         for (int index = 0; index < 100; index++)
             put(storage, tree, key(index), key(index));
         long source = tree.rootOffset;
         storage.retainRoot(source);
-        var snapshot = new BTree<>(storage, BTree.KeySerializer.bytes(2), BTree.BYTE_ARRAY_ENTRY_TYPE, source);
+        var snapshot = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE, source);
 
         put(storage, tree, key(50), key(500));
 
@@ -313,7 +312,7 @@ class BTreeStorageTest {
     @Test
     void exclusiveMutationsRetireEveryNodeExactlyOnce() {
         var storage = new ExclusiveMemoryStorage();
-        var tree = new BTree<>(storage, BTree.KeySerializer.bytes(2), BTree.BYTE_ARRAY_ENTRY_TYPE,
+        var tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE,
                 0, RefMode.EXCLUSIVE);
         storage.tree = tree;
         for (int index = 0; index < 300; index++) {
@@ -354,7 +353,7 @@ class BTreeStorageTest {
     @Test
     void modifiedLeafIsReusedAndReclaimedWhenEmpty() {
         MemoryStorage storage = new MemoryStorage();
-        BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeySerializer.bytes(2), BTree.BYTE_ARRAY_ENTRY_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
         put(storage, tree, key(1), new byte[] { 10 });
         long root = tree.rootOffset;
         put(storage, tree, key(1), new byte[] { 20 });
@@ -373,13 +372,13 @@ class BTreeStorageTest {
     @Test
     void copiedPathsPreserveSnapshotsAndRecursivelyReleaseAllBlocks() {
         MemoryStorage storage = new MemoryStorage();
-        BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeySerializer.bytes(2), BTree.BYTE_ARRAY_ENTRY_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
         for (int index = 0; index < 100; index++)
             put(storage, tree, key(index), key(index));
         long oldRoot = tree.rootOffset;
         storage.retainRoot(oldRoot);
         storage.modified.clear();
-        BTree<byte[], byte[]> snapshot = new BTree<>(storage, BTree.KeySerializer.bytes(2), BTree.BYTE_ARRAY_ENTRY_TYPE,
+        BTree<byte[], byte[]> snapshot = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE,
                 oldRoot);
 
         put(storage, tree, key(50), new byte[] { 42 });
@@ -407,7 +406,7 @@ class BTreeStorageTest {
     @Test
     void mixedMutationsAcrossTransactionsMatchSortedMapWithoutLeaks() {
         MemoryStorage storage = new MemoryStorage();
-        BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeySerializer.bytes(2), BTree.BYTE_ARRAY_ENTRY_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
         Map<Integer, byte[]> expected = new TreeMap<>();
         Random random = new Random(42);
         for (int iteration = 0; iteration < 1000; iteration++) {

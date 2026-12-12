@@ -2,7 +2,7 @@ package com.github.ruediste.p2psync.storage;
 
 import java.nio.ByteBuffer;
 
-public interface BlockSerializer<T> {
+public interface BinarySerializer<T> {
 
     ByteBuffer serialize(T value);
 

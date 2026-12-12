@@ -717,27 +717,27 @@ public class DataStorage implements Closeable {
 
         // initialize the free space trees
         {
-            var tree = new BTree<>(new BTreeStorage(Area.META), BTree.KeySerializer.bytes(BLOCK_OFFSET_SIZE),
-                    BTree.BYTE_ARRAY_ENTRY_TYPE, 0, RefMode.EXCLUSIVE);
+            var tree = new BTree<byte[], byte[]>(new BTreeStorage(Area.META), BTree.KeyType.bytes(BLOCK_OFFSET_SIZE),
+                    BTree.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
             tree.put(u64(systemStart), u64(systemBytes));
             freeSpaceTrees.put(Area.SYSTEM, tree);
         }
         {
             var tree = new BTree<>(new MetaFreeTreeBTreeStorage(Area.META),
-                    BTree.KeySerializer.bytes(BLOCK_OFFSET_SIZE),
-                    BTree.BYTE_ARRAY_ENTRY_TYPE, 0, RefMode.EXCLUSIVE);
+                    BTree.KeyType.bytes(BLOCK_OFFSET_SIZE),
+                    BTree.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
             tree.put(u64(metaStart), u64(metaBytes));
             freeSpaceTrees.put(Area.META, tree);
         }
         {
-            var tree = new BTree<>(new BTreeStorage(Area.META), BTree.KeySerializer.bytes(BLOCK_OFFSET_SIZE),
-                    BTree.BYTE_ARRAY_ENTRY_TYPE, 0, RefMode.EXCLUSIVE);
+            var tree = new BTree<>(new BTreeStorage(Area.META), BTree.KeyType.bytes(BLOCK_OFFSET_SIZE),
+                    BTree.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
             tree.put(u64(dataStart), u64(dataBytes));
             freeSpaceTrees.put(Area.DATA, tree);
         }
 
-        refCountTree = new BTree<>(new BTreeStorage(Area.META), BTree.KeySerializer.longs(),
-                BTree.entryType(LONG_BLOCK_TYPE), 0, RefMode.EXCLUSIVE);
+        refCountTree = new BTree<>(new BTreeStorage(Area.META), BTree.KeyType.longs(),
+                BTree.valueType(LONG_BLOCK_TYPE), 0, RefMode.EXCLUSIVE);
 
         rootBlock.infoBlock.blockOffset = writeNewBlock(Area.SYSTEM, infoBlock);
         commit();
@@ -848,12 +848,12 @@ public class DataStorage implements Closeable {
             BTree.Storage storage = area == Area.META
                     ? new MetaFreeTreeBTreeStorage(Area.META)
                     : new BTreeStorage(Area.META);
-            BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeySerializer.bytes(BLOCK_OFFSET_SIZE),
-                    BTree.BYTE_ARRAY_ENTRY_TYPE, rootBlock.getFreeTreeRoot(area), RefMode.EXCLUSIVE);
+            BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeyType.bytes(BLOCK_OFFSET_SIZE),
+                    BTree.BYTE_ARRAY_VALUE_TYPE, rootBlock.getFreeTreeRoot(area), RefMode.EXCLUSIVE);
             freeSpaceTrees.put(area, tree);
         }
-        refCountTree = new BTree<>(new BTreeStorage(Area.META), BTree.KeySerializer.longs(),
-                BTree.entryType(LONG_BLOCK_TYPE),
+        refCountTree = new BTree<>(new BTreeStorage(Area.META), BTree.KeyType.longs(),
+                BTree.valueType(LONG_BLOCK_TYPE),
                 rootBlock.refCountTree.blockOffset, RefMode.EXCLUSIVE);
     }
 

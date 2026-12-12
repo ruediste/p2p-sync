@@ -1,0 +1,93 @@
+package com.github.ruediste.p2psync.identity;
+
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Objects;
+
+import com.github.ruediste.p2psync.storage.BTree.KeyType;
+
+public class TimestampP2P implements Comparable<TimestampP2P> {
+    public static final int LENGTH = Long.BYTES + NodeId.LENGTH;
+    private final long counter;
+    private final NodeId nodeId;
+
+    public TimestampP2P(long counter, NodeId nodeId) {
+        this.nodeId = Objects.requireNonNull(nodeId, "nodeId");
+        this.counter = counter;
+    }
+
+    public static KeyType<TimestampP2P> KEY_TYPE = new KeyType<TimestampP2P>() {
+
+        @Override
+        public ByteBuffer serialize(TimestampP2P value) {
+            return ByteBuffer.wrap(value.bytes());
+        }
+
+        @Override
+        public TimestampP2P deserialize(ByteBuffer buffer) {
+            var bytes = new byte[LENGTH];
+            buffer.get(bytes);
+            return fromBytes(bytes);
+        }
+
+        @Override
+        public int keySize() {
+            return LENGTH;
+        }
+
+    };
+
+    public static TimestampP2P fromBytes(byte[] bytes) {
+        Objects.requireNonNull(bytes, "bytes");
+        if (bytes.length != LENGTH)
+            throw new IllegalArgumentException("Full entity id must contain 40 bytes");
+        return new TimestampP2P(
+                ByteBuffer.wrap(bytes, 0, Long.BYTES).getLong(),
+                NodeId.fromBytes(Arrays.copyOfRange(bytes, Long.BYTES, NodeId.LENGTH)));
+    }
+
+    public static TimestampP2P fromHex(String hex) {
+        Objects.requireNonNull(hex, "hex");
+        return fromBytes(HexFormat.of().parseHex(hex));
+    }
+
+    public NodeId nodeId() {
+        return nodeId;
+    }
+
+    public long counter() {
+        return counter;
+    }
+
+    public byte[] bytes() {
+        return ByteBuffer.allocate(LENGTH).putLong(counter).put(nodeId.bytes()).array();
+    }
+
+    public String hex() {
+        return HexFormat.of().formatHex(bytes());
+    }
+
+    @Override
+    public int compareTo(TimestampP2P other) {
+        var result = Long.compare(counter, other.counter);
+        if (result != 0)
+            return result;
+        return nodeId.compareTo(other.nodeId);
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        return obj instanceof TimestampP2P other && counter == other.counter && nodeId.equals(other.nodeId);
+    }
+
+    @Override
+    public int hashCode() {
+        return 31 * Long.hashCode(counter) + nodeId.hashCode();
+    }
+
+    @Override
+    public String toString() {
+        return hex();
+    }
+}

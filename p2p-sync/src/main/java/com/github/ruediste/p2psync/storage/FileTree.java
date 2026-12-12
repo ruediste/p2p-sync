@@ -9,13 +9,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.zip.CRC32C;
 
-import com.github.ruediste.p2psync.util.ShortGuid;
+import com.github.ruediste.p2psync.identity.ShortGuid;
+import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
 
 public class FileTree {
-    private static final int GUID_SIZE = Integer.BYTES + Long.BYTES;
-    private static final int KEY_SIZE = GUID_SIZE + 1 + Long.BYTES;
+    private static final int KEY_SIZE = ShortGuid.LENGTH + 1 + Long.BYTES;
     private static final int SPILL_KEY_SIZE = 32 + Integer.BYTES;
     private static final int INLINE_ENTRY_LIMIT = 4096;
 
@@ -41,42 +42,42 @@ public class FileTree {
         }
     }
 
-    private static final BlockType<BTree.Entry<byte[], byte[]>> ENTRY_TYPE = new BlockType<>() {
+    private static final BTree.ValueType<byte[], byte[]> ENTRY_TYPE = new BTree.ValueType<>() {
         @Override
-        public List<BlockRef> getReferencedBlocks(BTree.Entry<byte[], byte[]> entry, DataStorage storage) {
-            EntryType type = EntryType.fromCode(Byte.toUnsignedInt(entry.key[GUID_SIZE]));
+        public List<BlockRef> getReferencedBlocks(byte[] key, byte[] value, DataStorage storage) {
+            EntryType type = EntryType.fromCode(Byte.toUnsignedInt(key[ShortGuid.LENGTH]));
             List<BlockRef> references = new ArrayList<>();
             if (type == EntryType.EXTENT_DATA) {
-                if (entry.value.length % Long.BYTES != 0)
+                if (value.length % Long.BYTES != 0)
                     throw new IllegalStateException("Invalid extent entry length");
-                ByteBuffer offsets = ByteBuffer.wrap(entry.value).order(ByteOrder.BIG_ENDIAN);
+                ByteBuffer offsets = ByteBuffer.wrap(value).order(ByteOrder.BIG_ENDIAN);
                 while (offsets.hasRemaining())
                     references.add(new BlockRef(offsets.getLong(), DataStorage.Area.DATA,
                             DataStorage.BYTE_ARRAY_BLOCK_TYPE));
             } else if (type == EntryType.DIR_ITEM) {
-                long spillRoot = decodeDirItem(entry.value).spillRoot;
+                long spillRoot = decodeDirItem(value).spillRoot;
                 if (spillRoot != 0)
                     references.add(new BlockRef(spillRoot, DataStorage.Area.META,
-                            BTree.blockType(BTree.KeySerializer.bytes(SPILL_KEY_SIZE), DataStorage.Area.META,
-                                    BTree.BYTE_ARRAY_ENTRY_TYPE)));
+                            BTree.blockType(BTree.KeyType.bytes(SPILL_KEY_SIZE), DataStorage.Area.META,
+                                    BTree.BYTE_ARRAY_VALUE_TYPE)));
             }
             return references;
         }
 
         @Override
-        public ByteBuffer serialize(BTree.Entry<byte[], byte[]> entry) {
-            return ByteBuffer.wrap(entry.value);
+        public ByteBuffer serialize(byte[] key, byte[] value) {
+            return ByteBuffer.wrap(value);
         }
 
         @Override
-        public BTree.Entry<byte[], byte[]> deserialize(ByteBuffer buffer) {
+        public byte[] deserialize(byte[] key, ByteBuffer buffer) {
             byte[] data = new byte[buffer.remaining()];
             buffer.get(data);
-            return new BTree.Entry<>(null, data);
+            return data;
         }
     };
 
-    public static final BlockType<BTree.NodeBlock> BLOCK_TYPE = BTree.blockType(BTree.KeySerializer.bytes(KEY_SIZE),
+    public static final BlockType<BTree.NodeBlock> BLOCK_TYPE = BTree.blockType(BTree.KeyType.bytes(KEY_SIZE),
             DataStorage.Area.META, ENTRY_TYPE);
 
     private final DataStorage storage;
@@ -92,7 +93,7 @@ public class FileTree {
 
     public FileTree(DataStorage storage, long rootOffset, RefMode refMode) {
         this.storage = java.util.Objects.requireNonNull(storage);
-        tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTree.KeySerializer.bytes(KEY_SIZE),
+        tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTree.KeyType.bytes(KEY_SIZE),
                 ENTRY_TYPE, rootOffset, refMode);
     }
 
@@ -108,7 +109,7 @@ public class FileTree {
         byte[] header = getHeader(guid, EntryType.FILE_HEADER);
         if (header == null)
             throw new IllegalArgumentException("Not a file: " + formatGuid(guid));
-        long fileSize = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).getLong(GUID_SIZE);
+        long fileSize = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).getLong(ShortGuid.LENGTH);
         if (fileSize > Integer.MAX_VALUE)
             throw new IllegalStateException("File is too large to return as a byte array: " + fileSize);
         return read(guid, 0, (int) fileSize);
@@ -122,7 +123,7 @@ public class FileTree {
         byte[] header = getHeader(guid, EntryType.FILE_HEADER);
         if (header == null)
             throw new IllegalArgumentException("Not a file: " + formatGuid(guid));
-        long fileSize = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).getLong(GUID_SIZE);
+        long fileSize = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).getLong(ShortGuid.LENGTH);
         if (size == 0 || offset >= fileSize)
             return new byte[0];
         int resultSize = (int) Math.min(size, fileSize - offset);
@@ -196,7 +197,7 @@ public class FileTree {
             throw new IllegalArgumentException("Not a file: " + formatGuid(guid));
         if (data.length == 0)
             return;
-        long oldSize = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).getLong(GUID_SIZE);
+        long oldSize = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).getLong(ShortGuid.LENGTH);
         long newSize = Math.max(oldSize, Math.addExact(offset, data.length));
         int inlineThreshold = storage.infoBlock.getInlineDataThreshold();
         if (newSize <= inlineThreshold) {
@@ -213,8 +214,8 @@ public class FileTree {
             }
             writeExtentRange(guid, offset, data);
         }
-        ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).putLong(GUID_SIZE, newSize)
-                .putLong(GUID_SIZE + 2 * Long.BYTES, System.currentTimeMillis());
+        ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).putLong(ShortGuid.LENGTH, newSize)
+                .putLong(ShortGuid.LENGTH + 2 * Long.BYTES, System.currentTimeMillis());
         tree.put(key(guid, EntryType.FILE_HEADER, 0), header);
     }
 
@@ -223,7 +224,7 @@ public class FileTree {
         byte[] header = getHeader(guid, EntryType.FILE_HEADER);
         if (header == null)
             throw new IllegalArgumentException("Not a file: " + formatGuid(guid));
-        long oldSize = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).getLong(GUID_SIZE);
+        long oldSize = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).getLong(ShortGuid.LENGTH);
         if (oldSize == newSize)
             return;
         long inlineThreshold = storage.infoBlock.getInlineDataThreshold();
@@ -246,8 +247,8 @@ public class FileTree {
         } else {
             writeExtentBlocks(guid, blockCount(oldSize), blockCount(newSize), new byte[0]);
         }
-        ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).putLong(GUID_SIZE, newSize)
-                .putLong(GUID_SIZE + 2 * Long.BYTES, System.currentTimeMillis());
+        ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).putLong(ShortGuid.LENGTH, newSize)
+                .putLong(ShortGuid.LENGTH + 2 * Long.BYTES, System.currentTimeMillis());
         tree.put(key(guid, EntryType.FILE_HEADER, 0), header);
     }
 
@@ -283,8 +284,8 @@ public class FileTree {
         if (value == null)
             return null;
         ByteBuffer buffer = ByteBuffer.wrap(value).order(ByteOrder.BIG_ENDIAN);
-        return new FileMeta(buffer.getLong(GUID_SIZE), buffer.getLong(GUID_SIZE + Long.BYTES),
-                buffer.getLong(GUID_SIZE + 2 * Long.BYTES));
+        return new FileMeta(buffer.getLong(ShortGuid.LENGTH), buffer.getLong(ShortGuid.LENGTH + Long.BYTES),
+                buffer.getLong(ShortGuid.LENGTH + 2 * Long.BYTES));
     }
 
     public FileMeta getDirectoryMeta(ShortGuid guid) {
@@ -292,13 +293,13 @@ public class FileTree {
         if (value == null)
             return null;
         ByteBuffer buffer = ByteBuffer.wrap(value).order(ByteOrder.BIG_ENDIAN);
-        return new FileMeta(0, buffer.getLong(GUID_SIZE), buffer.getLong(GUID_SIZE + Long.BYTES));
+        return new FileMeta(0, buffer.getLong(ShortGuid.LENGTH), buffer.getLong(ShortGuid.LENGTH + Long.BYTES));
     }
 
     public void setModificationTime(ShortGuid guid, long modificationTime) {
         byte[] header = requireEntityHeader(guid);
         boolean directory = isDirectoryHeader(header);
-        int timeOffset = GUID_SIZE + (directory ? Long.BYTES : 2 * Long.BYTES);
+        int timeOffset = ShortGuid.LENGTH + (directory ? Long.BYTES : 2 * Long.BYTES);
         ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).putLong(timeOffset, modificationTime);
         tree.put(key(guid, directory ? EntryType.DIR_HEADER : EntryType.FILE_HEADER, 0), header);
     }
@@ -327,7 +328,7 @@ public class FileTree {
                 Integer.toUnsignedLong(nameHash(name)))));
         for (NameEntry candidate : allNames(item))
             if (candidate.name.equals(name))
-                return new DirectoryEntry(copyGuid(candidate.guid), candidate.type == EntryType.DIR_HEADER, name);
+                return new DirectoryEntry(candidate.guid, candidate.type == EntryType.DIR_HEADER, name);
         return null;
     }
 
@@ -343,7 +344,7 @@ public class FileTree {
             return;
         ensureNameAvailable(parent, newName, guid);
         removeDirectoryEntry(parent, previous);
-        addDirectoryEntry(parent, new DirectoryEntry(copyGuid(guid), directory, newName));
+        addDirectoryEntry(parent, new DirectoryEntry(guid, directory, newName));
         updateModificationTime(header, directory);
         tree.put(key(guid, directory ? EntryType.DIR_HEADER : EntryType.FILE_HEADER, 0), header);
     }
@@ -396,15 +397,15 @@ public class FileTree {
             throw new IllegalArgumentException("Parent is not a directory: " + formatGuid(parentId));
         if (!sameGuid(parentId, guid))
             ensureNameAvailable(parentId, name, null);
-        ByteBuffer header = ByteBuffer.allocate(GUID_SIZE + (directory ? 2 : 3) * Long.BYTES)
+        ByteBuffer header = ByteBuffer.allocate(ShortGuid.LENGTH + (directory ? 2 : 3) * Long.BYTES)
                 .order(ByteOrder.BIG_ENDIAN);
-        writeGuid(header, parentId);
+        parentId.writeTo(header);
         if (!directory)
             header.putLong(meta.size);
         header.putLong(meta.creationTime).putLong(meta.modificationTime);
         tree.put(key(guid, directory ? EntryType.DIR_HEADER : EntryType.FILE_HEADER, 0), header.array());
         if (!sameGuid(parentId, guid))
-            addDirectoryEntry(parentId, new DirectoryEntry(copyGuid(guid), directory, name));
+            addDirectoryEntry(parentId, new DirectoryEntry(guid, directory, name));
     }
 
     private void writeData(ShortGuid guid, byte[] content) {
@@ -574,7 +575,7 @@ public class FileTree {
         for (NameEntry existing : allNames(item))
             if (existing.name.equals(entry.name()))
                 throw new IllegalArgumentException("Directory entry already exists: " + entry.name());
-        NameEntry added = new NameEntry(copyGuid(entry.guid()),
+        NameEntry added = new NameEntry(entry.guid(),
                 entry.directory() ? EntryType.DIR_HEADER : EntryType.FILE_HEADER,
                 entry.name());
         List<NameEntry> inlineEntries = new ArrayList<>(item.entries);
@@ -673,12 +674,12 @@ public class FileTree {
     }
 
     private boolean isDescendant(ShortGuid candidate, ShortGuid ancestor) {
-        ShortGuid current = copyGuid(candidate);
+        ShortGuid current = candidate;
         java.util.Set<GuidKey> visited = new java.util.HashSet<>();
         while (true) {
             if (sameGuid(current, ancestor))
                 return true;
-            if (!visited.add(new GuidKey(current.shortNodeId, current.counter)))
+            if (!visited.add(new GuidKey(current.shortNodeId(), current.counter())))
                 throw new IllegalStateException("Directory parent cycle detected at " + formatGuid(current));
             byte[] header = getHeader(current, EntryType.DIR_HEADER);
             if (header == null)
@@ -694,13 +695,13 @@ public class FileTree {
         byte[] header = getHeader(guid, EntryType.DIR_HEADER);
         if (header == null)
             return;
-        ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).putLong(GUID_SIZE + Long.BYTES,
+        ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).putLong(ShortGuid.LENGTH + Long.BYTES,
                 System.currentTimeMillis());
         tree.put(key(guid, EntryType.DIR_HEADER, 0), header);
     }
 
     private static void updateModificationTime(byte[] header, boolean directory) {
-        int index = GUID_SIZE + (directory ? Long.BYTES : 2 * Long.BYTES);
+        int index = ShortGuid.LENGTH + (directory ? Long.BYTES : 2 * Long.BYTES);
         ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN).putLong(index, System.currentTimeMillis());
     }
 
@@ -714,7 +715,7 @@ public class FileTree {
     }
 
     private boolean isDirectoryHeader(byte[] header) {
-        return header.length == GUID_SIZE + 2 * Long.BYTES;
+        return header.length == ShortGuid.LENGTH + 2 * Long.BYTES;
     }
 
     private byte[] getHeader(ShortGuid guid, EntryType type) {
@@ -744,8 +745,8 @@ public class FileTree {
 
     private static byte[] keyAfterPrefix(ShortGuid guid, EntryType type) {
         byte[] result = key(guid, type, 0);
-        result[GUID_SIZE] = (byte) (type.code + 1);
-        Arrays.fill(result, GUID_SIZE + 1, result.length, (byte) 0);
+        result[ShortGuid.LENGTH] = (byte) (type.code + 1);
+        Arrays.fill(result, ShortGuid.LENGTH + 1, result.length, (byte) 0);
         return result;
     }
 
@@ -758,8 +759,8 @@ public class FileTree {
     }
 
     private BTree<byte[], byte[]> newSpillTree(long root) {
-        return new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTree.KeySerializer.bytes(SPILL_KEY_SIZE),
-                BTree.BYTE_ARRAY_ENTRY_TYPE, root);
+        return new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTree.KeyType.bytes(SPILL_KEY_SIZE),
+                BTree.BYTE_ARRAY_VALUE_TYPE, root);
     }
 
     private static byte[] nextSpillKey(BTree<byte[], byte[]> spill, String name) {
@@ -788,7 +789,7 @@ public class FileTree {
     private static int encodedInlineSize(List<NameEntry> entries) {
         int size = Long.BYTES + 1;
         for (NameEntry entry : entries)
-            size += GUID_SIZE + 2 + entry.name.getBytes(StandardCharsets.UTF_8).length;
+            size += ShortGuid.LENGTH + 2 + entry.name.getBytes(StandardCharsets.UTF_8).length;
         return size;
     }
 
@@ -799,7 +800,7 @@ public class FileTree {
         ByteBuffer buffer = ByteBuffer.allocate(size).order(ByteOrder.BIG_ENDIAN).putLong(item.spillRoot)
                 .put((byte) item.entries.size());
         for (NameEntry entry : item.entries) {
-            buffer.put(guidBytes(entry.guid)).put((byte) entry.type.code);
+            buffer.put(entry.guid.bytes()).put((byte) entry.type.code);
             byte[] name = entry.name.getBytes(StandardCharsets.UTF_8);
             buffer.put((byte) name.length).put(name);
         }
@@ -816,9 +817,9 @@ public class FileTree {
         int count = Byte.toUnsignedInt(buffer.get());
         List<NameEntry> entries = new ArrayList<>(count);
         for (int index = 0; index < count; index++) {
-            if (buffer.remaining() < GUID_SIZE + 2)
+            if (buffer.remaining() < ShortGuid.LENGTH + 2)
                 throw new IllegalStateException("Truncated directory item");
-            ShortGuid guid = readGuid(buffer);
+            ShortGuid guid = ShortGuid.from(buffer);
             int type = Byte.toUnsignedInt(buffer.get());
             entries.add(
                     new NameEntry(guid, EntryType.fromCode(type), readName(buffer, Byte.toUnsignedInt(buffer.get()))));
@@ -830,26 +831,28 @@ public class FileTree {
 
     private static byte[] encodeSpillValue(NameEntry entry) {
         byte[] name = entry.name.getBytes(StandardCharsets.UTF_8);
-        return ByteBuffer.allocate(GUID_SIZE + 1 + name.length).put(guidBytes(entry.guid)).put((byte) entry.type.code)
+        return ByteBuffer.allocate(ShortGuid.LENGTH + 1 + name.length).put(entry.guid.bytes())
+                .put((byte) entry.type.code)
                 .put(name).array();
     }
 
     private static NameEntry decodeSpillValue(byte[] value) {
         ByteBuffer buffer = ByteBuffer.wrap(value);
-        ShortGuid guid = readGuid(buffer);
+        ShortGuid guid = ShortGuid.from(buffer);
         EntryType type = EntryType.fromCode(Byte.toUnsignedInt(buffer.get()));
         return new NameEntry(guid, type, new String(remainingBytes(buffer), StandardCharsets.UTF_8));
     }
 
     private static byte[] encodeDirectoryIndex(NameEntry entry) {
         byte[] name = entry.name.getBytes(StandardCharsets.UTF_8);
-        return ByteBuffer.allocate(GUID_SIZE + 1 + name.length).put(guidBytes(entry.guid)).put((byte) entry.type.code)
+        return ByteBuffer.allocate(ShortGuid.LENGTH + 1 + name.length).put(entry.guid.bytes())
+                .put((byte) entry.type.code)
                 .put(name).array();
     }
 
     private static DirectoryEntry decodeDirectoryIndex(byte[] value) {
         ByteBuffer buffer = ByteBuffer.wrap(value);
-        ShortGuid guid = readGuid(buffer);
+        ShortGuid guid = ShortGuid.from(buffer);
         EntryType type = EntryType.fromCode(Byte.toUnsignedInt(buffer.get()));
         return new DirectoryEntry(guid, type == EntryType.DIR_HEADER,
                 new String(remainingBytes(buffer), StandardCharsets.UTF_8));
@@ -862,41 +865,25 @@ public class FileTree {
     }
 
     private static byte[] key(ShortGuid guid, EntryType type, long offset) {
-        return ByteBuffer.allocate(KEY_SIZE).order(ByteOrder.BIG_ENDIAN).put(guidBytes(guid)).put((byte) type.code)
+        return ByteBuffer.allocate(KEY_SIZE).order(ByteOrder.BIG_ENDIAN).put(guid.bytes()).put((byte) type.code)
                 .putLong(offset).array();
     }
 
-    private static byte[] guidBytes(ShortGuid guid) {
-        return ByteBuffer.allocate(GUID_SIZE).order(ByteOrder.BIG_ENDIAN).putInt(guid.shortNodeId).putLong(guid.counter)
-                .array();
-    }
-
-    private static void writeGuid(ByteBuffer buffer, ShortGuid guid) {
-        buffer.put(guidBytes(guid));
-    }
-
     private static void writeGuid(byte[] target, int offset, ShortGuid guid) {
-        System.arraycopy(guidBytes(guid), 0, target, offset, GUID_SIZE);
-    }
-
-    private static ShortGuid readGuid(ByteBuffer buffer) {
-        ShortGuid result = new ShortGuid();
-        result.shortNodeId = buffer.getInt();
-        result.counter = buffer.getLong();
-        return result;
+        System.arraycopy(guid.bytes(), 0, target, offset, ShortGuid.LENGTH);
     }
 
     private static ShortGuid readParent(byte[] header) {
-        return readGuid(ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN));
+        return ShortGuid.from(ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN));
     }
 
     private static long offsetOf(byte[] key) {
-        return ByteBuffer.wrap(key, GUID_SIZE + 1, Long.BYTES).order(ByteOrder.BIG_ENDIAN).getLong();
+        return ByteBuffer.wrap(key, ShortGuid.LENGTH + 1, Long.BYTES).order(ByteOrder.BIG_ENDIAN).getLong();
     }
 
     private static boolean hasPrefix(byte[] key, ShortGuid guid, EntryType type) {
         byte[] prefix = key(guid, type, 0);
-        for (int index = 0; index < GUID_SIZE + 1; index++)
+        for (int index = 0; index < ShortGuid.LENGTH + 1; index++)
             if (key[index] != prefix[index])
                 return false;
         return true;
@@ -951,18 +938,11 @@ public class FileTree {
     }
 
     private static boolean sameGuid(ShortGuid left, ShortGuid right) {
-        return left != null && right != null && left.shortNodeId == right.shortNodeId && left.counter == right.counter;
-    }
-
-    private static ShortGuid copyGuid(ShortGuid guid) {
-        ShortGuid result = new ShortGuid();
-        result.shortNodeId = guid.shortNodeId;
-        result.counter = guid.counter;
-        return result;
+        return Objects.equals(left, right);
     }
 
     private static String formatGuid(ShortGuid guid) {
-        return guid.shortNodeId + ":" + Long.toUnsignedString(guid.counter);
+        return guid.shortNodeId() + ":" + Long.toUnsignedString(guid.counter());
     }
 
     private static void requireOffset(long offset) {

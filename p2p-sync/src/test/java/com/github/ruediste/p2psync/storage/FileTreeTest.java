@@ -14,7 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.util.ShortGuid;
+import com.github.ruediste.p2psync.identity.ShortGuid;
 
 class FileTreeTest {
     @TempDir
@@ -52,7 +52,7 @@ class FileTreeTest {
         tree.createFile(folder, file, "note.txt", new FileTree.FileMeta());
         assertEquals(List.of("folder"), tree.listDirectory(root).stream().map(FileTree.DirectoryEntry::name).toList());
         assertEquals("note.txt", tree.listDirectory(folder).get(0).name());
-        assertEquals(file.counter, tree.lookup(folder, "note.txt").guid().counter);
+        assertEquals(file.counter(), tree.lookup(folder, "note.txt").guid().counter());
 
         ShortGuid otherFolder = guid(4);
         tree.createDirectory(root, otherFolder, "other", new FileTree.FileMeta());
@@ -60,7 +60,7 @@ class FileTreeTest {
         tree.move(file, otherFolder);
         assertEquals(List.of(), tree.listDirectory(folder));
         assertEquals("renamed.txt", tree.listDirectory(otherFolder).get(0).name());
-        assertEquals(file.counter, tree.lookup(otherFolder, "renamed.txt").guid().counter);
+        assertEquals(file.counter(), tree.lookup(otherFolder, "renamed.txt").guid().counter());
 
         tree.delete(otherFolder);
         assertEquals(List.of("folder"), tree.listDirectory(root).stream().map(FileTree.DirectoryEntry::name).toList());
@@ -171,9 +171,6 @@ class FileTreeTest {
     }
 
     private static ShortGuid guid(long counter) {
-        ShortGuid result = new ShortGuid();
-        result.shortNodeId = 7;
-        result.counter = counter;
-        return result;
+        return new ShortGuid(7, counter);
     }
 }

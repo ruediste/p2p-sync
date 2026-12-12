@@ -27,3 +27,12 @@ message KeyPairProto {
 	bytes privateKey = 2;
 	bytes publicKey = 3;
 }
+
+enum SymmetricKeyType{
+	AES256 = 0;
+}
+
+message SymmetricKeyProto {
+	SymmetricKeyType type = 1;
+	bytes data = 2;
+}

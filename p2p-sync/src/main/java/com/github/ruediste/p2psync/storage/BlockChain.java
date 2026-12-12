@@ -22,7 +22,7 @@ public final class BlockChain {
     private BlockChain() {
     }
 
-    private static final class ChainBlock implements BlockType.BlockInstance<ChainBlock> {
+    public static final class ChainBlock implements BlockType.BlockInstance<ChainBlock> {
         final long nextOffset;
         final byte[] data;
 
@@ -37,7 +37,7 @@ public final class BlockChain {
         }
     }
 
-    private static final BlockType<ChainBlock> TYPE = new BlockType<>() {
+    public static final BlockType<ChainBlock> TYPE = new BlockType<>() {
         @Override
         public List<BlockRef> getReferencedBlocks(ChainBlock value, DataStorage storage) {
             return refs(value.nextOffset);

@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 
 public class BTreeTest {
 
-    private static final BTree.KeySerializer<Long> LONG_KEYS = new BTree.KeySerializer<>() {
+    private static final BTree.KeyType<Long> LONG_KEYS = new BTree.KeyType<>() {
         @Override
         public int keySize() {
             return Long.BYTES;
@@ -68,8 +68,8 @@ public class BTreeTest {
     }
 
     private BTree<byte[], byte[]> newTree() {
-        return new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTree.KeySerializer.bytes(8),
-                BTree.BYTE_ARRAY_ENTRY_TYPE);
+        return new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTree.KeyType.bytes(8),
+                BTree.BYTE_ARRAY_VALUE_TYPE);
     }
 
     /**
@@ -130,23 +130,23 @@ public class BTreeTest {
      */
     @Test
     void typedKeysAndValuesRoundTripThroughAllOperations() {
-        BlockType<BTree.Entry<Long, String>> strings = new BlockType<>() {
+        BTree.ValueType<Long, String> strings = new BTree.ValueType<>() {
             @Override
-            public List<BlockRef> getReferencedBlocks(BTree.Entry<Long, String> entry, DataStorage storage) {
-                org.junit.jupiter.api.Assertions.assertNotNull(entry.key);
+            public List<BlockType.BlockRef> getReferencedBlocks(Long key, String value, DataStorage storage) {
+                org.junit.jupiter.api.Assertions.assertNotNull(key);
                 return List.of();
             }
 
             @Override
-            public ByteBuffer serialize(BTree.Entry<Long, String> entry) {
-                org.junit.jupiter.api.Assertions.assertNotNull(entry.key);
-                byte[] data = bytes(entry.value);
+            public ByteBuffer serialize(Long key, String value) {
+                org.junit.jupiter.api.Assertions.assertNotNull(key);
+                byte[] data = bytes(value);
                 return ByteBuffer.allocate(data.length + 2).put((byte) 0).put(data).flip().position(1);
             }
 
             @Override
-            public BTree.Entry<Long, String> deserialize(ByteBuffer buffer) {
-                return new BTree.Entry<>(null, java.nio.charset.StandardCharsets.UTF_8.decode(buffer).toString());
+            public String deserialize(Long key, ByteBuffer buffer) {
+                return java.nio.charset.StandardCharsets.UTF_8.decode(buffer).toString();
             }
         };
         BTree<Long, String> tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, strings);
@@ -179,7 +179,7 @@ public class BTreeTest {
      */
     @Test
     void leafValuesRetainReferencesUntilTheirLastSnapshotIsReleased() {
-        BlockType<BTree.Entry<Long, Long>> references = referenceType();
+        BTree.ValueType<Long, Long> references = referenceType();
         var nodeType = BTree.blockType(LONG_KEYS, DataStorage.Area.META, references);
         var tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, references);
         long firstBlock = storage.writeNewBlock(DataStorage.Area.DATA,
@@ -221,7 +221,7 @@ public class BTreeTest {
      */
     @Test
     void leafSplitsPreserveReferencedBlocks() {
-        BlockType<BTree.Entry<Long, Long>> references = referenceType();
+        BTree.ValueType<Long, Long> references = referenceType();
         var tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, references);
         List<Long> blocks = new ArrayList<>();
         for (long index = 0; index < 100; index++) {
@@ -243,23 +243,23 @@ public class BTreeTest {
             assertEquals(1, storage.getRefPersistedCount(block));
     }
 
-    private static BlockType<BTree.Entry<Long, Long>> referenceType() {
-        return new BlockType<>() {
+    private static BTree.ValueType<Long, Long> referenceType() {
+        return new BTree.ValueType<>() {
             @Override
-            public List<BlockRef> getReferencedBlocks(BTree.Entry<Long, Long> entry, DataStorage storage) {
-                org.junit.jupiter.api.Assertions.assertNotNull(entry.key);
-                return List.of(new BlockRef(entry.value, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+            public List<BlockType.BlockRef> getReferencedBlocks(Long key, Long value, DataStorage storage) {
+                org.junit.jupiter.api.Assertions.assertNotNull(key);
+                return List.of(new BlockType.BlockRef(value, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
             }
 
             @Override
-            public ByteBuffer serialize(BTree.Entry<Long, Long> entry) {
-                org.junit.jupiter.api.Assertions.assertNotNull(entry.key);
-                return ByteBuffer.allocate(Long.BYTES).putLong(entry.value).flip();
+            public ByteBuffer serialize(Long key, Long value) {
+                org.junit.jupiter.api.Assertions.assertNotNull(key);
+                return ByteBuffer.allocate(Long.BYTES).putLong(value).flip();
             }
 
             @Override
-            public BTree.Entry<Long, Long> deserialize(ByteBuffer buffer) {
-                return new BTree.Entry<>(null, buffer.getLong());
+            public Long deserialize(Long key, ByteBuffer buffer) {
+                return buffer.getLong();
             }
         };
     }
