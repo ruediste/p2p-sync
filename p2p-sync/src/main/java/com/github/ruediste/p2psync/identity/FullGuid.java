@@ -5,7 +5,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 
-import com.github.ruediste.p2psync.storage.BTree.KeyType;
+import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 
 /**
  * A full entity id consisting of a 32-byte NodeId followed by an 8-byte

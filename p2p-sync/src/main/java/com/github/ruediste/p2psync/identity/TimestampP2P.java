@@ -5,7 +5,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 
-import com.github.ruediste.p2psync.storage.BTree.KeyType;
+import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 
 public class TimestampP2P implements Comparable<TimestampP2P> {
     public static final int LENGTH = Long.BYTES + NodeId.LENGTH;

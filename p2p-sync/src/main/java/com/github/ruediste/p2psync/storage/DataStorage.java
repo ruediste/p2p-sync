@@ -90,39 +90,29 @@ public class DataStorage implements Closeable {
     }
 
     public class BTreeStorage implements BTree.Storage {
-        protected final Area area;
-
-        public BTreeStorage(Area area) {
-            this.area = area;
-        }
 
         @Override
-        public int blockSize() {
+        public int blockSize(Area area) {
             return DataStorage.this.blockSize(area);
         }
 
         @Override
-        public Area area() {
-            return area;
-        }
-
-        @Override
-        public BTree.NodeBlock readBlock(long blockOffset, BlockType<BTree.NodeBlock> type) {
+        public BTree.NodeBlock readBlock(long blockOffset, Area area, BlockType<BTree.NodeBlock> type) {
             return DataStorage.this.readBlock(blockOffset, area, type);
         }
 
         @Override
-        public long replaceBlock(long blockOffset, BTree.NodeBlock data, RefMode mode) {
+        public long replaceBlock(long blockOffset, Area area, BTree.NodeBlock data, RefMode mode) {
             return DataStorage.this.replaceBlock(blockOffset, area, data, mode);
         }
 
         @Override
-        public long writeNewBlock(BTree.NodeBlock data, RefMode mode) {
+        public long writeNewBlock(Area area, BTree.NodeBlock data, RefMode mode) {
             return DataStorage.this.writeNewBlock(area, data, mode);
         }
 
         @Override
-        public void retireExclusiveBlock(long blockOffset) {
+        public void retireExclusiveBlock(long blockOffset, Area area) {
             DataStorage.this.retireExclusiveBlock(blockOffset, area);
         }
 
@@ -132,7 +122,7 @@ public class DataStorage implements Closeable {
         }
 
         @Override
-        public boolean prepareFreeSpace(int blockCount) {
+        public boolean prepareFreeSpace(Area area, int blockCount) {
             return refillFreeBlocks(area, blockCount);
         }
     }
@@ -144,10 +134,6 @@ public class DataStorage implements Closeable {
          * Blocks which are being retired exclusively within the current mutation.
          */
         private final java.util.ArrayDeque<RetiredExclusiveBlock> retiredExclusiveBlocks = new java.util.ArrayDeque<>();
-
-        MetaFreeTreeBTreeStorage(Area area) {
-            super(area);
-        }
 
         /**
          * Runs a structural mutation. Currently only used by
@@ -176,7 +162,7 @@ public class DataStorage implements Closeable {
          * child blocks are properly handled.
          */
         @Override
-        public void retireExclusiveBlock(long blockOffset) {
+        public void retireExclusiveBlock(long blockOffset, Area area) {
             if (mutationDepth == 0)
                 throw new IllegalStateException("retireExclusiveBlock must be called within a mutate block");
             retiredExclusiveBlocks.add(new RetiredExclusiveBlock(blockOffset, area));
@@ -497,7 +483,7 @@ public class DataStorage implements Closeable {
         if (systemBytes <= 0 || metaBytes <= 0 || dataBytes <= 0)
             throw new IllegalArgumentException("Area sizes must be positive");
         if (dataBlockSize <= 0 || systemBlockSize < RootBlock.FIXED_SERIALIZED_SIZE
-                || metaBlockSize < BTree.HEADER_SIZE)
+                || metaBlockSize < BTreeConfig.HEADER_SIZE)
             throw new IllegalArgumentException("Invalid block sizes");
         if (systemBytes % systemBlockSize != 0 || metaBytes % metaBlockSize != 0 || dataBytes % dataBlockSize != 0)
             throw new IllegalArgumentException("Area sizes must be multiples of their block sizes");
@@ -717,27 +703,28 @@ public class DataStorage implements Closeable {
 
         // initialize the free space trees
         {
-            var tree = new BTree<byte[], byte[]>(new BTreeStorage(Area.META), BTree.KeyType.bytes(BLOCK_OFFSET_SIZE),
-                    BTree.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
+            var tree = new BTree<byte[], byte[]>(new BTreeStorage(), Area.META,
+                    BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
+                    BTreeConfig.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
             tree.put(u64(systemStart), u64(systemBytes));
             freeSpaceTrees.put(Area.SYSTEM, tree);
         }
         {
-            var tree = new BTree<>(new MetaFreeTreeBTreeStorage(Area.META),
-                    BTree.KeyType.bytes(BLOCK_OFFSET_SIZE),
-                    BTree.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
+            var tree = new BTree<>(new BTreeStorage(), Area.META,
+                    BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
+                    BTreeConfig.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
             tree.put(u64(metaStart), u64(metaBytes));
             freeSpaceTrees.put(Area.META, tree);
         }
         {
-            var tree = new BTree<>(new BTreeStorage(Area.META), BTree.KeyType.bytes(BLOCK_OFFSET_SIZE),
-                    BTree.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
+            var tree = new BTree<>(new BTreeStorage(), Area.META, BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
+                    BTreeConfig.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
             tree.put(u64(dataStart), u64(dataBytes));
             freeSpaceTrees.put(Area.DATA, tree);
         }
 
-        refCountTree = new BTree<>(new BTreeStorage(Area.META), BTree.KeyType.longs(),
-                BTree.valueType(LONG_BLOCK_TYPE), 0, RefMode.EXCLUSIVE);
+        refCountTree = new BTree<>(new BTreeStorage(), Area.META, BTreeConfig.KeyType.longs(),
+                BTreeConfig.valueType(LONG_BLOCK_TYPE), 0, RefMode.EXCLUSIVE);
 
         rootBlock.infoBlock.blockOffset = writeNewBlock(Area.SYSTEM, infoBlock);
         commit();
@@ -765,7 +752,7 @@ public class DataStorage implements Closeable {
         if (superBlock.version != FORMAT_VERSION)
             throw new UncheckedIOException(
                     new IOException("Unsupported data storage format version: " + superBlock.version));
-        if (superBlock.dataBlockSize <= 0 || superBlock.metaBlockSize < BTree.HEADER_SIZE
+        if (superBlock.dataBlockSize <= 0 || superBlock.metaBlockSize < BTreeConfig.HEADER_SIZE
                 || superBlock.systemBlockSize < RootBlock.FIXED_SERIALIZED_SIZE)
             throw new UncheckedIOException(new IOException("Invalid data storage block sizes"));
         validateBlockOffset(superBlock.rootBlock, superBlock.systemBlockSize, "root block");
@@ -846,14 +833,14 @@ public class DataStorage implements Closeable {
     private void loadSystemTrees() {
         for (Area area : Area.values()) {
             BTree.Storage storage = area == Area.META
-                    ? new MetaFreeTreeBTreeStorage(Area.META)
-                    : new BTreeStorage(Area.META);
-            BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeyType.bytes(BLOCK_OFFSET_SIZE),
-                    BTree.BYTE_ARRAY_VALUE_TYPE, rootBlock.getFreeTreeRoot(area), RefMode.EXCLUSIVE);
+                    ? new MetaFreeTreeBTreeStorage()
+                    : new BTreeStorage();
+            BTree<byte[], byte[]> tree = new BTree<>(storage, area, BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
+                    BTreeConfig.BYTE_ARRAY_VALUE_TYPE, rootBlock.getFreeTreeRoot(area), RefMode.EXCLUSIVE);
             freeSpaceTrees.put(area, tree);
         }
-        refCountTree = new BTree<>(new BTreeStorage(Area.META), BTree.KeyType.longs(),
-                BTree.valueType(LONG_BLOCK_TYPE),
+        refCountTree = new BTree<>(new BTreeStorage(), Area.META, BTreeConfig.KeyType.longs(),
+                BTreeConfig.valueType(LONG_BLOCK_TYPE),
                 rootBlock.refCountTree.blockOffset, RefMode.EXCLUSIVE);
     }
 

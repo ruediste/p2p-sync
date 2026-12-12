@@ -42,7 +42,7 @@ public class FileTree {
         }
     }
 
-    private static final BTree.ValueType<byte[], byte[]> ENTRY_TYPE = new BTree.ValueType<>() {
+    private static final BTreeConfig.ValueType<byte[], byte[]> ENTRY_TYPE = new BTreeConfig.ValueType<>() {
         @Override
         public List<BlockRef> getReferencedBlocks(byte[] key, byte[] value, DataStorage storage) {
             EntryType type = EntryType.fromCode(Byte.toUnsignedInt(key[ShortGuid.LENGTH]));
@@ -58,8 +58,8 @@ public class FileTree {
                 long spillRoot = decodeDirItem(value).spillRoot;
                 if (spillRoot != 0)
                     references.add(new BlockRef(spillRoot, DataStorage.Area.META,
-                            BTree.blockType(BTree.KeyType.bytes(SPILL_KEY_SIZE), DataStorage.Area.META,
-                                    BTree.BYTE_ARRAY_VALUE_TYPE)));
+                            BTreeConfig.blockType(BTreeConfig.KeyType.bytes(SPILL_KEY_SIZE), DataStorage.Area.META,
+                                    BTreeConfig.BYTE_ARRAY_VALUE_TYPE)));
             }
             return references;
         }
@@ -77,7 +77,8 @@ public class FileTree {
         }
     };
 
-    public static final BlockType<BTree.NodeBlock> BLOCK_TYPE = BTree.blockType(BTree.KeyType.bytes(KEY_SIZE),
+    public static final BlockType<BTree.NodeBlock> BLOCK_TYPE = BTreeConfig.blockType(
+            BTreeConfig.KeyType.bytes(KEY_SIZE),
             DataStorage.Area.META, ENTRY_TYPE);
 
     private final DataStorage storage;
@@ -93,7 +94,7 @@ public class FileTree {
 
     public FileTree(DataStorage storage, long rootOffset, RefMode refMode) {
         this.storage = java.util.Objects.requireNonNull(storage);
-        tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTree.KeyType.bytes(KEY_SIZE),
+        tree = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, BTreeConfig.KeyType.bytes(KEY_SIZE),
                 ENTRY_TYPE, rootOffset, refMode);
     }
 
@@ -468,7 +469,7 @@ public class FileTree {
     private void writeExtentBlocks(ShortGuid guid, long firstBlock, long endBlock, byte[] prefix) {
         int blockSize = storage.blockSize(DataStorage.Area.DATA);
         int metaBlockSize = storage.blockSize(DataStorage.Area.META);
-        int maxValueSize = BTree.maxLeafValueSize(metaBlockSize, KEY_SIZE);
+        int maxValueSize = BTreeConfig.maxLeafValueSize(metaBlockSize, KEY_SIZE);
         if (maxValueSize < Long.BYTES)
             throw new IllegalStateException("META block is too small for extent entries");
         int offsetsPerEntry = maxValueSize / Long.BYTES;
@@ -759,8 +760,8 @@ public class FileTree {
     }
 
     private BTree<byte[], byte[]> newSpillTree(long root) {
-        return new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTree.KeyType.bytes(SPILL_KEY_SIZE),
-                BTree.BYTE_ARRAY_VALUE_TYPE, root);
+        return new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, BTreeConfig.KeyType.bytes(SPILL_KEY_SIZE),
+                BTreeConfig.BYTE_ARRAY_VALUE_TYPE, root);
     }
 
     private static byte[] nextSpillKey(BTree<byte[], byte[]> spill, String name) {

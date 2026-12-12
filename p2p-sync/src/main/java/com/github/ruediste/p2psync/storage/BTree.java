@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.function.BiConsumer;
 
 import com.github.ruediste.p2psync.storage.BlockType.BlockInstance;
-import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
 
 /**
  * Service for managing B-Trees within the data storage system. The tree
@@ -37,105 +37,14 @@ import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
  */
 public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
 
-    static final int HEADER_SIZE = 5; // nritems (4) + level (1)
-    private static final int NODE_PTR_EXTRA = 8; // blockptr (8)
-
-    /** Largest value that fits into a leaf block next to one item. */
-    static int maxLeafValueSize(int blockSize, int keySize) {
-        return blockSize - HEADER_SIZE - keySize - 2 * Integer.BYTES;
-    }
-
     private final Storage storage;
-    private final KeyType<K> keyType;
-    private final ValueType<? super K, V> valueType;
+    public final BTreeConfig<K, V> config;
+    private final BTreeConfig.KeyType<K> keyType;
+    private final BTreeConfig.ValueType<? super K, V> valueType;
     public final int keySize;
     public long rootOffset;
     private final RefMode defaultRefMode;
-
     public final BlockType<NodeBlock> blockType;
-
-    public static final ValueType<Object, byte[]> BYTE_ARRAY_VALUE_TYPE = valueType(BlockType.BYTES);
-
-    public interface ValueType<K, V> {
-        ByteBuffer serialize(K key, V value);
-
-        V deserialize(K key, ByteBuffer buffer);
-
-        List<BlockRef> getReferencedBlocks(K key, V value, DataStorage storage);
-    }
-
-    public static <V> ValueType<Object, V> valueType(BlockType<V> blockType) {
-        return new ValueType<>() {
-            @Override
-            public ByteBuffer serialize(Object key, V value) {
-                return blockType.serialize(value);
-            }
-
-            @Override
-            public V deserialize(Object key, ByteBuffer buffer) {
-                return blockType.deserialize(buffer);
-            }
-
-            @Override
-            public List<BlockRef> getReferencedBlocks(Object key, V value, DataStorage storage) {
-                return blockType.getReferencedBlocks(value, storage);
-            }
-        };
-    }
-
-    public interface KeyType<T> extends BinarySerializer<T> {
-        int keySize();
-
-        static KeyType<byte[]> bytes(int size) {
-            if (size <= 0)
-                throw new IllegalArgumentException("Key size must be positive");
-            return new ByteArrayKeySerializer(size);
-        }
-
-        static KeyType<Long> longs() {
-            return new LongKeySerializer();
-        }
-    }
-
-    private record LongKeySerializer() implements KeyType<Long> {
-        @Override
-        public int keySize() {
-            return Long.BYTES;
-        }
-
-        @Override
-        public ByteBuffer serialize(Long value) {
-            ByteBuffer buffer = ByteBuffer.allocate(Long.BYTES);
-            buffer.putLong(value);
-            buffer.flip();
-            return buffer;
-        }
-
-        @Override
-        public Long deserialize(ByteBuffer buffer) {
-            if (buffer.remaining() != Long.BYTES)
-                throw new IllegalArgumentException("Expected " + Long.BYTES + " key bytes, got " + buffer.remaining());
-            return buffer.getLong();
-        }
-    }
-
-    private record ByteArrayKeySerializer(int keySize) implements KeyType<byte[]> {
-        @Override
-        public ByteBuffer serialize(byte[] value) {
-            if (value.length != keySize)
-                throw new IllegalArgumentException("Expected " + keySize + " key bytes, got " + value.length);
-            return ByteBuffer.wrap(value);
-        }
-
-        @Override
-        public byte[] deserialize(ByteBuffer buffer) {
-            if (buffer.remaining() != keySize)
-                throw new IllegalArgumentException("Expected " + keySize + " key bytes, got " + buffer.remaining());
-            byte[] result = new byte[keySize];
-            buffer.get(result);
-            return result;
-        }
-    }
 
     public static final class NodeBlock implements BlockInstance<NodeBlock> {
         final byte[] data;
@@ -152,12 +61,6 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         }
     }
 
-    /**
-     * @param usedBytes bytes occupied by header, items and (for leaves) values
-     */
-    record NodeInfo(int level, int itemCount, long usedBytes) {
-    }
-
     /** Node block type, identifiable so tools can inspect tree structure. */
     abstract static class NodeBlockType extends BlockType<NodeBlock> {
         final int keySize;
@@ -166,89 +69,31 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
             this.keySize = keySize;
         }
 
-        NodeInfo nodeInfo(byte[] data) {
+        BTreeConfig.NodeInfo nodeInfo(byte[] data) {
             ByteBuffer buffer = BTree.wrap(data);
             int itemCount = buffer.getInt(0);
             int level = level(data);
-            long used = HEADER_SIZE;
+            long used = BTreeConfig.HEADER_SIZE;
             if (level == 0) {
                 for (int index = 0; index < itemCount; index++)
-                    used += keySize + 8 + buffer.getInt(HEADER_SIZE + index * (keySize + 8) + keySize + 4);
+                    used += keySize + 8
+                            + buffer.getInt(BTreeConfig.HEADER_SIZE + index * (keySize + 8) + keySize + 4);
             } else
-                used += (long) itemCount * (keySize + NODE_PTR_EXTRA);
-            return new NodeInfo(level, itemCount, used);
+                used += (long) itemCount * (keySize + BTreeConfig.NODE_PTR_EXTRA);
+            return new BTreeConfig.NodeInfo(level, itemCount, used);
         }
     }
 
-    public static <K, V> BlockType<NodeBlock> blockType(KeyType<K> keySerializer,
-            DataStorage.Area area, ValueType<? super K, V> valueType) {
-        int keySize = keySerializer.keySize();
-        return new NodeBlockType(keySize) {
-            @Override
-            public List<BlockRef> getReferencedBlocks(NodeBlock value, DataStorage storage) {
-                if (value.data.length < HEADER_SIZE)
-                    throw new IllegalArgumentException("B-tree block is shorter than its header");
-                ByteBuffer buffer = BTree.wrap(value.data);
-                int itemCount = buffer.getInt();
-                int level = Byte.toUnsignedInt(buffer.get());
-                if (itemCount < 0)
-                    throw new IllegalArgumentException("Negative B-tree item count");
-                if (level == 0) {
-                    int itemSize = keySize + 8;
-                    if (HEADER_SIZE + (long) itemCount * itemSize > value.data.length)
-                        throw new IllegalArgumentException("B-tree leaf items exceed block size");
-                    List<BlockRef> references = new ArrayList<>();
-                    for (int index = 0; index < itemCount; index++) {
-                        int itemOffset = HEADER_SIZE + index * itemSize;
-                        int dataOffset = buffer.getInt(itemOffset + keySize);
-                        int dataSize = buffer.getInt(itemOffset + keySize + 4);
-                        K itemKey = keySerializer.deserialize(ByteBuffer.wrap(value.data, itemOffset, keySize).slice());
-                        V itemValue = valueType
-                                .deserialize(itemKey, ByteBuffer.wrap(value.data, dataOffset, dataSize).slice());
-                        references.addAll(valueType.getReferencedBlocks(itemKey, itemValue, storage));
-                    }
-                    return references;
-                }
-                int pointerSize = keySize + NODE_PTR_EXTRA;
-                if (HEADER_SIZE + (long) itemCount * pointerSize > value.data.length)
-                    throw new IllegalArgumentException("B-tree node pointers exceed block size");
-                List<BlockRef> references = new ArrayList<>(itemCount);
-                for (int index = 0; index < itemCount; index++) {
-                    int offset = HEADER_SIZE + index * pointerSize + keySize;
-                    long childOffset = buffer.getLong(offset);
-                    if (childOffset != 0)
-                        references.add(new BlockRef(childOffset, area, this));
-                }
-                return references;
-            }
-
-            @Override
-            public ByteBuffer serialize(NodeBlock value) {
-                return ByteBuffer.wrap(value.data);
-            }
-
-            @Override
-            public NodeBlock deserialize(ByteBuffer buffer) {
-                byte[] data = new byte[buffer.remaining()];
-                buffer.get(data);
-                return new NodeBlock(data, this);
-            }
-
-        };
-    }
-
     public interface Storage {
-        int blockSize();
+        int blockSize(Area area);
 
-        DataStorage.Area area();
-
-        NodeBlock readBlock(long blockOffset, BlockType<NodeBlock> type);
+        NodeBlock readBlock(long blockOffset, Area area, BlockType<NodeBlock> type);
 
         /** Replace a block according to its transaction state and ownership policy. */
-        long replaceBlock(long blockOffset, NodeBlock data, RefMode mode);
+        long replaceBlock(long blockOffset, Area area, NodeBlock data, RefMode mode);
 
         /** Allocate and write a new block; its parent supplies its reference. */
-        long writeNewBlock(NodeBlock data, RefMode mode);
+        long writeNewBlock(Area area, NodeBlock data, RefMode mode);
 
         RefMode childRefMode(long blockOffset, RefMode mode);
 
@@ -257,7 +102,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
          * replacement. Always called within
          * {@link #mutate(java.util.function.Supplier)}.
          */
-        void retireExclusiveBlock(long blockOffset);
+        void retireExclusiveBlock(long blockOffset, Area area);
 
         /**
          * Publish replacement pointers inside the callback before reclamation runs.
@@ -273,42 +118,45 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
          * Returns true if there was enough space, false if the tree might have
          * changed.
          */
-        boolean prepareFreeSpace(int blockCount);
+        boolean prepareFreeSpace(Area area, int blockCount);
     }
 
-    /**
-     * Constructs a new empty BTree.
-     *
-     * @param entryType serializes payloads from full entries; deserialization
-     *                  returns
-     *                  entries with a null key, which the tree restores separately
-     */
-    public BTree(Storage storage, KeyType<K> keySerializer, ValueType<? super K, V> valueType) {
-        this(storage, keySerializer, valueType, 0);
+    /** Constructs a new empty BTree. */
+    public BTree(Storage storage, BTreeConfig<K, V> config) {
+        this(storage, config, 0);
     }
 
     /**
      * Constructs a new BTree for an existing tree. If the rootOffset is zero, the
      * tree is considered empty. The caller must persist or retain the root
      * reference.
-     *
-     * @param entryType serializes payloads from full entries; deserialization
-     *                  returns
-     *                  entries with a null key, which the tree restores separately
      */
-    public BTree(Storage storage, KeyType<K> keyType, ValueType<? super K, V> valueType, long rootOffset) {
-        this(storage, keyType, valueType, rootOffset, RefMode.TRANSFER);
+    public BTree(Storage storage, BTreeConfig<K, V> config, long rootOffset) {
+        this.storage = java.util.Objects.requireNonNull(storage);
+        this.config = java.util.Objects.requireNonNull(config);
+        this.keyType = config.keyType;
+        this.valueType = config.valueType;
+        this.keySize = config.keySize;
+        this.blockType = config.blockType;
+        this.defaultRefMode = config.defaultRefMode;
+        this.rootOffset = rootOffset;
     }
 
-    public BTree(Storage storage, KeyType<K> keyType, ValueType<? super K, V> valueType,
+    public BTree(Storage storage, Area area, BTreeConfig.KeyType<K> keyType,
+            BTreeConfig.ValueType<? super K, V> valueType) {
+        this(storage, area, keyType, valueType, 0);
+    }
+
+    public BTree(Storage storage, Area area, BTreeConfig.KeyType<K> keyType,
+            BTreeConfig.ValueType<? super K, V> valueType,
+            long rootOffset) {
+        this(storage, area, keyType, valueType, rootOffset, RefMode.TRANSFER);
+    }
+
+    public BTree(Storage storage, Area area, BTreeConfig.KeyType<K> keyType,
+            BTreeConfig.ValueType<? super K, V> valueType,
             long rootOffset, RefMode defaultRefMode) {
-        this.storage = storage;
-        this.defaultRefMode = java.util.Objects.requireNonNull(defaultRefMode);
-        this.keyType = java.util.Objects.requireNonNull(keyType);
-        this.valueType = java.util.Objects.requireNonNull(valueType);
-        this.keySize = keyType.keySize();
-        this.blockType = blockType(keyType, storage.area(), valueType);
-        this.rootOffset = rootOffset;
+        this(storage, new BTreeConfig<>(area, keyType, valueType, defaultRefMode), rootOffset);
     }
 
     public static class Entry<K, V> {
@@ -413,7 +261,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     private void prepareSpaceForWrite() {
         while (true) {
             int required = getWorstCaseBlocksForWrite();
-            if (storage.prepareFreeSpace(required))
+            if (storage.prepareFreeSpace(config.area, required))
                 break;
         }
     }
@@ -535,7 +383,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
             // it.
             // Counted roots instead follow the caller's incoming-reference update.
             if (mode == RefMode.EXCLUSIVE)
-                storage.retireExclusiveBlock(rootOffset);
+                storage.retireExclusiveBlock(rootOffset, config.area);
             rootOffset = child;
         }
         return true;
@@ -575,7 +423,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
             if (entries.isEmpty()) {
                 // There is no replacement leaf to retire this uncounted block implicitly.
                 if (mode == RefMode.EXCLUSIVE)
-                    storage.retireExclusiveBlock(offset);
+                    storage.retireExclusiveBlock(offset, config.area);
                 res.newOffset = 0;
                 return res;
             }
@@ -601,7 +449,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
             // Descendants were already retired while unwinding; retire only this empty
             // node.
             if (mode == RefMode.EXCLUSIVE)
-                storage.retireExclusiveBlock(offset);
+                storage.retireExclusiveBlock(offset, config.area);
             res.newOffset = 0;
             return res;
         }
@@ -872,17 +720,18 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         long used = (long) entries.size() * (keySize + 8);
         for (SerializedEntry e : entries)
             used += e.value.length;
-        return used <= storage.blockSize() - HEADER_SIZE;
+        return used <= storage.blockSize(config.area) - BTreeConfig.HEADER_SIZE;
     }
 
     private boolean fitsNode(List<Ptr> ptrs) {
-        return (long) ptrs.size() * (keySize + NODE_PTR_EXTRA) <= storage.blockSize() - HEADER_SIZE;
+        return (long) ptrs.size() * (keySize + BTreeConfig.NODE_PTR_EXTRA) <= storage.blockSize(config.area)
+                - BTreeConfig.HEADER_SIZE;
     }
 
     private int chooseLeafSplit(List<SerializedEntry> entries) {
         // Among boundaries where both nonempty leaves fit, minimize the difference
         // in serialized bytes (keys, item offsets/sizes, and values), not entry counts.
-        int capacity = storage.blockSize() - HEADER_SIZE;
+        int capacity = storage.blockSize(config.area) - BTreeConfig.HEADER_SIZE;
         long totalUsed = 0;
         for (SerializedEntry entry : entries)
             totalUsed += (long) entry.value.length + keySize + 8;
@@ -904,7 +753,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     }
 
     private byte[] serializeLeaf(List<SerializedEntry> entries) {
-        int blockSize = storage.blockSize();
+        int blockSize = storage.blockSize(config.area);
         byte[] buf = new byte[blockSize];
         ByteBuffer bb = wrap(buf);
         writeHeader(bb, entries.size(), 0);
@@ -914,7 +763,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
             SerializedEntry e = entries.get(i);
             dataEnd -= e.value.length;
             System.arraycopy(e.value, 0, buf, dataEnd, e.value.length);
-            int itemOff = HEADER_SIZE + i * itemSize;
+            int itemOff = BTreeConfig.HEADER_SIZE + i * itemSize;
             System.arraycopy(e.key, 0, buf, itemOff, keySize);
             bb.putInt(itemOff + keySize, dataEnd);
             bb.putInt(itemOff + keySize + 4, e.value.length);
@@ -923,14 +772,14 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     }
 
     private byte[] serializeNode(List<Ptr> ptrs, int level) {
-        int blockSize = storage.blockSize();
+        int blockSize = storage.blockSize(config.area);
         byte[] buf = new byte[blockSize];
         ByteBuffer bb = wrap(buf);
         writeHeader(bb, ptrs.size(), level);
-        int ptrSize = keySize + NODE_PTR_EXTRA;
+        int ptrSize = keySize + BTreeConfig.NODE_PTR_EXTRA;
         for (int i = 0; i < ptrs.size(); i++) {
             Ptr p = ptrs.get(i);
-            int off = HEADER_SIZE + i * ptrSize;
+            int off = BTreeConfig.HEADER_SIZE + i * ptrSize;
             System.arraycopy(p.key, 0, buf, off, keySize);
             bb.putLong(off + keySize, p.blockptr);
         }
@@ -938,15 +787,15 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     }
 
     private long replaceBlock(long offset, byte[] data, RefMode mode) {
-        return storage.replaceBlock(offset, new NodeBlock(data, blockType), mode);
+        return storage.replaceBlock(offset, config.area, new NodeBlock(data, blockType), mode);
     }
 
     private byte[] readBlock(long offset) {
-        return storage.readBlock(offset, blockType).data;
+        return storage.readBlock(offset, config.area, blockType).data;
     }
 
     private long writeNewBlock(byte[] data, RefMode mode) {
-        return storage.writeNewBlock(new NodeBlock(data, blockType), mode);
+        return storage.writeNewBlock(config.area, new NodeBlock(data, blockType), mode);
     }
 
     private boolean containsInSubtree(long offset, byte[] key) {
@@ -977,7 +826,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         int itemSize = keySize + 8;
         List<SerializedEntry> result = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
-            int off = HEADER_SIZE + i * itemSize;
+            int off = BTreeConfig.HEADER_SIZE + i * itemSize;
             byte[] key = new byte[keySize];
             System.arraycopy(block, off, key, 0, keySize);
             ByteBuffer bb = wrap(block);
@@ -991,7 +840,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     }
 
     private byte[] leafValue(byte[] block, int keySize, int idx) {
-        int off = HEADER_SIZE + idx * (keySize + 8);
+        int off = BTreeConfig.HEADER_SIZE + idx * (keySize + 8);
         ByteBuffer bb = wrap(block);
         int dataOff = bb.getInt(off + keySize);
         int size = bb.getInt(off + keySize + 4);
@@ -1002,11 +851,11 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
 
     private List<Ptr> parseNode(byte[] block, int keySize) {
         int n = nritems(block);
-        int ptrSize = keySize + NODE_PTR_EXTRA;
+        int ptrSize = keySize + BTreeConfig.NODE_PTR_EXTRA;
         List<Ptr> result = new ArrayList<>(n);
         ByteBuffer bb = wrap(block);
         for (int i = 0; i < n; i++) {
-            int off = HEADER_SIZE + i * ptrSize;
+            int off = BTreeConfig.HEADER_SIZE + i * ptrSize;
             byte[] key = new byte[keySize];
             System.arraycopy(block, off, key, 0, keySize);
             long blockptr = bb.getLong(off + keySize);
@@ -1026,7 +875,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         int high = n - 1;
         while (low <= high) {
             int mid = (low + high) >>> 1;
-            int c = compare(block, HEADER_SIZE + mid * itemSize, key, 0, keySize);
+            int c = compare(block, BTreeConfig.HEADER_SIZE + mid * itemSize, key, 0, keySize);
             if (c < 0)
                 low = mid + 1;
             else if (c > 0)
@@ -1125,7 +974,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         return result;
     }
 
-    private static ByteBuffer wrap(byte[] buf) {
+    public static ByteBuffer wrap(byte[] buf) {
         return ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN);
     }
 

@@ -298,7 +298,7 @@ public class StorageCheck {
                 continue;
             List<BlockRef> children;
             String tree = treeOf.get(ref.blockOffset());
-            BTree.NodeInfo node = null;
+            BTreeConfig.NodeInfo node = null;
             try {
                 byte[] data = storage.readBlock(ref.blockOffset(), ref.area());
                 children = references(ref, data);
@@ -400,7 +400,7 @@ public class StorageCheck {
         return names;
     }
 
-    private void addTreeNode(String tree, BTree.NodeInfo node, int blockSize, boolean isRoot) {
+    private void addTreeNode(String tree, BTreeConfig.NodeInfo node, int blockSize, boolean isRoot) {
         var stats = report.treeStats.computeIfAbsent(tree == null ? "other trees" : tree, name -> new TreeStats());
         if (isRoot) {
             stats.trees++;

@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 
 public class BTreeTest {
 
-    private static final BTree.KeyType<Long> LONG_KEYS = new BTree.KeyType<>() {
+    private static final BTreeConfig.KeyType<Long> LONG_KEYS = new BTreeConfig.KeyType<>() {
         @Override
         public int keySize() {
             return Long.BYTES;
@@ -68,8 +68,8 @@ public class BTreeTest {
     }
 
     private BTree<byte[], byte[]> newTree() {
-        return new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTree.KeyType.bytes(8),
-                BTree.BYTE_ARRAY_VALUE_TYPE);
+        return new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTreeConfig.KeyType.bytes(8),
+                BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
     }
 
     /**
@@ -130,7 +130,7 @@ public class BTreeTest {
      */
     @Test
     void typedKeysAndValuesRoundTripThroughAllOperations() {
-        BTree.ValueType<Long, String> strings = new BTree.ValueType<>() {
+        BTreeConfig.ValueType<Long, String> strings = new BTreeConfig.ValueType<>() {
             @Override
             public List<BlockType.BlockRef> getReferencedBlocks(Long key, String value, DataStorage storage) {
                 org.junit.jupiter.api.Assertions.assertNotNull(key);
@@ -179,8 +179,8 @@ public class BTreeTest {
      */
     @Test
     void leafValuesRetainReferencesUntilTheirLastSnapshotIsReleased() {
-        BTree.ValueType<Long, Long> references = referenceType();
-        var nodeType = BTree.blockType(LONG_KEYS, DataStorage.Area.META, references);
+        BTreeConfig.ValueType<Long, Long> references = referenceType();
+        var nodeType = BTreeConfig.blockType(LONG_KEYS, DataStorage.Area.META, references);
         var tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, references);
         long firstBlock = storage.writeNewBlock(DataStorage.Area.DATA,
                 new byte[storage.blockSize(DataStorage.Area.DATA)]);
@@ -221,7 +221,7 @@ public class BTreeTest {
      */
     @Test
     void leafSplitsPreserveReferencedBlocks() {
-        BTree.ValueType<Long, Long> references = referenceType();
+        BTreeConfig.ValueType<Long, Long> references = referenceType();
         var tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, references);
         List<Long> blocks = new ArrayList<>();
         for (long index = 0; index < 100; index++) {
@@ -243,8 +243,8 @@ public class BTreeTest {
             assertEquals(1, storage.getRefPersistedCount(block));
     }
 
-    private static BTree.ValueType<Long, Long> referenceType() {
-        return new BTree.ValueType<>() {
+    private static BTreeConfig.ValueType<Long, Long> referenceType() {
+        return new BTreeConfig.ValueType<>() {
             @Override
             public List<BlockType.BlockRef> getReferencedBlocks(Long key, Long value, DataStorage storage) {
                 org.junit.jupiter.api.Assertions.assertNotNull(key);

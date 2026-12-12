@@ -17,7 +17,11 @@ import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
 
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
+
 class BTreeStorageTest {
+    private static final Area AREA = Area.META;
+
     /** Verifies allocator trees remain reachable without owning counted blocks. */
     @Test
     void allocatorTreesAreExclusive() throws java.io.IOException {
@@ -46,7 +50,7 @@ class BTreeStorageTest {
      */
     @Test
     void valueTypeRoundTripsBytes() {
-        var type = BTree.BYTE_ARRAY_VALUE_TYPE;
+        var type = BTreeConfig.BYTE_ARRAY_VALUE_TYPE;
         byte[] value = type.deserialize(key(1), type.serialize(key(1), key(257)));
         assertArrayEquals(key(257), value);
     }
@@ -57,7 +61,7 @@ class BTreeStorageTest {
      */
     @Test
     void byteKeySerializerEnforcesFixedSize() {
-        var serializer = BTree.KeyType.bytes(2);
+        var serializer = BTreeConfig.KeyType.bytes(2);
         assertArrayEquals(key(257), serializer.deserialize(serializer.serialize(key(257))));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> serializer.serialize(new byte[1]));
@@ -73,17 +77,12 @@ class BTreeStorageTest {
         long nextOffset = 1;
 
         @Override
-        public int blockSize() {
+        public int blockSize(Area area) {
             return 64;
         }
 
         @Override
-        public DataStorage.Area area() {
-            return DataStorage.Area.META;
-        }
-
-        @Override
-        public BTree.NodeBlock readBlock(long blockOffset, BlockType<BTree.NodeBlock> type) {
+        public BTree.NodeBlock readBlock(long blockOffset, Area area, BlockType<BTree.NodeBlock> type) {
             nodeType = type;
             return new BTree.NodeBlock(java.util.Objects.requireNonNull(blocks.get(blockOffset)), type);
         }
@@ -106,9 +105,9 @@ class BTreeStorageTest {
         }
 
         @Override
-        public long writeNewBlock(BTree.NodeBlock data, RefMode mode) {
+        public long writeNewBlock(Area area, BTree.NodeBlock data, RefMode mode) {
             assertNotEquals(RefMode.EXCLUSIVE, mode);
-            assertEquals(blockSize(), data.data.length);
+            assertEquals(blockSize(area), data.data.length);
             nodeType = data.getBlockType();
             long offset = nextOffset++;
             blocks.put(offset, data.data.clone());
@@ -120,7 +119,7 @@ class BTreeStorageTest {
         }
 
         @Override
-        public void retireExclusiveBlock(long blockOffset) {
+        public void retireExclusiveBlock(long blockOffset, Area area) {
             throw new AssertionError("Counted storage cannot retire exclusive blocks");
         }
 
@@ -133,15 +132,15 @@ class BTreeStorageTest {
         }
 
         @Override
-        public long replaceBlock(long blockOffset, BTree.NodeBlock data, RefMode mode) {
+        public long replaceBlock(long blockOffset, Area area, BTree.NodeBlock data, RefMode mode) {
             if (mode != RefMode.SHARE && isBlockModified(blockOffset)
                     && (mode == RefMode.EXCLUSIVE || refCount(blockOffset) <= 1)) {
                 writeBlock(blockOffset, data, mode);
                 return blockOffset;
             }
-            long replacement = writeNewBlock(data, mode);
+            long replacement = writeNewBlock(area, data, mode);
             if (mode == RefMode.EXCLUSIVE)
-                retireExclusiveBlock(blockOffset);
+                retireExclusiveBlock(blockOffset, area);
             return replacement;
         }
 
@@ -214,7 +213,7 @@ class BTreeStorageTest {
         }
 
         @Override
-        public boolean prepareFreeSpace(int blockCount) {
+        public boolean prepareFreeSpace(Area area, int blockCount) {
             return true;
         }
     }
@@ -229,11 +228,11 @@ class BTreeStorageTest {
     @Test
     void sharePreservesTransactionLocalSource() {
         var storage = new MemoryStorage();
-        var tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
+        var tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
         for (int index = 0; index < 100; index++)
             put(storage, tree, key(index), key(index));
         long source = tree.rootOffset;
-        var snapshot = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE, source);
+        var snapshot = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE, source);
 
         tree.put(key(50), key(500), RefMode.SHARE);
         storage.publishRoot(0, tree.rootOffset);
@@ -250,12 +249,12 @@ class BTreeStorageTest {
     @Test
     void transferPreservesSharedTransactionLocalRoot() {
         var storage = new MemoryStorage();
-        var tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
+        var tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
         for (int index = 0; index < 100; index++)
             put(storage, tree, key(index), key(index));
         long source = tree.rootOffset;
         storage.retainRoot(source);
-        var snapshot = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE, source);
+        var snapshot = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE, source);
 
         put(storage, tree, key(50), key(500));
 
@@ -272,7 +271,7 @@ class BTreeStorageTest {
         final List<Long> retired = new ArrayList<>();
 
         @Override
-        public long writeNewBlock(BTree.NodeBlock data, RefMode mode) {
+        public long writeNewBlock(Area area, BTree.NodeBlock data, RefMode mode) {
             assertEquals(RefMode.EXCLUSIVE, mode);
             long offset = nextOffset++;
             blocks.put(offset, data.data.clone());
@@ -288,7 +287,7 @@ class BTreeStorageTest {
         }
 
         @Override
-        public void retireExclusiveBlock(long blockOffset) {
+        public void retireExclusiveBlock(long blockOffset, Area area) {
             retired.add(blockOffset);
         }
 
@@ -312,7 +311,7 @@ class BTreeStorageTest {
     @Test
     void exclusiveMutationsRetireEveryNodeExactlyOnce() {
         var storage = new ExclusiveMemoryStorage();
-        var tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE,
+        var tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE,
                 0, RefMode.EXCLUSIVE);
         storage.tree = tree;
         for (int index = 0; index < 300; index++) {
@@ -353,7 +352,7 @@ class BTreeStorageTest {
     @Test
     void modifiedLeafIsReusedAndReclaimedWhenEmpty() {
         MemoryStorage storage = new MemoryStorage();
-        BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
         put(storage, tree, key(1), new byte[] { 10 });
         long root = tree.rootOffset;
         put(storage, tree, key(1), new byte[] { 20 });
@@ -372,13 +371,13 @@ class BTreeStorageTest {
     @Test
     void copiedPathsPreserveSnapshotsAndRecursivelyReleaseAllBlocks() {
         MemoryStorage storage = new MemoryStorage();
-        BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
         for (int index = 0; index < 100; index++)
             put(storage, tree, key(index), key(index));
         long oldRoot = tree.rootOffset;
         storage.retainRoot(oldRoot);
         storage.modified.clear();
-        BTree<byte[], byte[]> snapshot = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE,
+        BTree<byte[], byte[]> snapshot = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE,
                 oldRoot);
 
         put(storage, tree, key(50), new byte[] { 42 });
@@ -406,7 +405,7 @@ class BTreeStorageTest {
     @Test
     void mixedMutationsAcrossTransactionsMatchSortedMapWithoutLeaks() {
         MemoryStorage storage = new MemoryStorage();
-        BTree<byte[], byte[]> tree = new BTree<>(storage, BTree.KeyType.bytes(2), BTree.BYTE_ARRAY_VALUE_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
         Map<Integer, byte[]> expected = new TreeMap<>();
         Random random = new Random(42);
         for (int iteration = 0; iteration < 1000; iteration++) {

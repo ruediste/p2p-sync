@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 import java.util.HexFormat;
 import java.util.Objects;
 
-import com.github.ruediste.p2psync.storage.BTree.KeyType;
+import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 
 public class ShortGuid {
     public static final int LENGTH = Integer.BYTES + Long.BYTES;

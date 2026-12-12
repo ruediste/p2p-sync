@@ -8,7 +8,7 @@ import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
-import com.github.ruediste.p2psync.storage.BTree.ValueType;
+import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
 import com.github.ruediste.p2psync.storage.BlockType;
 import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -30,9 +30,9 @@ public class UserSyncUnit extends OperationBasedSyncUnit {
     BTree<ShortGuid, ContactProto> currentStateTree;
 
     protected UserSyncUnit(DataStorage storage) {
-        operationTree = new BTree<>(storage.new BTreeStorage(Area.DATA), TimestampP2P.KEY_TYPE,
+        operationTree = new BTree<>(storage.new BTreeStorage(), Area.DATA, TimestampP2P.KEY_TYPE,
                 valueType(UserSyncUnitOperationProto.parser()));
-        currentStateTree = new BTree<>(storage.new BTreeStorage(Area.DATA), ShortGuid.KEY_TYPE,
+        currentStateTree = new BTree<>(storage.new BTreeStorage(), Area.DATA, ShortGuid.KEY_TYPE,
                 valueType(ContactProto.parser()));
     }
 
