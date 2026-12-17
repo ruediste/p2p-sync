@@ -116,10 +116,11 @@ class DataStorageAllocatorTest {
             storage.freeSpaceTrees.put(DataStorage.Area.META,
                     tree(storage.blockSize(DataStorage.Area.META), Map.of(start, 4L * 16384)));
 
-            var adapter = storage.new BTreeStorage(DataStorage.Area.META);
+            var adapter = storage.new BTreeStorage();
             var type = BTreeConfig.blockType(BTreeConfig.KeyType.bytes(Long.BYTES), DataStorage.Area.META,
                     BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
-            long reserved = adapter.writeNewBlock(new BTree.NodeBlock(new byte[16384], type), RefMode.TRANSFER);
+            long reserved = adapter.writeNewBlock(DataStorage.Area.META, new BTree.NodeBlock(new byte[16384], type),
+                    RefMode.TRANSFER);
 
             assertTrue(storage.pendingFreeTreeRemovals.get(DataStorage.Area.META).contains(reserved));
             assertFalse(storage.freeBlocks.get(DataStorage.Area.META).contains(reserved));
@@ -525,8 +526,9 @@ class DataStorageAllocatorTest {
     }
 
     private static BTree<byte[], byte[]> tree(int blockSize, Map<Long, Long> extents) {
-        BTree<byte[], byte[]> tree = new BTree<>(new MemoryTreeStorage(blockSize),
-                BTreeConfig.KeyType.bytes(Long.BYTES), BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<byte[], byte[]>(new MemoryTreeStorage(blockSize),
+                BTreeConfig.create(DataStorage.Area.META,
+                        BTreeConfig.KeyType.bytes(Long.BYTES), BTreeConfig.BYTE_ARRAY_VALUE_TYPE));
         extents.forEach((offset, size) -> tree.put(u64(offset), u64(size)));
         return tree;
     }
@@ -568,17 +570,12 @@ class DataStorageAllocatorTest {
         }
 
         @Override
-        public int blockSize() {
+        public int blockSize(DataStorage.Area area) {
             return blockSize;
         }
 
         @Override
-        public DataStorage.Area area() {
-            return DataStorage.Area.META;
-        }
-
-        @Override
-        public BTree.NodeBlock readBlock(long blockOffset, BlockType<BTree.NodeBlock> type) {
+        public BTree.NodeBlock readBlock(long blockOffset, DataStorage.Area area, BlockType<BTree.NodeBlock> type) {
             return new BTree.NodeBlock(blocks.get(blockOffset), type);
         }
 
@@ -586,13 +583,13 @@ class DataStorageAllocatorTest {
             return modified.contains(blockOffset);
         }
 
-        public void writeBlock(long blockOffset, BTree.NodeBlock data, RefMode mode) {
+        public void writeBlock(long blockOffset, DataStorage.Area area, BTree.NodeBlock data, RefMode mode) {
             blocks.put(blockOffset, data.data.clone());
             modified.add(blockOffset);
         }
 
         @Override
-        public long writeNewBlock(BTree.NodeBlock data, RefMode mode) {
+        public long writeNewBlock(DataStorage.Area area, BTree.NodeBlock data, RefMode mode) {
             long offset = nextOffset++;
             blocks.put(offset, data.data.clone());
             modified.add(offset);
@@ -605,19 +602,19 @@ class DataStorageAllocatorTest {
         }
 
         @Override
-        public long replaceBlock(long blockOffset, BTree.NodeBlock data, RefMode mode) {
-            if (mode != RefMode.SHARE && isBlockModified(blockOffset)) {
-                writeBlock(blockOffset, data, mode);
+        public long replaceBlock(long blockOffset, DataStorage.Area area, BTree.NodeBlock data, RefMode mode) {
+            if (mode != RefMode.RETAIN && isBlockModified(blockOffset)) {
+                writeBlock(blockOffset, area, data, mode);
                 return blockOffset;
             }
-            long replacement = writeNewBlock(data, mode);
+            long replacement = writeNewBlock(area, data, mode);
             if (mode == RefMode.EXCLUSIVE)
-                retireExclusiveBlock(blockOffset);
+                retireExclusiveBlock(blockOffset, area);
             return replacement;
         }
 
         @Override
-        public void retireExclusiveBlock(long blockOffset) {
+        public void retireExclusiveBlock(long blockOffset, DataStorage.Area area) {
             blocks.remove(blockOffset);
             modified.remove(blockOffset);
         }
@@ -628,7 +625,7 @@ class DataStorageAllocatorTest {
         }
 
         @Override
-        public boolean prepareFreeSpace(int blockCount) {
+        public boolean prepareFreeSpace(DataStorage.Area area, int blockCount) {
             return true;
         }
     }

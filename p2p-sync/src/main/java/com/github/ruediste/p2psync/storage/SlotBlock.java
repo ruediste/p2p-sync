@@ -328,6 +328,10 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         return addSlot(new RefSlot());
     }
 
+    protected RefSlot refSlot(BTreeConfig<?, ?> treeConfig) {
+        return refSlot(treeConfig.area, treeConfig.blockType);
+    }
+
     protected RefSlot refSlot(Area area, BlockType<?> type) {
         return refSlot(area, () -> type);
     }

@@ -126,6 +126,10 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         this(storage, config, 0);
     }
 
+    public BTree(DataStorage storage, BTreeConfig<K, V> config, long rootOffset) {
+        this(storage.new BTreeStorage(), config, rootOffset);
+    }
+
     /**
      * Constructs a new BTree for an existing tree. If the rootOffset is zero, the
      * tree is considered empty. The caller must persist or retain the root

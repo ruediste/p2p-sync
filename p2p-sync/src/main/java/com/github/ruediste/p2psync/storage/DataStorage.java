@@ -413,9 +413,9 @@ public class DataStorage implements Closeable {
     public RefMode childRefMode(long blockOffset, RefMode mode) {
         return switch (mode) {
             case EXCLUSIVE -> RefMode.EXCLUSIVE;
-            case SHARE -> RefMode.SHARE;
+            case RETAIN -> RefMode.RETAIN;
             // Surviving owners of a shared parent still need its original child path.
-            case TRANSFER -> getRefCount(blockOffset) > 1 ? RefMode.SHARE : RefMode.TRANSFER;
+            case TRANSFER -> getRefCount(blockOffset) > 1 ? RefMode.RETAIN : RefMode.TRANSFER;
         };
     }
 
@@ -835,7 +835,9 @@ public class DataStorage implements Closeable {
             BTree.Storage storage = area == Area.META
                     ? new MetaFreeTreeBTreeStorage()
                     : new BTreeStorage();
-            BTree<byte[], byte[]> tree = new BTree<>(storage, area, BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
+            // All free-space trees are stored in the META area, regardless of the
+            // area they describe.
+            BTree<byte[], byte[]> tree = new BTree<>(storage, Area.META, BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
                     BTreeConfig.BYTE_ARRAY_VALUE_TYPE, rootBlock.getFreeTreeRoot(area), RefMode.EXCLUSIVE);
             freeSpaceTrees.put(area, tree);
         }
@@ -1053,7 +1055,7 @@ public class DataStorage implements Closeable {
         }
 
         boolean overwriteInPlace = switch (mode) {
-            case SHARE -> {
+            case RETAIN -> {
                 // Preserve the source even if it is transaction-local.
                 yield false;
             }

@@ -108,12 +108,12 @@ public class DataStorageTest {
 
         assertEquals(1, storage.getRefCount(offset));
         assertEquals(RefMode.TRANSFER, storage.childRefMode(offset, RefMode.TRANSFER));
-        assertEquals(RefMode.SHARE, storage.childRefMode(offset, RefMode.SHARE));
+        assertEquals(RefMode.RETAIN, storage.childRefMode(offset, RefMode.RETAIN));
         assertEquals(RefMode.EXCLUSIVE, storage.childRefMode(offset, RefMode.EXCLUSIVE));
         assertEquals(offset, storage.replaceBlock(offset, area, new ReferenceBlock(0), RefMode.TRANSFER));
 
         long child = storage.writeNewBlock(area, new ReferenceBlock(0));
-        long shared = storage.replaceBlock(offset, area, new ReferenceBlock(child), RefMode.SHARE);
+        long shared = storage.replaceBlock(offset, area, new ReferenceBlock(child), RefMode.RETAIN);
         assertNotEquals(offset, shared);
         assertEquals(0, storage.readBlock(offset, area, ReferenceBlock.TYPE).childOffset);
         assertEquals(child, storage.readBlock(shared, area, ReferenceBlock.TYPE).childOffset);
@@ -122,7 +122,7 @@ public class DataStorageTest {
         storage.incrementRefCount(ref);
         assertEquals(0, storage.getRefPersistedCount(offset));
         assertEquals(2, storage.getRefCount(offset));
-        assertEquals(RefMode.SHARE, storage.childRefMode(offset, RefMode.TRANSFER));
+        assertEquals(RefMode.RETAIN, storage.childRefMode(offset, RefMode.TRANSFER));
         long transferred = storage.replaceBlock(offset, area, new ReferenceBlock(0), RefMode.TRANSFER);
         assertNotEquals(offset, transferred);
     }

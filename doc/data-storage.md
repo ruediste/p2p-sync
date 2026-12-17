@@ -89,9 +89,11 @@ When the number of reserved blocks reaches a threshold, block allocation switche
 
 When a block is no longer referenced (refcount hits 0), it can be freed. However, care has to be taken not to reuse this block in the current transaction, as the block is still used by the last committed transaction. Therefore, free blocks are tracked in a separate list (persisted on disk). The list is committed as well. When a transaction starts, first all free blocks from the last transaction are added back into the corresponding free tree.
 
-### Reference Count Tree
+### Reference Count Tree and RefModes
 
-The reference count tree simply keeps track of the reference counts of blocks within the data file. Each entry in the tree corresponds to a block and stores the number of references to that block.
+To allow a block to be reachable from the root via several paths (for example, several snapshots) and still be able to free unused blocks, reference counting is used. The reference counts are not stored in the blocks directly (such as in a block header), otherwise adding or removing referenced to a block would required modifying the referenced block itself, making copy-on-write impossible. Instead, the reference counts are maintained separately in the reference count tree.
+
+Each entry in the tree corresponds to a block and stores the number of references to that block.
 
 ```C
 struct RefCountKey {
@@ -101,6 +103,20 @@ struct RefCountEntry {
     uint64_t refCount; // reference count of the block
 };
 ```
+
+Updating the reference count tree is relatively expensive. Luckily, there are some optimizations which are described in the remainder of this section.
+
+The whole data storage is based on COW and never overwriting a block committed in a previous transaction. Of course, once a new transaction is committed and a block is no longer referenced, it is free and can be reclaimed. As existing blocks cannot be modified in place, updates are always performed "bottom-up": first, new versions of the child blocks are created, and then new versions of the parent blocks are created, referencing to the new version of the child block (and to other unmodified child blocks).
+
+Now, to optimize refcount updates, when writing a new version of a block, it is very helpful to know how the old version will be owned and referenced.
+
+The first case is `EXCLUSIVE` mode: here we know that there is always exactly on path from the root to the old respectively the new version of the block. This means that the old block will not be referenced anymore as soon as the current transaction is committed. In this case, we do not even have to do refcounting, as it does not add any additional value. On the flip side, snapshotting or referencing the block from multiple other blocks is not possible.
+
+The next case is `TRANSFER` mode: here we know that there is exactly one existing reference to the old block, which will be moved to the new block upon commit. In contrast to `EXCLUSIVE`, it is still possible sometimes in the future to create additional references to the block, thus refcounting is still necessary. Now, for all children which are referenced by both the old and the new version, the reference count does not change. We do not even need to read the reference count of such children. If a child is referenced by the old version, but not by the new version, its reference count must be decremented. For children which are newly referenced by the new version, their reference count must be incremented.
+
+When traversing the graph downwards in `TRANSFER` mode, whenever a block with a reference count greater than one is encountered, we have to switch to `RETAIN` mode, as the old version of the block will still be referenced after the commit. Also, the reference count of any referenced children by the new version has to be incremented. Note that the `RETAIN` mode is transitive: whenever a parent is referenced by multiple other blocks, all its children will remain referenced after the commit as well, as the old version of the parent will still be reachable.
+
+Reference count updates are applied by the storage layer: writing a block increments the refs of the blocks it references and decrements the refs of references it replaces. Blocks whose refcount reaches zero are freed through the deferred free list, since the last committed transaction can still reach them until the next superblock is published.
 
 ### Blob Data Storage
 

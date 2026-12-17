@@ -68,7 +68,7 @@ public class BTreeTest {
     }
 
     private BTree<byte[], byte[]> newTree() {
-        return new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), BTreeConfig.KeyType.bytes(8),
+        return new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, BTreeConfig.KeyType.bytes(8),
                 BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
     }
 
@@ -149,7 +149,7 @@ public class BTreeTest {
                 return java.nio.charset.StandardCharsets.UTF_8.decode(buffer).toString();
             }
         };
-        BTree<Long, String> tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, strings);
+        BTree<Long, String> tree = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, LONG_KEYS, strings);
         for (long index = 100; index >= 1; index--)
             tree.put(index * 10, "value-" + index);
         assertEquals("value-45", tree.get(450L));
@@ -168,7 +168,7 @@ public class BTreeTest {
         assertEquals("value-1", tree.removeFirst().orElseThrow().value);
         assertTrue(tree.remove(450L));
         assertFalse(tree.remove(450L));
-        var reopened = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, strings,
+        var reopened = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, LONG_KEYS, strings,
                 tree.rootOffset);
         assertEquals("value-99", reopened.get(990L));
     }
@@ -181,7 +181,7 @@ public class BTreeTest {
     void leafValuesRetainReferencesUntilTheirLastSnapshotIsReleased() {
         BTreeConfig.ValueType<Long, Long> references = referenceType();
         var nodeType = BTreeConfig.blockType(LONG_KEYS, DataStorage.Area.META, references);
-        var tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, references);
+        var tree = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, LONG_KEYS, references);
         long firstBlock = storage.writeNewBlock(DataStorage.Area.DATA,
                 new byte[storage.blockSize(DataStorage.Area.DATA)]);
         tree.put(1L, firstBlock);
@@ -198,7 +198,7 @@ public class BTreeTest {
         storage.incrementRefCount(new BlockType.BlockRef(liveRoot, DataStorage.Area.META,
                 DataStorage.BYTE_ARRAY_BLOCK_TYPE));
         storage.commit();
-        var snapshot = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, references,
+        var snapshot = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, LONG_KEYS, references,
                 snapshotRoot);
         assertEquals(firstBlock, snapshot.get(1L));
         assertEquals(secondBlock, tree.get(1L));
@@ -222,7 +222,7 @@ public class BTreeTest {
     @Test
     void leafSplitsPreserveReferencedBlocks() {
         BTreeConfig.ValueType<Long, Long> references = referenceType();
-        var tree = new BTree<>(storage.new BTreeStorage(DataStorage.Area.META), LONG_KEYS, references);
+        var tree = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, LONG_KEYS, references);
         List<Long> blocks = new ArrayList<>();
         for (long index = 0; index < 100; index++) {
             byte[] data = new byte[storage.blockSize(DataStorage.Area.DATA)];

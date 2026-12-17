@@ -5,8 +5,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.github.ruediste.p2psync.storage.BTree.NodeBlock;
+import com.github.ruediste.p2psync.storage.BTree.Storage;
 import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
+import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.MessageLite;
+import com.google.protobuf.Parser;
 
 /**
  * Service for managing B-Trees within the data storage system. The tree
@@ -56,6 +60,35 @@ public class BTreeConfig<K, V> {
         V deserialize(K key, ByteBuffer buffer);
 
         List<BlockRef> getReferencedBlocks(K key, V value, DataStorage storage);
+
+        static ValueType<Object, Long> blockRef(BTreeConfig<?, ?> treeConfig) {
+            return blockRef(treeConfig.area, treeConfig.blockType);
+        }
+
+        static ValueType<Object, Long> blockRef(Area area, BlockType<?> blockType) {
+            return new ValueType<>() {
+                @Override
+                public ByteBuffer serialize(Object key, Long value) {
+                    ByteBuffer buffer = ByteBuffer.allocate(Long.BYTES);
+                    buffer.putLong(value);
+                    buffer.flip();
+                    return buffer;
+                }
+
+                @Override
+                public Long deserialize(Object key, ByteBuffer buffer) {
+                    if (buffer.remaining() != Long.BYTES)
+                        throw new IllegalArgumentException(
+                                "Expected " + Long.BYTES + " key bytes, got " + buffer.remaining());
+                    return buffer.getLong();
+                }
+
+                @Override
+                public List<BlockRef> getReferencedBlocks(Object key, Long value, DataStorage storage) {
+                    return List.of(new BlockRef(value, area, blockType));
+                }
+            };
+        }
     }
 
     public static <V> ValueType<Object, V> valueType(BlockType<V> blockType) {
@@ -194,8 +227,18 @@ public class BTreeConfig<K, V> {
         };
     }
 
-    public BTreeConfig(Area area, KeyType<K> keyType, ValueType<? super K, V> valueType) {
-        this(area, keyType, valueType, RefMode.TRANSFER);
+    public static <K, V> BTreeConfig<K, V> create(Area area, KeyType<K> keyType, ValueType<? super K, V> valueType) {
+        return new BTreeConfig<>(area, keyType, valueType, RefMode.TRANSFER);
+    }
+
+    public static <K, V> BTreeConfig<K, V> create(Area area, KeyType<K> keyType, ValueType<? super K, V> valueType,
+            RefMode refMode) {
+        return new BTreeConfig<>(area, keyType, valueType, refMode);
+    }
+
+    public static <K, V extends MessageLite> BTreeConfig<K, V> create(Area area, KeyType<K> keyType,
+            Parser<V> valueType) {
+        return new BTreeConfig<>(area, keyType, valueType(valueType), RefMode.TRANSFER);
     }
 
     public BTreeConfig(Area area, KeyType<K> keyType, ValueType<? super K, V> valueType,
@@ -206,5 +249,30 @@ public class BTreeConfig<K, V> {
         this.keySize = keyType.keySize();
         this.blockType = blockType(keyType, area, valueType);
         this.area = area;
+    }
+
+    public static <T extends MessageLite> ValueType<Object, T> valueType(Parser<T> parser) {
+        return new ValueType<Object, T>() {
+
+            @Override
+            public ByteBuffer serialize(Object key, T value) {
+                return ByteBuffer.wrap(value.toByteArray());
+            }
+
+            @Override
+            public T deserialize(Object key, ByteBuffer buffer) {
+                try {
+                    return parser.parseFrom(buffer);
+                } catch (InvalidProtocolBufferException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+
+            @Override
+            public List<BlockRef> getReferencedBlocks(Object key, T value, DataStorage storage) {
+                return List.of();
+            }
+
+        };
     }
 }

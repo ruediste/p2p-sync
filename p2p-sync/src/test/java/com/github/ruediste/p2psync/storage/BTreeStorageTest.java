@@ -128,12 +128,12 @@ class BTreeStorageTest {
 
         @Override
         public RefMode childRefMode(long blockOffset, RefMode mode) {
-            return mode == RefMode.TRANSFER && refCount(blockOffset) > 1 ? RefMode.SHARE : mode;
+            return mode == RefMode.TRANSFER && refCount(blockOffset) > 1 ? RefMode.RETAIN : mode;
         }
 
         @Override
         public long replaceBlock(long blockOffset, Area area, BTree.NodeBlock data, RefMode mode) {
-            if (mode != RefMode.SHARE && isBlockModified(blockOffset)
+            if (mode != RefMode.RETAIN && isBlockModified(blockOffset)
                     && (mode == RefMode.EXCLUSIVE || refCount(blockOffset) <= 1)) {
                 writeBlock(blockOffset, data, mode);
                 return blockOffset;
@@ -232,9 +232,10 @@ class BTreeStorageTest {
         for (int index = 0; index < 100; index++)
             put(storage, tree, key(index), key(index));
         long source = tree.rootOffset;
-        var snapshot = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE, source);
+        var snapshot = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE,
+                source);
 
-        tree.put(key(50), key(500), RefMode.SHARE);
+        tree.put(key(50), key(500), RefMode.RETAIN);
         storage.publishRoot(0, tree.rootOffset);
 
         assertNotEquals(source, tree.rootOffset);
@@ -254,7 +255,8 @@ class BTreeStorageTest {
             put(storage, tree, key(index), key(index));
         long source = tree.rootOffset;
         storage.retainRoot(source);
-        var snapshot = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE, source);
+        var snapshot = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE,
+                source);
 
         put(storage, tree, key(50), key(500));
 
@@ -352,7 +354,8 @@ class BTreeStorageTest {
     @Test
     void modifiedLeafIsReusedAndReclaimedWhenEmpty() {
         MemoryStorage storage = new MemoryStorage();
-        BTree<byte[], byte[]> tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2),
+                BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
         put(storage, tree, key(1), new byte[] { 10 });
         long root = tree.rootOffset;
         put(storage, tree, key(1), new byte[] { 20 });
@@ -371,13 +374,15 @@ class BTreeStorageTest {
     @Test
     void copiedPathsPreserveSnapshotsAndRecursivelyReleaseAllBlocks() {
         MemoryStorage storage = new MemoryStorage();
-        BTree<byte[], byte[]> tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2),
+                BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
         for (int index = 0; index < 100; index++)
             put(storage, tree, key(index), key(index));
         long oldRoot = tree.rootOffset;
         storage.retainRoot(oldRoot);
         storage.modified.clear();
-        BTree<byte[], byte[]> snapshot = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE,
+        BTree<byte[], byte[]> snapshot = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2),
+                BTreeConfig.BYTE_ARRAY_VALUE_TYPE,
                 oldRoot);
 
         put(storage, tree, key(50), new byte[] { 42 });
@@ -405,7 +410,8 @@ class BTreeStorageTest {
     @Test
     void mixedMutationsAcrossTransactionsMatchSortedMapWithoutLeaks() {
         MemoryStorage storage = new MemoryStorage();
-        BTree<byte[], byte[]> tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
+        BTree<byte[], byte[]> tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2),
+                BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
         Map<Integer, byte[]> expected = new TreeMap<>();
         Random random = new Random(42);
         for (int iteration = 0; iteration < 1000; iteration++) {
