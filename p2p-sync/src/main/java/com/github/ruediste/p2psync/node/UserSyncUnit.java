@@ -5,7 +5,7 @@ import java.util.Optional;
 import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
-import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
@@ -23,10 +23,10 @@ import com.github.ruediste.p2psync.storage.SlotBlock;
  */
 public class UserSyncUnit extends OperationBasedSyncUnit {
 
-    public static BTreeConfig<TimestampP2P, UserSyncUnitOperationProto> operationTreeConfig = BTreeConfig.create(
+    public static BTreeConfig<TimestampP2P, SignedOperationProto> operationTreeConfig = BTreeConfig.create(
             Area.META,
             TimestampP2P.KEY_TYPE,
-            UserSyncUnitOperationProto.parser());
+            SignedOperationProto.parser());
 
     public static BTreeConfig<ShortGuid, ContactProto> contactSnapshotTreeConfig = BTreeConfig.create(
             Area.META,
@@ -38,9 +38,9 @@ public class UserSyncUnit extends OperationBasedSyncUnit {
             TimestampP2P.KEY_TYPE,
             ValueType.blockRef(contactSnapshotTreeConfig));
 
-    BTree<TimestampP2P, UserSyncUnitOperationProto> operationTree;
+    BTree<TimestampP2P, SignedOperationProto> operationTree;
     BTree<TimestampP2P, Long> snapshotTree;
-    BTree<TimestampP2P, UserSyncUnitOperationProto> stagingTree;
+    BTree<TimestampP2P, SignedOperationProto> stagingTree;
     SnapshotRootBlock currentState;
 
     private DataStorage storage;

@@ -36,3 +36,7 @@ message SymmetricKeyProto {
 	SymmetricKeyType type = 1;
 	bytes data = 2;
 }
+
+message SignatureProto {
+  bytes data = 1;
+}

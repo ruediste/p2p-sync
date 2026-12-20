@@ -11,34 +11,63 @@ message NodeUserConfigurationsProto {
   repeated NodeUserConfigurationProto configs = 1;
 }
 
-message UserId {
+message UserIdProto {
+  bytes data = 1;
+}
+message GuidProto {
   bytes data = 1;
 }
 
+message P2PTimestampProto{
+	bytes data = 1;
+}
+
 message ContactProto {
-  optional UserId userId    = 1;
-  optional string firstName = 2;
-  optional string lastName  = 3;
-  optional string email     = 4;
+  optional UserIdProto userId    = 1;
+  string firstName = 2;
+  string lastName  = 3;
+  string email     = 4;
+}
+
+message ContactProtoUpdate {
+  bool hasUserId = 1;
+  optional UserIdProto userId    = 2;
+  optional string firstName = 3;
+  optional string lastName  = 4;
+  optional string email     = 5;
+}
+
+message SignedOperationTransferProto{
+	P2PTimestampProto timestamp = 1;
+	SignedOperationProto signedOperation = 2;
+}
+
+message SignedOperationProto{
+	// the serialized operation data
+	bytes data = 1;
+
+	// for the signature, the bytes of the timestamp are prepended to data
+	SignatureProto signature = 2;
 }
 
 message UserSyncUnitOperationProto {
 	oneof operation {
-		ContactCreateOperationProto create = 1;
-		ContactUpdateOperationProto update = 2;
-		ContactDeleteOperationProto delete = 3;
+		ContactCreateOperationProto create = 2;
+		ContactUpdateOperationProto update = 3;
+		ContactDeleteOperationProto delete = 4;
 	}
 }
 
 message ContactCreateOperationProto{
-	ContactProto contact = 1;
+	GuidProto id = 1;
+	ContactProto contact = 2;
 }
 
 message ContactUpdateOperationProto {
-	// all fields
-	ContactProto update = 1;
+	GuidProto id = 1;
+	ContactProtoUpdate update = 2;
 }
 
 message ContactDeleteOperationProto {
-
+	GuidProto id = 1;
 }

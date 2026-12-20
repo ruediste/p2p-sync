@@ -67,7 +67,7 @@ The tray uses Java AWT and requires legacy X11 tray support. On XFCE, add the
 and ensure legacy tray icons are enabled. A StatusNotifier/AppIndicator-only
 tray does not suffice. Startup prints a warning when AWT tray support is unavailable
 or the icon cannot be registered.
-The launcher prints the node's peer ID and listen address. Export a protected
+The launcher prints the node's peer ID and listen address. Export the
 user credential from the Account section to join that user from another node; leave
 the peer ID blank to probe known mDNS/manual peers, or specify a peer ID and
 optional listen multiaddress. A credential file or pasted credential is required,
@@ -80,37 +80,6 @@ combined per-user pending operation count (local plus incoming).
 
 The node uses the existing TCP, Noise, Yamux, and mDNS stack for cross-process
 user synchronization. `Node.Network` remains as an in-process test transport.
-
-## Standalone storage FUSE prototype
-
-`com.github.ruediste.p2psync.storage.SimpleFuseMain` mounts a persistent `FileTree`
-using jnr-fuse. On Linux, install the FUSE 2 compatibility library (`libfuse2` or
-`libfuse2t64`, depending on your distribution) and the FUSE mount tools. The
-`/dev/fuse` device must be available to your user.
-
-Create an empty mount directory, then run with Java 21:
-
-```bash
-mvn -pl p2p-sync compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
-	-Dexec.mainClass=com.github.ruediste.p2psync.storage.SimpleFuseMain \
-	-Dexec.args="/absolute/path/files.db /absolute/path/mount"
-```
-
-The first argument is the `DataStorage` backing file, created if absent or empty;
-the second is an existing mount directory. Keep the backing file outside the
-mount directory, and use only one process per backing file. Mounting runs in the
-foreground. Unmount from another terminal with `fusermount -u /absolute/path/mount`.
-Remount with the same backing file to recover committed files and directories.
-
-The filesystem supports regular files, directories, offset reads/writes,
-truncation, rename, and removal. Mutations mark the tree dirty rather than
-committing immediately: the filesystem commits on `flush`/`fsync`, every five
-seconds, and when the mount is shut down after the kernel flushes it. A dirty
-tree is not committed by `close()` itself, so a crash or abrupt exit can lose up
-to five seconds of changes. Permissions are fixed
-at 0644 for files and 0755 for directories, owned by the mounting user. This is a
-simple path-based filesystem: links, extended attributes, permission changes, and
-continued access through open descriptors after unlink or rename are not supported.
 
 ## Running tests
 
