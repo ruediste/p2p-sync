@@ -1,0 +1,85 @@
+package com.github.ruediste.p2psync.ui;
+
+import java.util.List;
+
+import javax.swing.Box;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.node.NodeUserConfigs;
+import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
+
+/**
+ * User management: lists the users of the node, lets the user set their labels
+ * and export their key pairs, and create or import further users.
+ */
+final class UsersPage extends Page {
+    static final String NAME = "users";
+
+    private final UserActions actions;
+    private final JPanel usersPanel = Theme.column();
+
+    UsersPage(UserActions actions) {
+        super(NAME, "Users", "The users this node synchronizes. Export a key pair to use the same user on "
+                + "another node. The exported file contains the unencrypted private key: keep it secret.");
+        this.actions = actions;
+        content.add(left(usersPanel));
+        content.add(Box.createVerticalStrut(28));
+        content.add(section("Add a user"));
+        content.add(Box.createVerticalStrut(10));
+        content.add(left(actions.addUserCard("users-")));
+    }
+
+    @Override
+    void refresh() {
+        usersPanel.removeAll();
+        List<NodeUserConfigurationProto> configs = actions.node.userConfigurations();
+        for (int index = 0; index < configs.size(); index++) {
+            if (index > 0)
+                usersPanel.add(Box.createVerticalStrut(12));
+            usersPanel.add(left(buildUserCard(index, configs.get(index))));
+        }
+        usersPanel.revalidate();
+        usersPanel.repaint();
+    }
+
+    private JPanel buildUserCard(int index, NodeUserConfigurationProto config) {
+        UserId userId = NodeUserConfigs.userId(config);
+        Theme.RoundedPanel card = Theme.card();
+        card.setName("user-" + index);
+
+        JLabel heading = Theme.subheading(UserActions.displayName(config));
+        heading.setName("userHeading-" + index);
+        card.add(heading);
+        card.add(Box.createVerticalStrut(4));
+        JLabel id = Theme.mono("User ID " + userId.hex());
+        id.setName("userId-" + index);
+        card.add(id);
+        card.add(Box.createVerticalStrut(12));
+
+        JTextField labelField = Theme.textField(24);
+        labelField.setName("userLabel-" + index);
+        labelField.setText(config.getUserLabel());
+        labelField.setMaximumSize(labelField.getPreferredSize());
+        JButton setLabel = Theme.secondaryButton("Set label");
+        setLabel.setName("setUserLabel-" + index);
+        Runnable doSetLabel = () -> actions.setUserLabel(userId, labelField.getText().strip());
+        setLabel.addActionListener(event -> doSetLabel.run());
+        labelField.addActionListener(event -> doSetLabel.run());
+        JButton export = Theme.secondaryButton("Export key pair\u2026");
+        export.setName("exportKeyPair-" + index);
+        // open the dialog later, so the triggering event (e.g. a SwingDrive click) returns first
+        export.addActionListener(event -> SwingUtilities.invokeLater(() -> actions.exportKeyPair(userId, config)));
+        JButton remove = Theme.dangerButton("Remove user\u2026");
+        remove.setName("removeUser-" + index);
+        remove.addActionListener(event -> SwingUtilities.invokeLater(() -> actions.removeUser(userId, config)));
+        card.add(Theme.formField("Label", UserActions.row(labelField, setLabel)));
+        card.add(Box.createVerticalStrut(12));
+        card.add(UserActions.row(export, remove));
+        return card;
+    }
+}

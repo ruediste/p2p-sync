@@ -2,8 +2,8 @@
 
 This is a p2p file storage and synchronization project. It is based on IPFS, but does not use an existing library.
 
-The Maven parent project is at the repository root, with `p2p-sync` and `jreact` child modules.
-The application sources and documentation live in `p2p-sync/src` and `p2p-sync/doc`.
+The Maven parent project is at the repository root, with the `p2p-sync` child module.
+The application sources live in `p2p-sync/src`, the documentation in `doc`.
 
 If there is an issue with generating the protobuf java files, a `mvn clean` sometimes helps.
 

@@ -268,6 +268,15 @@ public class DataStorage implements Closeable {
 
     public final Event<Void> beforeCommit = new Event<>();
 
+    /**
+     * Triggered when {@link #format} initializes a new data file, including when
+     * {@link #open} creates a missing or empty file. Fires after the storage
+     * structures are set up and before the initial commit: listeners can write the
+     * initial content (blocks and root handles), which becomes part of that commit.
+     * Listeners must not commit themselves.
+     */
+    public final Event<Void> newFileInitialized = new Event<>();
+
     HashMap<Integer, RootRefHandle<?>> rootRefHandles = new HashMap<>();
 
     private HashMap<Integer, RootLongHandle> rootLongHandles = new HashMap<>();
@@ -778,6 +787,7 @@ public class DataStorage implements Closeable {
         refCountTree = new BTree<>(new BTreeStorage(), REF_COUNT_TREE_CONFIG, 0);
 
         rootBlock.infoBlock.blockOffset = writeNewBlock(infoBlock);
+        newFileInitialized.trigger(null);
         commit();
     }
 

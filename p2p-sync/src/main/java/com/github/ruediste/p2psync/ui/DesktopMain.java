@@ -4,11 +4,13 @@ import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
 /** Starts the single-window desktop application and the SwingDrive bridge. */
 public final class DesktopMain {
     private static final int DEFAULT_DRIVE_PORT = 9222;
+    private static final String DEFAULT_NODE_DB = "node.db";
 
     private DesktopMain() {
     }
@@ -25,6 +27,16 @@ public final class DesktopMain {
         }
         if (options == null)
             return;
+
+        Node node = new Node();
+        try {
+            node.start(options.nodeDb());
+        } catch (RuntimeException error) {
+            System.err.println("Could not open the node database " + options.nodeDb() + ": " + error);
+            node.close();
+            System.exit(1);
+            return;
+        }
 
         AtomicReference<SwingDriveServer> drive = new AtomicReference<>();
         AtomicReference<DesktopApp> desktopApp = new AtomicReference<>();
@@ -43,10 +55,15 @@ public final class DesktopMain {
             DesktopApp app = desktopApp.getAndSet(null);
             if (app != null)
                 app.dispose();
+            try {
+                node.close();
+            } catch (RuntimeException error) {
+                System.err.println("Could not close the node: " + error.getMessage());
+            }
         };
         Runtime.getRuntime().addShutdownHook(new Thread(cleanup, "p2p-sync-shutdown-hook"));
 
-        DesktopApp app = new DesktopApp(() -> {
+        DesktopApp app = new DesktopApp(node, () -> {
             Thread shutdown = new Thread(() -> {
                 try {
                     cleanup.run();
@@ -76,11 +93,12 @@ public final class DesktopMain {
         app.showWindow();
     }
 
-    private record Options(Integer drivePort) {
+    private record Options(Integer drivePort, String nodeDb) {
     }
 
     private static Options parse(String[] args) {
         Integer drivePort = null;
+        String nodeDb = null;
         for (int index = 0; index < args.length; index++) {
             String argument = args[index];
             if (argument.equals("-h") || argument.equals("--help")) {
@@ -99,11 +117,13 @@ public final class DesktopMain {
                 drivePort = parsePort(argument.substring(argument.indexOf('=') + 1));
             } else if (argument.startsWith("-")) {
                 throw new IllegalArgumentException("Unknown option " + argument);
+            } else if (nodeDb == null) {
+                nodeDb = argument;
             } else {
                 throw new IllegalArgumentException("Unexpected argument " + argument);
             }
         }
-        return new Options(drivePort);
+        return new Options(drivePort, nodeDb == null ? DEFAULT_NODE_DB : nodeDb);
     }
 
     private static boolean isPort(String value) {
@@ -128,7 +148,9 @@ public final class DesktopMain {
 
     private static void printUsage() {
         System.out.println("""
-                Usage: p2p-sync [options]
+                Usage: p2p-sync [options] [NODE_DB]
+
+                NODE_DB                Node database file (default node.db)
 
                 Development server options:
                   --drive[=PORT]       Start the SwingDrive UI/web bridge (default 9222)

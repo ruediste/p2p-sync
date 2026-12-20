@@ -5,6 +5,7 @@ import "libp2p.proto";
 
 message NodeUserConfigurationProto {
   KeyPairProto keyPair = 1;
+  string userLabel = 2;
 }
 
 message NodeUserConfigurationsProto {

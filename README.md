@@ -1,6 +1,6 @@
 # p2p-sync app
 
-Java implementation of the p2p-sync peer-to-peer file storage and synchronization protocol. It ports parts of jvm-libp2p from Kotlin to Java and extends it with functionality from nabu (reference sources in `../upstream/`). Project documentation lives in [p2p-sync/doc](p2p-sync/doc).
+Java implementation of the p2p-sync peer-to-peer file storage and synchronization protocol. It ports parts of jvm-libp2p from Kotlin to Java and extends it with functionality from nabu. Project documentation lives in [doc](doc).
 
 ## Requirements
 
@@ -9,10 +9,8 @@ Java implementation of the p2p-sync peer-to-peer file storage and synchronizatio
 
 ## Building
 
-The root Maven project, `p2p-sync-parent`, builds two modules: `p2p-sync`
-(the existing application and its documentation) and `jreact` (a new JAR module).
-Run the following commands from the repository root. To build only the
-application, use `mvn -pl p2p-sync compile`.
+The root Maven project, `p2p-sync-parent`, builds the `p2p-sync` module
+(application sources in `p2p-sync/src`). Run the following from the repository root:
 
 ```bash
 mvn compile
@@ -20,66 +18,38 @@ mvn compile
 
 If protobuf code generation misbehaves, a `mvn clean` usually helps.
 
-## Desktop node and user filesystem
+## Desktop application
 
 `com.github.ruediste.p2psync.ui.DesktopMain` starts the single-window desktop
-application, optional system-tray status menu, and a FUSE mount exposing each
-configured user below its node-local name. Each user directory is a combined root
-view: `home` plus the user's accepted shared folders by label. Users and workspace
-sections are selected in the left navigation. Chat, mail (an email-client style
-inbox/sent view), contacts, SyncUnits, and account settings stay in the main
-window; workflows use inline forms, and file selection and discard confirmations
-use standard dialogs. On Linux, install
-the FUSE 2 compatibility library
-(`libfuse2` or `libfuse2t64`), mount tools, and make `/dev/fuse` available to
-your user.
+application with an optional system-tray icon. It opens the node database and
+shows a sidebar navigation with an overview and a user management page. A new
+node has no user: on first start the application asks to create a new user or to
+import an existing one. On the Users page each user's label can be set, and its
+key pair can be exported to a `.p2pkey` file and imported as an additional user
+on another node. The exported file contains the unencrypted private key.
 
 ```bash
 mvn -pl p2p-sync compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
 	-Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
-	-Dexec.args="/absolute/path/node.db /absolute/path/user-mount"
+	-Dexec.args="--drive 9222"
 ```
 
-The first argument is the node database file, created if absent. The mount
-directory is optional; when omitted, a sibling directory named
-`<node-db-file>-mount` is created. The node stores its state, per-SyncUnit
-operation B-trees, GUID mappings, and `FileTree` file data in that single file.
-Node storage is not password-locked; protect the database file with filesystem
-permissions. Run one process per node database file.
+Arguments and options:
 
-Use `--no-mount` to run without mounting the FUSE filesystem, and `--drive PORT`
-(or `--drive=PORT`) to start the local [SwingDrive](p2p-sync/doc/swingdrive.md)
-development server, which inspects, drives, and screenshots the Swing UI over
-HTTP and exposes the same combined file view through `/fs/...` endpoints.
-`--drive` alone uses port 9222, and port 0 selects a random free port. For
-example:
-
-```bash
-mvn -pl p2p-sync compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
-	-Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
-	-Dexec.args="--no-mount --drive 9222 /absolute/path/node.db"
-```
+- `NODE_DB` (optional) is the node database file; it defaults to `node.db` in the
+  working directory and is created if missing.
+- `--drive[=PORT]` / `--drive-port PORT` starts the local
+  [SwingDrive](doc/swingdrive.md) development server, which inspects, drives,
+  and screenshots the Swing UI over HTTP. `--drive` alone uses port 9222; port 0
+  selects a random free port.
+- `-h`, `--help` shows usage.
 
 The main window remains available when the desktop environment has no system tray.
 
 The tray uses Java AWT and requires legacy X11 tray support. On XFCE, add the
 `Status Tray Plugin` (or `Notification Area` on older versions) to the panel
 and ensure legacy tray icons are enabled. A StatusNotifier/AppIndicator-only
-tray does not suffice. Startup prints a warning when AWT tray support is unavailable
-or the icon cannot be registered.
-The launcher prints the node's peer ID and listen address. Export the
-user credential from the Account section to join that user from another node; leave
-the peer ID blank to probe known mDNS/manual peers, or specify a peer ID and
-optional listen multiaddress. A credential file or pasted credential is required,
-but its passphrase may be empty. Import errors and other action results are shown in the
-window's status bar.
-The dashboard also synchronizes with known active peers in the background every
-four seconds and refreshes the user list and active workspace on the same
-interval. Use `Sync now` to trigger an immediate round; the tray menu shows a
-combined per-user pending operation count (local plus incoming).
-
-The node uses the existing TCP, Noise, Yamux, and mDNS stack for cross-process
-user synchronization. `Node.Network` remains as an in-process test transport.
+tray does not suffice.
 
 ## Running tests
 
@@ -89,11 +59,11 @@ user synchronization. `Node.Network` remains as an in-process test transport.
 mvn test
 ```
 
-Runs the fast unit tests (excludes integration tests). Takes roughly 10 seconds.
+Runs the fast unit tests (excludes integration tests).
 
 ### Integration tests
 
-Integration tests are classes named `*IT.java` or tests tagged `integration` (currently the slow mDNS loopback tests and the remote libp2p synchronization test). They need working networking; the mDNS tests additionally need multicast and rely on JmDNS's multi-second probe/announce state machine, so they are not part of the default test run.
+Integration tests are classes named `*IT.java` or tests tagged `integration` (currently the mDNS loopback tests `MDnsDiscoveryIT` and `MDnsWireUpIT`, plus slow tests such as part of `NoiseXXTest`). They need working networking; the mDNS tests additionally need multicast and rely on JmDNS's multi-second probe/announce state machine, so they are not part of the default test run.
 
 Run them with the `it` profile:
 
@@ -101,8 +71,7 @@ Run them with the `it` profile:
 mvn test -Pit
 ```
 
-To run everything (unit + integration tests), run the two default test goals in
-sequence:
+To run everything (unit + integration tests), run both in sequence:
 
 ```bash
 mvn test

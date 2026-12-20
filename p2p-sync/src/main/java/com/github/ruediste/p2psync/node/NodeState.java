@@ -8,8 +8,6 @@ import java.util.Map;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.node.UserSyncUnit.UserSyncUnitRootBlock;
-import com.github.ruediste.p2psync.proto.Libp2P.KeyPairProto;
-import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationsProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTree.NodeBlock;
@@ -41,23 +39,35 @@ public class NodeState {
         syncUnitMapRef = storage.getRootRefHandle(2, NodeState.syncUnitTreeConfig.blockType);
     }
 
-    void initializeStorage() {
-        var keypair = KeyPairProto.newBuilder();
-        var configs = NodeUserConfigurationsProto.newBuilder()
-                .addConfigs(NodeUserConfigurationProto.newBuilder().setKeyPair(keypair)).build();
-        nodeUserConfigurationsRef.blockOffset = BlockChain.write(storage, configs.toByteArray());
-        storage.commit();
+    /**
+     * Writes the initial content of a newly created node database. Called by
+     * {@link DataStorage#newFileInitialized} while the storage formats a new file,
+     * before {@link #load()}; the storage commits the result. Must not commit.
+     *
+     * <p>
+     * A new node starts without users (the application asks to create or import
+     * one) and without sync units, both represented by root offsets of 0, so
+     * nothing needs to be written yet. Add initial content, such as the node key
+     * pair, here.
+     */
+    void initializeNewStorage() {
+        nodeUserConfigurationsRef.blockOffset = 0;
+        syncUnitMapRef.blockOffset = 0;
     }
 
     void load() {
+        // Offset 0 stands for an empty configuration list, which serializes to no
+        // bytes. A fresh node has no users: the application asks to create a new
+        // user or to import one.
         if (nodeUserConfigurationsRef.blockOffset == 0) {
-            initializeStorage();
-        }
-        try {
-            nodeUserConfigurations = NodeUserConfigurationsProto.parseFrom(
-                    BlockChain.read(storage, nodeUserConfigurationsRef.blockOffset));
-        } catch (InvalidProtocolBufferException e) {
-            throw new UncheckedIOException(e);
+            nodeUserConfigurations = NodeUserConfigurationsProto.getDefaultInstance();
+        } else {
+            try {
+                nodeUserConfigurations = NodeUserConfigurationsProto.parseFrom(
+                        BlockChain.read(storage, nodeUserConfigurationsRef.blockOffset));
+            } catch (InvalidProtocolBufferException e) {
+                throw new UncheckedIOException(e);
+            }
         }
         syncUnitTree.rootOffset = syncUnitMapRef.blockOffset;
     }
@@ -65,8 +75,8 @@ public class NodeState {
     public void save(SaveArgs args) {
         // update user configs
         if (nodeUserConfigurationsChanged) {
-            nodeUserConfigurationsRef.blockOffset = BlockChain.write(storage,
-                    nodeUserConfigurations.toByteArray());
+            byte[] data = nodeUserConfigurations.toByteArray();
+            nodeUserConfigurationsRef.blockOffset = data.length == 0 ? 0 : BlockChain.write(storage, data);
             nodeUserConfigurationsChanged = false;
         }
 

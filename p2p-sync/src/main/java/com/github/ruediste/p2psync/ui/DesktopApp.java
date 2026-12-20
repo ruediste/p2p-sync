@@ -2,8 +2,10 @@ package com.github.ruediste.p2psync.ui;
 
 import java.awt.AWTException;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics2D;
@@ -16,6 +18,8 @@ import java.awt.TrayIcon;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -26,23 +30,34 @@ import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
+import com.github.ruediste.p2psync.node.Node;
+
 /**
- * Single-window desktop application. The backend functionality has not been
- * wired in yet; this class only provides the application shell.
+ * Single-window desktop application: a sidebar navigation on the left and the
+ * selected page on the right. While the node has no user, the setup page asks
+ * to create or import one and the navigation is disabled.
  */
 public final class DesktopApp implements AutoCloseable {
     private final Runnable shutdown;
+    private final Node node;
     private final AtomicBoolean closed = new AtomicBoolean();
 
     private final JLabel statusLabel = Theme.muted("Ready");
+    private final CardLayout pageLayout = new CardLayout();
+    private final JPanel pagePanel = new JPanel(pageLayout);
+    private final Map<String, Page> pages = new LinkedHashMap<>();
+    private final Map<String, JButton> navButtons = new LinkedHashMap<>();
+    private String currentPage;
 
     private volatile JFrame frame;
     private volatile TrayIcon trayIcon;
 
-    public DesktopApp(Runnable shutdown) {
+    public DesktopApp(Node node, Runnable shutdown) {
+        this.node = Objects.requireNonNull(node);
         this.shutdown = Objects.requireNonNull(shutdown);
         statusLabel.setName("status");
     }
@@ -74,25 +89,96 @@ public final class DesktopApp implements AutoCloseable {
         frame.setSize(960, 640);
         frame.setLocationByPlatform(true);
         frame.setContentPane(buildContent());
+        usersChanged();
         addTrayIcon();
         frame.setVisible(true);
     }
 
     private JPanel buildContent() {
+        UserActions actions = new UserActions(node, this::frame, this::status, this::usersChanged);
+        addPage(new SetupPage(actions));
+        addPage(new OverviewPage(node, () -> showPage(UsersPage.NAME)));
+        addPage(new UsersPage(actions));
+
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.PAPER);
         root.add(buildSidebar(), BorderLayout.WEST);
-        root.add(buildMainArea(), BorderLayout.CENTER);
+        JPanel main = new JPanel(new BorderLayout());
+        main.setBackground(Theme.PAPER);
+        pagePanel.setBackground(Theme.PAPER);
+        main.add(pagePanel, BorderLayout.CENTER);
+        main.add(buildStatusBar(), BorderLayout.SOUTH);
+        root.add(main, BorderLayout.CENTER);
         return root;
+    }
+
+    private void addPage(Page page) {
+        pages.put(page.getName(), page);
+        pagePanel.add(page, page.getName());
+    }
+
+    /** Refreshes all pages and leaves or enters the setup page as needed. */
+    private void usersChanged() {
+        pages.values().forEach(Page::refresh);
+        boolean hasUsers = !node.userConfigurations().isEmpty();
+        navButtons.values().forEach(button -> button.setEnabled(hasUsers));
+        if (!hasUsers)
+            showPage(SetupPage.NAME);
+        else if (currentPage == null || currentPage.equals(SetupPage.NAME))
+            showPage(currentPage == null ? OverviewPage.NAME : UsersPage.NAME);
+    }
+
+    private void showPage(String name) {
+        currentPage = name;
+        pageLayout.show(pagePanel, name);
+        navButtons.forEach((page, button) -> {
+            boolean active = page.equals(name);
+            button.setBackground(active ? Theme.SIDEBAR_ACTIVE : Theme.SIDEBAR);
+            button.setForeground(active ? Color.WHITE : Theme.MUTED_LIGHT);
+        });
     }
 
     private JPanel buildSidebar() {
         JPanel sidebar = new JPanel(new BorderLayout());
         sidebar.setBackground(Theme.SIDEBAR);
         sidebar.setPreferredSize(new Dimension(240, 0));
-        sidebar.add(buildBrand(), BorderLayout.NORTH);
+        JPanel top = new JPanel(new BorderLayout());
+        top.setBackground(Theme.SIDEBAR);
+        top.add(buildBrand(), BorderLayout.NORTH);
+        top.add(buildNavigation(), BorderLayout.CENTER);
+        sidebar.add(top, BorderLayout.NORTH);
         sidebar.add(buildSidebarBottom(), BorderLayout.SOUTH);
         return sidebar;
+    }
+
+    private JPanel buildNavigation() {
+        JPanel nav = new JPanel();
+        nav.setName("navigation");
+        nav.setBackground(Theme.SIDEBAR);
+        nav.setLayout(new BoxLayout(nav, BoxLayout.Y_AXIS));
+        nav.setBorder(new EmptyBorder(14, 10, 0, 10));
+        nav.add(navButton(OverviewPage.NAME, "Overview"));
+        nav.add(Box.createVerticalStrut(2));
+        nav.add(navButton(UsersPage.NAME, "Users"));
+        return nav;
+    }
+
+    private JButton navButton(String page, String text) {
+        JButton button = new JButton(text);
+        button.setName("nav-" + page);
+        button.setFont(Theme.BODY.deriveFont(Font.BOLD));
+        button.setForeground(Theme.MUTED_LIGHT);
+        button.setBackground(Theme.SIDEBAR);
+        button.setHorizontalAlignment(SwingConstants.LEFT);
+        button.setFocusPainted(false);
+        button.setBorderPainted(false);
+        button.setBorder(new EmptyBorder(9, 12, 9, 12));
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.setAlignmentX(Component.LEFT_ALIGNMENT);
+        button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        button.addActionListener(event -> showPage(page));
+        navButtons.put(page, button);
+        return button;
     }
 
     private JPanel buildBrand() {
@@ -107,7 +193,7 @@ public final class DesktopApp implements AutoCloseable {
         brand.setAlignmentX(Component.LEFT_ALIGNMENT);
         top.add(brand);
 
-        JLabel caption = new JLabel("UI skeleton");
+        JLabel caption = new JLabel("Node");
         caption.setFont(Theme.SMALL);
         caption.setForeground(Theme.MUTED_LIGHT);
         caption.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -132,33 +218,6 @@ public final class DesktopApp implements AutoCloseable {
         quit.addActionListener(event -> close());
         bottom.add(quit);
         return bottom;
-    }
-
-    private JPanel buildMainArea() {
-        JPanel main = new JPanel(new BorderLayout());
-        main.setBackground(Theme.PAPER);
-
-        JPanel outer = new JPanel(new BorderLayout());
-        outer.setBackground(Theme.PAPER);
-        outer.setBorder(new EmptyBorder(40, 50, 40, 50));
-        Theme.RoundedPanel card = new Theme.RoundedPanel(Theme.CARD, 18);
-        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBorder(new EmptyBorder(34, 40, 34, 40));
-
-        JLabel title = Theme.title("p2p-sync");
-        title.setAlignmentX(Component.LEFT_ALIGNMENT);
-        card.add(title);
-        card.add(Box.createVerticalStrut(8));
-        JLabel text = Theme.muted("<html><div>The desktop shell is ready. "
-                + "The previous workspace, mail, contact, sync-unit and file views were removed with "
-                + "their backend.</div></html>");
-        text.setAlignmentX(Component.LEFT_ALIGNMENT);
-        card.add(text);
-
-        outer.add(card, BorderLayout.NORTH);
-        main.add(outer, BorderLayout.CENTER);
-        main.add(buildStatusBar(), BorderLayout.SOUTH);
-        return main;
     }
 
     private JPanel buildStatusBar() {

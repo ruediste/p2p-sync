@@ -30,6 +30,37 @@ class DataStorageInitializationTest {
     }
 
     /**
+     * Opens a missing file, which formats it, then reopens it. A listener on
+     * {@link DataStorage#newFileInitialized} counts its calls and sets a root
+     * handle. Verifies the listener runs exactly once, for the new file only, and
+     * that the value it set was part of the initial commit, since it is still
+     * there after reopening without any explicit commit.
+     */
+    @Test
+    void newFileInitializedFiresOnlyForNewFileAndIsCommitted() {
+        Path path = tempDir.resolve("new.db");
+        int[] calls = new int[1];
+
+        var storage = new DataStorage();
+        var handle = storage.getRootLongHandle(1);
+        storage.newFileInitialized.addListener(ignored -> {
+            calls[0]++;
+            handle.value = 42;
+        });
+        storage.open(path.toString());
+        storage.close();
+        assertEquals(1, calls[0]);
+
+        var reopened = new DataStorage();
+        var reopenedHandle = reopened.getRootLongHandle(1);
+        reopened.newFileInitialized.addListener(ignored -> calls[0]++);
+        reopened.open(path.toString());
+        reopened.close();
+        assertEquals(1, calls[0]);
+        assertEquals(42, reopenedHandle.value);
+    }
+
+    /**
      * Uses a full-sized but otherwise zeroed header to ensure open rejects a file
      * with the wrong magic instead of treating it as a valid store.
      */

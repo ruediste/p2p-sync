@@ -1,0 +1,52 @@
+package com.github.ruediste.p2psync.ui;
+
+import javax.swing.Box;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
+
+/** Start page with a summary of the node. */
+final class OverviewPage extends Page {
+    static final String NAME = "overview";
+
+    private final Node node;
+    private final Theme.RoundedPanel usersCard = Theme.card();
+    private final JLabel usersSummary = Theme.muted("");
+    private final JLabel usersList = Theme.subheading("");
+
+    OverviewPage(Node node, Runnable showUsers) {
+        super(NAME, "Overview", "A summary of this p2p-sync node.");
+        this.node = node;
+
+        usersCard.setName("overview-users");
+        usersCard.add(Theme.subheading("Users"));
+        usersCard.add(Box.createVerticalStrut(4));
+        usersSummary.setName("overview-usersSummary");
+        usersCard.add(usersSummary);
+        usersCard.add(Box.createVerticalStrut(6));
+        usersList.setName("overview-usersList");
+        usersCard.add(usersList);
+        usersCard.add(Box.createVerticalStrut(12));
+        JButton manage = Theme.secondaryButton("Manage users");
+        manage.setName("overview-manageUsers");
+        manage.addActionListener(event -> showUsers.run());
+        usersCard.add(UserActions.row(manage));
+        content.add(left(usersCard));
+    }
+
+    @Override
+    void refresh() {
+        var configs = node.userConfigurations();
+        usersSummary.setText(configs.size() == 1 ? "This node synchronizes 1 user."
+                : "This node synchronizes " + configs.size() + " users.");
+        StringBuilder names = new StringBuilder("<html>");
+        for (NodeUserConfigurationProto config : configs) {
+            if (names.length() > "<html>".length())
+                names.append("<br>");
+            names.append(Theme.escape(UserActions.displayName(config)));
+        }
+        usersList.setText(names.append("</html>").toString());
+    }
+}
