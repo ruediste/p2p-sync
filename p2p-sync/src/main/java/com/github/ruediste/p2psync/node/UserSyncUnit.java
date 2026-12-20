@@ -1,6 +1,5 @@
 package com.github.ruediste.p2psync.node;
 
-import java.nio.ByteBuffer;
 import java.util.Optional;
 
 import com.github.ruediste.p2psync.identity.ShortGuid;
@@ -56,13 +55,12 @@ public class UserSyncUnit extends OperationBasedSyncUnit {
     }
 
     public void loadFrom(long rootBlockOffset) {
-        UserSyncUnitRootBlock rootBlock = new UserSyncUnitRootBlock().getBlockType()
-                .deserialize(ByteBuffer.wrap(storage.readBlock(rootBlockOffset, Area.DATA)));
+        UserSyncUnitRootBlock rootBlock = storage.readBlock(rootBlockOffset,
+                new UserSyncUnitRootBlock().getBlockType());
         operationTree.rootOffset = rootBlock.operationTree.blockOffset;
         snapshotTree.rootOffset = rootBlock.snapshotTree.blockOffset;
         stagingTree.rootOffset = rootBlock.stagingTree.blockOffset;
-        currentState = new SnapshotRootBlock().getBlockType()
-                .deserialize(ByteBuffer.wrap(storage.readBlock(rootBlock.currentState.blockOffset, Area.DATA)));
+        currentState = storage.readBlock(rootBlock.currentState.blockOffset, new SnapshotRootBlock().getBlockType());
     }
 
     @Override
@@ -71,8 +69,8 @@ public class UserSyncUnit extends OperationBasedSyncUnit {
         rootBlock.operationTree.blockOffset = operationTree.rootOffset;
         rootBlock.snapshotTree.blockOffset = snapshotTree.rootOffset;
         rootBlock.stagingTree.blockOffset = stagingTree.rootOffset;
-        rootBlock.currentState.blockOffset = storage.writeNewBlock(Area.DATA, currentState);
-        return Optional.of(storage.writeNewBlock(Area.DATA, rootBlock));
+        rootBlock.currentState.blockOffset = storage.writeNewBlock(currentState);
+        return Optional.of(storage.writeNewBlock(rootBlock));
     }
 
     static class UserSyncUnitRootBlock extends SlotBlock<UserSyncUnitRootBlock> {
@@ -86,11 +84,11 @@ public class UserSyncUnit extends OperationBasedSyncUnit {
         RefSlot stagingTree = refSlot(operationTreeConfig);
 
         // - currentState
-        RefSlot currentState = refSlot(Area.DATA, new SnapshotRootBlock().getBlockType());
+        RefSlot currentState = refSlot(new SnapshotRootBlock().getBlockType());
 
         @Override
         public BlockType<UserSyncUnitRootBlock> getBlockType() {
-            return new SlotBlockType<>(UserSyncUnitRootBlock::new);
+            return new SlotBlockType<>(Area.DATA, false, UserSyncUnitRootBlock::new);
         }
     }
 
@@ -100,7 +98,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit {
 
         @Override
         public BlockType<SnapshotRootBlock> getBlockType() {
-            return new SlotBlockType<>(SnapshotRootBlock::new);
+            return new SlotBlockType<>(Area.DATA, false, SnapshotRootBlock::new);
         }
     }
 }

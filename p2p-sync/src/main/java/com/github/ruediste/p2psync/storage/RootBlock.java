@@ -32,7 +32,7 @@ public class RootBlock extends SlotBlock<RootBlock> {
                 RootRefHandle<?> handle = storage.rootRefHandles.get(handleIds.get(index));
                 if (handle == null)
                     continue;
-                result.add(new BlockRef(offset, handle.area, handle.blockType));
+                result.add(new BlockRef(offset, handle.blockType));
             }
             return result;
         }
@@ -79,11 +79,13 @@ public class RootBlock extends SlotBlock<RootBlock> {
                 Math.multiplyExact(refHandleCount + longHandleCount, HANDLE_SERIALIZED_SIZE));
     }
 
-    public final RefSlot dataFreeSpaceTree = exclusiveTreeSlot();
-    public final RefSlot metaFreeSpaceTree = exclusiveTreeSlot();
-    public final RefSlot systemFreeSpaceTree = exclusiveTreeSlot();
-    public final RefSlot refCountTree = exclusiveTreeSlot();
-    public final RefSlot infoBlock = refSlot(Area.SYSTEM, InfoBlock.TYPE);
+    // The tree nodes are exclusive: they are not ref counted, but dropping the
+    // reference to a tree root retires it.
+    public final RefSlot dataFreeSpaceTree = refSlot(DataStorage.FREE_SPACE_TREE_CONFIG);
+    public final RefSlot metaFreeSpaceTree = refSlot(DataStorage.FREE_SPACE_TREE_CONFIG);
+    public final RefSlot systemFreeSpaceTree = refSlot(DataStorage.FREE_SPACE_TREE_CONFIG);
+    public final RefSlot refCountTree = refSlot(DataStorage.REF_COUNT_TREE_CONFIG);
+    public final RefSlot infoBlock = refSlot(InfoBlock.TYPE);
     public final SlotBlock.LongSlot fileLength = longSlot();
 
     // These lists are not ref counted on purpose, as their lifecycle is simple:
@@ -99,19 +101,6 @@ public class RootBlock extends SlotBlock<RootBlock> {
     public final UInt16sSlot longHandleIds = uint16sSlot();
     public final SlotBlock.LongsSlot longHandles = longsSlot();
 
-    private RefSlot exclusiveTreeSlot() {
-        // Persist the root pointer without retaining a counted edge. BTree explicitly
-        // retires replaced exclusive nodes, independently of root-block refcounting.
-        var slot = new RefSlot() {
-            @Override
-            List<BlockRef> getReferencedBlocks(DataStorage storage) {
-                return List.of();
-            }
-        };
-        slots.add(slot);
-        return slot;
-    }
-
     private RootRefsSlot rootRefsSlot() {
         var slot = new RootRefsSlot();
         slots.add(slot);
@@ -124,7 +113,7 @@ public class RootBlock extends SlotBlock<RootBlock> {
     }
 
     public static BlockType<RootBlock> getBlockType(DataStorage storage) {
-        return new SlotBlock.SlotBlockType<RootBlock>(() -> new RootBlock(storage));
+        return new SlotBlock.SlotBlockType<RootBlock>(Area.SYSTEM, false, () -> new RootBlock(storage));
     }
 
     public long getDeferredFreeListHead(Area area) {

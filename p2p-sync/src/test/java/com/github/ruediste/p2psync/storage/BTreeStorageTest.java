@@ -82,7 +82,7 @@ class BTreeStorageTest {
         }
 
         @Override
-        public BTree.NodeBlock readBlock(long blockOffset, Area area, BlockType<BTree.NodeBlock> type) {
+        public BTree.NodeBlock readBlock(long blockOffset, BlockType<BTree.NodeBlock> type) {
             nodeType = type;
             return new BTree.NodeBlock(java.util.Objects.requireNonNull(blocks.get(blockOffset)), type);
         }
@@ -96,7 +96,7 @@ class BTreeStorageTest {
         }
 
         public void writeBlock(long blockOffset, BTree.NodeBlock data, RefMode mode) {
-            assertNotEquals(RefMode.EXCLUSIVE, mode);
+            assertFalse(data.getBlockType().exclusive);
             assertTrue(modified.contains(blockOffset));
             byte[] previousData = blocks.get(blockOffset);
             updateChildReferences(data, 1);
@@ -105,9 +105,9 @@ class BTreeStorageTest {
         }
 
         @Override
-        public long writeNewBlock(Area area, BTree.NodeBlock data, RefMode mode) {
-            assertNotEquals(RefMode.EXCLUSIVE, mode);
-            assertEquals(blockSize(area), data.data.length);
+        public long writeNewBlock(BTree.NodeBlock data) {
+            assertFalse(data.getBlockType().exclusive);
+            assertEquals(blockSize(data.getBlockType().area), data.data.length);
             nodeType = data.getBlockType();
             long offset = nextOffset++;
             blocks.put(offset, data.data.clone());
@@ -116,11 +116,6 @@ class BTreeStorageTest {
             updateChildReferences(data, 1);
             unclaimed.add(offset);
             return offset;
-        }
-
-        @Override
-        public void retireExclusiveBlock(long blockOffset, Area area) {
-            throw new AssertionError("Counted storage cannot retire exclusive blocks");
         }
 
         public void finishMutation() {
@@ -132,16 +127,12 @@ class BTreeStorageTest {
         }
 
         @Override
-        public long replaceBlock(long blockOffset, Area area, BTree.NodeBlock data, RefMode mode) {
-            if (mode != RefMode.RETAIN && isBlockModified(blockOffset)
-                    && (mode == RefMode.EXCLUSIVE || refCount(blockOffset) <= 1)) {
+        public long replaceBlock(long blockOffset, BTree.NodeBlock data, RefMode mode) {
+            if (mode != RefMode.RETAIN && isBlockModified(blockOffset) && refCount(blockOffset) <= 1) {
                 writeBlock(blockOffset, data, mode);
                 return blockOffset;
             }
-            long replacement = writeNewBlock(area, data, mode);
-            if (mode == RefMode.EXCLUSIVE)
-                retireExclusiveBlock(blockOffset, area);
-            return replacement;
+            return writeNewBlock(data);
         }
 
         @Override
@@ -268,69 +259,51 @@ class BTreeStorageTest {
         assertTrue(storage.blocks.isEmpty());
     }
 
-    private static class ExclusiveMemoryStorage extends MemoryStorage {
-        BTree<?, ?> tree;
-        final List<Long> retired = new ArrayList<>();
-
-        @Override
-        public long writeNewBlock(Area area, BTree.NodeBlock data, RefMode mode) {
-            assertEquals(RefMode.EXCLUSIVE, mode);
-            long offset = nextOffset++;
-            blocks.put(offset, data.data.clone());
-            modified.add(offset);
-            return offset;
-        }
-
-        @Override
-        public void writeBlock(long blockOffset, BTree.NodeBlock data, RefMode mode) {
-            assertEquals(RefMode.EXCLUSIVE, mode);
-            assertTrue(modified.contains(blockOffset));
-            blocks.put(blockOffset, data.data.clone());
-        }
-
-        @Override
-        public void retireExclusiveBlock(long blockOffset, Area area) {
-            retired.add(blockOffset);
-        }
-
-        @Override
-        public void finishMutation() {
-            var reachable = new HashSet<Long>();
-            tree.collectBlocks(reachable::add);
-            for (long offset : retired) {
-                assertFalse(reachable.contains(offset), "Publish the replacement before reclaiming its source");
-                assertTrue(blocks.remove(offset) != null, "Block must be retired exactly once");
-                modified.remove(offset);
-            }
-            retired.clear();
-        }
-    }
-
     /**
-     * Verifies exclusive splits, copied paths, empty nodes and root collapse
-     * reclaim every block.
+     * Splits, copies, empties and collapses an exclusive tree over several
+     * transactions, holding its root via a root reference handle. Small META
+     * blocks force leaf and internal node splits. Verifies with the storage check
+     * that every replaced or removed node is freed exactly once: no space is
+     * leaked or used twice, and no exclusive node has a stored reference count.
      */
     @Test
-    void exclusiveMutationsRetireEveryNodeExactlyOnce() {
-        var storage = new ExclusiveMemoryStorage();
-        var tree = new BTree<>(storage, AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE,
-                0, RefMode.EXCLUSIVE);
-        storage.tree = tree;
-        for (int index = 0; index < 300; index++) {
-            tree.put(key(index), key(index));
-            if (index % 11 == 0)
-                storage.modified.clear();
+    void exclusiveMutationsFreeEveryNodeExactlyOnce() throws java.io.IOException {
+        var path = java.nio.file.Files.createTempFile("exclusive-mutations", ".dat");
+        try {
+            var config = new BTreeConfig<>(AREA, BTreeConfig.KeyType.bytes(2), BTreeConfig.BYTE_ARRAY_VALUE_TYPE,
+                    true);
+            var storage = new DataStorage();
+            var handle = storage.getRootRefHandle(1, config.blockType);
+            storage.format(path.toString(), 64 * 1024, 512 * 1024, 64 * 1024, 512, 256, 512);
+            var tree = new BTree<>(storage, config, 0);
+            int count = 1000;
+            for (int index = 0; index < count; index++) {
+                tree.put(key(index), key(index));
+                if (index % 97 == 0) {
+                    handle.blockOffset = tree.rootOffset;
+                    storage.commit();
+                }
+            }
+            handle.blockOffset = tree.rootOffset;
+            storage.commit();
+            for (int index = 0; index < count; index++) {
+                assertArrayEquals(key(index), tree.get(key(index)));
+                assertFalse(tree.remove(key(count + 1)));
+                assertTrue(tree.remove(key(index)));
+                if (index % 89 == 0) {
+                    handle.blockOffset = tree.rootOffset;
+                    storage.commit();
+                }
+            }
+            assertEquals(0, tree.rootOffset);
+            handle.blockOffset = 0;
+            storage.commit();
+
+            var report = StorageCheck.check(storage, path.toString());
+            assertTrue(report.isOk(), () -> report.errors.toString());
+        } finally {
+            java.nio.file.Files.deleteIfExists(path);
         }
-        for (int index = 0; index < 300; index++) {
-            assertArrayEquals(key(index), tree.get(key(index)));
-            assertFalse(tree.remove(key(500)));
-            assertTrue(tree.remove(key(index)));
-            if (index % 7 == 0)
-                storage.modified.clear();
-        }
-        assertEquals(0, tree.rootOffset);
-        assertTrue(storage.blocks.isEmpty());
-        assertTrue(storage.references.isEmpty());
     }
 
     private static void put(MemoryStorage storage, BTree<byte[], byte[]> tree, byte[] key, byte[] value) {

@@ -52,12 +52,11 @@ public class FileTree {
                     throw new IllegalStateException("Invalid extent entry length");
                 ByteBuffer offsets = ByteBuffer.wrap(value).order(ByteOrder.BIG_ENDIAN);
                 while (offsets.hasRemaining())
-                    references.add(new BlockRef(offsets.getLong(), DataStorage.Area.DATA,
-                            DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+                    references.add(new BlockRef(offsets.getLong(), DataStorage.BYTE_ARRAY_BLOCK_TYPE));
             } else if (type == EntryType.DIR_ITEM) {
                 long spillRoot = decodeDirItem(value).spillRoot;
                 if (spillRoot != 0)
-                    references.add(new BlockRef(spillRoot, DataStorage.Area.META,
+                    references.add(new BlockRef(spillRoot,
                             BTreeConfig.blockType(BTreeConfig.KeyType.bytes(SPILL_KEY_SIZE), DataStorage.Area.META,
                                     BTreeConfig.BYTE_ARRAY_VALUE_TYPE)));
             }
@@ -89,13 +88,9 @@ public class FileTree {
     }
 
     public FileTree(DataStorage storage, long rootOffset) {
-        this(storage, rootOffset, RefMode.TRANSFER);
-    }
-
-    public FileTree(DataStorage storage, long rootOffset, RefMode refMode) {
         this.storage = java.util.Objects.requireNonNull(storage);
         tree = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, BTreeConfig.KeyType.bytes(KEY_SIZE),
-                ENTRY_TYPE, rootOffset, refMode);
+                ENTRY_TYPE, rootOffset);
     }
 
     public long getRootOffset() {
@@ -458,7 +453,7 @@ public class FileTree {
                 if (finalBlockLength != 0 && blockIndex == finalBlockIndex) {
                     byte[] block = storage.readBlock(blockOffset, DataStorage.Area.DATA);
                     Arrays.fill(block, finalBlockLength, block.length, (byte) 0);
-                    blockOffset = storage.writeNewBlock(DataStorage.Area.DATA, block);
+                    blockOffset = storage.writeNewBlock(new DataStorage.ByteArrayBlock(block));
                 }
                 retainedOffsets.putLong(blockOffset);
             }
@@ -484,7 +479,7 @@ public class FileTree {
                 int length = (int) Math.min(blockSize, prefix.length - fileOffset);
                 System.arraycopy(prefix, (int) fileOffset, block, 0, length);
             }
-            long blockOffset = storage.writeNewBlock(DataStorage.Area.DATA, block);
+            long blockOffset = storage.writeNewBlock(new DataStorage.ByteArrayBlock(block));
             if (offsets.isEmpty())
                 entryStart = fileOffset;
             offsets.add(blockOffset);
@@ -519,7 +514,7 @@ public class FileTree {
             long writeEnd = Math.min(endOffset, blockStart + blockSize);
             System.arraycopy(data, (int) (writeStart - offset), block, (int) (writeStart - blockStart),
                     (int) (writeEnd - writeStart));
-            blockOffsets[extentIndex] = storage.writeNewBlock(DataStorage.Area.DATA, block);
+            blockOffsets[extentIndex] = storage.writeNewBlock(new DataStorage.ByteArrayBlock(block));
             ByteBuffer replacement = ByteBuffer.allocate(blockOffsets.length * Long.BYTES)
                     .order(ByteOrder.BIG_ENDIAN);
             for (long blockOffset : blockOffsets) {

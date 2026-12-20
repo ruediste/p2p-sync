@@ -19,7 +19,8 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
     public static class SlotBlockType<T extends SlotBlock<?>> extends BlockType<T> {
         private Supplier<T> constructor;
 
-        public SlotBlockType(Supplier<T> constructor) {
+        public SlotBlockType(Area area, boolean exclusive, Supplier<T> constructor) {
+            super(area, exclusive);
             this.constructor = constructor;
         }
 
@@ -61,14 +62,12 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
 
     public static class RefSlot extends Slot {
         public long blockOffset;
-        public Area area;
         public Supplier<BlockType<?>> type;
 
         public RefSlot() {
         }
 
-        public RefSlot(Area area, Supplier<BlockType<?>> type) {
-            this.area = area;
+        public RefSlot(Supplier<BlockType<?>> type) {
             this.type = type;
         }
 
@@ -76,9 +75,9 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         List<BlockRef> getReferencedBlocks(DataStorage storage) {
             if (blockOffset == 0)
                 return List.of();
-            if (area == null || type == null)
-                throw new IllegalStateException("Reference slot target type and area must be configured");
-            return List.of(new BlockRef(blockOffset, area, type.get()));
+            if (type == null)
+                throw new IllegalStateException("Reference slot target type must be configured");
+            return List.of(new BlockRef(blockOffset, type.get()));
         }
 
         @Override
@@ -266,14 +265,12 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
 
     public static class RefsSlot extends Slot {
         public List<Long> blockOffsets = new ArrayList<>();
-        public Area area;
         public BlockType<?> type;
 
         public RefsSlot() {
         }
 
-        public RefsSlot(Area area, BlockType<?> type) {
-            this.area = area;
+        public RefsSlot(BlockType<?> type) {
             this.type = type;
         }
 
@@ -281,10 +278,10 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         List<BlockType.BlockRef> getReferencedBlocks(DataStorage storage) {
             if (blockOffsets.stream().noneMatch(offset -> offset != 0))
                 return List.of();
-            if (area == null || type == null)
-                throw new IllegalStateException("Reference slot target type and area must be configured");
+            if (type == null)
+                throw new IllegalStateException("Reference slot target type must be configured");
             return blockOffsets.stream().filter(offset -> offset != 0)
-                    .map(offset -> new BlockType.BlockRef(offset, area, type)).toList();
+                    .map(offset -> new BlockType.BlockRef(offset, type)).toList();
         }
 
         @Override
@@ -329,15 +326,15 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
     }
 
     protected RefSlot refSlot(BTreeConfig<?, ?> treeConfig) {
-        return refSlot(treeConfig.area, treeConfig.blockType);
+        return refSlot(treeConfig.blockType);
     }
 
-    protected RefSlot refSlot(Area area, BlockType<?> type) {
-        return refSlot(area, () -> type);
+    protected RefSlot refSlot(BlockType<?> type) {
+        return refSlot(() -> type);
     }
 
-    protected RefSlot refSlot(Area area, Supplier<BlockType<?>> type) {
-        return addSlot(new RefSlot(area, type));
+    protected RefSlot refSlot(Supplier<BlockType<?>> type) {
+        return addSlot(new RefSlot(type));
     }
 
     protected IntSlot intSlot() {
@@ -352,8 +349,8 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         return addSlot(new SlotBlock.RefsSlot());
     }
 
-    protected SlotBlock.RefsSlot refsSlot(Area area, BlockType<?> type) {
-        return addSlot(new SlotBlock.RefsSlot(area, type));
+    protected SlotBlock.RefsSlot refsSlot(BlockType<?> type) {
+        return addSlot(new SlotBlock.RefsSlot(type));
     }
 
     protected BytesSlot bytesSlot() {

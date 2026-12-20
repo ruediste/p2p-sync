@@ -167,10 +167,9 @@ public class StorageCheck {
         }
 
         Map<Long, Long> treeCounts = loadRefCountTree();
+        // also covers the exclusive free space and ref count trees, which are
+        // referenced by the root block
         checkRefCounts(treeCounts);
-        for (Area area : Area.values())
-            checkExclusiveTree(storage.freeSpaceTrees.get(area), "free space tree " + area, treeCounts);
-        checkExclusiveTree(storage.refCountTree, "ref count tree", treeCounts);
 
         for (Area area : Area.values())
             readList(root.getDeferredFreeListHead(area), "deferred free list (" + area + ")", Long.BYTES,
@@ -278,8 +277,8 @@ public class StorageCheck {
             var existing = visited.putIfAbsent(ref.blockOffset(), ref);
             if (existing == null)
                 queue.add(ref);
-            else if (existing.area() != ref.area())
-                error("Block " + ref.blockOffset() + " is referenced as " + existing.area() + " and " + ref.area());
+            else if (existing.type().area != ref.type().area)
+                error("Block " + ref.blockOffset() + " is referenced as " + existing.type().area + " and " + ref.type().area);
         };
 
         // B-tree node offset -> name of the tree group it belongs to; tree roots are
@@ -288,32 +287,37 @@ public class StorageCheck {
         Set<Long> treeRoots = new HashSet<>();
         Map<Long, String> rootNames = rootTreeNames();
 
-        var rootRef = new BlockRef(storage.superBlock.rootBlock, Area.SYSTEM, RootBlock.getBlockType(storage));
+        var rootRef = new BlockRef(storage.superBlock.rootBlock, RootBlock.getBlockType(storage));
         expected.put(rootRef.blockOffset(), 1L);
         visit.accept(rootRef);
 
         while (!queue.isEmpty()) {
             BlockRef ref = queue.poll();
-            if (!validOffset(ref.blockOffset(), ref.area(), "referenced block"))
+            if (!validOffset(ref.blockOffset(), ref.type().area, "referenced block"))
                 continue;
             List<BlockRef> children;
             String tree = treeOf.get(ref.blockOffset());
             BTreeConfig.NodeInfo node = null;
             try {
-                byte[] data = storage.readBlock(ref.blockOffset(), ref.area());
+                byte[] data = storage.readBlock(ref.blockOffset(), ref.type().area);
                 children = references(ref, data);
                 if (ref.type() instanceof BTree.NodeBlockType nodeType) {
                     node = nodeType.nodeInfo(data);
                     addTreeNode(tree, node, data.length, treeRoots.contains(ref.blockOffset()));
                 }
             } catch (RuntimeException e) {
-                error("Failed to read " + ref.area() + " block " + ref.blockOffset() + ": " + e);
+                error("Failed to read " + ref.type().area + " block " + ref.blockOffset() + ": " + e);
                 continue;
             }
             for (BlockRef child : children) {
                 if (child.blockOffset() == 0)
                     continue;
-                expected.merge(child.blockOffset(), 1L, Long::sum);
+                if (child.type().exclusive) {
+                    // exclusive blocks are not ref counted, but must have a single owner
+                    if (visited.containsKey(child.blockOffset()))
+                        error("Exclusive block " + child.blockOffset() + " has multiple owners");
+                } else
+                    expected.merge(child.blockOffset(), 1L, Long::sum);
                 if (child.type() instanceof BTree.NodeBlockType && !treeOf.containsKey(child.blockOffset())) {
                     if (node != null && node.level() > 0 && child.type() == ref.type())
                         treeOf.put(child.blockOffset(), tree);
@@ -335,49 +339,16 @@ public class StorageCheck {
                 error("Negative ref count " + stored + " for block " + offset);
             BlockRef ref = visited.get(offset);
             if (ref != null) {
-                if (!isValidOffset(offset, ref.area()))
+                if (!isValidOffset(offset, ref.type().area))
                     continue;
                 long expectedCount = expected.getOrDefault(offset, 0L);
                 if (stored != expectedCount)
-                    error("Ref count mismatch for " + ref.area() + " block " + offset + ": stored=" + stored
+                    error("Ref count mismatch for " + ref.type().area + " block " + offset + ": stored=" + stored
                             + ", references=" + expectedCount);
-                claim(offset, ref.area(), stored > 0 ? BlockKind.REFERENCED : BlockKind.PENDING_RELEASE,
+                claim(offset, ref.type().area, stored > 0 || ref.type().exclusive ? BlockKind.REFERENCED : BlockKind.PENDING_RELEASE,
                         "ref counted block");
             } else if (stored > 0) {
                 error("Unreferenced block " + offset + " (unknown area) with ref count " + stored);
-            }
-        }
-    }
-
-    private void checkExclusiveTree(BTree<?, ?> tree, String name, Map<Long, Long> counts) {
-        if (tree.rootOffset == 0)
-            return;
-        var pending = new ArrayDeque<Long>();
-        var visited = new HashSet<Long>();
-        pending.add(tree.rootOffset);
-        while (!pending.isEmpty()) {
-            long offset = pending.remove();
-            // Unlike counted trees, an exclusive tree cannot have shared nodes;
-            // revisiting one indicates multiple owners or a cycle.
-            if (!visited.add(offset)) {
-                error("Exclusive tree block " + offset + " has multiple owners in " + name);
-                continue;
-            }
-            if (!validOffset(offset, Area.META, name))
-                continue;
-            // Uncounted does not mean free: these nodes still occupy allocated space.
-            claim(offset, Area.META, BlockKind.REFERENCED, "exclusive block of " + name);
-            if (counts.containsKey(offset))
-                error("Exclusive tree block " + offset + " has a reference count");
-            try {
-                var block = storage.readBlock(offset, Area.META, tree.blockType);
-                var type = (BTree.NodeBlockType) tree.blockType;
-                var info = type.nodeInfo(block.data);
-                addTreeNode(name, info, block.data.length, offset == tree.rootOffset);
-                for (var child : type.getReferencedBlocks(block, storage))
-                    pending.add(child.blockOffset());
-            } catch (RuntimeException exception) {
-                error("Failed to read exclusive " + name + " block " + offset + ": " + exception);
             }
         }
     }

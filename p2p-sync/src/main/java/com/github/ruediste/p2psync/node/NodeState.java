@@ -20,7 +20,6 @@ import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage.RootRefHandle;
-import com.github.ruediste.p2psync.storage.RefMode;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 public class NodeState {
@@ -38,8 +37,8 @@ public class NodeState {
     public NodeState(DataStorage storage) {
         this.storage = storage;
         syncUnitTree = new BTree<>(storage, syncUnitTreeConfig, 0);
-        nodeUserConfigurationsRef = storage.getRootRefHandle(1, Area.DATA, BlockChain.TYPE);
-        syncUnitMapRef = storage.getRootRefHandle(2, Area.META, NodeState.syncUnitTreeConfig.blockType);
+        nodeUserConfigurationsRef = storage.getRootRefHandle(1, BlockChain.TYPE);
+        syncUnitMapRef = storage.getRootRefHandle(2, NodeState.syncUnitTreeConfig.blockType);
     }
 
     void initializeStorage() {
@@ -107,12 +106,12 @@ public class NodeState {
                 public List<BlockRef> getReferencedBlocks(Object key, SyncUnitEntry value, DataStorage storage) {
                     switch (value.type) {
                         case USER:
-                            return List.of(new BlockRef(value.rootBlockOffset, Area.DATA,
+                            return List.of(new BlockRef(value.rootBlockOffset,
                                     new UserSyncUnitRootBlock().getBlockType()));
                         default:
                             return List.of();
                     }
                 }
 
-            }, RefMode.TRANSFER);
+            });
 }

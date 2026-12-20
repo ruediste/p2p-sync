@@ -50,7 +50,7 @@ public final class BlockChain {
     }
 
     /** The head block type, used by the owner to reference the chain. */
-    public static final BlockType<ChainBlock> TYPE = new BlockType<>() {
+    public static final BlockType<ChainBlock> TYPE = new BlockType<>(Area.DATA, false) {
         @Override
         public List<BlockRef> getReferencedBlocks(ChainBlock value, DataStorage storage) {
             return nextRefs(value.nextOffset);
@@ -68,7 +68,7 @@ public final class BlockChain {
     };
 
     /** The type of all blocks following the head. */
-    static final BlockType<ChainBlock> NEXT_TYPE = new BlockType<>() {
+    static final BlockType<ChainBlock> NEXT_TYPE = new BlockType<>(Area.DATA, false) {
         @Override
         public List<BlockRef> getReferencedBlocks(ChainBlock value, DataStorage storage) {
             return nextRefs(value.nextOffset);
@@ -113,7 +113,7 @@ public final class BlockChain {
     }
 
     private static List<BlockRef> nextRefs(long nextOffset) {
-        return nextOffset == 0 ? List.of() : List.of(new BlockRef(nextOffset, Area.DATA, NEXT_TYPE));
+        return nextOffset == 0 ? List.of() : List.of(new BlockRef(nextOffset, NEXT_TYPE));
     }
 
     /**
@@ -121,7 +121,7 @@ public final class BlockChain {
      * or nothing for the empty chain (head 0).
      */
     public static List<BlockType.BlockRef> refs(long head) {
-        return head == 0 ? List.of() : List.of(new BlockType.BlockRef(head, Area.DATA, TYPE));
+        return head == 0 ? List.of() : List.of(new BlockType.BlockRef(head, TYPE));
     }
 
     /** Writes the data as a new chain and returns its head, 0 for empty data. */
@@ -141,8 +141,7 @@ public final class BlockChain {
             }
             byte[] chunk = Arrays.copyOfRange(data, start, end);
             int totalLength = start == 0 ? data.length : -1;
-            nextOffset = storage.writeNewBlock(Area.DATA,
-                    new ChainBlock(nextOffset, totalLength, chunk));
+            nextOffset = storage.writeNewBlock(new ChainBlock(nextOffset, totalLength, chunk));
         }
         return nextOffset;
     }
@@ -155,7 +154,7 @@ public final class BlockChain {
     public static byte[] read(DataStorage storage, long head) {
         if (head == 0)
             return new byte[0];
-        ChainBlock headBlock = storage.readBlock(head, Area.DATA, TYPE);
+        ChainBlock headBlock = storage.readBlock(head, TYPE);
         if (!headBlock.isHead())
             throw new IllegalStateException("Block chain head does not record a total length");
         byte[] result = new byte[headBlock.totalLength];
@@ -166,7 +165,7 @@ public final class BlockChain {
             if (offset == 0)
                 throw new IllegalStateException("Block chain ended before the announced length");
             if (position > 0)
-                block = storage.readBlock(offset, Area.DATA, NEXT_TYPE);
+                block = storage.readBlock(offset, NEXT_TYPE);
             if (block.data.length == 0)
                 throw new IllegalStateException("Block chain contains an empty block");
             if (block.data.length > result.length - position)

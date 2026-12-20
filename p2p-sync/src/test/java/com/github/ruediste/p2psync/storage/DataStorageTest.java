@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.storage;
 import static com.github.ruediste.p2psync.storage.DataStorageTestUtils.containsBlock;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -33,36 +34,53 @@ public class DataStorageTest {
     private String dbPath;
     private DataStorage storage;
 
+    private static class ReferenceBlockType extends BlockType<ReferenceBlock> {
+        ReferenceBlockType(DataStorage.Area area, boolean exclusive) {
+            super(area, exclusive);
+        }
+
+        @Override
+        public java.util.List<BlockType.BlockRef> getReferencedBlocks(ReferenceBlock value,
+                DataStorage storage) {
+            if (value.childOffset == 0)
+                return java.util.List.of();
+            return java.util.List.of(new BlockType.BlockRef(value.childOffset, this));
+        }
+
+        @Override
+        public java.nio.ByteBuffer serialize(ReferenceBlock value) {
+            return java.nio.ByteBuffer.allocate(Long.BYTES).putLong(value.childOffset).flip();
+        }
+
+        @Override
+        public ReferenceBlock deserialize(java.nio.ByteBuffer buffer) {
+            return new ReferenceBlock(this, buffer.getLong());
+        }
+    }
+
     private static class ReferenceBlock implements BlockType.BlockInstance<ReferenceBlock> {
-        static final BlockType<ReferenceBlock> TYPE = new BlockType<>() {
-            @Override
-            public java.util.List<BlockType.BlockRef> getReferencedBlocks(ReferenceBlock value,
-                    DataStorage storage) {
-                if (value.childOffset == 0)
-                    return java.util.List.of();
-                return java.util.List.of(new BlockType.BlockRef(value.childOffset, DataStorage.Area.DATA, this));
-            }
+        /** Ref-counted reference blocks in the DATA area */
+        static final BlockType<ReferenceBlock> TYPE = new ReferenceBlockType(DataStorage.Area.DATA, false);
+        static final BlockType<ReferenceBlock> EXCLUSIVE_DATA_TYPE = new ReferenceBlockType(DataStorage.Area.DATA,
+                true);
+        static final BlockType<ReferenceBlock> EXCLUSIVE_SYSTEM_TYPE = new ReferenceBlockType(
+                DataStorage.Area.SYSTEM, true);
 
-            @Override
-            public java.nio.ByteBuffer serialize(ReferenceBlock value) {
-                return java.nio.ByteBuffer.allocate(Long.BYTES).putLong(value.childOffset).flip();
-            }
-
-            @Override
-            public ReferenceBlock deserialize(java.nio.ByteBuffer buffer) {
-                return new ReferenceBlock(buffer.getLong());
-            }
-        };
-
+        private final BlockType<ReferenceBlock> type;
         long childOffset;
 
         ReferenceBlock(long childOffset) {
+            this(TYPE, childOffset);
+        }
+
+        ReferenceBlock(BlockType<ReferenceBlock> type, long childOffset) {
+            this.type = type;
             this.childOffset = childOffset;
         }
 
         @Override
         public BlockType<ReferenceBlock> getBlockType() {
-            return TYPE;
+            return type;
         }
     }
 
@@ -86,63 +104,74 @@ public class DataStorageTest {
      */
     @Test
     void allocationsAreReferencedOnlyByTheirParents() {
-        long child = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0));
+        long child = storage.writeNewBlock(new ReferenceBlock(0));
         assertEquals(0, storage.refCountUpdates.get(child).count);
 
-        long parent = storage.writeNewBlockDirect(DataStorage.Area.DATA, new ReferenceBlock(child));
+        long parent = storage.writeNewBlock(new ReferenceBlock(child), true);
         assertEquals(1, storage.refCountUpdates.get(child).count);
         assertEquals(0, storage.refCountUpdates.get(parent).count);
     }
 
     /**
      * Uses non-tree blocks to verify child-mode selection sees pending counts,
-     * SHARE preserves modified sources, and TRANSFER reuses only singly owned
+     * RETAIN preserves modified sources, and TRANSFER reuses only singly owned
      * blocks.
      */
     @Test
     void genericBlockReplacementUsesLiveOwnership() {
         var area = DataStorage.Area.DATA;
-        long offset = storage.writeNewBlock(area, new ReferenceBlock(0), RefMode.TRANSFER);
-        var ref = new BlockType.BlockRef(offset, area, ReferenceBlock.TYPE);
+        long offset = storage.writeNewBlock(new ReferenceBlock(0));
+        var ref = new BlockType.BlockRef(offset, ReferenceBlock.TYPE);
         storage.incrementRefCount(ref);
 
         assertEquals(1, storage.getRefCount(offset));
         assertEquals(RefMode.TRANSFER, storage.childRefMode(offset, RefMode.TRANSFER));
         assertEquals(RefMode.RETAIN, storage.childRefMode(offset, RefMode.RETAIN));
-        assertEquals(RefMode.EXCLUSIVE, storage.childRefMode(offset, RefMode.EXCLUSIVE));
-        assertEquals(offset, storage.replaceBlock(offset, area, new ReferenceBlock(0), RefMode.TRANSFER));
+        assertEquals(offset, storage.replaceBlock(offset, new ReferenceBlock(0), RefMode.TRANSFER));
 
-        long child = storage.writeNewBlock(area, new ReferenceBlock(0));
-        long shared = storage.replaceBlock(offset, area, new ReferenceBlock(child), RefMode.RETAIN);
+        long child = storage.writeNewBlock(new ReferenceBlock(0));
+        long shared = storage.replaceBlock(offset, new ReferenceBlock(child), RefMode.RETAIN);
         assertNotEquals(offset, shared);
-        assertEquals(0, storage.readBlock(offset, area, ReferenceBlock.TYPE).childOffset);
-        assertEquals(child, storage.readBlock(shared, area, ReferenceBlock.TYPE).childOffset);
+        assertEquals(0, storage.readBlock(offset, ReferenceBlock.TYPE).childOffset);
+        assertEquals(child, storage.readBlock(shared, ReferenceBlock.TYPE).childOffset);
         assertEquals(1, storage.getRefCount(child));
 
         storage.incrementRefCount(ref);
         assertEquals(0, storage.getRefPersistedCount(offset));
         assertEquals(2, storage.getRefCount(offset));
-        assertEquals(RefMode.RETAIN, storage.childRefMode(offset, RefMode.TRANSFER));
-        long transferred = storage.replaceBlock(offset, area, new ReferenceBlock(0), RefMode.TRANSFER);
+        RefMode mode = storage.childRefMode(offset, RefMode.TRANSFER);
+        assertEquals(RefMode.RETAIN, mode);
+        long transferred = storage.replaceBlock(offset, new ReferenceBlock(0), mode);
         assertNotEquals(offset, transferred);
     }
 
     /**
-     * Retires transaction-local non-tree blocks in different areas and verifies
-     * their allocations return to the corresponding pools.
+     * References and releases transaction-local exclusive blocks in different
+     * areas and verifies their allocations return to the corresponding pools as
+     * soon as their reference is dropped.
      */
     @Test
-    void genericRetirementAcrossAreasReturnsAllocationsToPools() {
-        long data = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0), RefMode.EXCLUSIVE);
-        long system = storage.writeNewBlock(DataStorage.Area.SYSTEM, new ReferenceBlock(0), RefMode.EXCLUSIVE);
+    void exclusiveReleaseAcrossAreasReturnsAllocationsToPools() {
+        var dataRef = new BlockType.BlockRef(
+                storage.writeNewBlock(new ReferenceBlock(ReferenceBlock.EXCLUSIVE_DATA_TYPE, 0)),
+                ReferenceBlock.EXCLUSIVE_DATA_TYPE);
+        var systemRef = new BlockType.BlockRef(
+                storage.writeNewBlock(new ReferenceBlock(ReferenceBlock.EXCLUSIVE_SYSTEM_TYPE, 0)),
+                ReferenceBlock.EXCLUSIVE_SYSTEM_TYPE);
+        long data = dataRef.blockOffset();
+        long system = systemRef.blockOffset();
+        storage.incrementRefCount(dataRef);
+        storage.incrementRefCount(systemRef);
+        assertEquals(1, storage.refCountUpdates.get(data).count);
+        assertEquals(1, storage.refCountUpdates.get(system).count);
+        assertEquals(data, storage.replaceBlock(data,
+                new ReferenceBlock(ReferenceBlock.EXCLUSIVE_DATA_TYPE, 0), RefMode.TRANSFER));
+
+        storage.decrementRefCount(dataRef);
+        storage.decrementRefCount(systemRef);
+
         assertTrue(!storage.refCountUpdates.containsKey(data));
         assertTrue(!storage.refCountUpdates.containsKey(system));
-        assertEquals(data, storage.replaceBlock(data, DataStorage.Area.DATA,
-                new ReferenceBlock(0), RefMode.EXCLUSIVE));
-
-        storage.retireExclusiveBlock(data, DataStorage.Area.DATA);
-        storage.retireExclusiveBlock(system, DataStorage.Area.SYSTEM);
-
         assertTrue(!storage.modifiedBlocks.containsKey(data));
         assertTrue(!storage.modifiedBlocks.containsKey(system));
         assertTrue(storage.freeBlocks.get(DataStorage.Area.DATA).contains(data));
@@ -150,24 +179,32 @@ public class DataStorageTest {
     }
 
     /**
-     * Replaces a committed non-tree exclusive block and verifies its old bytes
-     * remain readable until commit and its storage is reclaimed afterwards.
+     * Replaces a committed non-tree exclusive block and moves its reference to the
+     * replacement. Verifies the old bytes remain readable until commit, its
+     * storage is reclaimed afterwards and exclusive counts are never persisted.
      */
     @Test
     void genericExclusiveReplacementDefersCommittedBlockReuse() {
         var area = DataStorage.Area.DATA;
-        long original = storage.writeNewBlock(area, new ReferenceBlock(0), RefMode.EXCLUSIVE);
+        var type = ReferenceBlock.EXCLUSIVE_DATA_TYPE;
+        long original = storage.writeNewBlock(new ReferenceBlock(type, 0));
+        // the reference is held outside of the storage, e.g. by a parent block
+        storage.incrementRefCount(new BlockType.BlockRef(original, type));
         storage.commit();
+        assertEquals(0, storage.getRefPersistedCount(original));
 
-        long replacement = storage.replaceBlock(original, area, new ReferenceBlock(0), RefMode.EXCLUSIVE);
+        long replacement = storage.replaceBlock(original, new ReferenceBlock(type, 0), RefMode.TRANSFER);
         assertNotEquals(original, replacement);
+        storage.incrementRefCount(new BlockType.BlockRef(replacement, type));
+        storage.decrementRefCount(new BlockType.BlockRef(original, type));
         assertTrue(!containsBlock(storage.freeSpaceTrees.get(area), original));
-        assertEquals(0, storage.readBlock(original, area, ReferenceBlock.TYPE).childOffset);
-        assertTrue(!storage.refCountUpdates.containsKey(replacement));
+        assertEquals(0, storage.readBlock(original, type).childOffset);
+        assertEquals(1, storage.refCountUpdates.get(replacement).count);
         storage.commit();
+        assertEquals(0, storage.getRefPersistedCount(replacement));
         assertTrue(containsBlock(storage.freeSpaceTrees.get(area), original));
         storage.open(dbPath);
-        assertEquals(0, storage.readBlock(replacement, area, ReferenceBlock.TYPE).childOffset);
+        assertEquals(0, storage.readBlock(replacement, ReferenceBlock.EXCLUSIVE_DATA_TYPE).childOffset);
     }
 
     /**
@@ -176,8 +213,8 @@ public class DataStorageTest {
      */
     @Test
     void existingBlockUpdatesStoreAbsoluteCounts() {
-        long offset = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0));
-        var ref = new BlockType.BlockRef(offset, DataStorage.Area.DATA, ReferenceBlock.TYPE);
+        long offset = storage.writeNewBlock(new ReferenceBlock(0));
+        var ref = new BlockType.BlockRef(offset, ReferenceBlock.TYPE);
         storage.incrementRefCount(ref);
         storage.incrementRefCount(ref);
         storage.commit();
@@ -210,13 +247,13 @@ public class DataStorageTest {
      */
     @Test
     void committedDeferredCountReachingZeroIsReleased() {
-        long offset = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0));
-        var ref = new BlockType.BlockRef(offset, DataStorage.Area.DATA, ReferenceBlock.TYPE);
+        long offset = storage.writeNewBlock(new ReferenceBlock(0));
+        var ref = new BlockType.BlockRef(offset, ReferenceBlock.TYPE);
         storage.incrementRefCount(ref);
         storage.commit();
 
         storage.refCountTree.remove(offset);
-        var update = storage.refCountUpdates.getOrCreate(offset, DataStorage.Area.DATA);
+        var update = storage.refCountUpdates.getOrCreate(offset, ReferenceBlock.TYPE);
         update.count = 1;
         assertEquals(0, update.initialCount);
 
@@ -243,7 +280,7 @@ public class DataStorageTest {
                 return 2;
             }
         }) {
-            var ref = new BlockType.BlockRef(4096, DataStorage.Area.DATA, ReferenceBlock.TYPE);
+            var ref = new BlockType.BlockRef(4096, ReferenceBlock.TYPE);
             countingStorage.incrementRefCount(ref);
             countingStorage.incrementRefCount(ref);
             countingStorage.decrementRefCount(ref);
@@ -265,29 +302,29 @@ public class DataStorageTest {
     @Test
     void writesSnapshotBytesAndReferences() {
         for (boolean direct : new boolean[] { false, true }) {
-            long firstChild = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0));
-            long secondChild = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0));
+            long firstChild = storage.writeNewBlock(new ReferenceBlock(0));
+            long secondChild = storage.writeNewBlock(new ReferenceBlock(0));
             var value = new ReferenceBlock(firstChild);
-            long parent = direct ? storage.writeNewBlockDirect(DataStorage.Area.DATA, value)
-                    : storage.writeNewBlock(DataStorage.Area.DATA, value);
-            storage.incrementRefCount(new BlockType.BlockRef(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE));
+            long parent = direct ? storage.writeNewBlock(value, true)
+                    : storage.writeNewBlock(value);
+            storage.incrementRefCount(new BlockType.BlockRef(parent, ReferenceBlock.TYPE));
 
             value.childOffset = secondChild;
-            assertEquals(firstChild, storage.readBlock(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE).childOffset);
-            var read = storage.readBlock(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE);
+            assertEquals(firstChild, storage.readBlock(parent, ReferenceBlock.TYPE).childOffset);
+            var read = storage.readBlock(parent, ReferenceBlock.TYPE);
             read.childOffset = secondChild;
             byte[] bytes = storage.readBlock(parent, DataStorage.Area.DATA);
             Arrays.fill(bytes, (byte) 0);
-            assertEquals(firstChild, storage.readBlock(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE).childOffset);
+            assertEquals(firstChild, storage.readBlock(parent, ReferenceBlock.TYPE).childOffset);
 
-            storage.writeBlock(parent, DataStorage.Area.DATA, value);
+            storage.replaceBlock(parent, value, RefMode.TRANSFER);
             value.childOffset = 0;
             assertEquals(secondChild,
-                    storage.readBlock(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE).childOffset);
+                    storage.readBlock(parent, ReferenceBlock.TYPE).childOffset);
             assertTrue(!storage.refCountUpdates.containsKey(firstChild));
             assertEquals(1, storage.refCountUpdates.get(secondChild).count);
 
-            storage.decrementRefCount(new BlockType.BlockRef(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE));
+            storage.decrementRefCount(new BlockType.BlockRef(parent, ReferenceBlock.TYPE));
             assertTrue(!storage.refCountUpdates.containsKey(secondChild));
         }
     }
@@ -298,14 +335,14 @@ public class DataStorageTest {
      */
     @Test
     void directOverwriteReleasesPreviousReferences() {
-        long child = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0));
-        long parent = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(child));
-        storage.incrementRefCount(new BlockType.BlockRef(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE));
+        long child = storage.writeNewBlock(new ReferenceBlock(0));
+        long parent = storage.writeNewBlock(new ReferenceBlock(child));
+        storage.incrementRefCount(new BlockType.BlockRef(parent, ReferenceBlock.TYPE));
 
-        storage.writeBlockDirect(parent, DataStorage.Area.DATA, new ReferenceBlock(0));
+        storage.replaceBlock(parent, new ReferenceBlock(0), RefMode.TRANSFER, true);
 
         assertTrue(!storage.refCountUpdates.containsKey(child));
-        assertEquals(0, storage.readBlock(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE).childOffset);
+        assertEquals(0, storage.readBlock(parent, ReferenceBlock.TYPE).childOffset);
     }
 
     /**
@@ -314,8 +351,8 @@ public class DataStorageTest {
      */
     @Test
     void commitReclaimsUnreferencedAllocations() {
-        long child = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0));
-        long parent = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(child));
+        long child = storage.writeNewBlock(new ReferenceBlock(0));
+        long parent = storage.writeNewBlock(new ReferenceBlock(child));
 
         assertEquals(1, storage.getRefPersistedCount(storage.superBlock.rootBlock),
                 "The committed superblock root must retain its reference");
@@ -334,7 +371,7 @@ public class DataStorageTest {
      */
     @Test
     void rootRefHandleWritesReuseItsBlockWithinTransaction() {
-        var handle = storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        var handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         byte[] firstValue = new byte[] { 1, 2, 3 };
         byte[] secondValue = new byte[] { 4, 5, 6 };
 
@@ -344,8 +381,7 @@ public class DataStorageTest {
 
         assertTrue(blockOffset > 0);
         assertEquals(blockOffset, handle.blockOffset);
-        assertArrayEquals(secondValue, Arrays.copyOf(storage.readBlock(blockOffset, DataStorage.Area.DATA,
-                DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, secondValue.length));
+        assertArrayEquals(secondValue, Arrays.copyOf(storage.readBlock(blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, secondValue.length));
     }
 
     /**
@@ -354,32 +390,29 @@ public class DataStorageTest {
      */
     @Test
     void rootRefHandleRestoresCommittedReferences() {
-        var handle = storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        var handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         handle.write(new DataStorage.ByteArrayBlock(new byte[] { 1, 2, 3 }));
         long firstOffset = handle.blockOffset;
         storage.commit();
         storage.close();
 
         storage = new DataStorage();
-        handle = storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         storage.open(dbPath);
         assertEquals(firstOffset, handle.blockOffset);
-        assertArrayEquals(new byte[] { 1, 2, 3 }, Arrays.copyOf(storage.readBlock(handle.blockOffset,
-                DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
+        assertArrayEquals(new byte[] { 1, 2, 3 }, Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
         handle.write(new DataStorage.ByteArrayBlock(new byte[] { 4, 5, 6 }));
         assertNotEquals(firstOffset, handle.blockOffset);
         storage.commit();
         storage.close();
 
         storage = new DataStorage();
-        handle = storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         storage.open(dbPath);
         storage.commit();
-        assertArrayEquals(new byte[] { 4, 5, 6 }, Arrays.copyOf(storage.readBlock(handle.blockOffset,
-                DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
+        assertArrayEquals(new byte[] { 4, 5, 6 }, Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
         storage.open(dbPath);
-        assertArrayEquals(new byte[] { 4, 5, 6 }, Arrays.copyOf(storage.readBlock(handle.blockOffset,
-                DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
+        assertArrayEquals(new byte[] { 4, 5, 6 }, Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
     }
 
     /**
@@ -388,10 +421,10 @@ public class DataStorageTest {
      */
     @Test
     void rootRefHandleRejectsDuplicateIds() {
-        storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
 
         assertThrows(IllegalStateException.class,
-                () -> storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+                () -> storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
     }
 
     /**
@@ -400,7 +433,7 @@ public class DataStorageTest {
      */
     @Test
     void commitPersistsRegisteredRootRefHandleMetadata() {
-        storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
 
         storage.commit();
         assertEquals(java.util.List.of(17), storage.rootBlock.refHandles.handleIds);
@@ -408,7 +441,7 @@ public class DataStorageTest {
 
         storage.close();
         storage = new DataStorage();
-        storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         storage.open(dbPath);
 
         assertEquals(java.util.List.of(17), storage.rootBlock.refHandles.handleIds);
@@ -421,7 +454,7 @@ public class DataStorageTest {
      */
     @Test
     void rootRefHandleDeterminesReferenceTarget() {
-        var handle = storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        var handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         handle.write(new DataStorage.ByteArrayBlock(new byte[] { 1 }));
         storage.commit();
 
@@ -429,7 +462,7 @@ public class DataStorageTest {
                 .filter(ref -> ref.blockOffset() == handle.blockOffset)
                 .findFirst().orElseThrow();
 
-        assertEquals(DataStorage.Area.DATA, reference.area());
+        assertEquals(DataStorage.Area.DATA, reference.type().area);
         assertEquals(DataStorage.BYTE_ARRAY_BLOCK_TYPE, reference.type());
     }
 
@@ -439,7 +472,7 @@ public class DataStorageTest {
      */
     @Test
     void unregisteredRootRefHandlesSurviveOpenAndCommit() {
-        var handle = storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        var handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         handle.write(new DataStorage.ByteArrayBlock(new byte[] { 1, 2, 3 }));
         long blockOffset = handle.blockOffset;
         storage.commit();
@@ -453,11 +486,41 @@ public class DataStorageTest {
         storage.close();
 
         storage = new DataStorage();
-        handle = storage.getRootRefHandle(17, DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
+        handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         storage.open(dbPath);
         assertEquals(blockOffset, handle.blockOffset);
-        assertArrayEquals(new byte[] { 1, 2, 3 }, Arrays.copyOf(storage.readBlock(handle.blockOffset,
-                DataStorage.Area.DATA, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
+        assertArrayEquals(new byte[] { 1, 2, 3 }, Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
+    }
+
+    /**
+     * Frees a META block, which has already been removed from the free space tree,
+     * while a free space tree mutation is in progress. Verifies the block is only
+     * added back to the META free space tree once the outermost mutation
+     * completed, so the tree is never mutated from within its own mutation.
+     */
+    @Test
+    void blocksFreedDuringFreeTreeMutationAreAddedAfterwards() {
+        var type = DataStorage.byteArrayBlockType(DataStorage.Area.META);
+        var ref = new BlockType.BlockRef(storage.writeNewBlock(new DataStorage.ByteArrayBlock(type, new byte[0])),
+                type);
+        long offset = ref.blockOffset();
+        storage.incrementRefCount(ref);
+        // remove the allocated block from the free space tree
+        storage.applyPendingFreeTreeRemovals();
+        var tree = storage.freeSpaceTrees.get(DataStorage.Area.META);
+        assertFalse(containsBlock(tree, offset));
+
+        storage.mutateFreeTree(() -> {
+            storage.mutateFreeTree(() -> {
+                storage.decrementRefCount(ref);
+                return null;
+            });
+            assertFalse(storage.modifiedBlocks.containsKey(offset));
+            assertFalse(containsBlock(tree, offset), "addition must be deferred during the mutation");
+            return null;
+        });
+
+        assertTrue(containsBlock(tree, offset));
     }
 
     /**
@@ -466,18 +529,18 @@ public class DataStorageTest {
      */
     @Test
     void typedWritesMaintainReferenceCounts() {
-        long firstChild = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0));
-        long secondChild = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(0));
-        long parent = storage.writeNewBlock(DataStorage.Area.DATA, new ReferenceBlock(firstChild));
-        storage.incrementRefCount(new BlockType.BlockRef(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE));
-        storage.writeBlock(parent, DataStorage.Area.DATA, new ReferenceBlock(secondChild));
+        long firstChild = storage.writeNewBlock(new ReferenceBlock(0));
+        long secondChild = storage.writeNewBlock(new ReferenceBlock(0));
+        long parent = storage.writeNewBlock(new ReferenceBlock(firstChild));
+        storage.incrementRefCount(new BlockType.BlockRef(parent, ReferenceBlock.TYPE));
+        storage.replaceBlock(parent, new ReferenceBlock(secondChild), RefMode.TRANSFER);
 
         storage.commit();
         assertEquals(0, storage.getRefPersistedCount(firstChild));
         assertEquals(1, storage.getRefPersistedCount(secondChild));
         assertEquals(1, storage.getRefPersistedCount(parent));
 
-        storage.decrementRefCount(new BlockType.BlockRef(parent, DataStorage.Area.DATA, ReferenceBlock.TYPE));
+        storage.decrementRefCount(new BlockType.BlockRef(parent, ReferenceBlock.TYPE));
         storage.commit();
 
         assertEquals(0, storage.getRefPersistedCount(parent));
@@ -529,9 +592,9 @@ public class DataStorageTest {
             byte[] payload = new byte[storage.blockSize(DataStorage.Area.DATA)];
             Arrays.fill(payload, (byte) 0xAB);
 
-            long blockOff = storage.writeNewBlock(DataStorage.Area.DATA, payload);
+            long blockOff = storage.writeNewBlock(new DataStorage.ByteArrayBlock(payload));
             assertTrue(blockOff > 0);
-            assertTrue(storage.isBlockModified(blockOff));
+            assertTrue(storage.isBlockModifiedInCurrentTransaction(blockOff));
 
             byte[] readBack = storage.readBlock(blockOff, DataStorage.Area.DATA);
             assertArrayEquals(payload, readBack);
@@ -541,9 +604,8 @@ public class DataStorageTest {
         @DisplayName("Should defer reference count tree updates until commit")
         void testDeferredRefCountUpdates() {
             byte[] payload = new byte[storage.blockSize(DataStorage.Area.DATA)];
-            long blockOff = storage.writeNewBlock(DataStorage.Area.DATA, payload);
-            storage.incrementRefCount(new BlockType.BlockRef(blockOff, DataStorage.Area.DATA,
-                    DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+            long blockOff = storage.writeNewBlock(new DataStorage.ByteArrayBlock(payload));
+            storage.incrementRefCount(new BlockType.BlockRef(blockOff, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
 
             // Prior to commit, refcount tree on disk should not contain the block
             assertEquals(0, storage.getRefPersistedCount(blockOff));
@@ -566,15 +628,13 @@ public class DataStorageTest {
 
             byte[] data1 = new byte[storage.blockSize(DataStorage.Area.DATA)];
             Arrays.fill(data1, (byte) 0x11);
-            long b1 = storage.writeNewBlock(DataStorage.Area.DATA, data1);
-            storage.incrementRefCount(new BlockType.BlockRef(b1, DataStorage.Area.DATA,
-                    DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+            long b1 = storage.writeNewBlock(new DataStorage.ByteArrayBlock(data1));
+            storage.incrementRefCount(new BlockType.BlockRef(b1, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
 
             byte[] data2 = new byte[storage.blockSize(DataStorage.Area.META)];
             Arrays.fill(data2, (byte) 0x22);
-            long b2 = storage.writeNewBlock(DataStorage.Area.META, data2);
-            storage.incrementRefCount(new BlockType.BlockRef(b2, DataStorage.Area.META,
-                    DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+            long b2 = storage.writeNewBlock(new DataStorage.ByteArrayBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META), data2));
+            storage.incrementRefCount(new BlockType.BlockRef(b2, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
 
             storage.commit();
 
@@ -605,9 +665,8 @@ public class DataStorageTest {
             // Transaction 1: Commit initial data state
             byte[] v1Data = new byte[storage.blockSize(DataStorage.Area.DATA)];
             Arrays.fill(v1Data, (byte) 0x55);
-            long b1 = storage.writeNewBlock(DataStorage.Area.DATA, v1Data);
-            storage.incrementRefCount(new BlockType.BlockRef(b1, DataStorage.Area.DATA,
-                    DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+            long b1 = storage.writeNewBlock(new DataStorage.ByteArrayBlock(v1Data));
+            storage.incrementRefCount(new BlockType.BlockRef(b1, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
             storage.commit();
 
             long committedRoot = storage.superBlock.rootBlock;
@@ -616,12 +675,12 @@ public class DataStorageTest {
             // commit
             byte[] uncommittedData = new byte[storage.blockSize(DataStorage.Area.DATA)];
             Arrays.fill(uncommittedData, (byte) 0x99);
-            long b2 = storage.writeNewBlock(DataStorage.Area.DATA, uncommittedData);
+            long b2 = storage.writeNewBlock(new DataStorage.ByteArrayBlock(uncommittedData));
 
             // Directly write to file to simulate dirty uncommitted disk modifications
             byte[] garbage = new byte[storage.blockSize(DataStorage.Area.DATA)];
             Arrays.fill(garbage, (byte) 0xFF);
-            storage.writeBlockDirect(b2, DataStorage.Area.DATA, garbage);
+            storage.replaceBlock(b2, new DataStorage.ByteArrayBlock(garbage), RefMode.TRANSFER, true);
 
             // SIMULATE CRASH: Abruptly close raw file handle without calling
             // storage.commit()
@@ -650,17 +709,15 @@ public class DataStorageTest {
         @DisplayName("Releasing the final reference should reclaim the block on commit")
         void testDeferredBlockReclamation() {
             byte[] payload = new byte[storage.blockSize(DataStorage.Area.DATA)];
-            long blockOff = storage.writeNewBlock(DataStorage.Area.DATA, payload);
-            storage.incrementRefCount(new BlockType.BlockRef(blockOff, DataStorage.Area.DATA,
-                    DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+            long blockOff = storage.writeNewBlock(new DataStorage.ByteArrayBlock(payload));
+            storage.incrementRefCount(new BlockType.BlockRef(blockOff, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
             storage.commit();
 
             assertEquals(1, storage.getRefPersistedCount(blockOff));
 
             // Drop the final reference; its deletion defers returning the block to free
             // space.
-            storage.decrementRefCount(new BlockType.BlockRef(blockOff, DataStorage.Area.DATA,
-                    DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+            storage.decrementRefCount(new BlockType.BlockRef(blockOff, DataStorage.BYTE_ARRAY_BLOCK_TYPE));
 
             // Before commit, refcount remains 1 in persisted state
             assertEquals(1, storage.getRefPersistedCount(blockOff));

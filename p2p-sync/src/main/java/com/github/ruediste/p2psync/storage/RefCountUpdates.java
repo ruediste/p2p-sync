@@ -2,8 +2,9 @@ package com.github.ruediste.p2psync.storage;
 
 import java.util.HashMap;
 import java.util.Map.Entry;
-import java.util.Optional;
 import java.util.Set;
+
+import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
 
 public class RefCountUpdates {
     private final DataStorage storage;
@@ -14,6 +15,13 @@ public class RefCountUpdates {
      * committed block that reaches zero is released at commit time and only put
      * on the deferred free list, because the previous superblock can still reach
      * it until the commit point.
+     * 
+     * <p>
+     * References to exclusive blocks are tracked the same way, but their counts are
+     * not stored in the ref count tree. Within a transaction, an exclusive block
+     * can temporarily be referenced more than once (for example while a reference
+     * is moved between blocks), but at the end of the transaction the count must
+     * be 0 or 1.
      */
     private HashMap<Long, RefCountUpdates.RefCountUpdate> refCountUpdates = new HashMap<>();
 
@@ -24,51 +32,55 @@ public class RefCountUpdates {
     public static class RefCountUpdate {
         long initialCount;
         long count;
-        private Optional<BlockType<?>> blockType = Optional.empty();
+        public final BlockType<?> blockType;
 
-        final DataStorage.Area area;
-
-        RefCountUpdate(DataStorage.Area area) {
-            this(area, 0);
-        }
-
-        RefCountUpdate(DataStorage.Area area, long initialCount) {
-            this.area = area;
+        RefCountUpdate(BlockType<?> type, long initialCount) {
+            this.blockType = type;
             this.initialCount = initialCount;
             this.count = initialCount;
         }
 
-        public static RefCountUpdate create(DataStorage.Area area) {
-            return new RefCountUpdate(area);
+        public static RefCountUpdate create(BlockType<?> type) {
+            return new RefCountUpdate(type, 0);
         }
 
         @Override
         public String toString() {
             return count +
-                    "@" + area;
+                    "@" + blockType.area;
         }
-
-        public Optional<BlockType<?>> blockType() {
-            return blockType;
-        }
-    }
-
-    public void setBlockType(long blockOffset, RefCountUpdate update, BlockType<?> blockType) {
-        update.blockType = Optional.of(blockType);
     }
 
     public void clear() {
         refCountUpdates.clear();
     }
 
-    public RefCountUpdate getOrCreate(long blockOffset, DataStorage.Area area) {
+    public RefCountUpdate getOrCreate(BlockRef ref) {
+        return getOrCreate(ref.blockOffset(), ref.type());
+    }
+
+    public RefCountUpdate getOrCreate(long blockOffset, BlockType<?> type) {
         return refCountUpdates.computeIfAbsent(blockOffset, k -> {
-            return new RefCountUpdate(area, storage.getRefPersistedCount(blockOffset));
+            return new RefCountUpdate(type, initialCount(blockOffset, type));
         });
     }
 
-    public RefCountUpdate create(long blockOffset, DataStorage.Area area, long count) {
-        var update = new RefCountUpdate(area, count);
+    private long initialCount(long blockOffset, BlockType<?> type) {
+        if (type.exclusive) {
+            // Exclusive blocks allocated in the current transaction get an update upon
+            // allocation, which is kept until the commit. Without an update, the block
+            // is committed and therefore referenced exactly once.
+            return 1;
+        }
+        return storage.getRefPersistedCount(blockOffset);
+    }
+
+    public boolean isEmpty() {
+        return refCountUpdates.isEmpty();
+    }
+
+    public RefCountUpdate create(long blockOffset, BlockType<?> type, long count) {
+        var update = new RefCountUpdate(type, count);
         refCountUpdates.put(blockOffset, update);
         return update;
     }

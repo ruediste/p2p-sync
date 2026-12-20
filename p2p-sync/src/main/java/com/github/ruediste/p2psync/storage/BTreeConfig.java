@@ -47,12 +47,25 @@ public class BTreeConfig<K, V> {
     public final KeyType<K> keyType;
     public final ValueType<? super K, V> valueType;
     public final int keySize;
-    public final RefMode defaultRefMode;
+    /** If true, the tree nodes are exclusive blocks (see {@link BlockType#exclusive}) */
+    public final boolean exclusive;
 
     public final BlockType<NodeBlock> blockType;
     public final Area area;
 
-    public static final ValueType<Object, byte[]> BYTE_ARRAY_VALUE_TYPE = valueType(BlockType.BYTES);
+    public static final ValueType<Object, byte[]> BYTE_ARRAY_VALUE_TYPE = valueType(new BinarySerializer<byte[]>() {
+        @Override
+        public ByteBuffer serialize(byte[] value) {
+            return ByteBuffer.wrap(value);
+        }
+
+        @Override
+        public byte[] deserialize(ByteBuffer buffer) {
+            byte[] result = new byte[buffer.remaining()];
+            buffer.get(result);
+            return result;
+        }
+    });
 
     public interface ValueType<K, V> {
         ByteBuffer serialize(K key, V value);
@@ -62,10 +75,10 @@ public class BTreeConfig<K, V> {
         List<BlockRef> getReferencedBlocks(K key, V value, DataStorage storage);
 
         static ValueType<Object, Long> blockRef(BTreeConfig<?, ?> treeConfig) {
-            return blockRef(treeConfig.area, treeConfig.blockType);
+            return blockRef(treeConfig.blockType);
         }
 
-        static ValueType<Object, Long> blockRef(Area area, BlockType<?> blockType) {
+        static ValueType<Object, Long> blockRef(BlockType<?> blockType) {
             return new ValueType<>() {
                 @Override
                 public ByteBuffer serialize(Object key, Long value) {
@@ -85,7 +98,7 @@ public class BTreeConfig<K, V> {
 
                 @Override
                 public List<BlockRef> getReferencedBlocks(Object key, Long value, DataStorage storage) {
-                    return List.of(new BlockRef(value, area, blockType));
+                    return List.of(new BlockRef(value, blockType));
                 }
             };
         }
@@ -106,6 +119,26 @@ public class BTreeConfig<K, V> {
             @Override
             public List<BlockRef> getReferencedBlocks(Object key, V value, DataStorage storage) {
                 return blockType.getReferencedBlocks(value, storage);
+            }
+        };
+    }
+
+    /** Value type for values without block references. */
+    public static <V> ValueType<Object, V> valueType(BinarySerializer<V> serializer) {
+        return new ValueType<>() {
+            @Override
+            public ByteBuffer serialize(Object key, V value) {
+                return serializer.serialize(value);
+            }
+
+            @Override
+            public V deserialize(Object key, ByteBuffer buffer) {
+                return serializer.deserialize(buffer);
+            }
+
+            @Override
+            public List<BlockRef> getReferencedBlocks(Object key, V value, DataStorage storage) {
+                return List.of();
             }
         };
     }
@@ -172,8 +205,13 @@ public class BTreeConfig<K, V> {
 
     public static <K, V> BlockType<NodeBlock> blockType(KeyType<K> keySerializer,
             DataStorage.Area area, ValueType<? super K, V> valueType) {
+        return blockType(keySerializer, area, false, valueType);
+    }
+
+    public static <K, V> BlockType<NodeBlock> blockType(KeyType<K> keySerializer,
+            DataStorage.Area area, boolean exclusive, ValueType<? super K, V> valueType) {
         int keySize = keySerializer.keySize();
-        return new BTree.NodeBlockType(keySize) {
+        return new BTree.NodeBlockType(area, exclusive, keySize) {
             @Override
             public List<BlockRef> getReferencedBlocks(NodeBlock value, DataStorage storage) {
                 if (value.data.length < HEADER_SIZE)
@@ -207,7 +245,7 @@ public class BTreeConfig<K, V> {
                     int offset = HEADER_SIZE + index * pointerSize + keySize;
                     long childOffset = buffer.getLong(offset);
                     if (childOffset != 0)
-                        references.add(new BlockRef(childOffset, area, this));
+                        references.add(new BlockRef(childOffset, this));
                 }
                 return references;
             }
@@ -228,26 +266,26 @@ public class BTreeConfig<K, V> {
     }
 
     public static <K, V> BTreeConfig<K, V> create(Area area, KeyType<K> keyType, ValueType<? super K, V> valueType) {
-        return new BTreeConfig<>(area, keyType, valueType, RefMode.TRANSFER);
+        return new BTreeConfig<>(area, keyType, valueType, false);
     }
 
     public static <K, V> BTreeConfig<K, V> create(Area area, KeyType<K> keyType, ValueType<? super K, V> valueType,
-            RefMode refMode) {
-        return new BTreeConfig<>(area, keyType, valueType, refMode);
+            boolean exclusive) {
+        return new BTreeConfig<>(area, keyType, valueType, exclusive);
     }
 
     public static <K, V extends MessageLite> BTreeConfig<K, V> create(Area area, KeyType<K> keyType,
             Parser<V> valueType) {
-        return new BTreeConfig<>(area, keyType, valueType(valueType), RefMode.TRANSFER);
+        return new BTreeConfig<>(area, keyType, valueType(valueType), false);
     }
 
     public BTreeConfig(Area area, KeyType<K> keyType, ValueType<? super K, V> valueType,
-            RefMode defaultRefMode) {
-        this.defaultRefMode = java.util.Objects.requireNonNull(defaultRefMode);
+            boolean exclusive) {
+        this.exclusive = exclusive;
         this.keyType = java.util.Objects.requireNonNull(keyType);
         this.valueType = java.util.Objects.requireNonNull(valueType);
         this.keySize = keyType.keySize();
-        this.blockType = blockType(keyType, area, valueType);
+        this.blockType = blockType(keyType, area, exclusive, valueType);
         this.area = area;
     }
 

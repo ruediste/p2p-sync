@@ -43,7 +43,6 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     private final BTreeConfig.ValueType<? super K, V> valueType;
     public final int keySize;
     public long rootOffset;
-    private final RefMode defaultRefMode;
     public final BlockType<NodeBlock> blockType;
 
     public static final class NodeBlock implements BlockInstance<NodeBlock> {
@@ -65,7 +64,8 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     abstract static class NodeBlockType extends BlockType<NodeBlock> {
         final int keySize;
 
-        NodeBlockType(int keySize) {
+        NodeBlockType(Area area, boolean exclusive, int keySize) {
+            super(area, exclusive);
             this.keySize = keySize;
         }
 
@@ -87,26 +87,24 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     public interface Storage {
         int blockSize(Area area);
 
-        NodeBlock readBlock(long blockOffset, Area area, BlockType<NodeBlock> type);
+        NodeBlock readBlock(long blockOffset, BlockType<NodeBlock> type);
 
-        /** Replace a block according to its transaction state and ownership policy. */
-        long replaceBlock(long blockOffset, Area area, NodeBlock data, RefMode mode);
+        /**
+         * Replace a block according to its transaction state and ownership policy.
+         * Replaced or removed exclusive nodes are retired when their parent (or the
+         * holder of the root) drops the reference to them.
+         */
+        long replaceBlock(long blockOffset, NodeBlock data, RefMode mode);
 
         /** Allocate and write a new block; its parent supplies its reference. */
-        long writeNewBlock(Area area, NodeBlock data, RefMode mode);
+        long writeNewBlock(NodeBlock data);
 
         RefMode childRefMode(long blockOffset, RefMode mode);
 
         /**
-         * Retire a node without releasing child ownership transferred to its
-         * replacement. Always called within
-         * {@link #mutate(java.util.function.Supplier)}.
-         */
-        void retireExclusiveBlock(long blockOffset, Area area);
-
-        /**
-         * Publish replacement pointers inside the callback before reclamation runs.
-         * Only required for MetaFreeTree
+         * Runs a structural mutation (a single put or remove). Used by the free space
+         * trees to defer adding blocks freed during the mutation to a free space tree
+         * until the mutation completed.
          */
         default <T> T mutate(java.util.function.Supplier<T> mutation) {
             return mutation.get();
@@ -142,7 +140,6 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         this.valueType = config.valueType;
         this.keySize = config.keySize;
         this.blockType = config.blockType;
-        this.defaultRefMode = config.defaultRefMode;
         this.rootOffset = rootOffset;
     }
 
@@ -154,13 +151,17 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     public BTree(Storage storage, Area area, BTreeConfig.KeyType<K> keyType,
             BTreeConfig.ValueType<? super K, V> valueType,
             long rootOffset) {
-        this(storage, area, keyType, valueType, rootOffset, RefMode.TRANSFER);
+        this(storage, area, keyType, valueType, rootOffset, false);
     }
 
+    /**
+     * @param exclusive if true, the tree nodes are exclusive blocks (see
+     *                  {@link BlockType#exclusive})
+     */
     public BTree(Storage storage, Area area, BTreeConfig.KeyType<K> keyType,
             BTreeConfig.ValueType<? super K, V> valueType,
-            long rootOffset, RefMode defaultRefMode) {
-        this(storage, new BTreeConfig<>(area, keyType, valueType, defaultRefMode), rootOffset);
+            long rootOffset, boolean exclusive) {
+        this(storage, new BTreeConfig<>(area, keyType, valueType, exclusive), rootOffset);
     }
 
     public static class Entry<K, V> {
@@ -223,12 +224,12 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
      * updated in place.
      */
     public void put(K key, V value) {
-        put(key, value, defaultRefMode);
+        put(key, value, RefMode.TRANSFER);
     }
 
     /**
      * Mutates using the supplied ownership policy. The caller publishes the new
-     * root and retains/releases counted root references; SHARE preserves the old
+     * root and retains/releases counted root references; RETAIN preserves the old
      * root even when its blocks are transaction-local.
      */
     public void put(K key, V value, RefMode mode) {
@@ -246,7 +247,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         if (rootOffset == 0) {
             List<SerializedEntry> entries = new ArrayList<>();
             entries.add(new SerializedEntry(key.clone(), value.clone()));
-            rootOffset = writeNewBlock(serializeLeaf(entries), mode);
+            rootOffset = writeNewBlock(serializeLeaf(entries));
             return;
         }
         int rootLevel = level(readBlock(rootOffset));
@@ -256,7 +257,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
             List<Ptr> ptrs = new ArrayList<>();
             ptrs.add(new Ptr(res.firstKey, res.newOffset));
             ptrs.add(new Ptr(res.splitKey, res.splitOffset));
-            rootOffset = writeNewBlock(serializeNode(ptrs, rootLevel + 1), mode);
+            rootOffset = writeNewBlock(serializeNode(ptrs, rootLevel + 1));
         } else {
             rootOffset = res.newOffset;
         }
@@ -290,7 +291,12 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         byte[] splitKey;
     }
 
+    /**
+     * @param mode the mode inherited from the parent; it is refined with the
+     *             reference count of the node at {@code offset}
+     */
     private Result insertInto(long offset, byte[] key, byte[] value, RefMode mode) {
+        mode = nodeRefMode(offset, mode);
         byte[] block = readBlock(offset);
         Result res = new Result();
         if (level(block) == 0) {
@@ -312,7 +318,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
                 List<SerializedEntry> right = new ArrayList<>(entries.subList(k, entries.size()));
                 // Acquire the right leaf's counted value references before replacing the left,
                 // otherwise moved values could transiently lose their last reference.
-                res.splitOffset = writeNewBlock(serializeLeaf(right), mode);
+                res.splitOffset = writeNewBlock(serializeLeaf(right));
                 res.newOffset = replaceBlock(offset, serializeLeaf(left), mode);
                 res.firstKey = left.get(0).key;
                 res.splitKey = right.get(0).key;
@@ -322,7 +328,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
 
         List<Ptr> ptrs = parseNode(block, keySize);
         int child = findChild(ptrs, key);
-        Result childRes = insertInto(ptrs.get(child).blockptr, key, value, storage.childRefMode(offset, mode));
+        Result childRes = insertInto(ptrs.get(child).blockptr, key, value, mode);
         ptrs.get(child).blockptr = childRes.newOffset;
         ptrs.get(child).key = childRes.firstKey;
         if (childRes.splitOffset != 0) {
@@ -337,7 +343,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
             int mid = ptrs.size() / 2;
             List<Ptr> left = new ArrayList<>(ptrs.subList(0, mid));
             List<Ptr> right = new ArrayList<>(ptrs.subList(mid, ptrs.size()));
-            res.splitOffset = writeNewBlock(serializeNode(right, level(block)), mode);
+            res.splitOffset = writeNewBlock(serializeNode(right, level(block)));
             res.newOffset = replaceBlock(offset, serializeNode(left, level(block)), mode);
             res.firstKey = left.get(0).key;
             res.splitKey = right.get(0).key;
@@ -351,7 +357,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
 
     /** Remove {@code key} if present. Returns true if an entry was removed. */
     public boolean remove(K key) {
-        return remove(key, defaultRefMode);
+        return remove(key, RefMode.TRANSFER);
     }
 
     /**
@@ -382,13 +388,8 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
             List<Ptr> ptrs = parseNode(block, keySize);
             if (ptrs.size() != 1)
                 break;
-            long child = ptrs.get(0).blockptr;
-            // Promote the child by transferring its structural ownership, not by freeing
-            // it.
-            // Counted roots instead follow the caller's incoming-reference update.
-            if (mode == RefMode.EXCLUSIVE)
-                storage.retireExclusiveBlock(rootOffset, config.area);
-            rootOffset = child;
+            // Promote the child. The holder of the root reference drops the old root.
+            rootOffset = ptrs.get(0).blockptr;
         }
         return true;
     }
@@ -398,7 +399,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
      * the tree is empty.
      */
     public Optional<Entry<K, V>> removeFirst() {
-        return removeFirst(defaultRefMode);
+        return removeFirst(RefMode.TRANSFER);
     }
 
     public Optional<Entry<K, V>> removeFirst(RefMode mode) {
@@ -416,6 +417,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
      * the replacement subtree root and its first key.
      */
     private Result removeFrom(long offset, byte[] key, RefMode mode) {
+        mode = nodeRefMode(offset, mode);
         byte[] block = readBlock(offset);
         Result res = new Result();
         if (level(block) == 0) {
@@ -425,9 +427,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
                 return null;
             entries.remove(idx);
             if (entries.isEmpty()) {
-                // There is no replacement leaf to retire this uncounted block implicitly.
-                if (mode == RefMode.EXCLUSIVE)
-                    storage.retireExclusiveBlock(offset, config.area);
+                // the parent drops the reference to the empty leaf
                 res.newOffset = 0;
                 return res;
             }
@@ -440,7 +440,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         int child = findChild(ptrs, key);
         if (!containsInSubtree(ptrs.get(child).blockptr, key))
             return null;
-        Result childRes = removeFrom(ptrs.get(child).blockptr, key, storage.childRefMode(offset, mode));
+        Result childRes = removeFrom(ptrs.get(child).blockptr, key, mode);
         if (childRes == null)
             return null;
         if (childRes.newOffset == 0) {
@@ -450,10 +450,7 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
             ptrs.get(child).key = childRes.firstKey;
         }
         if (ptrs.isEmpty()) {
-            // Descendants were already retired while unwinding; retire only this empty
-            // node.
-            if (mode == RefMode.EXCLUSIVE)
-                storage.retireExclusiveBlock(offset, config.area);
+            // the parent drops the reference to the empty node
             res.newOffset = 0;
             return res;
         }
@@ -791,15 +788,25 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     }
 
     private long replaceBlock(long offset, byte[] data, RefMode mode) {
-        return storage.replaceBlock(offset, config.area, new NodeBlock(data, blockType), mode);
+        return storage.replaceBlock(offset, new NodeBlock(data, blockType), mode);
     }
 
     private byte[] readBlock(long offset) {
-        return storage.readBlock(offset, config.area, blockType).data;
+        return storage.readBlock(offset, blockType).data;
     }
 
-    private long writeNewBlock(byte[] data, RefMode mode) {
-        return storage.writeNewBlock(config.area, new NodeBlock(data, blockType), mode);
+    private long writeNewBlock(byte[] data) {
+        return storage.writeNewBlock(new NodeBlock(data, blockType));
+    }
+
+    /**
+     * Determines the mode used to replace the node at {@code offset}: the old
+     * version of the node remains referenced if the parent is retained, or if the
+     * node itself is shared.
+     */
+    private RefMode nodeRefMode(long offset, RefMode mode) {
+        // exclusive nodes are never shared, so the mode does not change
+        return blockType.exclusive ? mode : storage.childRefMode(offset, mode);
     }
 
     private boolean containsInSubtree(long offset, byte[] key) {

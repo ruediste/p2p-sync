@@ -1,8 +1,10 @@
 package com.github.ruediste.p2psync.storage;
 
 /**
- * Controls how reference counts are updated when writing a new version of a
- * block in the copy-on-write graph.
+ * Controls how reference counts of children are updated when writing a new
+ * version of a block in the copy-on-write graph. The RefMode does not affect
+ * how the reference count of the block being written is update (that is managed
+ * by the parent block).
  *
  * <p>
  * When a new version of a block is created, the reference counts of the blocks
@@ -11,14 +13,6 @@ package com.github.ruediste.p2psync.storage;
  * {@code doc/data-storage.md} for details.
  */
 public enum RefMode {
-    /**
-     * There is exactly one path from the root to the block, so the old version
-     * is no longer referenced as soon as the current transaction is committed.
-     * No reference counting is required, as it adds no value. On the flip side,
-     * the block cannot be referenced from multiple other blocks or snapshots.
-     */
-    EXCLUSIVE,
-
     /**
      * There is exactly one existing reference to the old version, which is
      * moved to the new version upon commit. Reference counting is still

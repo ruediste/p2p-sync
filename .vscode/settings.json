@@ -26,6 +26,7 @@
     "Persistor",
     "persistors",
     "rawtypes",
+    "refcounted",
     "Repr",
     "ruediste",
     "sharedfolder",

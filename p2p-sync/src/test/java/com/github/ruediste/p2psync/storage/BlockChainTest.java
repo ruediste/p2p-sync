@@ -52,13 +52,13 @@ public class BlockChainTest {
         for (int i = 0; i < data.length; i++)
             data[i] = (byte) (i * 31);
 
-        var handle = storage.getRootRefHandle(1, Area.DATA, BlockChain.TYPE);
+        var handle = storage.getRootRefHandle(1, BlockChain.TYPE);
         handle.blockOffset = BlockChain.write(storage, data);
         assertNotEquals(0, handle.blockOffset);
 
-        var head = storage.readBlock(handle.blockOffset, Area.DATA, BlockChain.TYPE);
+        var head = storage.readBlock(handle.blockOffset, BlockChain.TYPE);
         assertTrue(head.isHead());
-        assertFalse(storage.readBlock(head.nextOffset, Area.DATA, BlockChain.NEXT_TYPE).isHead());
+        assertFalse(storage.readBlock(head.nextOffset, BlockChain.NEXT_TYPE).isHead());
 
         storage.commit();
         storage.open(dbPath);

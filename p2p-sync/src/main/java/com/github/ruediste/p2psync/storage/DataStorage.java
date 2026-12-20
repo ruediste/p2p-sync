@@ -8,7 +8,6 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -19,6 +18,7 @@ import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.github.ruediste.p2psync.storage.BlockType.BlockInstance;
@@ -42,29 +42,47 @@ public class DataStorage implements Closeable {
     public static final int SUPERBLOCK_SIZE = 4096;
     private static final int BLOCK_OFFSET_SIZE = Long.BYTES;
 
-    public static final BlockType<ByteArrayBlock> BYTE_ARRAY_BLOCK_TYPE = new BlockType<>() {
-        @Override
-        public List<BlockRef> getReferencedBlocks(ByteArrayBlock value, DataStorage storage) {
-            return List.of();
-        }
+    /** Ref-counted block type holding raw bytes in the given area. */
+    public static BlockType<ByteArrayBlock> byteArrayBlockType(Area area) {
+        return byteArrayBlockType(area, false);
+    }
 
-        @Override
-        public ByteBuffer serialize(ByteArrayBlock value) {
-            return ByteBuffer.wrap(value.data);
-        }
+    /** Block type holding raw bytes without references in the given area. */
+    public static BlockType<ByteArrayBlock> byteArrayBlockType(Area area, boolean exclusive) {
+        return new BlockType<>(area, exclusive) {
+            @Override
+            public List<BlockRef> getReferencedBlocks(ByteArrayBlock value, DataStorage storage) {
+                return List.of();
+            }
 
-        @Override
-        public ByteArrayBlock deserialize(ByteBuffer buffer) {
-            byte[] data = new byte[buffer.remaining()];
-            buffer.get(data);
-            return new ByteArrayBlock(data);
-        }
-    };
+            @Override
+            public ByteBuffer serialize(ByteArrayBlock value) {
+                return ByteBuffer.wrap(value.data);
+            }
+
+            @Override
+            public ByteArrayBlock deserialize(ByteBuffer buffer) {
+                byte[] data = new byte[buffer.remaining()];
+                buffer.get(data);
+                return new ByteArrayBlock(this, data);
+            }
+        };
+    }
+
+    /** Ref-counted block type holding raw bytes in the {@link Area#DATA} area. */
+    public static final BlockType<ByteArrayBlock> BYTE_ARRAY_BLOCK_TYPE = byteArrayBlockType(Area.DATA);
 
     public static class ByteArrayBlock implements BlockInstance<ByteArrayBlock> {
         final byte[] data;
+        private final BlockType<ByteArrayBlock> type;
 
+        /** Creates a block in the {@link Area#DATA} area. */
         public ByteArrayBlock(byte[] data) {
+            this(BYTE_ARRAY_BLOCK_TYPE, data);
+        }
+
+        public ByteArrayBlock(BlockType<ByteArrayBlock> type, byte[] data) {
+            this.type = java.util.Objects.requireNonNull(type);
             this.data = data.clone();
         }
 
@@ -74,7 +92,7 @@ public class DataStorage implements Closeable {
 
         @Override
         public BlockType<ByteArrayBlock> getBlockType() {
-            return BYTE_ARRAY_BLOCK_TYPE;
+            return type;
         }
     }
 
@@ -97,23 +115,18 @@ public class DataStorage implements Closeable {
         }
 
         @Override
-        public BTree.NodeBlock readBlock(long blockOffset, Area area, BlockType<BTree.NodeBlock> type) {
-            return DataStorage.this.readBlock(blockOffset, area, type);
+        public BTree.NodeBlock readBlock(long blockOffset, BlockType<BTree.NodeBlock> type) {
+            return DataStorage.this.readBlock(blockOffset, type);
         }
 
         @Override
-        public long replaceBlock(long blockOffset, Area area, BTree.NodeBlock data, RefMode mode) {
-            return DataStorage.this.replaceBlock(blockOffset, area, data, mode);
+        public long replaceBlock(long blockOffset, BTree.NodeBlock data, RefMode mode) {
+            return DataStorage.this.replaceBlock(blockOffset, data, mode, false);
         }
 
         @Override
-        public long writeNewBlock(Area area, BTree.NodeBlock data, RefMode mode) {
-            return DataStorage.this.writeNewBlock(area, data, mode);
-        }
-
-        @Override
-        public void retireExclusiveBlock(long blockOffset, Area area) {
-            DataStorage.this.retireExclusiveBlock(blockOffset, area);
+        public long writeNewBlock(BTree.NodeBlock data) {
+            return DataStorage.this.writeNewBlock(data);
         }
 
         @Override
@@ -127,54 +140,25 @@ public class DataStorage implements Closeable {
         }
     }
 
-    class MetaFreeTreeBTreeStorage extends BTreeStorage {
-        private int mutationDepth;
-
-        /**
-         * Blocks which are being retired exclusively within the current mutation.
-         */
-        private final java.util.ArrayDeque<RetiredExclusiveBlock> retiredExclusiveBlocks = new java.util.ArrayDeque<>();
-
-        /**
-         * Runs a structural mutation. Currently only used by
-         * {@link #retireExclusiveBlock(long, Area)}.
-         * Reclamation runs after the outermost successful callback returns. A failed
-         * structural mutation must be abandoned by closing and reopening storage.
-         */
+    /**
+     * Storage of the free space trees. All their mutations run within
+     * {@link DataStorage#mutateFreeTree(Supplier)}, such that blocks freed while a
+     * free space tree is being mutated are only added to a free space tree once the
+     * outermost mutation completed.
+     *
+     * <p>
+     * Strictly, only the META free space tree requires this: all free space tree
+     * nodes are META blocks, so only the META tree could be added to in the middle
+     * of one of its own mutations. It is used for all free space trees anyway, so
+     * a META tree mutation never runs within the mutation of another free space
+     * tree. Otherwise it could use up the free blocks reserved for the outer
+     * mutation by {@link #prepareFreeSpace(Area, int)}.
+     */
+    class FreeTreeBTreeStorage extends BTreeStorage {
         @Override
         public <T> T mutate(Supplier<T> mutation) {
-            mutationDepth++;
-            boolean completed = false;
-            try {
-                T result = mutation.get();
-                completed = true;
-                return result;
-            } finally {
-                mutationDepth--;
-                if (completed && mutationDepth == 0)
-                    drainRetiredExclusiveBlocks();
-            }
+            return mutateFreeTree(mutation);
         }
-
-        /**
-         * Queues retirement within {@link #mutate(Supplier)}. The children are not
-         * modified or reclaimed. It is the caller's responsibility to ensure that any
-         * child blocks are properly handled.
-         */
-        @Override
-        public void retireExclusiveBlock(long blockOffset, Area area) {
-            if (mutationDepth == 0)
-                throw new IllegalStateException("retireExclusiveBlock must be called within a mutate block");
-            retiredExclusiveBlocks.add(new RetiredExclusiveBlock(blockOffset, area));
-        }
-
-        private void drainRetiredExclusiveBlocks() {
-            while (!retiredExclusiveBlocks.isEmpty()) {
-                var block = retiredExclusiveBlocks.remove();
-                DataStorage.this.retireExclusiveBlock(block.offset, block.area);
-            }
-        }
-
     }
 
     public enum Area {
@@ -197,22 +181,20 @@ public class DataStorage implements Closeable {
     public class RootRefHandle<T extends BlockInstance<T>> {
 
         public final int id;
-        public final Area area;
         public final BlockType<T> blockType;
 
         public long blockOffset;
 
-        private RootRefHandle(int id, Area area, BlockType<T> blockType) {
+        private RootRefHandle(int id, BlockType<T> blockType) {
             this.id = id;
-            this.area = area;
             this.blockType = blockType;
         }
 
         public void write(T value) {
-            if (blockOffset == 0 || !isBlockModified(blockOffset)) {
-                blockOffset = writeNewBlock(area, value);
-            } else
-                writeBlock(blockOffset, area, value);
+            // The root block holds the single reference of the handle. If the current
+            // block is shared, it has to be retained.
+            blockOffset = replaceBlock(blockOffset, value,
+                    blockOffset == 0 ? RefMode.TRANSFER : childRefMode(blockOffset, RefMode.TRANSFER));
         }
     }
 
@@ -237,18 +219,18 @@ public class DataStorage implements Closeable {
         return handle;
     }
 
-    public <T extends BlockInstance<T>> RootRefHandle<T> getRootRefHandle(int id, Area area, BlockType<T> blockType) {
+    public <T extends BlockInstance<T>> RootRefHandle<T> getRootRefHandle(int id, BlockType<T> blockType) {
         if (id < 0 || id > 0xFFFF)
             throw new IllegalArgumentException("RootRefHandle id must be an unsigned 16-bit integer");
         if (rootRefHandles.containsKey(id))
             throw new IllegalStateException("RootRefHandle with id " + id + " already exists");
-        var handle = new RootRefHandle<>(id, area, blockType);
+        var handle = new RootRefHandle<>(id, blockType);
         rootRefHandles.put(id, handle);
         return handle;
     }
 
     public static class InfoBlock implements BlockInstance<InfoBlock> {
-        static final BlockType<InfoBlock> TYPE = new BlockType<>() {
+        static final BlockType<InfoBlock> TYPE = new BlockType<>(Area.SYSTEM, false) {
             @Override
             public List<BlockRef> getReferencedBlocks(InfoBlock value, DataStorage storage) {
                 return List.of();
@@ -382,6 +364,12 @@ public class DataStorage implements Closeable {
     final HashMap<Long, ModifiedBlock> modifiedBlocks = new HashMap<>();
 
     /**
+     * Committed blocks which have been replaced in {@link RefMode#TRANSFER} mode. Their references have been moved to the new
+     * version, so freeing them must not release their references again.
+     */
+    final HashSet<Long> referencesTransferred = new HashSet<>();
+
+    /**
      * Pending absolute reference counts. Newly allocated blocks are freed
      * immediately when their count becomes zero.
      */
@@ -393,7 +381,64 @@ public class DataStorage implements Closeable {
      */
     private long refCountBeingApplied;
 
-    private record RetiredExclusiveBlock(long offset, Area area) {
+    /**
+     * Nesting depth of free space tree mutations, see
+     * {@link #mutateFreeTree(Supplier)}.
+     */
+    private int freeTreeMutationDepth;
+
+    /** True while {@link #deferredFreeTreeAdditions} are being drained. */
+    private boolean drainingFreeTreeAdditions;
+
+    private record FreeTreeAddition(long offset, Area area) {
+    }
+
+    /**
+     * Blocks freed while a free space tree was being mutated. They are added to the
+     * free space trees once the outermost mutation completed.
+     */
+    private final java.util.ArrayDeque<FreeTreeAddition> deferredFreeTreeAdditions = new java.util.ArrayDeque<>();
+
+    /**
+     * Runs a mutation of a free space tree. Freeing a block during the mutation
+     * can require adding it to a free space tree, possibly the one being mutated.
+     * Such additions are deferred until the outermost mutation completed, so a
+     * tree is never mutated while one of its mutations is still in progress.
+     * 
+     * <p>
+     * A failed mutation leaves the storage in an inconsistent state; it must be
+     * abandoned by closing and reopening the storage.
+     */
+    <T> T mutateFreeTree(Supplier<T> mutation) {
+        freeTreeMutationDepth++;
+        boolean completed = false;
+        try {
+            T result = mutation.get();
+            completed = true;
+            return result;
+        } finally {
+            freeTreeMutationDepth--;
+            if (completed && freeTreeMutationDepth == 0)
+                drainDeferredFreeTreeAdditions();
+        }
+    }
+
+    private void drainDeferredFreeTreeAdditions() {
+        // additions deferred while draining are picked up by the outer loop
+        if (drainingFreeTreeAdditions)
+            return;
+        drainingFreeTreeAdditions = true;
+        try {
+            while (!deferredFreeTreeAdditions.isEmpty()) {
+                var addition = deferredFreeTreeAdditions.remove();
+                mutateFreeTree(() -> {
+                    addBlockToFreeTreeNow(addition.offset(), addition.area());
+                    return null;
+                });
+            }
+        } finally {
+            drainingFreeTreeAdditions = false;
+        }
     }
 
     /** Returns the current transaction's count, including unapplied changes. */
@@ -403,34 +448,37 @@ public class DataStorage implements Closeable {
     }
 
     /**
-     * Determines the ownership policy for a child of a block being changed.
+     * Determines the mode for replacing a block, given the mode inherited from
+     * its parent. The old version of the block remains referenced if the parent
+     * is retained or if the block itself is shared.
      * 
-     * @param blockOffset the offset of the parent block being changed
-     * @param mode        the reference mode for the modification of the parent
-     *                    block
-     * @return the effective reference mode for the child
+     * @param blockOffset the offset of the block being replaced
+     * @param mode        the reference mode inherited from the parent block
+     * @return the effective reference mode for replacing the block
      */
     public RefMode childRefMode(long blockOffset, RefMode mode) {
         return switch (mode) {
-            case EXCLUSIVE -> RefMode.EXCLUSIVE;
             case RETAIN -> RefMode.RETAIN;
-            // Surviving owners of a shared parent still need its original child path.
+            // Other owners of a shared block still need its old version.
             case TRANSFER -> getRefCount(blockOffset) > 1 ? RefMode.RETAIN : RefMode.TRANSFER;
         };
     }
 
-    public void retireExclusiveBlock(long blockOffset, Area area) {
-        if (!modifiedBlocks.containsKey(blockOffset)) {
-            // The previous superblock can still reach this block until commit.
-            addToDeferredFreeBlocks(blockOffset, area);
-            return;
-        }
+    /**
+     * Returns a block allocated in the current transaction to the free space.
+     */
+    private void freeAllocatedBlock(long blockOffset, Area area) {
         modifiedBlocks.remove(blockOffset);
-        // In-flight removals must finish before reinsertion. Pending allocations
-        // are still in the free tree, so cancelling the reservation suffices.
-        if (blocksBeingRemovedFromFreeTree.get(area).contains(blockOffset))
+        boolean wasPending = pendingFreeTreeRemovals.get(area).remove(blockOffset);
+        boolean wasBeingRemoved = blocksBeingRemovedFromFreeTree.get(area).contains(blockOffset);
+        if (wasPending && wasBeingRemoved)
+            throw new IllegalStateException("Block is both pending and being removed: " + blockOffset);
+        if (wasBeingRemoved)
+            // In-flight removals must finish before reinsertion.
             putBackBlocksToFreeTree.get(area).add(blockOffset);
-        else if (pendingFreeTreeRemovals.get(area).remove(blockOffset))
+        else if (wasPending)
+            // Pending allocations are still in the free tree, so cancelling the
+            // reservation suffices.
             freeBlocks.get(area).add(blockOffset);
         else
             addBlockToFreeTree(blockOffset, area);
@@ -451,17 +499,16 @@ public class DataStorage implements Closeable {
         }
         freeSpaceTrees.clear();
         freeSpaceAllocationOffset.clear();
+        freeTreeMutationDepth = 0;
+        drainingFreeTreeAdditions = false;
+        deferredFreeTreeAdditions.clear();
         modifiedBlocks.clear();
+        referencesTransferred.clear();
         refCountUpdates.clear();
         refCountTree = null;
     }
 
-    public static BlockType<Long> LONG_BLOCK_TYPE = new BlockType<>() {
-        @Override
-        public List<BlockRef> getReferencedBlocks(Long value, DataStorage storage) {
-            return Collections.emptyList();
-        }
-
+    public static final BinarySerializer<Long> LONG_SERIALIZER = new BinarySerializer<>() {
         @Override
         public ByteBuffer serialize(Long value) {
             ByteBuffer buffer = ByteBuffer.allocate(Long.BYTES);
@@ -477,6 +524,17 @@ public class DataStorage implements Closeable {
             return buffer.getLong();
         }
     };
+
+    /**
+     * Configuration of the free space trees. All of them are stored in the META
+     * area, regardless of the area they describe. Their nodes are exclusive.
+     */
+    static final BTreeConfig<byte[], byte[]> FREE_SPACE_TREE_CONFIG = new BTreeConfig<>(Area.META,
+            BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE), BTreeConfig.BYTE_ARRAY_VALUE_TYPE, true);
+
+    /** Configuration of the reference count tree. Its nodes are exclusive. */
+    static final BTreeConfig<Long, Long> REF_COUNT_TREE_CONFIG = new BTreeConfig<>(Area.META,
+            BTreeConfig.KeyType.longs(), BTreeConfig.valueType(LONG_SERIALIZER), true);
 
     private static void validateFormatArguments(long systemBytes, long metaBytes, long dataBytes,
             int dataBlockSize, int metaBlockSize, int systemBlockSize) {
@@ -514,23 +572,34 @@ public class DataStorage implements Closeable {
                     + blockSize(Area.SYSTEM) + " bytes");
     }
 
+    /**
+     * Increments the reference count of the referenced block. References to
+     * exclusive blocks are tracked as well, but not stored in the ref count tree
+     * (see {@link RefCountUpdates}).
+     */
     public void incrementRefCount(BlockRef ref) {
         if (ref.blockOffset() == 0)
             return;
-        var update = refCountUpdates.getOrCreate(ref.blockOffset(), ref.area());
+        var update = refCountUpdates.getOrCreate(ref);
         update.count = Math.incrementExact(update.count);
         if (ref.blockOffset() != refCountBeingApplied && update.count == update.initialCount)
             refCountUpdates.remove(ref.blockOffset());
     }
 
+    /**
+     * Decrements the reference count of the referenced block, freeing it when the
+     * count reaches zero. Blocks allocated in the current transaction are freed
+     * immediately, others at commit. References to exclusive blocks are tracked
+     * the same way (see {@link RefCountUpdates}).
+     */
     public void decrementRefCount(BlockRef ref) {
         if (ref.blockOffset() == 0)
             return;
 
-        var update = refCountUpdates.getOrCreate(ref.blockOffset(), ref.area());
+        var update = refCountUpdates.getOrCreate(ref);
 
         if (update.count <= 0)
-            throw new IllegalStateException("Reference count for " + ref.area() + " block " + ref.blockOffset()
+            throw new IllegalStateException("Reference count for " + ref.type().area + " block " + ref.blockOffset()
                     + " would become negative");
         update.count--;
 
@@ -539,42 +608,30 @@ public class DataStorage implements Closeable {
             // count reached zero. If so, remove it.
             if (ref.blockOffset() != refCountBeingApplied && modifiedBlocks.containsKey(ref.blockOffset())
                     && update.initialCount == 0) {
-                releaseReferencedBlocks(ref.blockOffset(), ref.area(), Optional.of(ref.type()));
-                modifiedBlocks.remove(ref.blockOffset());
-                boolean wasPending = pendingFreeTreeRemovals.get(ref.area()).remove(ref.blockOffset());
-                boolean wasBeingRemoved = blocksBeingRemovedFromFreeTree.get(ref.area()).contains(ref.blockOffset());
-                if (wasPending && wasBeingRemoved)
-                    throw new IllegalStateException("Block is both pending and being removed: " + ref.blockOffset());
-                if (wasBeingRemoved)
-                    putBackBlocksToFreeTree.get(ref.area()).add(ref.blockOffset());
-                else if (wasPending)
-                    freeBlocks.get(ref.area()).add(ref.blockOffset());
-                else
-                    addBlockToFreeTree(ref.blockOffset(), ref.area());
+                releaseReferencedBlocks(ref.blockOffset(), ref.type());
+                freeAllocatedBlock(ref.blockOffset(), ref.type().area);
                 refCountUpdates.remove(ref.blockOffset());
-            } else {
-                refCountUpdates.setBlockType(ref.blockOffset(), update, ref.type());
             }
         } else if (ref.blockOffset() != refCountBeingApplied && update.count == update.initialCount) {
             refCountUpdates.remove(ref.blockOffset());
         }
     }
 
-    private void releaseReferencedBlocks(long blockOffset, Area area, Optional<BlockType<?>> type) {
+    private void releaseReferencedBlocks(long blockOffset, BlockType<?> type) {
+        if (referencesTransferred.remove(blockOffset)) {
+            // the references have been moved to the replacement of the block
+            return;
+        }
         var existing = modifiedBlocks.get(blockOffset);
         if (existing != null) {
             existing.references().forEach(this::decrementRefCount);
             return;
         }
-        if (type.isEmpty()) {
-            throw new IllegalStateException(
-                    "No block type specified for " + area + " block " + blockOffset);
-        }
-        releaseReferencedBlocksHelper(blockOffset, area, type.get());
+        releaseReferencedBlocksHelper(blockOffset, type);
     }
 
-    private <T> void releaseReferencedBlocksHelper(long blockOffset, Area area, BlockType<T> type) {
-        T value = type.deserialize(ByteBuffer.wrap(readFromDisk(blockOffset, blockSize(area))));
+    private <T> void releaseReferencedBlocksHelper(long blockOffset, BlockType<T> type) {
+        T value = type.deserialize(ByteBuffer.wrap(readFromDisk(blockOffset, blockSize(type.area))));
         for (BlockRef reference : type.getReferencedBlocks(value, this))
             decrementRefCount(reference);
     }
@@ -703,30 +760,24 @@ public class DataStorage implements Closeable {
 
         // initialize the free space trees
         {
-            var tree = new BTree<byte[], byte[]>(new BTreeStorage(), Area.META,
-                    BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
-                    BTreeConfig.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
+            var tree = new BTree<>(new FreeTreeBTreeStorage(), FREE_SPACE_TREE_CONFIG, 0);
             tree.put(u64(systemStart), u64(systemBytes));
             freeSpaceTrees.put(Area.SYSTEM, tree);
         }
         {
-            var tree = new BTree<>(new BTreeStorage(), Area.META,
-                    BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
-                    BTreeConfig.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
+            var tree = new BTree<>(new FreeTreeBTreeStorage(), FREE_SPACE_TREE_CONFIG, 0);
             tree.put(u64(metaStart), u64(metaBytes));
             freeSpaceTrees.put(Area.META, tree);
         }
         {
-            var tree = new BTree<>(new BTreeStorage(), Area.META, BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
-                    BTreeConfig.BYTE_ARRAY_VALUE_TYPE, 0, RefMode.EXCLUSIVE);
+            var tree = new BTree<>(new FreeTreeBTreeStorage(), FREE_SPACE_TREE_CONFIG, 0);
             tree.put(u64(dataStart), u64(dataBytes));
             freeSpaceTrees.put(Area.DATA, tree);
         }
 
-        refCountTree = new BTree<>(new BTreeStorage(), Area.META, BTreeConfig.KeyType.longs(),
-                BTreeConfig.valueType(LONG_BLOCK_TYPE), 0, RefMode.EXCLUSIVE);
+        refCountTree = new BTree<>(new BTreeStorage(), REF_COUNT_TREE_CONFIG, 0);
 
-        rootBlock.infoBlock.blockOffset = writeNewBlock(Area.SYSTEM, infoBlock);
+        rootBlock.infoBlock.blockOffset = writeNewBlock(infoBlock);
         commit();
     }
 
@@ -777,7 +828,7 @@ public class DataStorage implements Closeable {
     }
 
     private void readRootBlock() {
-        rootBlock = readBlock(superBlock.rootBlock, Area.SYSTEM, RootBlock.getBlockType(this));
+        rootBlock = readBlock(superBlock.rootBlock, RootBlock.getBlockType(this));
         validateRootBlockSize();
 
         // restore root reference handles
@@ -827,23 +878,16 @@ public class DataStorage implements Closeable {
 
     private void readInfoBlock() {
         validateBlockOffset(rootBlock.infoBlock.blockOffset, blockSize(Area.SYSTEM), "info block");
-        infoBlock = readBlock(rootBlock.infoBlock.blockOffset, Area.SYSTEM, InfoBlock.TYPE);
+        infoBlock = readBlock(rootBlock.infoBlock.blockOffset, InfoBlock.TYPE);
     }
 
     private void loadSystemTrees() {
         for (Area area : Area.values()) {
-            BTree.Storage storage = area == Area.META
-                    ? new MetaFreeTreeBTreeStorage()
-                    : new BTreeStorage();
-            // All free-space trees are stored in the META area, regardless of the
-            // area they describe.
-            BTree<byte[], byte[]> tree = new BTree<>(storage, Area.META, BTreeConfig.KeyType.bytes(BLOCK_OFFSET_SIZE),
-                    BTreeConfig.BYTE_ARRAY_VALUE_TYPE, rootBlock.getFreeTreeRoot(area), RefMode.EXCLUSIVE);
+            BTree.Storage storage = new FreeTreeBTreeStorage();
+            BTree<byte[], byte[]> tree = new BTree<>(storage, FREE_SPACE_TREE_CONFIG, rootBlock.getFreeTreeRoot(area));
             freeSpaceTrees.put(area, tree);
         }
-        refCountTree = new BTree<>(new BTreeStorage(), Area.META, BTreeConfig.KeyType.longs(),
-                BTreeConfig.valueType(LONG_BLOCK_TYPE),
-                rootBlock.refCountTree.blockOffset, RefMode.EXCLUSIVE);
+        refCountTree = new BTree<>(new BTreeStorage(), REF_COUNT_TREE_CONFIG, rootBlock.refCountTree.blockOffset);
     }
 
     /**
@@ -851,9 +895,9 @@ public class DataStorage implements Closeable {
      * attempts to refill the free blocks, possibly extending the storage if needed.
      *
      */
-    long takeFreeBlock(Area area) {
-        var offset = takeFreeBlockNoRefcount(area);
-        refCountUpdates.create(offset, area, 0);
+    long takeFreeBlock(BlockType<?> type) {
+        var offset = takeFreeBlockNoRefcount(type.area);
+        refCountUpdates.create(offset, type, 0);
         return offset;
     }
 
@@ -985,209 +1029,138 @@ public class DataStorage implements Closeable {
         return readFromDisk(blockOffset, blockSize(area));
     }
 
-    public <T extends BlockInstance<T>> T readBlock(long blockOffset, Area area, BlockType<T> type) {
-        return type.deserialize(ByteBuffer.wrap(readBlock(blockOffset, area)));
+    public <T extends BlockInstance<T>> T readBlock(long blockOffset, BlockType<T> type) {
+        return type.deserialize(ByteBuffer.wrap(readBlock(blockOffset, type.area)));
     }
 
-    /**
-     * Write a block. The block may not reference other blocks.
-     * 
-     */
-    public void writeBlock(long blockOffset, Area area, byte[] data) {
-        if (data.length != blockSize(area))
-            throw new IllegalArgumentException(
-                    "block size mismatch: expected " + blockSize(area) + " got " + data.length);
-        if (!modifiedBlocks.containsKey(blockOffset))
-            throw new IllegalStateException("Block " + blockOffset + " has not been allocated in this transaction");
-        modifiedBlocks.put(blockOffset, new ModifiedBlock(data, List.of()));
-    }
-
-    public boolean isBlockModified(long blockOffset) {
+    public boolean isBlockModifiedInCurrentTransaction(long blockOffset) {
         return modifiedBlocks.containsKey(blockOffset);
     }
 
+    public <T extends BlockInstance<T>> long replaceBlock(long blockOffset, T data, RefMode mode) {
+        return replaceBlock(blockOffset, data, mode, false);
+    }
+
     /**
-     * Write a new block. The refcount of the new block is zero.
-     * The block is added to the current transaction and will be written to disk
-     * later.
-     * *
+     * Writes a new version of a block.
+     *
+     * <p>
+     * In {@link RefMode#TRANSFER} mode, the old version is freed once it is no
+     * longer referenced, without releasing its references (they have been moved
+     * to the new version). In {@link RefMode#RETAIN} mode, the old version stays
+     * unchanged and the new version references all its blocks itself.
+     *
+     * <p>
+     * The reference to the block itself is managed by its owner: when the owner
+     * drops the reference to the old version, the old version is freed (counted
+     * blocks once their count reaches zero, exclusive blocks immediately).
+     *
+     * @param direct if true, the block is written to disk immediately
      */
-    public <T extends BlockInstance<T>> void writeBlock(long blockOffset, Area area, T data) {
-        writeBlock(blockOffset, area, data, false);
-    }
-
-    /** Writes a transaction-local block under counted or structural ownership. */
-    public <T extends BlockInstance<T>> void writeBlock(long blockOffset, Area area, T data, RefMode mode) {
+    <T extends BlockInstance<T>> long replaceBlock(long blockOffset, T data, RefMode mode, boolean direct) {
         java.util.Objects.requireNonNull(mode);
-        if (mode != RefMode.EXCLUSIVE) {
-            writeBlock(blockOffset, area, data);
-            return;
+
+        if (blockOffset == 0) {
+            // No existing block: allocate a new block
+            return writeNewBlock(data, direct);
         }
-        if (!modifiedBlocks.containsKey(blockOffset))
-            throw new IllegalStateException("Exclusive block is not transaction-local: " + blockOffset);
-        // Structural children are managed by the caller, not by counted write
-        // callbacks.
-        modifiedBlocks.put(blockOffset, new ModifiedBlock(serializeBlock(area, data), List.of()));
+
+        // the block can be overwritten in-place if it has already been modified in this
+        // transaction and if the old version is not retained.
+        boolean overwriteInPlace = mode == RefMode.TRANSFER && isBlockModifiedInCurrentTransaction(blockOffset);
+
+        // reference updating
+        var type = data.getBlockType();
+        var newReferences = type.getReferencedBlocks(data, this);
+        var newReferenceMap = newReferences.stream().collect(Collectors.toMap(r -> r.blockOffset(), r -> r));
+        var oldReferences = type.getReferencedBlocks(readBlock(blockOffset, type), this);
+        var oldReferenceMap = oldReferences.stream().collect(Collectors.toMap(r -> r.blockOffset(), r -> r));
+
+        switch (mode) {
+            case TRANSFER:
+                // increment/decrement the delta of the references. Increment first: a newly
+                // referenced block might be reachable from a dropped block (e.g. when the
+                // root of a tree collapses onto its child), and releasing the dropped block
+                // must not free it.
+                newReferences.stream().filter(r -> !oldReferenceMap.containsKey(r.blockOffset()))
+                        .forEach(this::incrementRefCount);
+                oldReferences.stream().filter(r -> !newReferenceMap.containsKey(r.blockOffset()))
+                        .forEach(this::decrementRefCount);
+
+                // if the block is updated in-place, the reference count will not be decremented
+                if (!overwriteInPlace)
+                    referencesTransferred.add(blockOffset);
+                break;
+            case RETAIN:
+                // reference all blocks in the new block
+                for (var r : newReferences) {
+                    if (r.type().exclusive && oldReferenceMap.containsKey(r.blockOffset())) {
+                        throw new IllegalStateException(
+                                "The old block is retained and already references an exclusive block that would be referenced again by the new block");
+                    }
+                    incrementRefCount(r);
+                }
+                break;
+            default:
+                throw new IllegalStateException("Unexpected RefMode: " + mode);
+        }
+
+        // perform the write
+        var offset = overwriteInPlace ? blockOffset : allocateBlock(type);
+        serializeAndWrite(offset, data, direct, newReferences);
+
+        return offset;
     }
 
-    private <T extends BlockInstance<T>> byte[] serializeBlock(Area area, T data) {
-        ByteBuffer serialized = data.getBlockType().serialize(data);
-        int size = blockSize(area);
+    public <T extends BlockInstance<T>> long writeNewBlock(T data) {
+        return writeNewBlock(data, false);
+    }
+
+    public <T extends BlockInstance<T>> long writeNewBlock(T data, boolean direct) {
+        var type = data.getBlockType();
+        var offset = allocateBlock(type);
+        var references = type.getReferencedBlocks(data, this);
+        serializeAndWrite(offset, data, direct, references);
+        references.forEach(this::incrementRefCount);
+        return offset;
+    }
+
+    /**
+     * Allocates a block for the given type. Blocks start with a reference count of
+     * zero, such that they are reclaimed at commit if never referenced.
+     */
+    private long allocateBlock(BlockType<?> type) {
+        return takeFreeBlock(type);
+    }
+
+    private <T extends BlockInstance<T>> ModifiedBlock serializeAndWrite(long blockOffset, T data, boolean direct,
+            List<BlockRef> references) {
+        byte[] bytes = serializeBlock(data);
+        var existing = modifiedBlocks.put(blockOffset, new ModifiedBlock(direct ? null : bytes, references));
+        if (direct)
+            writeToDisk(blockOffset, bytes);
+        return existing;
+    }
+
+    /**
+     * Writes raw block data without any reference bookkeeping. Used for the
+     * internal lists, which are not reference counted.
+     */
+    private void writeRawBlock(long blockOffset, byte[] data) {
+        modifiedBlocks.put(blockOffset, new ModifiedBlock(data, List.of()));
+    }
+
+    private <T extends BlockInstance<T>> byte[] serializeBlock(T data) {
+        BlockType<T> type = data.getBlockType();
+        // by contract, a BlockInstance<TSelf> is a TSelf
+        ByteBuffer serialized = type.serialize(data);
+        int size = blockSize(type.area);
         if (serialized.remaining() > size)
             throw new IllegalArgumentException(
                     "block size mismatch: expected at most " + size + " got " + serialized.remaining());
         byte[] bytes = new byte[size];
         serialized.get(bytes, 0, serialized.remaining());
         return bytes;
-    }
-
-    /**
-     * Reuses an exclusively writable transaction-local block, or copies it.
-     * Counted incoming edges remain the caller's responsibility. Call within
-     * {@link #mutate(Supplier)} and publish the returned offset before returning.
-     */
-    public <T extends BlockInstance<T>> long replaceBlock(long blockOffset, Area area, T data, RefMode mode) {
-        java.util.Objects.requireNonNull(mode);
-
-        if (blockOffset == 0) {
-            // No existing block: allocate the structure's first block.
-            return writeNewBlock(area, data, mode);
-        }
-
-        boolean overwriteInPlace = switch (mode) {
-            case RETAIN -> {
-                // Preserve the source even if it is transaction-local.
-                yield false;
-            }
-            case EXCLUSIVE -> {
-                // Structural ownership needs no refcount check, but committed bytes
-                // must remain unchanged until the new superblock is published.
-                yield isBlockModified(blockOffset);
-            }
-            case TRANSFER -> {
-                // Committed bytes must survive until commit, regardless of ownership.
-                if (!isBlockModified(blockOffset))
-                    yield false;
-                // Move only one incoming reference; preserve the source for other owners.
-                if (getRefCount(blockOffset) > 1)
-                    yield false;
-                // Reuse a singly owned block, or a new block awaiting its first reference.
-                yield true;
-            }
-        };
-
-        if (overwriteInPlace) {
-            writeBlock(blockOffset, area, data, mode);
-            return blockOffset;
-        }
-        long replacement = writeNewBlock(area, data, mode);
-        // Exclusive blocks have no counted incoming edge to trigger reclamation.
-        // Counted sources instead follow the caller's incoming-reference update.
-        if (mode == RefMode.EXCLUSIVE)
-            retireExclusiveBlock(blockOffset, area);
-        return replacement;
-    }
-
-    /**
-     * Write a new block directly to disk. The refcount of the new block is zero.
-     * The block is written immediately and not kept in memory for later writing.
-     * The block may not reference other blocks.
-     */
-    public void writeBlockDirect(long blockOffset, Area area, byte[] data) {
-        if (data.length != blockSize(area))
-            throw new IllegalArgumentException(
-                    "block size mismatch: expected " + blockSize(area) + " got " + data.length);
-        if (!modifiedBlocks.containsKey(blockOffset))
-            throw new IllegalStateException("Block " + blockOffset + " has not been allocated in this transaction");
-        writeToDisk(blockOffset, data);
-    }
-
-    /**
-     * Overwrite a transaction-local block on disk and register its outgoing
-     * references.
-     */
-    public <T extends BlockInstance<T>> void writeBlockDirect(long blockOffset, Area area, T data) {
-        writeBlock(blockOffset, area, data, true);
-    }
-
-    /**
-     * Store a modified block in the current transaction. If direct is true,
-     * the block is written directly to disk. Otherwise, the serialized block is
-     * kept in memory and written to disk later.
-     * Updates the reference counts for both the new block and decrements the
-     * reference counts for any replaced blocks.
-     * 
-     */
-    private <T extends BlockInstance<T>> void writeBlock(long blockOffset, Area area, T data, boolean direct) {
-        if (!modifiedBlocks.containsKey(blockOffset))
-            throw new IllegalStateException("Block " + blockOffset + " has not been allocated in this transaction");
-        var type = data.getBlockType();
-        byte[] bytes = serializeBlock(area, data);
-        List<BlockRef> references = List.copyOf(type.getReferencedBlocks(data, this));
-        references.forEach(this::incrementRefCount);
-        var existing = modifiedBlocks.put(blockOffset, new ModifiedBlock(direct ? null : bytes, references));
-        if (existing != null)
-            existing.references().forEach(this::decrementRefCount);
-        if (direct)
-            writeToDisk(blockOffset, bytes);
-    }
-
-    /**
-     * Write a new block. The refcount of the new block is zero.
-     */
-    public <T extends BlockInstance<T>> long writeNewBlock(Area area, T data) {
-        long off = takeFreeBlock(area);
-        modifiedBlocks.put(off, null);
-        writeBlock(off, area, data);
-        return off;
-    }
-
-    /**
-     * Allocates under the supplied ownership policy; its parent supplies counted
-     * references.
-     */
-    public <T extends BlockInstance<T>> long writeNewBlock(Area area, T data, RefMode mode) {
-        java.util.Objects.requireNonNull(mode);
-        if (mode != RefMode.EXCLUSIVE)
-            return writeNewBlock(area, data);
-        // Keep allocator reservations, but do not create a refcount entry.
-        long offset = takeFreeBlockNoRefcount(area);
-        writeBlock(offset, area, data, mode);
-        return offset;
-    }
-
-    /**
-     * Writes a new block with the given data and returns its offset.
-     * The block may not reference other blocks.
-     * 
-     */
-    public long writeNewBlock(Area area, byte[] data) {
-        if (data.length != blockSize(area))
-            throw new IllegalArgumentException(
-                    "block size mismatch: expected " + blockSize(area) + " got " + data.length);
-        return writeNewBlock(area, new ByteArrayBlock(data));
-    }
-
-    /**
-     * Write a new block directly to disk and register its outgoing references.
-     * The refcount of the new block is zero.
-     */
-    public <T extends BlockInstance<T>> long writeNewBlockDirect(Area area, T data) {
-        long off = takeFreeBlock(area);
-        modifiedBlocks.put(off, null);
-        writeBlock(off, area, data, true);
-        return off;
-    }
-
-    /**
-     * Writes a new block with the given raw byte data and returns its offset.
-     * The block may not reference other blocks.
-     */
-    public long writeNewBlockDirect(Area area, byte[] data) {
-        if (data.length != blockSize(area))
-            throw new IllegalArgumentException(
-                    "block size mismatch: expected " + blockSize(area) + " got " + data.length);
-        return writeNewBlockDirect(area, new ByteArrayBlock(data));
     }
 
     /**
@@ -1216,14 +1189,27 @@ public class DataStorage implements Closeable {
         buffer.putLong(block.blockOffsets.size());
         for (long blockOffset : block.blockOffsets)
             buffer.putLong(blockOffset);
-        writeBlock(block.offset, Area.META, buffer.array());
+        writeRawBlock(block.offset, buffer.array());
     }
 
     /**
      * Adds the given block to the appropriate free space tree, merging with
-     * adjacent free blocks if possible.
+     * adjacent free blocks if possible. While a free space tree is being mutated,
+     * the addition is deferred (see {@link #mutateFreeTree(Supplier)}).
      */
     private void addBlockToFreeTree(long blockOffset, Area area) {
+        if (freeTreeMutationDepth > 0) {
+            deferredFreeTreeAdditions.add(new FreeTreeAddition(blockOffset, area));
+            return;
+        }
+        // run the lookup, removal and insertion as a single mutation
+        mutateFreeTree(() -> {
+            addBlockToFreeTreeNow(blockOffset, area);
+            return null;
+        });
+    }
+
+    private void addBlockToFreeTreeNow(long blockOffset, Area area) {
         var tree = freeSpaceTrees.get(area);
         var it = tree.floorOrLowestIterator(u64(blockOffset));
         long mergedOffset = blockOffset;
@@ -1363,11 +1349,15 @@ public class DataStorage implements Closeable {
             throw new IllegalStateException(
                     "Allocated block is not contained in " + area + " free extent: " + blockOffset);
 
-        tree.remove(entry.key);
-        if (blockOffset > extentOffset)
-            tree.put(u64(extentOffset), u64(blockOffset - extentOffset));
-        if (blockEnd < extentEnd)
-            tree.put(u64(blockEnd), u64(extentEnd - blockEnd));
+        // run the removal and insertions as a single mutation
+        mutateFreeTree(() -> {
+            tree.remove(entry.key);
+            if (blockOffset > extentOffset)
+                tree.put(u64(extentOffset), u64(blockOffset - extentOffset));
+            if (blockEnd < extentEnd)
+                tree.put(u64(blockEnd), u64(extentEnd - blockEnd));
+            return null;
+        });
     }
 
     /**
@@ -1410,41 +1400,40 @@ public class DataStorage implements Closeable {
                 if (refCountUpdates.get(blockOffset) != update)
                     continue;
                 long count = update.count;
-                refCountBeingApplied = blockOffset;
-                try {
-                    if (count == 0)
-                        refCountTree.remove(blockOffset);
-                    else if (count > 0)
-                        refCountTree.put(blockOffset, count);
-                    else
-                        throw new IllegalStateException("Reference count for " + update.area + " block " + blockOffset
-                                + " went negative: " + count);
+                if (update.blockType.exclusive) {
+                    // exclusive counts are not stored in the ref count tree
+                    if (count < 0 || count > 1)
+                        throw new IllegalStateException("Exclusive " + update.blockType.area + " block "
+                                + blockOffset + " is referenced " + count + " times");
                     update.initialCount = count;
-                } finally {
-                    refCountBeingApplied = 0;
+                } else {
+                    refCountBeingApplied = blockOffset;
+                    try {
+                        if (count == 0)
+                            refCountTree.remove(blockOffset);
+                        else if (count > 0)
+                            refCountTree.put(blockOffset, count);
+                        else
+                            throw new IllegalStateException(
+                                    "Reference count for " + update.blockType.area + " block " + blockOffset
+                                            + " went negative: " + count);
+                        update.initialCount = count;
+                    } finally {
+                        refCountBeingApplied = 0;
+                    }
                 }
                 if (update.count != count)
                     continue;
                 refCountUpdates.remove(blockOffset);
                 if (count == 0) {
-                    releaseReferencedBlocks(blockOffset, update.area, update.blockType());
+                    releaseReferencedBlocks(blockOffset, update.blockType);
 
                     if (modifiedBlocks.containsKey(blockOffset)) {
-                        modifiedBlocks.remove(blockOffset);
-                        boolean wasPending = pendingFreeTreeRemovals.get(update.area).remove(blockOffset);
-                        boolean wasBeingRemoved = blocksBeingRemovedFromFreeTree.get(update.area).contains(blockOffset);
-                        if (wasPending && wasBeingRemoved)
-                            throw new IllegalStateException("Block is both pending and being removed: " + blockOffset);
-                        if (wasBeingRemoved)
-                            putBackBlocksToFreeTree.get(update.area).add(blockOffset);
-                        else if (wasPending)
-                            freeBlocks.get(update.area).add(blockOffset);
-                        else
-                            addBlockToFreeTree(blockOffset, update.area);
+                        freeAllocatedBlock(blockOffset, update.blockType.area);
                     } else {
                         // This block was used in the previous transaction. Add it to the free space in
                         // the next transaction.
-                        addToDeferredFreeBlocks(blockOffset, update.area);
+                        addToDeferredFreeBlocks(blockOffset, update.blockType.area);
                     }
                 }
             }
@@ -1528,7 +1517,7 @@ public class DataStorage implements Closeable {
                             persist.accept(buffer, it.next());
                         recordIndex += count;
                         long blockOffset = listOffsets.get(blockIndex);
-                        writeBlock(blockOffset, Area.META, bytes);
+                        writeRawBlock(blockOffset, bytes);
                         next = blockOffset;
                     }
                     if (it.hasNext())
@@ -1617,7 +1606,11 @@ public class DataStorage implements Closeable {
 
     private void updateAndWriteRootBlock() {
         updateRootBlock();
-        writeBlock(superBlock.rootBlock, Area.SYSTEM, rootBlock);
+        // the root block has been written in this transaction, so it is overwritten in
+        // place
+        long offset = replaceBlock(superBlock.rootBlock, rootBlock, RefMode.TRANSFER);
+        if (offset != superBlock.rootBlock)
+            throw new IllegalStateException("Root block was not overwritten in place");
     }
 
     private void updateRootBlock() {
@@ -1635,9 +1628,12 @@ public class DataStorage implements Closeable {
         {
             updateRootBlock();
             long previousRootOffset = superBlock.rootBlock;
-            superBlock.rootBlock = writeNewBlock(Area.SYSTEM, rootBlock);
-            incrementRefCount(new BlockRef(superBlock.rootBlock, Area.SYSTEM, RootBlock.getBlockType(this)));
-            decrementRefCount(new BlockRef(previousRootOffset, Area.SYSTEM, RootBlock.getBlockType(this)));
+            // Replace the previous root block in TRANSFER mode: its references move to the
+            // new root block, so the roots of unchanged trees are kept, while replaced
+            // tree roots and handle targets are released.
+            superBlock.rootBlock = replaceBlock(previousRootOffset, rootBlock, RefMode.TRANSFER);
+            incrementRefCount(new BlockRef(superBlock.rootBlock, RootBlock.getBlockType(this)));
+            decrementRefCount(new BlockRef(previousRootOffset, RootBlock.getBlockType(this)));
         }
 
         applyRefCountUpdatesAndRemovePendingFreeTreeRemovals();
@@ -1650,9 +1646,12 @@ public class DataStorage implements Closeable {
         persistors.add(writeDeferredFreeBlockHeads());
         while (true) {
             updateAndWriteRootBlock();
+            // Allocations can modify the free space trees, dropping references to
+            // exclusive tree nodes. Release them before settling.
+            boolean allAllocated = refCountUpdates.isEmpty();
+            applyRefCountUpdates();
             // All persistors might need new blocks allocated, but they should
             // eventually eventually settle
-            boolean allAllocated = true;
             for (DeferredPersistor persistor : persistors) {
                 if (!persistor.blockAllocator.get()) {
                     allAllocated = false;
@@ -1666,6 +1665,9 @@ public class DataStorage implements Closeable {
 
         // prepare and write the root block (already allocated)
         updateAndWriteRootBlock();
+        if (!refCountUpdates.isEmpty())
+            throw new IllegalStateException("Reference count updates remaining after final root block write: "
+                    + refCountUpdates.entrySet());
 
         // perform the commit
         flushModified();
@@ -1676,6 +1678,7 @@ public class DataStorage implements Closeable {
 
         // clear the modified blocks
         modifiedBlocks.clear();
+        referencesTransferred.clear();
 
         // start with fresh free blocks
         Stream.of(Area.values()).forEach(area -> freeBlocks.put(area, new TreeSet<>()));
