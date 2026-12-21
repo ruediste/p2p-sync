@@ -37,9 +37,10 @@ import javax.swing.border.EmptyBorder;
 import com.github.ruediste.p2psync.node.Node;
 
 /**
- * Single-window desktop application: a sidebar navigation on the left and the
- * selected page on the right. While the node has no user, the setup page asks
- * to create or import one and the navigation is disabled.
+ * Single-window desktop application: a sidebar with the current user and the
+ * navigation on the left and the selected page on the right. While the node has
+ * no user, the setup page asks to create or import one and the navigation is
+ * disabled.
  */
 public final class DesktopApp implements AutoCloseable {
     private final Runnable shutdown;
@@ -51,6 +52,8 @@ public final class DesktopApp implements AutoCloseable {
     private final JPanel pagePanel = new JPanel(pageLayout);
     private final Map<String, Page> pages = new LinkedHashMap<>();
     private final Map<String, JButton> navButtons = new LinkedHashMap<>();
+    private final JButton currentUserButton = new JButton();
+    private UserActions actions;
     private String currentPage;
 
     private volatile JFrame frame;
@@ -95,9 +98,10 @@ public final class DesktopApp implements AutoCloseable {
     }
 
     private JPanel buildContent() {
-        UserActions actions = new UserActions(node, this::frame, this::status, this::usersChanged);
+        actions = new UserActions(node, this::frame, this::status, this::usersChanged);
         addPage(new SetupPage(actions));
-        addPage(new OverviewPage(node, () -> showPage(UsersPage.NAME)));
+        addPage(new OverviewPage(actions, () -> showPage(UsersPage.NAME)));
+        addPage(new ContactsPage(actions));
         addPage(new UsersPage(actions));
 
         JPanel root = new JPanel(new BorderLayout());
@@ -120,6 +124,9 @@ public final class DesktopApp implements AutoCloseable {
     /** Refreshes all pages and leaves or enters the setup page as needed. */
     private void usersChanged() {
         pages.values().forEach(Page::refresh);
+        var current = actions.currentUserConfiguration();
+        currentUserButton.setText(current == null ? "No user" : UserActions.displayName(current));
+        currentUserButton.setEnabled(current != null);
         boolean hasUsers = !node.userConfigurations().isEmpty();
         navButtons.values().forEach(button -> button.setEnabled(hasUsers));
         if (!hasUsers)
@@ -145,7 +152,8 @@ public final class DesktopApp implements AutoCloseable {
         JPanel top = new JPanel(new BorderLayout());
         top.setBackground(Theme.SIDEBAR);
         top.add(buildBrand(), BorderLayout.NORTH);
-        top.add(buildNavigation(), BorderLayout.CENTER);
+        top.add(buildCurrentUser(), BorderLayout.CENTER);
+        top.add(buildNavigation(), BorderLayout.SOUTH);
         sidebar.add(top, BorderLayout.NORTH);
         sidebar.add(buildSidebarBottom(), BorderLayout.SOUTH);
         return sidebar;
@@ -159,8 +167,42 @@ public final class DesktopApp implements AutoCloseable {
         nav.setBorder(new EmptyBorder(14, 10, 0, 10));
         nav.add(navButton(OverviewPage.NAME, "Overview"));
         nav.add(Box.createVerticalStrut(2));
+        nav.add(navButton(ContactsPage.NAME, "Contacts"));
+        nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(UsersPage.NAME, "Users"));
         return nav;
+    }
+
+    /** Shows the current user; clicking it opens the users page to switch the user. */
+    private JPanel buildCurrentUser() {
+        JPanel panel = new JPanel();
+        panel.setName("currentUserPanel");
+        panel.setBackground(Theme.SIDEBAR);
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBorder(new EmptyBorder(14, 10, 0, 10));
+
+        JLabel caption = new JLabel("CURRENT USER");
+        caption.setFont(Theme.SMALL.deriveFont(Font.BOLD));
+        caption.setForeground(Theme.MUTED_LIGHT);
+        caption.setBorder(new EmptyBorder(0, 12, 4, 12));
+        caption.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(caption);
+
+        currentUserButton.setName("currentUser");
+        currentUserButton.setToolTipText("Switch the current user on the Users page");
+        currentUserButton.setFont(Theme.BODY.deriveFont(Font.BOLD));
+        currentUserButton.setForeground(Color.WHITE);
+        currentUserButton.setBackground(Theme.SIDEBAR_ACTIVE);
+        currentUserButton.setHorizontalAlignment(SwingConstants.LEFT);
+        currentUserButton.setFocusPainted(false);
+        currentUserButton.setBorderPainted(false);
+        currentUserButton.setBorder(new EmptyBorder(9, 12, 9, 12));
+        currentUserButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        currentUserButton.setAlignmentX(Component.LEFT_ALIGNMENT);
+        currentUserButton.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        currentUserButton.addActionListener(event -> showPage(UsersPage.NAME));
+        panel.add(currentUserButton);
+        return panel;
     }
 
     private JButton navButton(String page, String text) {

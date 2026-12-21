@@ -24,8 +24,9 @@ final class UsersPage extends Page {
     private final JPanel usersPanel = Theme.column();
 
     UsersPage(UserActions actions) {
-        super(NAME, "Users", "The users this node synchronizes. Export a key pair to use the same user on "
-                + "another node. The exported file contains the unencrypted private key: keep it secret.");
+        super(NAME, "Users", "The users this node synchronizes. The current user is the one whose data, such "
+                + "as the contacts, is shown. Export a key pair to use the same user on another node. The "
+                + "exported file contains the unencrypted private key: keep it secret.");
         this.actions = actions;
         content.add(left(usersPanel));
         content.add(Box.createVerticalStrut(28));
@@ -49,12 +50,19 @@ final class UsersPage extends Page {
 
     private JPanel buildUserCard(int index, NodeUserConfigurationProto config) {
         UserId userId = NodeUserConfigs.userId(config);
-        Theme.RoundedPanel card = Theme.card();
+        boolean current = userId.equals(actions.currentUser());
+        Theme.RoundedPanel card = current ? Theme.card(Theme.GREEN_SOFT) : Theme.card();
         card.setName("user-" + index);
 
         JLabel heading = Theme.subheading(UserActions.displayName(config));
         heading.setName("userHeading-" + index);
         card.add(heading);
+        if (current) {
+            JLabel badge = Theme.muted("Current user");
+            badge.setName("userCurrent-" + index);
+            badge.setForeground(Theme.GREEN_DARK);
+            card.add(badge);
+        }
         card.add(Box.createVerticalStrut(4));
         JLabel id = Theme.mono("User ID " + userId.hex());
         id.setName("userId-" + index);
@@ -79,7 +87,14 @@ final class UsersPage extends Page {
         remove.addActionListener(event -> SwingUtilities.invokeLater(() -> actions.removeUser(userId, config)));
         card.add(Theme.formField("Label", UserActions.row(labelField, setLabel)));
         card.add(Box.createVerticalStrut(12));
-        card.add(UserActions.row(export, remove));
+        if (current) {
+            card.add(UserActions.row(export, remove));
+        } else {
+            JButton select = Theme.primaryButton("Make current");
+            select.setName("selectUser-" + index);
+            select.addActionListener(event -> actions.selectUser(userId));
+            card.add(UserActions.row(select, export, remove));
+        }
         return card;
     }
 }

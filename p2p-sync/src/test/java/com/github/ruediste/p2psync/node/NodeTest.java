@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.node;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -16,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.NodeId;
 import com.github.ruediste.p2psync.proto.Libp2P.KeyPairProto;
 import com.github.ruediste.p2psync.proto.Libp2P.KeyType;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
@@ -57,7 +57,10 @@ public class NodeTest {
         startNode();
     }
 
-    /** Checks the committed state, then restarts the node as the check closes its storage. */
+    /**
+     * Checks the committed state, then restarts the node as the check closes its
+     * storage.
+     */
     private void assertStorageConsistent() {
         var report = StorageCheck.check(node.storage, dbPath);
         startNode();
@@ -107,16 +110,15 @@ public class NodeTest {
     }
 
     /**
-     * Saves a node containing a user sync unit twice, so the second save replaces the
-     * blocks of the first one. Then restarts twice, saving in between without
-     * touching the sync unit. Verifies after each restart that the sync unit
-     * is still registered, and that its persisted root block can be loaded.
+     * Creates a user, which creates and saves its USER sync unit, and saves the
+     * node again. Then restarts twice, saving in between without touching the
+     * sync unit. Verifies after each restart that the sync unit is still
+     * registered and loaded, and that its persisted root block can be loaded.
      */
     @Test
     void syncUnitSurvivesRestartAndSubsequentSave() {
-        var id = new FullGuid(NodeId.fromBytes(new byte[NodeId.LENGTH]), 1);
-        node.nodeState.syncUnits.put(id, new UserSyncUnit(node.storage));
-        node.save();
+        var owner = node.createUser("Alice");
+        var id = UserSyncUnit.syncUnitId(owner);
         node.save();
 
         restartNode();
@@ -131,7 +133,9 @@ public class NodeTest {
         var entry = node.nodeState.syncUnitTree.get(id);
         assertNotNull(entry, "sync unit is not registered");
         assertEquals(SyncUnitType.USER, entry.type());
-        new UserSyncUnit(node.storage).loadFrom(entry.rootBlockOffset());
+        assertTrue(node.nodeState.syncUnits.get(id) instanceof UserSyncUnit);
+        var owner = UserSyncUnit.owner(id);
+        UserSyncUnit.load(node.storage, owner, node.nodeState.author(owner), entry.rootBlockOffset());
         assertStorageConsistent();
     }
 
@@ -203,6 +207,39 @@ public class NodeTest {
             assertEquals(2, configs.size());
             assertEquals(node.userConfigurations().get(0), configs.get(1));
         }
+    }
+
+    /**
+     * Creates a user and imports one exported from another node. Verifies the
+     * created user has a USER sync unit, while the imported user has none (its
+     * sync unit has to be joined from a node hosting the user), so accessing its
+     * contacts fails. Removing and re-importing a created user also leaves it
+     * without a sync unit.
+     */
+    @Test
+    void onlyCreatedUsersGetASyncUnit() {
+        var created = node.createUser("Alice");
+        assertTrue(node.hasUserSyncUnit(created));
+
+        byte[] exported;
+        String otherDb = tempDir.resolve("other.db").toString();
+        try (var other = new Node()) {
+            other.start(otherDb);
+            exported = other.exportUserKeyPair(other.createUser("Bob"));
+        }
+        var imported = node.importUserKeyPair(exported);
+        restartNode();
+
+        assertTrue(node.hasUserSyncUnit(created));
+        assertFalse(node.hasUserSyncUnit(imported));
+        assertThrows(IllegalStateException.class, () -> node.userSyncUnit(imported));
+
+        byte[] aliceExport = node.exportUserKeyPair(created);
+        node.removeUser(created);
+        node.importUserKeyPair(aliceExport);
+        restartNode();
+        assertFalse(node.hasUserSyncUnit(created));
+        assertStorageConsistent();
     }
 
     /**

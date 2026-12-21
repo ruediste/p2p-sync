@@ -2,7 +2,9 @@ package com.github.ruediste.p2psync.node;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
+import com.github.ruediste.p2psync.identity.NodeId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationsProto;
@@ -27,6 +29,11 @@ public class Node implements AutoCloseable {
         storage.commit();
     }
 
+    /** The id of this node, derived from the node key pair. */
+    public synchronized NodeId nodeId() {
+        return nodeState.nodeId;
+    }
+
     /** The user configurations of this node, in storage order. */
     public synchronized List<NodeUserConfigurationProto> userConfigurations() {
         return nodeState.nodeUserConfigurations.getConfigsList();
@@ -40,8 +47,10 @@ public class Node implements AutoCloseable {
     public synchronized UserId createUser(String label) {
         Objects.requireNonNull(label, "label");
         var config = NodeUserConfigs.generate(label);
+        var userId = NodeUserConfigs.userId(config);
+        addUserSyncUnit(userId, config);
         updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
-        return NodeUserConfigs.userId(config);
+        return userId;
     }
 
     /**
@@ -58,13 +67,17 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * Removes the user with the given id, including its key pair, and saves the
-     * node. Unless the key pair was exported, the user identity is lost.
+     * Removes the user with the given id, including its key pair and its USER
+     * sync unit, and saves the node. Unless the key pair was exported, the user
+     * identity is lost.
      *
      * @throws IllegalArgumentException if this node has no such user
      */
     public synchronized void removeUser(UserId userId) {
         int index = userIndex(userId);
+        var syncUnitId = UserSyncUnit.syncUnitId(userId);
+        if (nodeState.syncUnits.remove(syncUnitId) != null)
+            nodeState.removedSyncUnits.add(syncUnitId);
         updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().removeConfigs(index).build());
     }
 
@@ -83,6 +96,13 @@ public class Node implements AutoCloseable {
      * Imports a key pair exported by {@link #exportUserKeyPair(UserId)} as a new
      * user of this node and saves the node.
      *
+     * <p>
+     * The user's USER sync unit is not created: it already exists on the nodes
+     * hosting the user and has to be joined by downloading its causally stable
+     * snapshot from one of them (see {@code doc/core-concepts.md}). Until then,
+     * {@link #hasUserSyncUnit(UserId)} is false and the user's data, such as the
+     * contacts, is not available. Joining is not implemented yet.
+     *
      * @return the id of the imported user
      * @throws IllegalArgumentException if the data is invalid or the user already
      *                                  exists on this node
@@ -94,6 +114,71 @@ public class Node implements AutoCloseable {
             throw new IllegalArgumentException("User " + userId + " already exists on this node");
         updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
         return userId;
+    }
+
+    // ------------------------------------------------------------------
+    // Locking
+    // ------------------------------------------------------------------
+
+    /**
+     * Runs a read access to the node state, such as a sync unit obtained by
+     * {@link #userSyncUnit(UserId)}, while holding the node lock.
+     */
+    public synchronized <T> T read(Supplier<T> reader) {
+        return reader.get();
+    }
+
+    /**
+     * Runs a modification of the node state, such as changing a sync unit
+     * obtained by {@link #userSyncUnit(UserId)}, while holding the node lock, and
+     * saves the node if the modification completes normally.
+     */
+    public synchronized <T> T modify(Supplier<T> modification) {
+        T result = modification.get();
+        save();
+        return result;
+    }
+
+    /** See {@link #modify(Supplier)}. */
+    public synchronized void modify(Runnable modification) {
+        modification.run();
+        save();
+    }
+
+    /**
+     * Whether the USER sync unit of the given user is available on this node. It
+     * is available for a user created on this node, but not for an imported user
+     * until the node joined the sync unit.
+     *
+     * @throws IllegalArgumentException if this node has no such user
+     */
+    public synchronized boolean hasUserSyncUnit(UserId userId) {
+        userIndex(userId);
+        return nodeState.syncUnits.containsKey(UserSyncUnit.syncUnitId(userId));
+    }
+
+    /**
+     * The USER sync unit of a user of this node. Access it within
+     * {@link #read(Supplier)} or {@link #modify(Supplier)} only.
+     *
+     * @throws IllegalArgumentException if this node has no such user
+     * @throws IllegalStateException    if the sync unit is not available, see
+     *                                  {@link #hasUserSyncUnit(UserId)}
+     */
+    public synchronized UserSyncUnit userSyncUnit(UserId userId) {
+        userIndex(userId);
+        var unit = nodeState.syncUnits.get(UserSyncUnit.syncUnitId(userId));
+        if (unit == null)
+            throw new IllegalStateException("The data of user " + userId
+                    + " is not available on this node yet: the node has not joined the user's sync unit");
+        return (UserSyncUnit) unit;
+    }
+
+    /** Creates the USER sync unit of a newly created user. */
+    private void addUserSyncUnit(UserId userId, NodeUserConfigurationProto config) {
+        var id = UserSyncUnit.syncUnitId(userId);
+        nodeState.removedSyncUnits.remove(id);
+        nodeState.syncUnits.put(id, UserSyncUnit.create(storage, userId, nodeState.author(config)));
     }
 
     private void updateUserConfigurations(NodeUserConfigurationsProto configs) {

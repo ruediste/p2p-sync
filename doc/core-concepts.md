@@ -11,6 +11,30 @@ shared by a set of users. Data is typically synchronized between nodes using an 
 
 Each user has a participation list of SyncUnits, and the node synchronizes the units in those lists.
 
+### User SyncUnits
+
+Every user has exactly one `USER` SyncUnit. Its id is derived from the `UserId`, so every node hosting the user arrives at the same id without any coordination or additional state: the 32 bytes of the `UserId` take the place of the `NodeId` in the `FullGuid`, and the counter is 0.
+
+```C
+struct UserSyncUnitId { // a FullGuid
+    uint8_t userId[32]; // UserId of the owner, in place of the NodeId
+    uint64_t counter;   // always 0
+};
+```
+
+The owner of a `USER` SyncUnit is recovered from its id the same way.
+
+How a node obtains the SyncUnit depends on how the user got onto the node:
+
+- **Creating a user**: the user, and thus its SyncUnit, is new and exists on no other node. The node creates the SyncUnit locally: the Lamport clock is set to 1 and the initial, empty snapshot is stored at timestamp `(0, NodeId 0…0)`.
+- **Importing a user**: the SyncUnit already exists on the nodes hosting the user. Creating a fresh, empty SyncUnit would start a diverging history, so the importing node instead looks for an existing node hosting the SyncUnit and joins it (see [Joining](#joining)): it downloads the causally stable snapshot and then all operations after it. Until the join is complete, the SyncUnit is not available on the importing node, and neither is the user's data, such as the contact list.
+
+When a user is removed from a node, its SyncUnit is removed from that node as well.
+
+Joining is not implemented yet: an imported user's SyncUnit stays unavailable.
+
+The SyncUnit currently contains the user's contact list (see [Contacts](contacts.md)). Its operations are signed with the user key; see [Signed Operations](#signed-operations).
+
 ## Node State Locking
 
 Each node has a single global lock, protecting the whole node state. Whenever reading or mutating the node state, the lock needs to be acquired. No blocking operations such as network access is performed while holding the node lock. The data storage is mutated and written while holding the lock.
@@ -26,6 +50,7 @@ The following table gives an overview of the key concepts and terms related to i
 - **user** (user identity): An identity independent of any one node. The same user can be hosted on multiple nodes. A user's `USER` SyncUnit is its replicated data, not the identity itself.
 - **user key pair** (user key material): The Ed25519 key pair whose public key derives the `UserId`; the private key signs user-authored operations.
 - **UserId** (user identifier): A 32-byte identifier derived as `SHA-256(ASCII("p2p-sync:user-id:v1:") || PubKey.bytes())`. Public keys are retained separately wherever signature verification is required.
+- **node configuration** (node key storage): The node key pair is generated when the `node.db` is created and stored as a `NodeConfigurationProto` under root ref handle 3. It never changes afterwards.
 - **guid** (entity identifier): A globally unique identifier, built from a `NodeId` and a counter. The counter is scoped to a node/sync unit, so the id is only unique within its scope. Represented by a `FullGuid` or `ShortGuid`.
 - **`FullGuid`** (full entity identifier): `NodeId[32], counter[8]`, a 40-byte representation of the guid, containing the full `NodeId` an dhte counter
 - **short node ID** (local GUID node component): A mapped 32-bit, node-local number used only in `ShortGuid`. It is not globally meaningful and must not be confused with `NodeId`.
@@ -49,6 +74,12 @@ struct Timestamp {
 The `Timestamp`s are unique and used to order operations within a sync unit, or to determine the latest write for last-write-wins semantics.
 
 ## Operations and Snapshots
+
+### Signed Operations
+
+Operations authored by a user are stored as `SignedOperationProto`s keyed by their `Timestamp`. The `data` field contains the serialized operation (for a `USER` SyncUnit a `UserSyncUnitOperationProto`); the signature is created with the user's private key over the bytes of the timestamp followed by `data`. Binding the timestamp into the signature prevents moving an operation to another position in the history.
+
+When authoring an operation locally, the node increments the SyncUnit clock, builds the timestamp from the new clock value and its own `NodeId`, signs the operation, appends it to the `OperationTree` and applies it to the current state.
 
 ## Active Nodes
 

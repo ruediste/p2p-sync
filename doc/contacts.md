@@ -70,9 +70,12 @@ operation kinds are:
 - `CONTACT_CREATE`: creates a contact with its initial field values. The
   operation carries the complete contact record and is the only operation that
   does so.
-- `CONTACT_UPDATE`: updates one individual field of an existing contact. A text
-  field is cleared with an empty value; the user ID is cleared with an empty
-  byte value. Updates to different fields are independent.
+- `CONTACT_UPDATE`: updates individual fields of an existing contact
+  (`ContactProtoUpdate`). Only the fields present in the update are changed; a
+  local edit records only the fields that actually changed. A text field is
+  cleared with an empty value. The user ID is changed if `hasUserId` is set, and
+  cleared if `userId` is absent or empty. Updates to different fields are
+  independent.
 - `CONTACT_DELETE`: deletes the contact with the given contact ID. Deleting a
   missing contact is a no-op.
 
@@ -97,4 +100,22 @@ Operations are applied in the existing total order: Lamport clock first, then
   becomes unlinked while retaining its other fields.
 
 Malformed contact operations are ignored during replay so that they cannot break
-processing of the rest of the user's history.
+processing of the rest of the user's history. A replayed contact that references
+the owner's own user ID is treated as unlinked.
+
+Inter-node synchronization of the operations is not implemented yet: currently,
+operations are only authored and applied locally.
+
+## Desktop UI
+
+The desktop application has the concept of a **current user**. It is shown in
+the sidebar above the navigation and is selected on the Users page ("Make
+current"). It defaults to the first user of the node and is not persisted.
+
+The Contacts page shows the contact list of the current user as a
+master-detail view. The list on the left shows the contacts ordered by display
+name; the detail on the right edits the selected contact (first and last name,
+email, phone number, user ID as 64 hex digits, notes). Saving records a
+`CONTACT_UPDATE` with the changed fields, deleting a `CONTACT_DELETE`. "New
+contact" switches the detail to an empty form; adding records a
+`CONTACT_CREATE` and selects the new contact.

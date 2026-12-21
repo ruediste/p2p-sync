@@ -41,10 +41,10 @@ public class TimestampP2P implements Comparable<TimestampP2P> {
     public static TimestampP2P fromBytes(byte[] bytes) {
         Objects.requireNonNull(bytes, "bytes");
         if (bytes.length != LENGTH)
-            throw new IllegalArgumentException("Full entity id must contain 40 bytes");
+            throw new IllegalArgumentException("Timestamp must contain " + LENGTH + " bytes");
         return new TimestampP2P(
                 ByteBuffer.wrap(bytes, 0, Long.BYTES).getLong(),
-                NodeId.fromBytes(Arrays.copyOfRange(bytes, Long.BYTES, NodeId.LENGTH)));
+                NodeId.fromBytes(Arrays.copyOfRange(bytes, Long.BYTES, LENGTH)));
     }
 
     public static TimestampP2P fromHex(String hex) {

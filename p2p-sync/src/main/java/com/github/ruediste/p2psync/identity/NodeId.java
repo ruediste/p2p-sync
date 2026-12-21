@@ -8,6 +8,7 @@ import java.util.Objects;
 
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.libp2p.security.CryptoUtils;
+import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 
 public final class NodeId implements Comparable<NodeId> {
     public static final int LENGTH = 32;
@@ -24,6 +25,26 @@ public final class NodeId implements Comparable<NodeId> {
      * bumping the version suffix.
      */
     private static final byte[] DOMAIN = "p2p-sync:node-id:v1:".getBytes(StandardCharsets.US_ASCII);
+
+    public static final KeyType<NodeId> KEY_TYPE = new KeyType<NodeId>() {
+
+        @Override
+        public ByteBuffer serialize(NodeId value) {
+            return ByteBuffer.wrap(value.bytes());
+        }
+
+        @Override
+        public NodeId deserialize(ByteBuffer buffer) {
+            var bytes = new byte[LENGTH];
+            buffer.get(bytes);
+            return fromBytes(bytes);
+        }
+
+        @Override
+        public int keySize() {
+            return LENGTH;
+        }
+    };
 
     private final byte[] bytes;
     private final int hashCode;

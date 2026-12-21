@@ -23,13 +23,15 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.NodeUserConfigs;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
 
 /**
  * The user management actions of the desktop application: creating users,
  * setting labels, and exporting and importing key pairs. Each action reports
  * its outcome in the status bar and notifies the application when the users
- * changed. Must be used on the EDT.
+ * changed. Also keeps track of the current user, whose data (such as the
+ * contacts) the pages show. Must be used on the EDT.
  */
 final class UserActions {
     static final String KEY_FILE_EXTENSION = ".p2pkey";
@@ -40,6 +42,8 @@ final class UserActions {
     private final Supplier<JFrame> frame;
     private final Consumer<String> status;
     private final Runnable usersChanged;
+    /** The selected user; see {@link #currentUser()}. */
+    private UserId currentUser;
 
     UserActions(Node node, Supplier<JFrame> frame, Consumer<String> status, Runnable usersChanged) {
         this.node = Objects.requireNonNull(node);
@@ -50,6 +54,48 @@ final class UserActions {
 
     static String displayName(NodeUserConfigurationProto config) {
         return config.getUserLabel().isBlank() ? "Unnamed user" : config.getUserLabel();
+    }
+
+    /**
+     * The current user: the selected user if it still exists on the node,
+     * otherwise the first user, or {@code null} if the node has no user.
+     */
+    UserId currentUser() {
+        var configs = node.userConfigurations();
+        if (configs.stream().noneMatch(config -> NodeUserConfigs.userId(config).equals(currentUser)))
+            currentUser = configs.isEmpty() ? null : NodeUserConfigs.userId(configs.get(0));
+        return currentUser;
+    }
+
+    /** The configuration of the current user, or {@code null} if there is none. */
+    NodeUserConfigurationProto currentUserConfiguration() {
+        UserId userId = currentUser();
+        return node.userConfigurations().stream()
+                .filter(config -> NodeUserConfigs.userId(config).equals(userId)).findFirst().orElse(null);
+    }
+
+    /** Makes the given user the current user. */
+    void selectUser(UserId userId) {
+        currentUser = userId;
+        usersChanged.run();
+        var config = currentUserConfiguration();
+        if (config != null)
+            status.accept("Switched to user \"" + displayName(config) + "\"");
+    }
+
+    /** Refreshes all pages after the node state changed. */
+    void changed() {
+        usersChanged.run();
+    }
+
+    /** The application window, or {@code null} before it has been created. */
+    JFrame frame() {
+        return frame.get();
+    }
+
+    /** Shows a message in the status bar. */
+    void status(String message) {
+        status.accept(message);
     }
 
     void createUser(String label) {
@@ -130,7 +176,7 @@ final class UserActions {
         }
     }
 
-    private void reportError(String message, Exception error) {
+    void reportError(String message, Exception error) {
         String detail = error.getMessage() == null ? error.toString() : error.getMessage();
         status.accept(message + ": " + detail);
         JOptionPane.showMessageDialog(frame.get(), message + ":\n" + detail, "p2p-sync",
