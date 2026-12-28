@@ -74,7 +74,7 @@ public final class YamuxStream {
     }
 
     public P2PStream asP2PStream(boolean initiator) {
-        return new P2PStream(inputStream, outputStream, initiator, connection.getRemotePeerId());
+        return new P2PStream(inputStream, outputStream, initiator, connection.getRemotePeer());
     }
 
     // ---- read side ----

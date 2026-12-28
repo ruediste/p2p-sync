@@ -15,6 +15,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
@@ -41,6 +42,38 @@ class BTreeStorageTest {
             storage.refCountTree.collectBlocks(offset -> assertEquals(0, storage.getRefPersistedCount(offset)));
         } finally {
             java.nio.file.Files.deleteIfExists(path);
+        }
+    }
+
+    /**
+     * Frees many blocks in a single transaction, so the ref count and free space
+     * trees shrink and grow by whole levels while committing. The file must be
+     * consistent after this and the following commits.
+     */
+    @Test
+    @Tag("integration")
+    void freeingManyBlocksKeepsFileConsistent(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) {
+        String path = tempDir.resolve("many-blocks.db").toString();
+        var config = BTreeConfig.create(AREA, BTreeConfig.KeyType.longs(),
+                BTreeConfig.ValueType.blockRef(DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+        int count = 5000;
+        for (int transaction = 0; transaction < 5; transaction++) {
+            try (var storage = new DataStorage()) {
+                var root = storage.getRootRefHandle(1, config.blockType);
+                storage.open(path);
+                var tree = new BTree<>(storage, config, root.blockOffset);
+                for (long i = 0; i < count && transaction < 2; i++) {
+                    if (transaction == 0)
+                        tree.put(i, storage.writeNewBlock(new DataStorage.ByteArrayBlock(new byte[1]), true));
+                    else
+                        tree.remove(i);
+                }
+                root.blockOffset = tree.rootOffset;
+                storage.commit();
+            }
+            var checked = new DataStorage();
+            checked.getRootRefHandle(1, config.blockType);
+            assertEquals(List.of(), StorageCheck.check(checked, path).errors);
         }
     }
 

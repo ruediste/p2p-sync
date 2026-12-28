@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static com.github.ruediste.p2psync.libp2p.test.TestStreams.readExact;
 
+import java.util.Optional;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
@@ -54,9 +55,9 @@ public class YamuxTest {
             // We still need to pass *something*; a non-null fails on first inbound SYN.
             // Instead, null means we don't handle inbound streams.
             connA = new YamuxSession(streamA.getIn(), streamA.getOut(), true,
-                    null, null);
+                    null, Optional.empty());
             connB = new YamuxSession(streamB.getIn(), streamB.getOut(), false,
-                    null, null);
+                    null, Optional.empty());
         }
 
         void close() {

@@ -2,6 +2,8 @@ package com.github.ruediste.p2psync.ui;
 
 import javax.swing.Box;
 
+import com.github.ruediste.p2psync.user.UserActions;
+
 /**
  * Shown while the node has no user: asks whether to create a new user or to
  * import an existing one.
@@ -18,6 +20,6 @@ final class SetupPage extends Page {
     }
 
     @Override
-    void refresh() {
+    public void refresh() {
     }
 }

@@ -116,6 +116,9 @@ public final class NetworkImpl implements Network {
     @Override
     public CompletableFuture<Connection> connect(PeerId id, Multiaddr... addrs) {
         return CompletableFuture.supplyAsync(() -> {
+            // forget connections closed by the remote peer
+            connections.removeIf(conn -> conn.muxerSession() != null && conn.muxerSession().isClosed());
+
             // Reuse an existing, still-open connection to this peer if present
             for (Connection conn : connections) {
                 if (conn.muxerSession() != null && !conn.muxerSession().isClosed()
@@ -201,6 +204,9 @@ public final class NetworkImpl implements Network {
     @Override
     public CompletableFuture<Void> close() {
         return CompletableFuture.runAsync(() -> {
+            // Close the connections first: the servers close the sockets they
+            // accepted, which looks like an error to sessions still open.
+            closeConnections();
             for (var server : servers.values()) {
                 try {
                     server.close();
@@ -209,12 +215,17 @@ public final class NetworkImpl implements Network {
                 }
             }
             servers.clear();
-            for (Connection conn : connections) {
-                conn.close();
-            }
-            connections.clear();
+            // connections established in the meantime
+            closeConnections();
             executor.shutdown();
         }, executor);
+    }
+
+    private void closeConnections() {
+        for (Connection conn : connections) {
+            connections.remove(conn);
+            closeQuietly(conn);
+        }
     }
 
 }

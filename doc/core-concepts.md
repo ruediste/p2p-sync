@@ -33,7 +33,7 @@ When a user is removed from a node, its SyncUnit is removed from that node as we
 
 Joining is not implemented yet: an imported user's SyncUnit stays unavailable.
 
-The SyncUnit currently contains the user's contact list (see [Contacts](contacts.md)). Its operations are signed with the user key; see [Signed Operations](#signed-operations).
+The SyncUnit currently contains the user's contact list (see [Contacts](contacts.md)) and the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)). Its operations are signed with the user key; see [Signed Operations](#signed-operations).
 
 ## Node State Locking
 
@@ -58,6 +58,36 @@ The following table gives an overview of the key concepts and terms related to i
 
 The goal of the short node ID and the short GUID is to reduce the storage overhead of using the full guid, by mapping the 32 byte nodeId to a much shorter 4 byte local ID. This mapping is local to each node and sync unit, and local IDs are never exchanged between nodes, except potentially during initial snapshot transfers. The short IDs are allocated on-demand. Note that the node entries are never removed (they might live indefinitely in the data), thus the mapping table grows indefinitely, although slowly.
 
+## User Proofs
+
+Many protocols need to know which users a peer hosts, for example to deliver messages or to synchronize a sync unit. The protocol `/p2p-sync/user-proof/1.0.0` is a shared function of the node for this purpose. A peer proves that it hosts a user by showing that it knows the user's private key.
+
+The verifying node (verifier) sends a random nonce together with the ids of up to 100 users. The other node (prover) returns a proof for each of these users it hosts, signed with the key of the user:
+
+```C
+struct UserProofData {
+    char    domain[23];         // ASCII "p2p-sync:user-proof:v1:"
+    uint8_t channelBinding[32]; // Noise handshake hash of this connection
+    uint8_t verifierNodeId[32];
+    uint8_t proverNodeId[32];
+    uint8_t nonce[32];
+    uint8_t userId[32];
+};
+```
+
+Each side takes the channel binding and the node ids from its own end of the connection, never from received data. The channel binding is the final hash of the Noise handshake. It covers all keys of the handshake, including a fresh ephemeral key of each side, so it is the same on both ends and different for every connection.
+
+If a node forwards the challenge to a node which really hosts the user, that node signs the handshake hash and node ids of _its_ connection to the forwarding node. The verifier expects those of its own connection and rejects the proof. For the same reason, a proof cannot be used on a later connection.
+
+Proofs are remembered for the connection they were made on, and are shared by all protocols using that connection. A user which was not proven is asked for again after five minutes, or on a new connection.
+
+A proof only shows that the peer knows the key of the user. It does not show that the user's sync units are available on the peer: an imported user is proven even if its USER SyncUnit has not been joined yet.
+
+Known limitations:
+
+- Each challenged node learns which users the verifier is interested in.
+- Everybody who knows a `UserId` can determine whether a reachable node hosts that user. The other users of the node are not revealed.
+
 ## Distributed Clocks and Ordering
 
 Each SyncUnit typically maintains a 64-bit Lamport clock. A node increments the unit clock for every operation it authors in that unit. Received operations advance the unit clock to at least the received value.
@@ -75,11 +105,26 @@ The `Timestamp`s are unique and used to order operations within a sync unit, or 
 
 ## Operations and Snapshots
 
+### Operation Parts
+
+An operation consists of a list of parts. Part 0 is the operation object, a protobuf message. It is small enough to be loaded into memory. It can be followed by data parts of any size, such as the attachments of a message or the content of a file. Their meaning depends on the operation.
+
+Applying an operation does not read the data parts. If they become part of the state, they are copied by reference (see [Copying Blobs](data-storage.md#copying-blobs)).
+
 ### Signed Operations
 
-Operations authored by a user are stored as `SignedOperationProto`s keyed by their `Timestamp`. The `data` field contains the serialized operation (for a `USER` SyncUnit a `UserSyncUnitOperationProto`); the signature is created with the user's private key over the bytes of the timestamp followed by `data`. Binding the timestamp into the signature prevents moving an operation to another position in the history.
+Operations authored by a user are identified by their `Timestamp`. Part 0 is a `SignedOperationProto`: its `data` field contains the serialized operation (for a `USER` SyncUnit a `UserSyncUnitOperationProto`), its `signature` field the signature. The signature is created with the user's private key over the following bytes:
 
-When authoring an operation locally, the node increments the SyncUnit clock, builds the timestamp from the new clock value and its own `NodeId`, signs the operation, appends it to the `OperationTree` and applies it to the current state.
+```
+"p2p-sync:operation:v1:" || timestamp || contentHash
+contentHash = SHA-256(length(data) || data || length(part 1) || part 1 || ...)
+```
+
+The lengths are 8 bytes, big endian. Using a hash allows signing and verifying large parts without loading them into memory.
+
+Binding the timestamp into the signature prevents moving an operation to another position in the history. The prefix prevents using a signature created for another purpose as an operation: everything signed with a user key starts with a different prefix.
+
+When authoring an operation locally, the node increments the SyncUnit clock, builds the timestamp from the new clock value and its own `NodeId`, signs the operation, appends it to the operation list and applies it to the current state.
 
 ## Active Nodes
 
@@ -145,14 +190,16 @@ Once all nodes have acknowledged the leaving status, the B phase is started, in 
 
 This section describes how sync units which use operation based synchronization store and manage operations and state snapshots. Each sync unit defines a data structure stored in the data storage representing a snapshot. Then, each sync unit keeps track of
 
-- `OperationTree`: Keeps track of the operations performed on the sync unit
+- `OperationList`: The operations of the sync unit, both applied and received ones. A `BlobPartMap` (see [Blob Parts](data-storage.md#blob-parts)) with the operation timestamp as key
 - `SnapshotTree`: References a snapshot after a certain number of operations in order to enable quick operation revert/redo.
-- `OperationStagingTree`: Contains operations retrieved from other peers, which have not yet been applied to the `Operation` and `SnapshotTree`
-- `CurrentState`: Snapshot containing the current state of the sync unit, after applying all operations in the `OperationTree`
+- `OperationReceiveStates`: Contains an entry for each operation in the `OperationList` which was retrieved from another node and has not been applied yet
+- `CurrentState`: Snapshot containing the current state of the sync unit, after applying all operations of the `OperationList` without an entry in the `OperationReceiveStates`
+
+Note: retrieving and merging operations from other nodes is not implemented yet. Only the storage exists: `OperationList` can store received data and verify complete operations.
 
 In order to incorporate operations received from other nodes, the state of the sync unit has to be reversed to a state before the new operations are applied. This is achieved by periodically keeping snapshots of state.
 
-The key of each entry is an operation timestamp. The value is the root block offset of the snapshot root block, representing the state of the file system AFTER applying the operation.
+The key of each entry of the `SnapshotTree` is an operation timestamp. The value is the root block offset of the snapshot root block, representing the state of the file system AFTER applying the operation.
 
 When a fresh sync unit is created, the lamport clock is set to 1, and an initial snapshot at operation 0 of the empty sync unit is created. This ensures that there is always a baseline snapshot to revert to when incorporating new operations.
 
@@ -166,7 +213,12 @@ struct SnapshotValue {
 };
 ```
 
-When a new operation is created locally, it is appended to the operation tree and applied to the current state. This is possible, since by definition the new operation comes after all other known operations. However, operations retrieved from other nodes are first stored in the operation staging tree and only periodically applied to the operation tree and the snapshot tree, as doing so requires reverting to a state before the new operations an applying all later operations.
+When a new operation is created locally, it is appended to the operation list and applied to the current state. This is possible, since by definition the new operation comes after all other known operations. Operations retrieved from other nodes are only merged periodically, as this requires reverting to an earlier state and applying all later operations again:
+
+1. Determine the earliest operation which is ready to be merged.
+2. Remove all snapshots at or after this operation, and revert to the latest remaining one.
+3. Remove the receive states of all ready operations.
+4. Apply all operations after the snapshot in order, skipping those which still have a receive state.
 
 ### Operation Retrieval
 
@@ -174,12 +226,38 @@ The goal of each node is to retrieve all operations of all other nodes. Operatio
 
 To request operations from a peer, a node sends a list of node ids / clock pairs. The peer responds with the next operations (per node) which are stored on the peer.
 
-Each node maintains an `OperationStagingTree`, structured exactly like the `OperationTree`. It contains all operations which have been retrieved completely, but not yet merged into the file system. The staging tree is merged with the file system periodically.
+Retrieved data is written directly to the `OperationList`, so it does not have to be moved when the operation is merged. Until then, the operation has an entry in the `OperationReceiveStates`, mapping its timestamp to one of these states:
 
-When a node requests operations from a peer, the peer responds with a list of operations. All operations but the last have to be complete. The data of the last operation may be truncated. All operations are added directly to the `OperationStagingTree` and their corresponding maximum retrieved clock values are updated in the `ActiveNodeInfo`.
+- **receiving**: contains the part number and the offset within the part up to which the operation has been retrieved.
+- **ready**: the operation is complete and its signature has been verified, but it has not been merged yet.
 
-Incomplete operations are stored in the `OperationStagingTree` as well. Additional requests are sent to the same or other peers, requesting the remaining data of the incomplete operation. Note that no additional operations from a node are retrieved until its incomplete operation has been fully retrieved.
+A peer responds with a list of operations. All operations but the last have to be complete. The data of the last operation may be truncated at any position in any part. The remaining data is requested from the same or another peer, starting at the position in the receive state. No further operations of a node are retrieved until its incomplete operation has been retrieved completely.
+
+Once an operation is complete, its signature is verified. If it is valid, the operation becomes ready and the maximum retrieved clock value in the `ActiveNodeInfo` is updated. Otherwise, the operation is removed and retrieved again.
 
 ### Log Truncation
 
-For log truncation, we need to determine the causally stable timestamp. This can easily be achieved by creating operation timestamps from the `maximumOperationClock` of the active node info (combined with the corresponding node id) and taking the minimum across all active nodes. Then a snapshot is created for that timestamp, and all operations older than the causally stable timestamp can be safely truncated.
+The operation log is used for two purposes: replaying operations when an earlier one is merged, and supplying other nodes with the operations they are missing. An operation can only be removed when it is not needed for either of them.
+
+**Replaying.** The operations of a node have increasing clock values and are retrieved in order. The stable timestamp is the minimum of the `maximumOperation` of all active nodes: no operation before it can arrive anymore. The history up to there is final, so a snapshot can be created for the stable timestamp, and it is never necessary to revert to an earlier state. Ready operations up to that timestamp have to be merged first.
+
+**Supplying other nodes.** The stable timestamp only describes what the local node has received, not what the other nodes have. In the following example, the stable timestamp of node A is 5. If A removed its operations up to 5, B could not retrieve 4 and 5 anymore:
+
+| Node | Maximum operation known to A | Operations of A received by that node |
+| ---- | ---------------------------- | ------------------------------------- |
+| A    | 5                            |                                       |
+| B    | 20                           | up to 3                               |
+| C    | 12                           | up to 5                               |
+
+Therefore, each node regularly authors an `ACKNOWLEDGE` operation, which contains the maximum clock value it has received from each node. An operation can be removed once **every active node has acknowledged it**. In the example, A may only remove its operations up to 3.
+
+This also implies that the operation is not after the stable timestamp: receiving an operation advances the clock of a node, so its acknowledgment always has a higher clock value than the acknowledged operation.
+
+In addition, it answers whether a node can still author operations without knowing a given operation `X`. As the operations of a node are retrieved in order, its acknowledgment of `X` arrives after everything it authored before. Once all active nodes have acknowledged `X` and the retrieved operations are merged, all operations authored without knowing `X` are part of the state. This is used to remove data which concurrent operations might refer to, see [Drafts](messages.md#drafts).
+
+- A node only authors an acknowledgment if it received operations other than acknowledgments since the last one. Otherwise, the nodes would acknowledge each other's acknowledgments forever.
+- Acknowledgments also advance the stable timestamp if a node does not author any other operations.
+- A node which is offline blocks the truncation until it returns or leaves the set of active nodes.
+- A joining node has to be added to the active nodes before it receives the snapshot, so no operations it needs are removed.
+
+Note: neither truncation nor acknowledgments are implemented yet.

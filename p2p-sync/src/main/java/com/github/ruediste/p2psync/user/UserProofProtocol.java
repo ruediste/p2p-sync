@@ -1,0 +1,188 @@
+package com.github.ruediste.p2psync.user;
+
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.libp2p.core.P2PStream;
+import com.github.ruediste.p2psync.libp2p.core.PeerId;
+import com.github.ruediste.p2psync.libp2p.core.RemotePeer;
+import com.github.ruediste.p2psync.libp2p.mux.MuxerSession;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.RequestProtocol;
+import com.github.ruediste.p2psync.proto.Sync.UserProofProto;
+import com.github.ruediste.p2psync.proto.Sync.UserProofRequest;
+import com.github.ruediste.p2psync.proto.Sync.UserProofResponse;
+import com.google.protobuf.ByteString;
+
+/**
+ * Determines which users a peer hosts, see {@code doc/core-concepts.md}. The
+ * peer proves that it knows the private key of a user. Proofs are bound to the
+ * connection, and are remembered for it. They are shared by all other protocols
+ * using the connection.
+ */
+public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
+    public static final String PROTOCOL = "/p2p-sync/user-proof/1.0.0";
+
+    static final int MAX_USERS_PER_REQUEST = 100;
+
+    private static final Logger LOG = LoggerFactory.getLogger(UserProofProtocol.class);
+    private static final long NOT_HOSTED_TTL_NANOS = TimeUnit.MINUTES.toNanos(5);
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** What is known about the users hosted at the other end of a connection. */
+    private static final class HostedUsers {
+        final PeerId peer;
+        final Set<UserId> proven = new HashSet<>();
+        /** Users which were not proven, with the time ({@link System#nanoTime()}) of the challenge. */
+        final Map<UserId, Long> notHosted = new HashMap<>();
+
+        HostedUsers(PeerId peer) {
+            this.peer = peer;
+        }
+    }
+
+    private final Node node;
+    private final NodeId nodeId;
+    private final Map<MuxerSession, HostedUsers> hostedUsers = new ConcurrentHashMap<>();
+
+    public UserProofProtocol(Node node) {
+        super(PROTOCOL, UserProofRequest.parser());
+        this.node = node;
+        this.nodeId = node.nodeId();
+    }
+
+    // ------------------------------------------------------------------
+    // Verifier
+    // ------------------------------------------------------------------
+
+    /**
+     * Determines which of the given users are hosted by the node at the other end
+     * of the connection, challenging it to prove the ones not known yet.
+     *
+     * @return the users proven on this connection
+     */
+    public Set<UserId> hostedUsers(Connection connection, Collection<UserId> userIds) {
+        HostedUsers hosted = knownUsers(connection);
+        var unknown = new ArrayList<UserId>();
+        synchronized (hosted) {
+            long now = System.nanoTime();
+            hosted.notHosted.values().removeIf(since -> now - since > NOT_HOSTED_TTL_NANOS);
+            for (UserId userId : new LinkedHashSet<>(userIds)) {
+                if (!hosted.proven.contains(userId) && !hosted.notHosted.containsKey(userId))
+                    unknown.add(userId);
+            }
+        }
+        for (int i = 0; i < unknown.size(); i += MAX_USERS_PER_REQUEST) {
+            var requested = unknown.subList(i, Math.min(unknown.size(), i + MAX_USERS_PER_REQUEST));
+            var proven = requestProofs(connection, requested);
+            synchronized (hosted) {
+                hosted.proven.addAll(proven);
+                for (UserId userId : requested) {
+                    if (!proven.contains(userId))
+                        hosted.notHosted.put(userId, System.nanoTime());
+                }
+            }
+        }
+        synchronized (hosted) {
+            var result = new HashSet<>(userIds);
+            result.retainAll(hosted.proven);
+            return result;
+        }
+    }
+
+    private Set<UserId> requestProofs(Connection connection, List<UserId> userIds) {
+        byte[] nonce = new byte[UserProofs.NONCE_LENGTH];
+        RANDOM.nextBytes(nonce);
+        var request = UserProofRequest.newBuilder().setNonce(ByteString.copyFrom(nonce));
+        userIds.forEach(userId -> request.addUserIds(userId.toProto()));
+        var response = exchange(connection, request.build(), UserProofResponse.parser());
+
+        // Everything but the nonce is taken from our own end of the connection
+        var context = new UserProofs.Context(connection.secureSession().getChannelBinding(), nodeId,
+                NodeId.fromPublicKey(connection.secureSession().getRemotePubKey()), nonce);
+        var result = new HashSet<UserId>();
+        for (UserProofProto proof : response.getProofsList()) {
+            UserId userId;
+            try {
+                userId = UserProofs.verify(context, proof);
+            } catch (IllegalArgumentException e) {
+                LOG.warn("Peer {} sent an invalid user proof: {}",
+                        connection.secureSession().getRemoteId(), e.getMessage());
+                continue;
+            }
+            if (userIds.contains(userId))
+                result.add(userId);
+        }
+        return result;
+    }
+
+    /** Whether the user has been proven on this connection. Does not send a request. */
+    public boolean isProven(Connection connection, UserId userId) {
+        HostedUsers hosted = knownUsers(connection);
+        synchronized (hosted) {
+            return hosted.proven.contains(userId);
+        }
+    }
+
+    /** Forgets the proof of a user the peer does not host anymore. */
+    public void forgetProof(Connection connection, UserId userId) {
+        HostedUsers hosted = knownUsers(connection);
+        synchronized (hosted) {
+            hosted.proven.remove(userId);
+        }
+    }
+
+    /** Forgets which users the peer does not host, so they are asked for again. */
+    public void forgetNotHosted(PeerId peer) {
+        for (HostedUsers hosted : hostedUsers.values()) {
+            if (hosted.peer.equals(peer)) {
+                synchronized (hosted) {
+                    hosted.notHosted.clear();
+                }
+            }
+        }
+    }
+
+    private HostedUsers knownUsers(Connection connection) {
+        hostedUsers.keySet().removeIf(MuxerSession::isClosed);
+        return hostedUsers.computeIfAbsent(connection.muxerSession(),
+                session -> new HostedUsers(connection.secureSession().getRemoteId()));
+    }
+
+    // ------------------------------------------------------------------
+    // Prover
+    // ------------------------------------------------------------------
+
+    @Override
+    protected UserProofResponse handle(P2PStream stream, UserProofRequest request) {
+        RemotePeer verifier = stream.getRemotePeer()
+                .orElseThrow(() -> new IllegalStateException("The connection is not secured"));
+        if (request.getUserIdsCount() > MAX_USERS_PER_REQUEST)
+            throw new IllegalArgumentException("Too many users in the request");
+        // Everything but the nonce is taken from our own end of the connection
+        var context = new UserProofs.Context(verifier.channelBinding(),
+                NodeId.fromPublicKey(verifier.publicKey()), nodeId, request.getNonce().toByteArray());
+        var userIds = new LinkedHashSet<UserId>();
+        request.getUserIdsList().forEach(userId -> userIds.add(UserId.fromProto(userId)));
+
+        var response = UserProofResponse.newBuilder();
+        for (var userKey : node.hostedUserKeys(userIds))
+            response.addProofs(UserProofs.create(context, userKey));
+        return response.build();
+    }
+}

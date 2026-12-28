@@ -1,0 +1,775 @@
+# Messages
+
+This document describes direct messages between users: their storage in the USER
+SyncUnit, the protocol handing them over to nodes of the recipient, and the
+security properties.
+
+## Overview
+
+A user sends a message to another user, identified by its `UserId`. A message
+contains text and optionally attachments. The message is stored in the outbox of the
+sender. Each node hosting the sender looks for nodes hosting the recipient and hands
+the message over. The recipient's node returns a receipt signed by the recipient, and
+the message moves from the outbox to the sent messages.
+
+- Messages from any sender are accepted. The contact list only resolves user ids
+  to names.
+- A message to a user of the same node is delivered immediately, without network. If this
+  fails, the message remains in the outbox and is tried again while the network is running.
+- A message to oneself is put into the sent messages and the inbox by a single
+  operation. It is marked as read already.
+
+## Message Structure
+
+A message consists of numbered parts. Part 0 is the message object, a `MessageProto`.
+It contains the metadata of the message. The other parts contain the content:
+
+| Part         | Content                                                                      |
+| ------------ | ---------------------------------------------------------------------------- |
+| 0            | the message object                                                           |
+| 1            | the text in UTF-8; always present, but can be empty if there are attachments |
+| 2 and higher | the file attachments, one part each, which can be multiple GB in size        |
+
+The same `MessageProto` is used in the outbox, the sent messages, the inbox and for
+the transfer:
+
+| Field                         | Present in | Signed |
+| ----------------------------- | ---------- | ------ |
+| message id, sender, recipient | everywhere | yes    |
+| send time                     | everywhere | yes    |
+| attachment list               | everywhere | yes    |
+| sender public key, signature  | everywhere | no     |
+| receipt                       | sent       | no     |
+| receive time                  | inbox      | no     |
+
+The fields which are not signed are optional.
+
+### Attachments
+
+The attachment list describes all attachments in order. There are two kinds:
+
+- **File**: the entry contains the file name, the media type and the size in bytes. The
+  content is stored in a separate part: the first file is part 2, the second one part 3,
+  and so on.
+- **Structured attachment**: small data interpreted by the application, stored directly
+  in the entry. This will be used for invites to join a sync unit, for example a shared
+  folder. For now, there is only a `SampleInvite` containing a short text.
+
+The file name is chosen by the sender and must not be trusted. When saving an
+attachment, it is only used as a suggestion, after removing any path.
+
+## Signatures
+
+| Structure                   | Signed by | Signed bytes                                |
+| --------------------------- | --------- | ------------------------------------------- |
+| `MessageProto`              | sender    | `p2p-sync:message:v1:` \|\| content hash    |
+| `SignedMessageReceiptProto` | recipient | `p2p-sync:message-receipt:v1:` \|\| receipt |
+
+The content hash is the SHA-256 hash of the serialized message object, followed by all
+other parts. Each of them is preceded by its length, as for
+[operations](core-concepts.md#signed-operations). For the hash, the message object is
+serialized with all fields removed which are not signed.
+
+A `UserId` is a hash of the public key, so each structure carries the public key of
+the signer. The verifier checks that the key belongs to the expected user, then the
+signature. The distinct prefixes prevent using a signature for another purpose.
+
+The message id is a `FullGuid` which is only unique within the USER SyncUnit of the
+sender. Globally, a message is identified by the sender and the message id.
+
+## Storage
+
+All data is stored in the USER SyncUnit, in two kinds of structures:
+
+- **Maps** (`BlobPartMap`, see [Blob Parts](data-storage.md#blob-parts)) contain the
+  content. Each entry consists of numbered parts: part 0 is a small protobuf object
+  describing the entry, the following parts are blobs of any size with the text and the
+  files.
+- **Trees** (`BTree`) contain small values only, and are used to find or order the entries
+  of the maps.
+
+They belong to one of three areas:
+
+| Area             | Maps and trees                                                          | Replicated                     |
+| ---------------- | ----------------------------------------------------------------------- | ------------------------------ |
+| Operation log    | `operations`                                                            | yes                            |
+| Current state    | `outbox`, `sent`, `inbox`, `drafts`, `draftAttachments` and their trees | calculated from the operations |
+| Partial messages | `partialMessages`, `partialMessageStates`                               | no, local to the node          |
+
+The same content usually passes through several maps, see
+[The Path of the Content](#the-path-of-the-content). It is passed on by reference (see
+[Copying Blobs](data-storage.md#copying-blobs)), so the data blocks are stored only once.
+Only parts below 2 KiB are stored in the entry itself and are actually copied.
+
+### Messages
+
+| Map      | Key                              | Part 0                               | Part 1 | Parts 2 and higher |
+| -------- | -------------------------------- | ------------------------------------ | ------ | ------------------ |
+| `outbox` | send time, message id            | `MessageProto`                       | text   | one file each      |
+| `sent`   | send time, message id            | `MessageProto` with the receipt      | text   | one file each      |
+| `inbox`  | receive time, sender, message id | `MessageProto` with the receive time | text   | one file each      |
+
+The parts are those of the [Message Structure](#message-structure). The name, media type and
+size of a file, as well as the structured attachments, are in the attachment list of the
+`MessageProto`. A message to oneself has no receipt.
+
+The keys start with the wall clock time, so the messages are ordered by it. The message id
+breaks ties. As the time is not known when looking for a message, two trees locate it by its
+id:
+
+| Tree            | Key                | Value                                                                                      |
+| --------------- | ------------------ | ------------------------------------------------------------------------------------------ |
+| `outgoingIndex` | message id         | send time, whether the message was delivered: it is in `sent` if so, otherwise in `outbox` |
+| `inboxIndex`    | sender, message id | receive time, state: unread, read or deleted                                               |
+
+A repeated delivery is detected using the `inboxIndex` alone, without reading any
+message. The index entry of a deleted message is kept, so a repeated delivery
+does not bring the message back, and still results in the same receipt.
+
+The number of unread messages is stored next to the `inboxIndex` and updated with each
+change of a state, so it is available without reading the index.
+
+The number of messages is not limited, so the maps are only read in pages, starting at the
+position (time, message id) of the last message of the previous page. Listing messages
+only reads the message objects and the beginning of the texts, not the file attachments.
+
+### Drafts and Their Attachments
+
+| Map or tree        | Key                               | Part 0 or value                                                                         | Part 1                                       |
+| ------------------ | --------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `drafts`           | draft id                          | `DraftProto`: recipient, time of the last change, list of attachment ids                | text                                         |
+| `draftAttachments` | attachment id                     | `DraftAttachmentProto`: draft id, description of the attachment, whether it was removed | the file; missing for structured attachments |
+| `draftTimes`       | time of the last change, draft id | empty; used to read the drafts in pages, latest first                                   |                                              |
+
+In contrast to a message, the attachments of a draft are not parts of the draft itself. They
+have their own entries in `draftAttachments`, as they are added and removed individually,
+possibly on several nodes at the same time:
+
+- **Adding** an attachment creates an entry in `draftAttachments` and adds its id to the
+  list in `drafts`. The list also defines the order of the attachments.
+- **Showing** a draft reads the list, and part 0 of each attachment for its name and size.
+- **Removing** an attachment removes its id from the list. The entry of a structured
+  attachment is removed as well. The entry of a file is only marked as removed and keeps its
+  content, as a `MESSAGE_SEND` of another node might still need it, see
+  [Removing files](#drafts).
+- **Sending** the draft builds the message: the descriptions become the attachment list of
+  the `MessageProto`, and each file (part 1 of its entry) becomes the next part of the
+  message, starting with part 2. The entries of the draft and its attachments are removed.
+
+### Partial Messages
+
+Storing a large message takes a while and must not happen in a single transaction. The
+map `partialMessages` contains the data until it is complete and an operation takes it over.
+Despite the name, this can also be just the text or a file of a draft:
+
+| Used for            | Key                | Part 0         | Part 1                                   | Parts 2 and higher |
+| ------------------- | ------------------ | -------------- | ---------------------------------------- | ------------------ |
+| Changing a draft    | owner, new guid    |                | the new text, or the file being attached |                    |
+| Sending a draft     | owner, new guid    |                | the text                                 |                    |
+| Receiving a message | sender, message id | `MessageProto` | text                                     | one file each      |
+
+- **Changing a draft**: the text or the file is copied chunk by chunk, while calculating the
+  content hash. Then the operation is created.
+- **Sending a draft**: the entry gets a copy of the text by reference, so changing the draft
+  in the meantime has no effect. Then the `MESSAGE_SEND` operation is created.
+- **Receiving**: the received data is appended. The tree `partialMessageStates` contains the
+  position reached (part number, offset) and the time of the last change, with the same key.
+  After an interruption, the transfer continues there. Once the message is complete and its
+  signature has been verified, the `MESSAGE_RECEIVE` operation is created. A message of
+  another user of the same node is copied by reference from the `outbox` of the sender
+  instead, and has no position.
+
+The partial message is removed after the operation has taken over the data. If this does not
+happen, those of the owner are removed when the node starts. Others are removed if no data
+has been received for 7 days, or if the signature is not valid.
+
+### The Path of the Content
+
+The map `operations` contains the signed operations with their timestamp as key: part 0 is
+the operation object, the following ones are its data parts (see [Operations](#operations)).
+The following example shows where the content is stored when a file is attached to a draft
+and the draft is sent.
+
+On the node of the sender:
+
+| Step                               | Content is stored in                                                                                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The file is copied                 | `partialMessages`: part 1 is the file                                                                                                                          |
+| `DRAFT_ADD_ATTACHMENT` is recorded | `operations`: part 0 contains the description, part 1 is the file. The partial message is removed                                                              |
+| ... and applied                    | `draftAttachments`: part 0 contains the description, part 1 is the file. `drafts`: the attachment id is added to part 0                                        |
+| The draft is sent                  | `partialMessages`: part 1 is the text from `drafts`                                                                                                            |
+| `MESSAGE_SEND` is recorded         | `operations`: part 0 contains the `MessageProto` and the ids of the attached files, part 1 is the text. The partial message is removed                         |
+| ... and applied                    | `outbox`: part 0 is the `MessageProto`, part 1 the text from the operation, part 2 the file from `draftAttachments`. The draft and its attachments are removed |
+| `MESSAGE_DELIVERED` is applied     | `sent`: all parts from the `outbox`, the receipt is added to part 0. The message is removed from the `outbox`                                                  |
+
+On the node of the recipient:
+
+| Step                          | Content is stored in                                                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| The message is received       | `partialMessages`: parts 0 to 2, `partialMessageStates`: the position reached                                                              |
+| `MESSAGE_RECEIVE` is recorded | `operations`: part 0 contains the `MessageProto` and the receive time, part 1 is the text, part 2 the file. The partial message is removed |
+| ... and applied               | `inbox`: part 0 is the `MessageProto`, part 1 the text, part 2 the file                                                                    |
+
+As the operation log refers to the same data blocks, deleting a message does not free the
+space of its content as long as the operation exists.
+
+## Drafts
+
+Messages are written as drafts, and each message is sent from a draft. Drafts are part of
+the replicated state, so they are available on all nodes of the user. They are never sent
+to other users. A draft consists of an optional recipient, the text and the attachments.
+Each attachment has its own id. Its content never changes.
+
+A file is copied when it is attached. The original can be changed or deleted afterwards.
+
+**Sending.** The message gets the id of the draft, and `MESSAGE_SEND` removes the draft.
+The operation contains the text as data part, but only the ids of the attached files, so
+the files are transferred only once between the nodes of the user. The draft itself is
+not referenced, as its text and attachments can be changed concurrently.
+
+**Conflicts.**
+
+- The later change of the recipient or the text wins, each on its own. The other text is
+  lost.
+- Attachments added concurrently are all kept.
+- Changes to a draft which has been sent or deleted are ignored.
+- If a draft is sent by several nodes, only the first `MESSAGE_SEND` takes effect. The
+  recipient keeps only the message which arrives first, as they have the same id. If the
+  recipients differ, both of them receive the message, but only one is among the sent
+  messages.
+- If a draft is sent on one node while it is deleted or a file is removed on another one,
+  the message is sent, including the file.
+
+**Removing files.** Because of the last rule, a removed file is only hidden. The same
+applies to the files of a deleted draft, and to a file added to a draft which has been
+deleted concurrently. The content can be removed once every active node has acknowledged
+the operation which removed the file (see
+[Log Truncation](core-concepts.md#log-truncation)), as no `MESSAGE_SEND` can refer to it
+anymore. This is not implemented yet. It costs little space, as the content is shared
+with the operation log. The files of a sent draft are removed from `draftAttachments` at
+once, as another `MESSAGE_SEND` of the same draft has no effect.
+
+Each time a draft is saved, the operation log grows by the whole text. The desktop
+application therefore only saves a draft when leaving the form, before sending, and every
+30 seconds while there are changes.
+
+## Operations
+
+| Operation           | Effect                                                                                         |
+| ------------------- | ---------------------------------------------------------------------------------------------- |
+| `MESSAGE_SEND`      | Removes the draft and adds the message to the outbox; if to oneself, to the sent and inbox     |
+| `MESSAGE_DELIVERED` | Moves the message from the outbox to the sent messages, together with the receipt              |
+| `MESSAGE_RECEIVE`   | Adds the message to the inbox as unread, using the receive time of the operation               |
+| `MESSAGE_MARK_READ` | Marks a message of the inbox as read                                                           |
+| `MESSAGE_DELETE`    | Removes a message from the inbox, or from the outbox (canceling the delivery) or sent messages |
+
+| Operation                 | Effect                                                 |
+| ------------------------- | ------------------------------------------------------ |
+| `DRAFT_CREATE`            | Creates a draft with a text and optionally a recipient |
+| `DRAFT_UPDATE`            | Changes the recipient, the text or both                |
+| `DRAFT_ADD_ATTACHMENT`    | Adds a file or a structured attachment                 |
+| `DRAFT_REMOVE_ATTACHMENT` | Removes an attachment                                  |
+| `DRAFT_DELETE`            | Deletes a draft together with its attachments          |
+
+### Content of the Operations
+
+An operation is stored in the map `operations`. Part 0 is the operation object. Texts and
+files are data parts, or the operation refers to content stored by an earlier one:
+
+| Operation                 | Operation object (part 0)                                    | Part 1                                       | Parts 2 and higher               |
+| ------------------------- | ------------------------------------------------------------ | -------------------------------------------- | -------------------------------- |
+| `DRAFT_CREATE`            | draft id, recipient, time                                    | text                                         |                                  |
+| `DRAFT_UPDATE`            | draft id, new recipient if changed, time                     | new text; missing if not changed             |                                  |
+| `DRAFT_ADD_ATTACHMENT`    | draft id, attachment id, description of the attachment, time | the file; missing for structured attachments |                                  |
+| `DRAFT_REMOVE_ATTACHMENT` | attachment id, time                                          |                                              |                                  |
+| `DRAFT_DELETE`            | draft id                                                     |                                              |                                  |
+| `MESSAGE_SEND`            | `MessageProto`, ids of the attached files                    | text                                         |                                  |
+| `MESSAGE_RECEIVE`         | `MessageProto`, receive time                                 | text                                         | one file each, as in the message |
+| `MESSAGE_DELIVERED`       | receipt                                                      |                                              |                                  |
+| `MESSAGE_MARK_READ`       | sender, message id                                           |                                              |                                  |
+| `MESSAGE_DELETE`          | box (inbox or outgoing), sender, message id                  |                                              |                                  |
+
+An attachment is thus stored in different ways:
+
+| Operation              | File                                                                                                           | Structured attachment              |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `DRAFT_ADD_ATTACHMENT` | name, media type and size in the operation object, data in part 1                                              | completely in the operation object |
+| `MESSAGE_SEND`         | name, media type and size in the attachment list of the `MessageProto`, reference to the data by attachment id | completely in the attachment list  |
+| `MESSAGE_RECEIVE`      | name, media type and size in the attachment list of the `MessageProto`, data in part 2 and higher              | completely in the attachment list  |
+
+**References in `MESSAGE_SEND`.** The operation contains one attachment id for each file in
+the attachment list, in the same order. Structured attachments have no id there. The data is
+taken from `draftAttachments`, where `DRAFT_ADD_ATTACHMENT` has put it. All nodes of the user
+have it already, so it is not transferred again. The operation is ignored if a file is
+missing, belongs to another draft, or if its name, media type or size differ from the
+attachment list.
+
+`MESSAGE_RECEIVE` contains the data itself, as the other nodes of the recipient do not have
+it yet.
+
+Applying an operation copies the content by reference to the current state, see
+[The Path of the Content](#the-path-of-the-content).
+
+### Replay
+
+Replay is deterministic: all times are taken from the operations. The first
+`MESSAGE_RECEIVE` of a message wins. Operations which are malformed, contain a receipt
+with an invalid signature, do not involve the owner in the expected role, or refer to a
+missing message are ignored.
+
+The signature of a message is verified before the operation is created. It is not
+verified again on replay, as this would require reading all parts. The other nodes
+of the user rely on the signature of the operation, which covers the data parts too.
+
+## Protocol
+
+A message is only sent to a node which has proven that it hosts the recipient, see
+[User Proofs](core-concepts.md#user-proofs). `MessageProtocol.deliver` refuses to send a
+message to a recipient not proven on the given connection.
+
+The protocol `/p2p-sync/message/1.0.0` uses one stream per message. Requests and
+responses are protobuf messages, each preceded by its length (4 bytes, big endian).
+
+1. **Offer.** The sending node sends the id of the message, together with the sender and
+   the recipient. The message id is only unique per sender, and the recipient determines
+   the USER SyncUnit. The receiving node returns one of the following:
+   - the receipt, if the message has been received before
+   - a reason for rejection, for example if the USER SyncUnit of the recipient is not
+     available. In this case nothing is transferred.
+   - the position (part number, offset) to start from. This is the start of part 0, the
+     message object, unless a part of the message has been received before.
+
+   The same message is only received once at a time. Another offer of it is rejected in
+   the meantime.
+
+2. **Transfer.** The sending node streams the parts from this position on, one after the
+   other. All parts, including the message object, are divided into chunks of up to 64 KiB.
+   The receiving node ends the transfer if a chunk is larger.
+   Each chunk is a protobuf message containing the part number, the data, and whether it
+   is the last chunk of the part. The receiving node checks the message object once part 0
+   is complete. If it is malformed or does not match the offer, the node rejects the
+   message without waiting for the other parts. It also rejects the message as soon as
+   the message object exceeds the limit below, or a file attachment exceeds the size given
+   in the attachment list.
+3. **Receipt.** The receiving node verifies the signature, saves the message and returns
+   the receipt, or a reason for rejection. Verifying a large message takes a while. The
+   receiving node regularly tells the sending node that it is still working on it.
+
+If a message is rejected during the transfer, the sending node stops sending.
+
+If the message is rejected because of its content, for example because the signature is
+not valid, the partial message is discarded and the next attempt starts from the
+beginning.
+
+The receiving node collects up to 1 MiB of data before writing it to the partial message,
+as each write is a separate transaction. After an interruption, at most this data has to
+be sent again. The node lock is only held while reading or writing the storage, not while
+waiting for the network. If the message is deleted by the sender during the transfer, the
+transfer is aborted.
+
+Limits: 1000 attachments per message, 1 MiB for the message object, 30 seconds without
+any progress. The size of the text and the attachments is not limited. A draft which
+reached the maximum number of attachments does not accept more. If several nodes exceed
+the limit together, attachments have to be removed before the draft can be sent.
+
+The proof does not show that the node stores the message. Only the receipt does, so a
+message remains in the outbox until a valid receipt has been received.
+
+### Known Limitations
+
+- The limitations of the [User Proofs](core-concepts.md#user-proofs) apply: each node
+  which is challenged learns which users the sending node has pending messages for.
+- There is no protection against unwanted messages. As the size of a message is not
+  limited, anybody can fill the storage of a reachable node hosting a known user.
+- An offer is not signed. Everybody who knows the sender, the recipient and the id of a
+  message can thus find out whether it was received, and obtain the receipt.
+- The signature of a message can only be verified after all parts have been received.
+- A node delivers one message after the other. A large message, or a slow recipient,
+  delays the messages to other recipients.
+- Messages are encrypted in transit, but stored unencrypted on the nodes.
+
+## Delivery
+
+While the network is running (`Node.startNetwork`), the node listens for connections
+and discovers other nodes in the local network using mDNS. A background thread
+delivers the pending messages of all users of the node. It runs when a message is
+sent, when a node is discovered or connects, and when a retry is due. It challenges
+all known nodes until the recipients have been found. The pending messages are read page by
+page. Only the recipients are kept in memory, together with the outcome of the last
+attempt, and the reasons why the last 1000 messages failed.
+
+If a message is rejected or its transfer fails, the delivery continues with the next
+message. The reason is shown until the next attempt. Only if the connection is lost, the
+remaining messages for this node wait for the next attempt.
+
+If a recipient cannot be reached, the next attempt is made after one minute, doubling
+up to one hour. A newly available node triggers an attempt immediately. No network
+access takes place while holding the node lock.
+
+## Classes
+
+The classes are in the package `message`, unless noted otherwise. The first compartment
+of each class contains its responsibility, the second one the most important methods for
+sending and receiving (`~` marks package-private ones). The arrows show the most important
+calls, a dashed one an event.
+
+```mermaid
+%%{init: {"themeVariables": {"lineColor": "#e8710a"}, "themeCSS": ".relation { stroke: #e8710a; stroke-width: 2.5px; } .marker { stroke: #e8710a; }"}}%%
+classDiagram
+    direction TB
+
+    class DraftService {
+        Writes the texts and files of drafts
+        +create(owner, recipient, text) FullGuid
+        +update(owner, id, recipient, text)
+        +text(owner, id) String
+        +addFile(owner, draftId, path) FullGuid
+    }
+    class MessageService {
+        Signs and sends drafts, saves files
+        Announces messages sent
+        +sendDraft(sender, draftId) SendResult
+        +saveContent(user, box, key, part, target)
+    }
+    class MessageDeliveryAppCtrl {
+        Background thread, decides when to deliver
+        Remembers retries and the outcome
+        +start()
+        +stop()
+        +peerAvailable()
+        +status(message) DeliveryStatus
+    }
+    class MessageDeliveryService {
+        Delivers the outbox
+        Finds nodes of the recipients
+        ~pendingRecipients(progress) Set~UserId~
+        ~deliver(recipients, progress) Set~UserId~
+        ~forEachPendingMessage(action)
+        ~retryDelay(attempts)$ Duration
+    }
+    class MessageProtocol {
+        Transfers one message per stream
+        Knows both ends of the network protocol
+        +deliver(connection, message) Outcome
+        +initResponder(stream, protocol)
+    }
+    class UserProofProtocol {
+        Package user
+        Proves which users a peer hosts
+        +hostedUsers(connection, userIds) Set~UserId~
+        +isProven(connection, userId) boolean
+        +forgetProof(connection, userId)
+    }
+    class MessageReceptionService {
+        Receives messages for the users of the node
+        Verifies them and creates the receipts
+        ~receive(offer, chunks, responses)
+        ~receiveLocally(message)
+    }
+    class PartialMessageService {
+        Copies and hashes data chunk by chunk
+        Takes the node lock per chunk only
+        ~copy(owner, key, part, data, length, name, hasher)
+        ~operationHash(operation, owner, key, lastPart) byte[]
+        ~discard(owner, key, reason)
+        +removeAbandoned(starting)
+    }
+    class MessageSignatures {
+        Signatures of messages
+        +startContentHash(object)$ PartsHasher
+        +sign(object, contentHash, senderKey)$ MessageProto
+        +verify(object, contentHash)$
+    }
+    class MessageStore {
+        Stores outbox, sent and inbox
+        Applies the message operations
+        Caller holds the node lock
+        ~send(id, text, operation, contentHash) SendResult
+        +oldestOutbox(after, limit) List~Message~
+        +markDelivered(receipt)
+        ~receive(key, operation, contentHash) ReceiveResult
+        +receipt(key) MessageReceipt
+        +readContent(box, key, part, offset, length) byte[]
+    }
+    class UserSyncUnit {
+        Package user
+        Contains the stores of a user
+        Records the operations
+        +MessageStore messages
+        +ContactStore contacts
+        +record(data, source, sourceKey, contentHash)
+        +apply(timestamp, operation)
+    }
+    class PartialMessageStore {
+        Stores incomplete data chunk by chunk
+        Local to the node
+        ~write(key, part, offset, data, expectedLength)
+        ~read(key, part, offset, length) byte[]
+        ~record(operation, key, contentHash)
+        ~remove(key)
+        ~removeAbandoned(lastReceivedBefore, includeLocal)
+    }
+    class DraftStore {
+        Stores drafts and their attachments
+        Changes drafts, applies the draft operations
+        ~get(id) Draft
+        ~record(operation, content, contentHash)
+        ~readFile(attachmentId, offset, length) byte[]
+        ~findFiles(message, attachmentIds) List~ShortGuid~
+        ~copyFile(attachmentId, target, key, part)
+        ~removeSent(draftId, files)
+    }
+    class OperationList {
+        Package sync
+        Stores the signed operations
+        +append(timestamp, data, authorKey, source, sourceKey, contentHash)
+        +verify(timestamp, authorKey) boolean
+    }
+
+    MessageService ..> MessageDeliveryAppCtrl : event messageSent
+    MessageDeliveryAppCtrl --> MessageDeliveryService : deliver
+    MessageDeliveryService --> UserProofProtocol : hostedUsers
+    MessageDeliveryService --> MessageProtocol : deliver
+    MessageDeliveryService --> MessageReceptionService : receiveLocally
+    MessageDeliveryService --> MessageStore : oldestOutbox, markDelivered
+    MessageProtocol --> UserProofProtocol : isProven
+    MessageProtocol --> MessageReceptionService : receive
+    MessageProtocol --> MessageStore : readContent
+    MessageService --> MessageSignatures : sign
+    MessageService --> MessageReceptionService : receiveLocally
+    MessageService --> PartialMessageService : operationHash
+    MessageService --> MessageStore : send
+    MessageReceptionService --> MessageSignatures : verify
+    MessageReceptionService --> PartialMessageService : operationHash
+    MessageReceptionService --> MessageStore : receive
+    DraftService --> PartialMessageService : copy
+    DraftService --> DraftStore : record
+    PartialMessageService --> PartialMessageStore : write, read
+    MessageStore *-- DraftStore
+    MessageStore *-- PartialMessageStore
+    DraftStore --> PartialMessageStore : record
+    UserSyncUnit *-- MessageStore
+    MessageStore --> UserSyncUnit : record
+    PartialMessageStore --> UserSyncUnit : record
+    UserSyncUnit *-- OperationList
+```
+
+- **Writing:** `DraftService` copies the text or a file into a partial message, and records
+  the operation changing the draft.
+- **Sending:** `MessageService.sendDraft` signs the message → `MessageStore.send` puts it
+  into the outbox → `MessageDeliveryAppCtrl` is notified by an event and calls
+  `MessageDeliveryService.deliver`, which looks for a node of the recipient →
+  `MessageProtocol.deliver` transfers it → `MessageStore.markDelivered` moves it to the
+  sent messages.
+- **Receiving:** `MessageProtocol.initResponder` → `MessageReceptionService.receive` stores
+  the chunks in a partial message and verifies the signature → `MessageStore.receive`
+  puts it into the inbox and returns the receipt, which is sent back.
+- **Recipient on the same node:** `MessageService.sendDraft` calls
+  `MessageReceptionService.receiveLocally`, which receives the message and marks it as
+  delivered in the same transaction, without `MessageProtocol`.
+
+A draft which cannot be sent and a message which is rejected are expected outcomes, not
+errors. They are returned as `SendResult.Rejected` and `ReceiveResult.Rejected` with the
+reason, without changing anything.
+
+`MessageStore` contains the two other stores, as sending a message removes its draft and
+takes over the data of a partial message. `DraftStore` and `PartialMessageStore` do not know
+`MessageStore`.
+
+### Data Classes
+
+These immutable classes carry data between the storage, the network and the UI. Most of them
+represent [protobuf messages](#protobuf-messages) which are stored or transferred:
+
+```mermaid
+%%{init: {"themeVariables": {"lineColor": "#e8710a"}, "themeCSS": ".relation { stroke: #e8710a; stroke-width: 2.5px; } .marker { stroke: #e8710a; }"}}%%
+classDiagram
+    direction LR
+
+    class Message {
+        Metadata of a message, without the content
+        +MessageKey key
+        +UserId recipient
+        +long sentAtMillis
+        +String textPreview
+        +List~Attachment~ attachments
+        +files() List~FileAttachment~
+        +lastPart() int
+        +toOneself() boolean
+        +fromProto(object, textPreview)$ Message
+        +toProto() MessageProto
+    }
+    class MessageKey {
+        Identifies a message
+        +UserId sender
+        +FullGuid messageId
+    }
+    class Attachment {
+        <<sealed interface>>
+        Any kind of attachment
+        +fromProto(proto, part)$ Attachment
+        +toProto() MessageAttachmentProto
+    }
+    class FileAttachment {
+        Describes a file, without its data
+        +String name
+        +String mediaType
+        +long size
+        +int part
+        +safeName() String
+    }
+    class SampleInvite {
+        Placeholder for invites to join a sync unit
+        +String text
+    }
+    class MessageReceipt {
+        Proof of the delivery, signed by the recipient
+        +MessageKey key
+        +UserId recipient
+        +long receivedAtMillis
+        +SignedMessageReceiptProto signed
+        +create(key, receivedAt, recipientKey)$ MessageReceipt
+        +verify(signed)$ MessageReceipt
+        +confirms(message) boolean
+    }
+    class Draft {
+        Message being written
+        +FullGuid id
+        +UserId recipient
+        +long changedAtMillis
+        +String textPreview
+        +List~DraftAttachment~ attachments
+    }
+    class DraftAttachment {
+        Attachment which can be removed individually
+        +FullGuid id
+        +Attachment content
+    }
+    class InboxMessage {
+        Message as seen by the recipient
+        +Message message
+        +long receivedAtMillis
+        +boolean read
+    }
+    class SentMessage {
+        Delivered message as seen by the sender
+        +Message message
+        +long deliveredAtMillis
+    }
+    class DeliveryStatus {
+        Last attempt for a pending message, in memory only
+        +Instant lastAttempt
+        +Instant nextAttempt
+        +String lastError
+    }
+
+    InboxMessage --> Message
+    SentMessage --> Message
+    Message --> MessageKey
+    MessageReceipt --> MessageKey
+    Message --> "*" Attachment
+    Draft --> "*" DraftAttachment
+    DraftAttachment --> Attachment
+    Attachment <|.. FileAttachment
+    Attachment <|.. SampleInvite
+```
+
+| Class             | Used for                                                                                                                                     | Protobuf message                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `Message`         | Listing and showing messages, and as input for sending and delivering them. The text and the files are read separately, as they can be large | `MessageProto`; the text preview is read from part 1                                            |
+| `MessageKey`      | Referring to a message everywhere, as the message id is only unique per sender. Key of `inboxIndex` and `partialMessages`                    | none; the fields `sender` and `id` or `messageId` of several messages                           |
+| `Attachment`      | Handling all kinds of attachments the same way, in messages and drafts                                                                       | `MessageAttachmentProto`                                                                        |
+| `FileAttachment`  | Showing and saving a file. `part` tells where its data is stored, `safeName` suggests a file name                                            | `FileAttachmentProto`; `part` is not stored, but derived from the position in the list          |
+| `SampleInvite`    | Showing the invite                                                                                                                           | `SampleInviteProto`                                                                             |
+| `Draft`           | Listing and editing drafts. `MessageService.sendDraft` turns it into a `Message` with the same id                                            | `DraftProto`; the text preview is read from part 1                                              |
+| `DraftAttachment` | Removing a single attachment, and referring to its file when the draft is sent                                                               | `DraftAttachmentProto`                                                                          |
+| `InboxMessage`    | Showing the inbox, ordered by receive time, with unread messages highlighted                                                                 | `MessageProto`, and the state in `InboxIndexEntryProto`                                         |
+| `SentMessage`     | Showing the sent messages with the time of the delivery                                                                                      | `MessageProto`; the time is taken from its receipt, or is the send time for messages to oneself |
+| `MessageReceipt`  | Proving the delivery to the sender. `confirms` checks that it belongs to the message and its recipient                                       | `SignedMessageReceiptProto` containing a `MessageReceiptProto`                                  |
+| `DeliveryStatus`  | Showing in the outbox why a message has not been delivered yet                                                                               | none; not stored and lost when the network is stopped                                           |
+
+### Protobuf Messages
+
+The messages belonging to the data classes are defined in
+[sync.proto](../p2p-sync/src/main/proto/sync.proto):
+
+```mermaid
+%%{init: {"themeVariables": {"lineColor": "#e8710a"}, "themeCSS": ".relation { stroke: #e8710a; stroke-width: 2.5px; } .marker { stroke: #e8710a; }"}}%%
+classDiagram
+    direction LR
+
+    class MessageProto {
+        Message object, part 0 of a message
+        +GuidProto id
+        +UserIdProto sender
+        +UserIdProto recipient
+        +int64 sentAtMillis
+        +repeated MessageAttachmentProto attachments
+        +UserPublicKeyProto senderPublicKey
+        +SignatureProto signature
+        +optional SignedMessageReceiptProto receipt
+        +optional int64 receivedAtMillis
+    }
+    class MessageAttachmentProto {
+        Entry of an attachment list, one of the following
+        +FileAttachmentProto file
+        +SampleInviteProto sampleInvite
+    }
+    class FileAttachmentProto {
+        Describes a file, the data is in its own part
+        +string name
+        +string mediaType
+        +int64 size
+    }
+    class SampleInviteProto {
+        Complete content of an invite
+        +string text
+    }
+    class SignedMessageReceiptProto {
+        Receipt with the signature of the recipient
+        +bytes receipt
+        +UserPublicKeyProto recipientPublicKey
+        +SignatureProto signature
+    }
+    class MessageReceiptProto {
+        States when a message was received
+        +UserIdProto sender
+        +GuidProto messageId
+        +UserIdProto recipient
+        +int64 receivedAtMillis
+    }
+    class DraftProto {
+        Part 0 of a draft
+        +optional UserIdProto recipient
+        +int64 changedAtMillis
+        +repeated GuidProto attachmentIds
+    }
+    class DraftAttachmentProto {
+        Part 0 of an attachment of a draft
+        +GuidProto draftId
+        +MessageAttachmentProto attachment
+        +bool removed
+    }
+    class InboxIndexEntryProto {
+        Locates a received message by its key
+        +int64 receivedAtMillis
+        +InboxStateProto state
+    }
+
+    MessageProto --> "*" MessageAttachmentProto
+    MessageProto --> "0..1" SignedMessageReceiptProto
+    MessageAttachmentProto --> FileAttachmentProto
+    MessageAttachmentProto --> SampleInviteProto
+    SignedMessageReceiptProto --> MessageReceiptProto : serialized in receipt
+    DraftProto --> "*" DraftAttachmentProto : by id
+    DraftAttachmentProto --> MessageAttachmentProto
+```
+
+| Protobuf message            | Stored or transferred in                                                                                                                                                                      |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MessageProto`              | `outbox`, `sent`, `inbox`, `partialMessages`, the operations `MESSAGE_SEND` and `MESSAGE_RECEIVE`, and as part 0 of the transfer to the recipient                                             |
+| `MessageAttachmentProto`    | `MessageProto`, `DraftAttachmentProto` and the operation `DRAFT_ADD_ATTACHMENT`. Sending a draft takes it over unchanged                                                                      |
+| `SignedMessageReceiptProto` | the response of the node of the recipient, the operation `MESSAGE_DELIVERED`, and the `MessageProto` in `sent`. The receipt is embedded in serialized form, so the signed bytes do not change |
+| `DraftProto`                | `drafts`; calculated from the draft operations                                                                                                                                                |
+| `DraftAttachmentProto`      | `draftAttachments`; calculated from the draft operations. `removed` marks files kept for a `MESSAGE_SEND` of another node                                                                     |
+| `InboxIndexEntryProto`      | `inboxIndex`; kept for deleted messages to detect repeated deliveries                                                                                                                         |

@@ -7,6 +7,9 @@ The application sources live in `p2p-sync/src`, the documentation in `doc`.
 
 If there is an issue with generating the protobuf java files, a `mvn clean` sometimes helps.
 
+## Design
+Follow the [Design Blueprint](doc/design-blueprint.md) when adding or moving code. It describes the vertical slices, and how responsibilities are divided within a slice between the domain model, services, application controllers (`AppCtrl`) and network protocols.
+
 ## Tests
 When writing a test, add a short description of the test's purpose and how it verifies the expected behavior.
 
@@ -14,7 +17,7 @@ If possible, use a tool to run the java tests via the IDE/language server. If a 
 
 Running maven Tests:
 - `mvn test` runs the fast unit tests only. Integration tests (`*IT.java` and tests tagged `@Tag("integration")`, currently the slow mDNS loopback tests `MDnsDiscoveryIT` and `MDnsWireUpIT` plus any test method taking longer than one second) are excluded by default.
-- `mvn test -Pit` runs only the integration tests. They require working multicast networking and take several seconds each; they skip automatically (JUnit assumptions) when multicast is unavailable.
+- `mvn test -Pit` runs only the integration tests. They require working multicast networking and take several seconds each; they skip automatically (JUnit assumptions) when multicast is unavailable. The UI tests (`DraftsUiIT`, `SwingDriveServerIT`) require a display and are skipped without one. Use `xvfb-run -a mvn test -Pit` to avoid windows appearing on the screen, see [Swing Drive](doc/swingdrive.md#ui-tests).
 - When changing test wiring, verify both: `mvn test` and `mvn test -Pit`.
 
 ## Initial Exploration of the Code Base

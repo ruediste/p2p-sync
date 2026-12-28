@@ -7,11 +7,13 @@ import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -19,6 +21,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import com.github.ruediste.p2psync.storage.BlockType.BlockInstance;
@@ -390,6 +393,9 @@ public class DataStorage implements Closeable {
      */
     private long refCountBeingApplied;
 
+    /** See {@link #changeCount()}. */
+    private long changeCount;
+
     /**
      * Nesting depth of free space tree mutations, see
      * {@link #mutateFreeTree(Supplier)}.
@@ -399,7 +405,7 @@ public class DataStorage implements Closeable {
     /** True while {@link #deferredFreeTreeAdditions} are being drained. */
     private boolean drainingFreeTreeAdditions;
 
-    private record FreeTreeAddition(long offset, Area area) {
+    private record FreeTreeAddition(long offset, long size, Area area) {
     }
 
     /**
@@ -441,7 +447,7 @@ public class DataStorage implements Closeable {
             while (!deferredFreeTreeAdditions.isEmpty()) {
                 var addition = deferredFreeTreeAdditions.remove();
                 mutateFreeTree(() -> {
-                    addBlockToFreeTreeNow(addition.offset(), addition.area());
+                    addToFreeTreeNow(addition.offset(), addition.size(), addition.area());
                     return null;
                 });
             }
@@ -587,6 +593,7 @@ public class DataStorage implements Closeable {
      * (see {@link RefCountUpdates}).
      */
     public void incrementRefCount(BlockRef ref) {
+        changeCount++;
         if (ref.blockOffset() == 0)
             return;
         var update = refCountUpdates.getOrCreate(ref);
@@ -602,6 +609,7 @@ public class DataStorage implements Closeable {
      * the same way (see {@link RefCountUpdates}).
      */
     public void decrementRefCount(BlockRef ref) {
+        changeCount++;
         if (ref.blockOffset() == 0)
             return;
 
@@ -912,6 +920,7 @@ public class DataStorage implements Closeable {
     }
 
     long takeFreeBlockNoRefcount(Area area) {
+        changeCount++;
         var freeBlocks = this.freeBlocks.get(area);
         if (freeBlocks.isEmpty())
             refillFreeBlocks(area, 256);
@@ -1043,6 +1052,15 @@ public class DataStorage implements Closeable {
         return type.deserialize(ByteBuffer.wrap(readBlock(blockOffset, type.area)));
     }
 
+    /**
+     * Increases whenever blocks are written, allocated or freed, or references to them
+     * change. Allows to find out whether something was changed in the meantime, not how
+     * much.
+     */
+    public long changeCount() {
+        return changeCount;
+    }
+
     public boolean isBlockModifiedInCurrentTransaction(long blockOffset) {
         return modifiedBlocks.containsKey(blockOffset);
     }
@@ -1082,9 +1100,7 @@ public class DataStorage implements Closeable {
         // reference updating
         var type = data.getBlockType();
         var newReferences = type.getReferencedBlocks(data, this);
-        var newReferenceMap = newReferences.stream().collect(Collectors.toMap(r -> r.blockOffset(), r -> r));
         var oldReferences = type.getReferencedBlocks(readBlock(blockOffset, type), this);
-        var oldReferenceMap = oldReferences.stream().collect(Collectors.toMap(r -> r.blockOffset(), r -> r));
 
         switch (mode) {
             case TRANSFER:
@@ -1092,10 +1108,8 @@ public class DataStorage implements Closeable {
                 // referenced block might be reachable from a dropped block (e.g. when the
                 // root of a tree collapses onto its child), and releasing the dropped block
                 // must not free it.
-                newReferences.stream().filter(r -> !oldReferenceMap.containsKey(r.blockOffset()))
-                        .forEach(this::incrementRefCount);
-                oldReferences.stream().filter(r -> !newReferenceMap.containsKey(r.blockOffset()))
-                        .forEach(this::decrementRefCount);
+                subtractReferences(newReferences, oldReferences).forEach(this::incrementRefCount);
+                subtractReferences(oldReferences, newReferences).forEach(this::decrementRefCount);
 
                 // if the block is updated in-place, the reference count will not be decremented
                 if (!overwriteInPlace)
@@ -1103,8 +1117,9 @@ public class DataStorage implements Closeable {
                 break;
             case RETAIN:
                 // reference all blocks in the new block
+                var oldOffsets = oldReferences.stream().map(BlockRef::blockOffset).collect(Collectors.toSet());
                 for (var r : newReferences) {
-                    if (r.type().exclusive && oldReferenceMap.containsKey(r.blockOffset())) {
+                    if (r.type().exclusive && oldOffsets.contains(r.blockOffset())) {
                         throw new IllegalStateException(
                                 "The old block is retained and already references an exclusive block that would be referenced again by the new block");
                     }
@@ -1120,6 +1135,17 @@ public class DataStorage implements Closeable {
         serializeAndWrite(offset, data, direct, newReferences);
 
         return offset;
+    }
+
+    /**
+     * The references which remain after removing each reference of
+     * {@code subtracted} once. A block can contain several references to the same
+     * block, for example a B-tree leaf after copying a blob within the tree.
+     */
+    private static List<BlockRef> subtractReferences(List<BlockRef> references, List<BlockRef> subtracted) {
+        var counts = new HashMap<Long, Integer>();
+        subtracted.forEach(r -> counts.merge(r.blockOffset(), 1, Integer::sum));
+        return references.stream().filter(r -> counts.merge(r.blockOffset(), -1, Integer::sum) < 0).toList();
     }
 
     public <T extends BlockInstance<T>> long writeNewBlock(T data) {
@@ -1145,6 +1171,7 @@ public class DataStorage implements Closeable {
 
     private <T extends BlockInstance<T>> ModifiedBlock serializeAndWrite(long blockOffset, T data, boolean direct,
             List<BlockRef> references) {
+        changeCount++;
         byte[] bytes = serializeBlock(data);
         var existing = modifiedBlocks.put(blockOffset, new ModifiedBlock(direct ? null : bytes, references));
         if (direct)
@@ -1208,35 +1235,40 @@ public class DataStorage implements Closeable {
      * the addition is deferred (see {@link #mutateFreeTree(Supplier)}).
      */
     private void addBlockToFreeTree(long blockOffset, Area area) {
+        addToFreeTree(blockOffset, blockSize(area), area);
+    }
+
+    /** Like {@link #addBlockToFreeTree}, for a range of consecutive blocks. */
+    private void addToFreeTree(long rangeOffset, long rangeSize, Area area) {
         if (freeTreeMutationDepth > 0) {
-            deferredFreeTreeAdditions.add(new FreeTreeAddition(blockOffset, area));
+            deferredFreeTreeAdditions.add(new FreeTreeAddition(rangeOffset, rangeSize, area));
             return;
         }
         // run the lookup, removal and insertion as a single mutation
         mutateFreeTree(() -> {
-            addBlockToFreeTreeNow(blockOffset, area);
+            addToFreeTreeNow(rangeOffset, rangeSize, area);
             return null;
         });
     }
 
-    private void addBlockToFreeTreeNow(long blockOffset, Area area) {
+    private void addToFreeTreeNow(long rangeOffset, long rangeSize, Area area) {
         var tree = freeSpaceTrees.get(area);
-        var it = tree.floorOrLowestIterator(u64(blockOffset));
-        long mergedOffset = blockOffset;
-        long mergedSize = blockSize(area);
+        var it = tree.floorOrLowestIterator(u64(rangeOffset));
+        long mergedOffset = rangeOffset;
+        long mergedSize = rangeSize;
         byte[] successorKey = null;
         for (int inspected = 0; inspected < 2 && it.hasNext(); inspected++) {
             var entry = it.next();
             var offset = toLong(entry.key);
             var size = toLong(entry.value);
 
-            if (offset < blockOffset) {
-                if (offset + size == blockOffset) {
+            if (offset < rangeOffset) {
+                if (offset + size == rangeOffset) {
                     mergedOffset = offset;
                     mergedSize += size;
                 }
             } else {
-                if (offset == blockOffset + blockSize(area)) {
+                if (offset == rangeOffset + rangeSize) {
                     mergedSize += size;
                     successorKey = entry.key;
                 }
@@ -1253,6 +1285,7 @@ public class DataStorage implements Closeable {
             long offset = rootBlock.getDeferredFreeListHead(area);
             rootBlock.setDeferredFreeListHead(area, 0);
 
+            var freedBlocks = LongStream.builder();
             Set<Long> visited = new HashSet<>();
             while (offset != 0) {
                 validateBlockOffset(offset, blockSize(Area.META), "deferred free list block");
@@ -1266,11 +1299,13 @@ public class DataStorage implements Closeable {
                 var next = block.getLong();
                 var count = block.getLong();
                 for (int i = 0; i < count; i++) {
-                    long freed = block.getLong();
-                    addBlockToFreeTree(freed, area);
+                    freedBlocks.add(block.getLong());
                 }
                 offset = next;
             }
+            // Removing a large blob frees many consecutive blocks
+            forEachRange(freedBlocks.build().toArray(), blockSize(area),
+                    (rangeOffset, rangeSize) -> addToFreeTree(rangeOffset, rangeSize, area));
         }
     }
 
@@ -1337,37 +1372,56 @@ public class DataStorage implements Closeable {
      * Splits the free extent if necessary.
      * *
      */
-    private void removeBlockFromFreeTree(Area area, long blockOffset) {
+    private void removeFromFreeTree(Area area, long rangeOffset, long rangeSize) {
         BTree<byte[], byte[]> tree = freeSpaceTrees.get(area);
-        var iterator = tree.floorOrLowestIterator(u64(blockOffset));
-        if (!iterator.hasNext())
-            throw new IllegalStateException(
-                    "Allocated block is missing from " + area + " free-space tree: " + blockOffset);
+        long rangeEnd = rangeOffset + rangeSize;
+        // Usually the range is within a single extent
+        for (long offset = rangeOffset; offset < rangeEnd;) {
+            var iterator = tree.floorOrLowestIterator(u64(offset));
+            if (!iterator.hasNext())
+                throw new IllegalStateException(
+                        "Allocated block is missing from " + area + " free-space tree: " + offset);
 
-        var entry = iterator.next();
-        long extentOffset = toLong(entry.key);
-        long extentSize = toLong(entry.value);
-        long extentEnd;
-        long blockEnd;
-        try {
-            extentEnd = Math.addExact(extentOffset, extentSize);
-            blockEnd = Math.addExact(blockOffset, blockSize(area));
-        } catch (ArithmeticException e) {
-            throw new IllegalStateException("Free-space range overflows file offsets", e);
+            var entry = iterator.next();
+            long extentOffset = toLong(entry.key);
+            long extentEnd;
+            try {
+                extentEnd = Math.addExact(extentOffset, toLong(entry.value));
+            } catch (ArithmeticException e) {
+                throw new IllegalStateException("Free-space range overflows file offsets", e);
+            }
+            if (offset < extentOffset || offset + blockSize(area) > extentEnd)
+                throw new IllegalStateException(
+                        "Allocated block is not contained in " + area + " free extent: " + offset);
+            long start = offset;
+            long end = Math.min(rangeEnd, extentEnd);
+
+            // run the removal and insertions as a single mutation
+            mutateFreeTree(() -> {
+                tree.remove(entry.key);
+                if (start > extentOffset)
+                    tree.put(u64(extentOffset), u64(start - extentOffset));
+                if (end < extentEnd)
+                    tree.put(u64(end), u64(extentEnd - end));
+                return null;
+            });
+            offset = end;
         }
-        if (blockOffset < extentOffset || blockEnd > extentEnd)
-            throw new IllegalStateException(
-                    "Allocated block is not contained in " + area + " free extent: " + blockOffset);
+    }
 
-        // run the removal and insertions as a single mutation
-        mutateFreeTree(() -> {
-            tree.remove(entry.key);
-            if (blockOffset > extentOffset)
-                tree.put(u64(extentOffset), u64(blockOffset - extentOffset));
-            if (blockEnd < extentEnd)
-                tree.put(u64(blockEnd), u64(extentEnd - blockEnd));
-            return null;
-        });
+    private interface RangeConsumer {
+        void accept(long offset, long size);
+    }
+
+    /** Sorts the offsets and combines consecutive blocks to ranges. */
+    private static void forEachRange(long[] blockOffsets, int blockSize, RangeConsumer consumer) {
+        Arrays.sort(blockOffsets);
+        for (int i = 0; i < blockOffsets.length;) {
+            int start = i++;
+            while (i < blockOffsets.length && blockOffsets[i] == blockOffsets[i - 1] + blockSize)
+                i++;
+            consumer.accept(blockOffsets[start], blockOffsets[i - 1] + blockSize - blockOffsets[start]);
+        }
     }
 
     /**
@@ -1384,8 +1438,8 @@ public class DataStorage implements Closeable {
             pendingFreeTreeRemovals.put(area, new HashSet<>());
 
             // Remove each pending block from the free tree.
-            for (long blockOffset : pending)
-                removeBlockFromFreeTree(area, blockOffset);
+            forEachRange(pending.stream().mapToLong(Long::longValue).toArray(), blockSize(area),
+                    (rangeOffset, rangeSize) -> removeFromFreeTree(area, rangeOffset, rangeSize));
 
             blocksBeingRemovedFromFreeTree.put(area, new HashSet<>());
 
@@ -1404,15 +1458,26 @@ public class DataStorage implements Closeable {
             // update the root block to ensure it reflects the latest block references
             updateAndWriteRootBlock();
 
+            boolean progress = false;
+            Map.Entry<Long, RefCountUpdates.RefCountUpdate> postponed = null;
             for (var entry : new ArrayList<>(refCountUpdates.entrySet())) {
                 long blockOffset = entry.getKey();
                 var update = entry.getValue();
                 if (refCountUpdates.get(blockOffset) != update)
                     continue;
+                if (update.blockType.exclusive && update.count > 1) {
+                    // Mutating the ref count tree or a free space tree can replace its root
+                    // several times. Until the root block is updated and the intermediate roots
+                    // are released, a node can temporarily have several references. Try again
+                    // in the next pass.
+                    postponed = entry;
+                    continue;
+                }
+                progress = true;
                 long count = update.count;
                 if (update.blockType.exclusive) {
                     // exclusive counts are not stored in the ref count tree
-                    if (count < 0 || count > 1)
+                    if (count < 0)
                         throw new IllegalStateException("Exclusive " + update.blockType.area + " block "
                                 + blockOffset + " is referenced " + count + " times");
                     update.initialCount = count;
@@ -1447,6 +1512,9 @@ public class DataStorage implements Closeable {
                     }
                 }
             }
+            if (!progress && postponed != null)
+                throw new IllegalStateException("Exclusive " + postponed.getValue().blockType.area + " block "
+                        + postponed.getKey() + " is referenced " + postponed.getValue().count + " times");
         }
     }
 

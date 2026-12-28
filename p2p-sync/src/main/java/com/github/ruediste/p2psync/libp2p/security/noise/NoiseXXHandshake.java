@@ -152,7 +152,8 @@ public final class NoiseXXHandshake {
             writeFrame(rawOut, msg3);
 
             CipherStatePair keys = state.split();
-            return new Result(localId, remoteId, remotePubKey, keys.outbound, keys.inbound);
+            return new Result(localId, remoteId, remotePubKey, keys.outbound, keys.inbound,
+                    state.handshakeHash());
         } else {
             byte[] msg1 = readFrame(rawIn);
             byte[] payload1 = state.readMessage(msg1);
@@ -170,7 +171,8 @@ public final class NoiseXXHandshake {
             PubKey remotePubKey = verifyPayload(remotePayload, state.remoteStaticKey());
 
             CipherStatePair keys = state.split();
-            return new Result(localId, PeerId.fromPubKey(remotePubKey), remotePubKey, keys.outbound, keys.inbound);
+            return new Result(localId, PeerId.fromPubKey(remotePubKey), remotePubKey, keys.outbound, keys.inbound,
+                    state.handshakeHash());
         }
     }
 
@@ -279,13 +281,16 @@ public final class NoiseXXHandshake {
         private final PubKey remotePubKey;
         private final CipherState outbound;
         private final CipherState inbound;
+        private final byte[] handshakeHash;
 
-        Result(PeerId localId, PeerId remoteId, PubKey remotePubKey, CipherState outbound, CipherState inbound) {
+        Result(PeerId localId, PeerId remoteId, PubKey remotePubKey, CipherState outbound, CipherState inbound,
+                byte[] handshakeHash) {
             this.localId = localId;
             this.remoteId = remoteId;
             this.remotePubKey = remotePubKey;
             this.outbound = outbound;
             this.inbound = inbound;
+            this.handshakeHash = handshakeHash;
         }
 
         public PeerId getLocalId() {
@@ -308,6 +313,15 @@ public final class NoiseXXHandshake {
         /** {@link CipherState} for decrypting inbound transport frames. */
         public CipherState getInboundCipher() {
             return inbound;
+        }
+
+        /**
+         * The final handshake hash {@code h}, usable for channel binding (Noise
+         * specification, section 11.2): it covers all keys and payloads of the
+         * handshake, so it is the same on both ends and unique per connection.
+         */
+        public byte[] getHandshakeHash() {
+            return handshakeHash;
         }
     }
 
@@ -580,6 +594,11 @@ public final class NoiseXXHandshake {
                 }
             }
             return symmetric.decryptAndHash(checkRange(message, pos, message.length));
+        }
+
+        /** The handshake hash; final once all messages have been processed. */
+        byte[] handshakeHash() {
+            return symmetric.h;
         }
 
         CipherStatePair split() {

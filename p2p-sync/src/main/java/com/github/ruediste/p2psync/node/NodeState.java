@@ -13,19 +13,23 @@ import com.github.ruediste.p2psync.identity.NodeId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
-import com.github.ruediste.p2psync.node.UserSyncUnit.UserSyncUnitRootBlock;
 import com.github.ruediste.p2psync.proto.Sync.NodeConfigurationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationsProto;
-import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTree.NodeBlock;
-import com.github.ruediste.p2psync.storage.BTreeConfig;
+import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
+import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BlockChain;
 import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
-import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage.RootRefHandle;
+import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.sync.SaveArgs;
+import com.github.ruediste.p2psync.sync.SyncUnit;
+import com.github.ruediste.p2psync.sync.SyncUnitType;
+import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 public class NodeState {
@@ -138,6 +142,12 @@ public class NodeState {
         return new UserSyncUnit.Author(nodeId, NodeUserConfigs.privateKey(config.getKeyPair()));
     }
 
+    /** Whether there are changes which have not been passed to the storage yet by {@link #save}. */
+    boolean hasUnsavedChanges() {
+        return nodeUserConfigurationsChanged || !removedSyncUnits.isEmpty()
+                || syncUnits.values().stream().anyMatch(SyncUnit::hasUnsavedChanges);
+    }
+
     public void save(SaveArgs args) {
         // update user configs
         if (nodeUserConfigurationsChanged) {
@@ -185,7 +195,7 @@ public class NodeState {
                 public List<BlockRef> getReferencedBlocks(Object key, SyncUnitEntry value, DataStorage storage) {
                     switch (value.type) {
                         case USER:
-                            return List.of(new BlockRef(value.rootBlockOffset, UserSyncUnitRootBlock.TYPE));
+                            return List.of(new BlockRef(value.rootBlockOffset, UserSyncUnit.rootBlockType()));
                         default:
                             return List.of();
                     }

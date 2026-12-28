@@ -14,6 +14,8 @@ import com.github.ruediste.p2psync.libp2p.core.Discoverer;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.Network;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
+import com.github.ruediste.p2psync.libp2p.core.PeerInfo;
+import com.github.ruediste.p2psync.libp2p.core.PeerListener;
 import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.discovery.MDnsDiscovery;
@@ -40,6 +42,7 @@ public final class HostImpl implements Host {
     private final List<ConnectionEstablishedListener> connectionHandlers;
     private final boolean mdnsDiscovery;
     private final Optional<InetAddress> mdnsAddress;
+    private final List<PeerListener> discoveryListeners;
     private final List<Discoverer> discoverers = new ArrayList<>();
 
     public HostImpl(
@@ -50,7 +53,8 @@ public final class HostImpl implements Host {
             List<ProtocolBinding<?, ?>> protocolHandlers,
             List<ConnectionEstablishedListener> connectionHandlers,
             boolean mdnsDiscovery,
-            Optional<InetAddress> mdnsAddress) {
+            Optional<InetAddress> mdnsAddress,
+            List<PeerListener> discoveryListeners) {
         this.privKey = privKey;
         this.peerId = PeerId.fromPubKey(privKey.publicKey());
         this.network = network;
@@ -62,6 +66,7 @@ public final class HostImpl implements Host {
         this.connectionHandlers = connectionHandlers;
         this.mdnsDiscovery = mdnsDiscovery;
         this.mdnsAddress = mdnsAddress;
+        this.discoveryListeners = discoveryListeners;
     }
 
     @Override
@@ -102,19 +107,21 @@ public final class HostImpl implements Host {
             }
             MDnsDiscovery mdns = new MDnsDiscovery(peerId, network.listenAddresses(),
                     MDnsDiscovery.SERVICE_TAG_LOCAL, mdnsAddress);
-            return mdns.start(new com.github.ruediste.p2psync.libp2p.core.PeerListener() {
+            return mdns.start(new PeerListener() {
                 @Override
-                public void peerFound(com.github.ruediste.p2psync.libp2p.core.PeerInfo peerInfo) {
+                public void peerFound(PeerInfo peerInfo) {
                     if (!peerInfo.getPeerId().equals(peerId)) {
                         addressBook.addAddrs(peerInfo.getPeerId(), DISCOVERED_ADDR_TTL,
                                 peerInfo.getAddresses().toArray(new Multiaddr[0]));
+                        discoveryListeners.forEach(listener -> listener.peerFound(peerInfo));
                     }
                 }
 
                 @Override
-                public void peerLost(com.github.ruediste.p2psync.libp2p.core.PeerInfo peerInfo) {
+                public void peerLost(PeerInfo peerInfo) {
                     if (!peerInfo.getPeerId().equals(peerId)) {
                         addressBook.removePeer(peerInfo.getPeerId());
+                        discoveryListeners.forEach(listener -> listener.peerLost(peerInfo));
                     }
                 }
             }).thenRun(() -> discoverers.add(mdns));

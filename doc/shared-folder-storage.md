@@ -1,3 +1,20 @@
+# Shared Folders
+
+A shared folder is a directory tree which is synchronized between the nodes of a set of users. Each shared folder is a separate sync unit (see [Core Concepts](core-concepts.md)), with its own operation history and current state. Users work with the files through a FUSE mount, also while the node is offline. Changes are exchanged with the other nodes once they can be reached.
+
+This document describes how users access the files, how concurrent changes are synchronized, and how the file system tree and the operations are stored. The underlying B-trees and blocks are described in [Data Storage](data-storage.md).
+
+## Access via FUSE
+
+Users access shared folders through a FUSE mount provided by the node. Note: this is not implemented yet.
+
+- **Single copy.** The files are stored in the `node.db` only. They are not additionally kept in a regular directory on disk, and are only accessible while the folder is mounted.
+- **No change detection.** All local changes pass through the mount and are recorded directly as operations. There is no need to watch or scan a directory.
+- **Remote changes.** Operations received from other nodes become visible in the mount once they have been applied to the file system tree.
+- **Random access.** Applications read and write arbitrary ranges of a file. A request must only touch the affected blocks, never load the whole file into memory.
+- **Write buffering.** The kernel splits writes into many small requests. To avoid an operation for each of them, the writes to an open file are buffered and combined. They are recorded as operations and saved at the latest on `fsync` or when the file is closed. Until then, reads through the mount already return the buffered data, but other nodes do not see it.
+- **Locking.** Handling a request acquires the node lock when accessing the node state (see [Node State Locking](core-concepts.md#node-state-locking)). It must not wait for the network while holding the lock.
+
 ## Synchronization Algorithm
 
 We use Kleppmanns approach for managing concurrent modifications and ensuring consistency across distributed nodes. All updates to the file system are represented in operations, which are totally ordered using the distributed lamport clock combined with the node key hash as a tie breaker. Each node seeks to obtain all operations from all other nodes. When all nodes have obtained all operations, they converge to the same state.
@@ -10,7 +27,7 @@ A file system tree contains a full representation of the file system's hierarchi
 struct FsTreeKey {
     uint8_t guid[12]; // short GUID of the file or directory
     uint8_t type;     // type of the entry, see FsTreeEntryType
-    uint32_t offset;  // depends on the type of the entry
+    uint64_t offset;  // depends on the type of the entry
 };
 
 enum FsTreeEntryType {
@@ -38,7 +55,12 @@ struct FileHeader {
 };
 ```
 
-The data is stored using `INLINE_DATA` entries for short data and `EXTENT_DATA` entries for longer data.
+The data is stored using `INLINE_DATA` entries for short data and `EXTENT_DATA` entries for longer data. The `offset` of the key is the byte offset within the file.
+
+- `INLINE_DATA`: contains up to 4 KiB of the file content. There can be multiple entries per file.
+- `EXTENT_DATA`: contains an array of offsets of the data blocks containing the file content.
+
+The size of the entries is given by the size of the B-tree item, and the end of the file by the `size` in the header.
 
 #### Directory Representation
 
@@ -101,52 +123,41 @@ struct DirIndex {
 
 The length of the name is implicitly determined by the size of the tree item.
 
-### Operation Tree
+### Operations
 
-The operations applied to the file system are stored in the operation tree. The key is the operation id followed by an entry type, ensuring that operations are ordered correctly according to the distributed Lamport clock and node identifier.
+Note: the operations of shared folders are not implemented yet.
 
-```C
-struct OperationKey {
-    uint8_t operationId[40]; // the operation id
-    uint8_t entryType;    // the entry type
-    uint64_t offset;        // depending on the entry type
-};
+The operations are stored in the operation list, see [Operation Storage and Synchronization](core-concepts.md#operation-storage-and-synchronization). Each operation consists of the operation object, a protobuf message, optionally followed by a data part (see [Operation Parts](core-concepts.md#operation-parts)). The following operations are defined:
 
-enum OperationEntryType {
-    CREATE_FILE, // create a new file, including its initial content
-    MODIFY_FILE, // modify the metadata of an existing file
-    WRITE_FILE, // write data to an existing file
+| Operation     | Effect                                           | Part 1              |
+| ------------- | ------------------------------------------------ | ------------------- |
+| `CREATE_FILE` | create a new file, including its initial content | the initial content |
+| `MODIFY_FILE` | modify the metadata of an existing file          |                     |
+| `WRITE_FILE`  | write data to an existing file                   | the data to write   |
+| `CREATE_DIR`  | create a new directory                           |                     |
+| `MODIFY_DIR`  | modify the metadata of an existing directory     |                     |
+| `MOVE`        | move a file or directory to a new location       |                     |
+| `RENAME`      | rename a file or directory                       |                     |
+| `DELETE`      | delete a file or directory                       |                     |
 
-    CREATE_DIR, // create a new directory
-    MODIFY_DIR, // modify the metadata of an existing directory
-
-    MOVE, // move a file or directory to a new location
-    RENAME, // rename a file or directory
-
-    DELETE, // delete a file or directory
-    INLINE_DATA, // store inline data for an operation
-    EXTENT_DATA, // store data in external blocks for an operation
-};
-```
+The structures below show the content of the operation objects. As operations are exchanged between nodes, they contain full GUIDs. These are mapped to short GUIDs when an operation is applied.
 
 #### Create File Operation
 
 ```C
 struct CreateFile {
     FILE_HEADER fileHeader;   // the file header containing metadata (size, timestamps, ...)
-    uint8_t name[];         // the file name
+    string name;            // the file name
 };
 ```
 
-The name length is derived from the value length of the B-tree entry storing the operation. The parent directory GUID is stored in the `fileHeader` of the file.
-
-The data of the file is stored in `INLINE_DATA` or `EXTENT_DATA` entries.
+The parent directory GUID is stored in the `fileHeader` of the file. The content of the file is stored in part 1.
 
 #### Modify File Operation
 
 ```C
 struct ModifyFile {
-    uint8_t id[12]; // short GUID of the file to be modified
+    FullGuid id; // GUID of the file to be modified
     FILE_HEADER fileHeader;   // the updated file header containing metadata (size, timestamps, ...)
 };
 ```
@@ -155,20 +166,20 @@ struct ModifyFile {
 
 ```C
 struct WriteFile {
-    uint8_t id[12]; // short GUID of the file to be written
+    FullGuid id; // GUID of the file to be written
     uint64_t offset; // the offset within the file where the data should be written
     uint64_t length; // the length of the data to be written
 };
 ```
 
-The data to be written is stored in `INLINE_DATA` or `EXTENT_DATA` entries.
+The data to be written is stored in part 1.
 
 #### Move Operation
 
 ```C
 struct Move {
-    uint8_t id[12]; // short GUID of the file or directory to be moved
-    uint8_t newParentGuid[12]; // short GUID of the new parent directory
+    FullGuid id; // GUID of the file or directory to be moved
+    FullGuid newParentGuid; // GUID of the new parent directory
 };
 ```
 
@@ -176,17 +187,15 @@ struct Move {
 
 ```C
 struct Rename {
-    uint8_t id[12]; // short GUID of the file or directory to be renamed
-    uint8_t newName[];     // the new name
+    FullGuid id; // GUID of the file or directory to be renamed
+    string newName; // the new name
 };
 ```
-
-The name length is derived from the value length of the B-tree entry storing the operation.
 
 #### Delete Operation
 
 ```C
 struct Delete {
-    uint8_t id[12]; // short GUID of the file or directory to be deleted
+    FullGuid id; // GUID of the file or directory to be deleted
 };
 ```

@@ -122,38 +122,64 @@ Reference count updates are applied by the storage layer: writing a block increm
 
 ### Blob Data Storage
 
-For various purposes, data blobs need to be stored efficiently, either as inlined data for small blobs or in external blocks for larger blobs. This is accomplished by using keys with the following structure
+A `BlobMap` maps keys to blobs of any size, from a few bytes to many GB. It is stored in a single B-tree and offers two ways to access a blob:
+
+- **Ranges**: `read(key, offset, length)` and `write(key, offset, byte[])` only touch the affected blocks. A large blob never has to fit into memory. A write starts within the blob or at its end, so a blob has no holes.
+- **Objects**: `read(key, type)` and `write(key, object)` serialize a whole object, typically a protobuf message.
+
+The entries of the B-tree have the following key. The `blobKey` has a fixed size per map.
 
 ```C
-struct BlobDataKey {
-    uint8_t id[];    // some identifier, depending on the containing tree
-    uint8_t type;
-    uint32_t offset;  // byte offset within the blob
+struct BlobMapKey {
+    uint8_t blobKey[]; // identifies the blob, depending on the map
+    uint8_t type;      // see BlobEntryType
+    uint64_t offset;   // byte offset within the blob, big endian
+};
+
+enum BlobEntryType {
+    INLINE,
+    EXTENT,
+    EXTERNAL_EXTENT,
 };
 ```
 
-Then there are two types defined: an `INLINE` and a `EXTENT` type. The exact values and names depend again on tree and purpose.
+All entries of a blob have the same type, which depends on the size of the blob:
 
-For short data, the blob content can be stored directly within the B-tree leaf as inlined data, avoiding the need for external block references. The size of the inlined data is captured by the B-tree item itself.
+| Type              | Blob size       | B-tree entries                                                                                       |
+| ----------------- | --------------- | ---------------------------------------------------------------------------------------------------- |
+| `INLINE`          | below 2 KiB     | A single entry at offset 0 containing the data. The size of the entry is the length of the blob      |
+| `EXTENT`          | below 512 KiB   | Each entry references up to 16 data blocks, thus 64 KiB of data                                      |
+| `EXTERNAL_EXTENT` | 512 KiB or more | Each entry references up to 16 external extent blocks with 512 data blocks each, thus 32 MiB of data |
+
+The sizes assume data blocks of 4 KiB. The entry at offset 0 of the types `EXTENT` and `EXTERNAL_EXTENT` starts with the length of the blob:
 
 ```C
-// max 4KB
-struct InlineData {
-    byte data[];    // the file content
+struct ExtentEntry {
+    uint64_t blobLength;     // only present in the entry at offset 0
+    uint64_t blockOffsets[]; // up to 16 data blocks or external extent blocks
+};
+
+// data space
+struct ExternalExtentBlock {
+    uint64_t dataBlockOffsets[512]; // fills the whole block, 0 if not used
 };
 ```
 
-Multiple inline data items can exist for a single blob, using the offset in the key to indicate the byte position within the blob.
+All blocks but the last one of a blob are completely filled. When a blob grows beyond the limit of its type, its data is rewritten using the next type. A writer knowing the final size in advance can specify it, so the final type is used from the beginning.
 
-For data larger blobs (typically above 16KB), the blob content is stored in external blocks, referenced through extent items.
+File contents in the file system tree have their own layout, see [Shared Folders](shared-folder-storage.md#file-representation).
 
-```C
-struct ExtentData {
-    uint64_t blockOffsets[]; // array of offsets to the data blocks containing the file content
-};
-```
+#### Copying Blobs
 
-The number of block offsets is derived from the size of the data stored in the B-tree item. The end of the blob in the last block is determined by some metadata.
+A blob can be copied or moved to another key or `BlobMap` without copying its data blocks. Only the B-tree entries are duplicated, and the reference counts of the blocks they reference are incremented. For an `EXTERNAL_EXTENT` blob, this is a single update per 2 MiB: copying 10 GiB updates 5120 reference counts, and the entries contain 40 KiB of block offsets.
+
+This works because the external extent blocks are reference counted, while the data blocks are referenced exclusively by their external extent block. As a consequence, an external extent block with more than one reference cannot simply be copied when it is modified: both versions would reference the same data blocks. Instead, its data blocks (up to 2 MiB) are copied as well. The same applies if a node of the B-tree on the path to the block is shared, for example with a snapshot. But this usually is not a problem, as blobs are written once and then not modified or replaced completely.
+
+#### Blob Parts
+
+A `BlobPartMap` wraps a `BlobMap` and divides the blob of a key into numbered parts. The key of the underlying `BlobMap` is the key followed by the part number (16 bit, big endian). Thus the parts of a key are stored next to each other, in order, and each part is a separate blob.
+
+Often, part 0 is a protobuf object describing the entry, and the following parts contain its data. A `TypedBlobPartMap` is a `BlobPartMap` with a fixed type for part 0, and has methods to read and write this object. The part numbers and the storage format are the same.
 
 ### Transactions and Storage
 

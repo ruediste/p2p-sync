@@ -1,0 +1,615 @@
+package com.github.ruediste.p2psync.message;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
+
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ShortGuid;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.message.Message.FileAttachment;
+import com.github.ruediste.p2psync.message.MessageTimeKeys.InboxKey;
+import com.github.ruediste.p2psync.message.MessageTimeKeys.OutgoingKey;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryRejection;
+import com.github.ruediste.p2psync.proto.Sync.InboxIndexEntryProto;
+import com.github.ruediste.p2psync.proto.Sync.InboxStateProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageBoxProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageDeleteOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageDeliveredOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageMarkReadOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageReceiveOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageSendOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.OutgoingIndexEntryProto;
+import com.github.ruediste.p2psync.proto.Sync.SignedMessageReceiptProto;
+import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.storage.BTree;
+import com.github.ruediste.p2psync.storage.BTreeConfig;
+import com.github.ruediste.p2psync.storage.BlobPartMap;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
+import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.SlotBlock.IntSlot;
+import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
+import com.github.ruediste.p2psync.storage.SlotBlock;
+import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
+import com.github.ruediste.p2psync.sync.OperationList;
+import com.github.ruediste.p2psync.sync.ShortNodeIdMap;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.google.protobuf.ByteString;
+import com.google.protobuf.InvalidProtocolBufferException;
+
+/**
+ * The outbox, the sent messages and the inbox of a {@link UserSyncUnit}, see
+ * {@code doc/messages.md}. Contains the stores for the drafts and the partial
+ * messages, which messages are created from.
+ */
+public final class MessageStore {
+    /** Configuration of the outbox and sent trees. */
+    static final BlobPartMap.Config<OutgoingKey> OUTGOING_CONFIG =
+            new BlobPartMap.Config<>(Area.META, OutgoingKey.KEY_TYPE);
+
+    static final BTreeConfig<ShortGuid, OutgoingIndexEntryProto> OUTGOING_INDEX_CONFIG = BTreeConfig.create(
+            Area.META,
+            ShortGuid.KEY_TYPE,
+            OutgoingIndexEntryProto.parser());
+
+    static final BlobPartMap.Config<InboxKey> INBOX_CONFIG = new BlobPartMap.Config<>(Area.META, InboxKey.KEY_TYPE);
+
+    static final BTreeConfig<MessageKey, InboxIndexEntryProto> INBOX_INDEX_CONFIG = BTreeConfig.create(
+            Area.META,
+            MessageKey.KEY_TYPE,
+            InboxIndexEntryProto.parser());
+
+    /** The slots of a block referencing the messages and drafts of the current state. */
+    public static final class Slots {
+        private final RefSlot outbox;
+        private final RefSlot sent;
+        private final RefSlot outgoingIndex;
+        private final RefSlot inbox;
+        private final RefSlot inboxIndex;
+        private final IntSlot unreadCount;
+        private final DraftStore.Slots drafts;
+
+        public Slots(SlotBlock<?> block) {
+            outbox = block.refSlot(OUTGOING_CONFIG);
+            sent = block.refSlot(OUTGOING_CONFIG);
+            outgoingIndex = block.refSlot(OUTGOING_INDEX_CONFIG);
+            inbox = block.refSlot(INBOX_CONFIG);
+            inboxIndex = block.refSlot(INBOX_INDEX_CONFIG);
+            unreadCount = block.intSlot();
+            drafts = new DraftStore.Slots(block);
+        }
+    }
+
+    private final UserSyncUnit unit;
+    private final UserId owner;
+    private final ShortNodeIdMap shortNodeIds;
+    private final OperationList operations;
+    /** The messages to be delivered, by send time. Never contains messages to the owner. */
+    final TypedBlobPartMap<OutgoingKey, MessageProto> outbox;
+    /** The delivered messages, by send time. */
+    final TypedBlobPartMap<OutgoingKey, MessageProto> sent;
+    /** Locates the messages in {@link #outbox} and {@link #sent} by id. */
+    final BTree<ShortGuid, OutgoingIndexEntryProto> outgoingIndex;
+    /** The messages received by the owner, by receive time. */
+    final TypedBlobPartMap<InboxKey, MessageProto> inbox;
+    /**
+     * Locates the messages in {@link #inbox} by id. Also contains the deleted
+     * ones, to detect repeated deliveries. Only modified by
+     * {@link #putInboxIndex}.
+     */
+    final BTree<MessageKey, InboxIndexEntryProto> inboxIndex;
+    /** The number of unread messages in {@link #inboxIndex}. */
+    private int unreadCount;
+    final PartialMessageStore partialMessages;
+    final DraftStore drafts;
+
+    public MessageStore(DataStorage storage, UserSyncUnit unit) {
+        this.unit = unit;
+        owner = unit.owner;
+        shortNodeIds = unit.shortNodeIds;
+        operations = unit.operations;
+        outbox = new TypedBlobPartMap<>(storage, OUTGOING_CONFIG, MessageProto.parser());
+        sent = new TypedBlobPartMap<>(storage, OUTGOING_CONFIG, MessageProto.parser());
+        outgoingIndex = new BTree<>(storage, OUTGOING_INDEX_CONFIG, 0);
+        inbox = new TypedBlobPartMap<>(storage, INBOX_CONFIG, MessageProto.parser());
+        inboxIndex = new BTree<>(storage, INBOX_INDEX_CONFIG, 0);
+        partialMessages = new PartialMessageStore(storage, unit);
+        drafts = new DraftStore(storage, unit, partialMessages);
+    }
+
+    public void load(Slots state, PartialMessageStore.Slots partial) {
+        outbox.setRootOffset(state.outbox.blockOffset);
+        sent.setRootOffset(state.sent.blockOffset);
+        outgoingIndex.rootOffset = state.outgoingIndex.blockOffset;
+        inbox.setRootOffset(state.inbox.blockOffset);
+        inboxIndex.rootOffset = state.inboxIndex.blockOffset;
+        unreadCount = state.unreadCount.value;
+        drafts.load(state.drafts);
+        partialMessages.load(partial);
+    }
+
+    public void save(Slots state, PartialMessageStore.Slots partial) {
+        state.outbox.blockOffset = outbox.rootOffset();
+        state.sent.blockOffset = sent.rootOffset();
+        state.outgoingIndex.blockOffset = outgoingIndex.rootOffset;
+        state.inbox.blockOffset = inbox.rootOffset();
+        state.inboxIndex.blockOffset = inboxIndex.rootOffset;
+        state.unreadCount.value = unreadCount;
+        drafts.save(state.drafts);
+        partialMessages.save(partial);
+    }
+
+    /**
+     * The serialized operation sending a message.
+     *
+     * @param attachmentIds the attachments of the draft containing the files of the
+     *                      message, in order
+     */
+    public static ByteString sendOperation(MessageProto signedObject, List<FullGuid> attachmentIds) {
+        return UserSyncUnitOperationProto.newBuilder()
+                .setMessageSend(MessageSendOperationProto.newBuilder().setMessage(signedObject)
+                        .addAllAttachmentIds(attachmentIds.stream().map(FullGuid::toProto).toList()))
+                .build().toByteString();
+    }
+
+    /** The serialized operation receiving a message. */
+    public static ByteString receiveOperation(MessageProto signedObject, long receivedAtMillis) {
+        return UserSyncUnitOperationProto.newBuilder()
+                .setMessageReceive(MessageReceiveOperationProto.newBuilder()
+                        .setMessage(signedObject)
+                        .setReceivedAtMillis(receivedAtMillis))
+                .build().toByteString();
+    }
+
+    /**
+     * Sends a draft by authoring a {@code MESSAGE_SEND} operation, which removes the
+     * draft and puts the message into the outbox until
+     * {@link #markDelivered(MessageReceipt)} is called. A message to the owner is
+     * delivered to the inbox at once instead.
+     *
+     * @param id          of the draft and the message
+     * @param text        the partial message containing the text
+     * @param operation   see {@link #sendOperation}
+     * @param contentHash the hash of the operation, {@code null} to calculate it
+     * @return whether the message was sent. If not, nothing is changed.
+     */
+    SendResult send(FullGuid id, MessageKey text, ByteString operation, byte[] contentHash) {
+        ShortGuid existing = shortNodeIds.findShort(id);
+        if (existing != null && outgoingIndex.contains(existing))
+            return new SendResult.Rejected(SendResult.Reason.SENT_ALREADY);
+        MessageSendOperationProto send = parse(operation).getMessageSend();
+        Message message = Message.parse(send.getMessage()).orElse(null);
+        if (message == null || !message.key().equals(new MessageKey(owner, id))
+                || !hasDataParts(partialMessages.messages, text, Message.TEXT_PART)
+                || drafts.findFiles(message, send.getAttachmentIdsList()) == null)
+            return new SendResult.Rejected(SendResult.Reason.INVALID);
+
+        partialMessages.record(operation, text, contentHash);
+        if (!outgoingIndex.contains(shortNodeIds.toShort(id)))
+            throw new IllegalStateException("The message was not sent");
+        partialMessages.remove(text);
+        return new SendResult.Sent(message);
+    }
+
+    private static UserSyncUnitOperationProto parse(ByteString operation) {
+        try {
+            return UserSyncUnitOperationProto.parseFrom(operation);
+        } catch (InvalidProtocolBufferException e) {
+            throw new IllegalArgumentException("Malformed operation", e);
+        }
+    }
+
+    // The number of messages is not limited, so they can only be read page by page
+
+    /**
+     * The messages which have to be delivered, latest first. Never contains
+     * messages to the owner.
+     *
+     * @param before only return messages before this one, {@code null} to start with
+     *               the latest
+     * @param limit  the maximum number of messages returned
+     */
+    public List<Message> outbox(MessageCursor before, int limit) {
+        return page(OutgoingKey.of(before, shortNodeIds), limit, outbox::lowerKey, key -> load(outbox, key));
+    }
+
+    /**
+     * Like {@link #outbox}, but the oldest messages first.
+     *
+     * @param after only return messages after this one, {@code null} to start with
+     *              the oldest
+     */
+    public List<Message> oldestOutbox(MessageCursor after, int limit) {
+        return page(OutgoingKey.of(after, shortNodeIds), limit, outbox::higherKey, key -> load(outbox, key));
+    }
+
+    /** The delivered messages, latest first. For the parameters see {@link #outbox}. */
+    public List<SentMessage> sent(MessageCursor before, int limit) {
+        return page(OutgoingKey.of(before, shortNodeIds), limit, sent::lowerKey, key -> {
+            MessageProto object = sent.readObject(key);
+            Message message = load(sent, key, object);
+            return new SentMessage(message, object.hasReceipt()
+                    ? MessageReceipt.parse(object.getReceipt()).receivedAtMillis()
+                    : message.sentAtMillis());
+        });
+    }
+
+    /**
+     * The messages received by the owner, the one received last first. For the
+     * parameters see {@link #outbox}.
+     */
+    public List<InboxMessage> inbox(MessageCursor before, int limit) {
+        return page(before == null ? null : new InboxKey(before.timeMillis(), before.key()), limit, inbox::lowerKey,
+                key -> new InboxMessage(load(inbox, key), key.receivedAtMillis(),
+                        inboxIndex.get(key.message()).getState() == InboxStateProto.READ));
+    }
+
+    private static <K, T> List<T> page(K start, int limit, UnaryOperator<K> next, Function<K, T> loader) {
+        var result = new ArrayList<T>();
+        for (K key = start; result.size() < limit && (key = next.apply(key)) != null;)
+            result.add(loader.apply(key));
+        return result;
+    }
+
+    /** Whether a message sent by the owner still has to be delivered. */
+    public boolean isPending(MessageKey key) {
+        ShortGuid id = key.sender().equals(owner) ? shortNodeIds.findShort(key.messageId()) : null;
+        OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
+        return entry != null && !entry.getDelivered();
+    }
+
+    /** Whether a message exists and has not been deleted. */
+    public boolean contains(MessageBox box, MessageKey key) {
+        try {
+            contentLength(box, key, Message.TEXT_PART);
+            return true;
+        } catch (NoSuchElementException e) {
+            return false;
+        }
+    }
+
+    private static <K> Message load(TypedBlobPartMap<K, MessageProto> messages, K key) {
+        return load(messages, key, messages.readObject(key));
+    }
+
+    private static <K> Message load(BlobPartMap<K> messages, K key, MessageProto object) {
+        return Message.fromProto(object, Message.readPreview(messages, key, Message.TEXT_PART));
+    }
+
+    /**
+     * Reads from the text or a file of a message.
+     *
+     * @param part {@link Message#TEXT_PART} or {@link FileAttachment#part()}
+     * @return shorter than requested if the part ends before
+     * @throws NoSuchElementException if there is no such message or part, for
+     *                                example because it was deleted
+     */
+    public byte[] readContent(MessageBox box, MessageKey key, int part, long offset, int length) {
+        return access(box, key, new ContentAccess<>() {
+            @Override
+            public <K> byte[] apply(BlobPartMap<K> messages, K messageKey) {
+                return messages.read(messageKey, part, offset, length);
+            }
+        });
+    }
+
+    /** The length of the text in bytes, or of a file. See {@link #readContent}. */
+    public long contentLength(MessageBox box, MessageKey key, int part) {
+        return access(box, key, new ContentAccess<>() {
+            @Override
+            public <K> Long apply(BlobPartMap<K> messages, K messageKey) {
+                return messages.length(messageKey, part);
+            }
+        });
+    }
+
+    private interface ContentAccess<R> {
+        <K> R apply(BlobPartMap<K> messages, K messageKey);
+    }
+
+    private <R> R access(MessageBox box, MessageKey key, ContentAccess<R> access) {
+        if (box == MessageBox.INBOX) {
+            InboxIndexEntryProto entry = inboxIndex.get(key);
+            if (entry != null && entry.getState() != InboxStateProto.DELETED)
+                return access.apply(inbox, new InboxKey(entry.getReceivedAtMillis(), key));
+        } else {
+            ShortGuid id = key.sender().equals(owner) ? shortNodeIds.findShort(key.messageId()) : null;
+            OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
+            if (entry != null)
+                return access.apply(entry.getDelivered() ? sent : outbox,
+                        new OutgoingKey(entry.getSentAtMillis(), id));
+        }
+        throw new NoSuchElementException("The message does not exist anymore");
+    }
+
+    /** The number of messages in the inbox which have not been read. */
+    public int unreadCount() {
+        return unreadCount;
+    }
+
+    /**
+     * The receipt for a message which has been received before, even if it was
+     * deleted since. It is the same one each time. {@code null} if the message has
+     * not been received.
+     */
+    public MessageReceipt receipt(MessageKey key) {
+        InboxIndexEntryProto entry = key.sender().equals(owner) ? null : inboxIndex.get(key);
+        return entry == null ? null : MessageReceipt.create(key, entry.getReceivedAtMillis(), unit.author.userKey());
+    }
+
+    /**
+     * Receives a message for the owner by authoring a {@code MESSAGE_RECEIVE}
+     * operation. The text and the files are taken over from the partial message,
+     * whose signature has to be verified before. Does nothing if the message has
+     * been received before.
+     *
+     * @param operation   see {@link #receiveOperation(MessageProto, long)}
+     * @param contentHash the hash of the operation, {@code null} to calculate it
+     * @return the receipt, or a rejection if the message is not addressed to the owner,
+     *         sent by the owner, or does not match its parts. Nothing is changed in the
+     *         latter case.
+     */
+    ReceiveResult receive(MessageKey key, ByteString operation, byte[] contentHash) {
+        if (receipt(key) == null) {
+            Message message = Message.parse(parse(operation).getMessageReceive().getMessage()).orElse(null);
+            if (message == null || !message.key().equals(key) || !message.recipient().equals(owner)
+                    || message.toOneself() || !hasContent(partialMessages.messages, key, message))
+                return new ReceiveResult.Rejected(DeliveryRejection.INVALID);
+            partialMessages.record(operation, key, contentHash);
+        }
+        MessageReceipt receipt = receipt(key);
+        if (receipt == null)
+            throw new IllegalStateException("The message was not received");
+        partialMessages.remove(key);
+        return new ReceiveResult.Received(receipt);
+    }
+
+    /**
+     * Records that a message was delivered by authoring a
+     * {@code MESSAGE_DELIVERED} operation. Does nothing if the message is not
+     * pending, for example because it was deleted or delivered by another node.
+     *
+     * @param receipt a receipt verified by
+     *                {@link MessageReceipt#verify(SignedMessageReceiptProto)}
+     * @throws IllegalArgumentException if the receipt is not from the recipient
+     */
+    public void markDelivered(MessageReceipt receipt) {
+        if (!receipt.key().sender().equals(owner))
+            return;
+        OutgoingKey key = outboxKey(receipt.key().messageId());
+        if (key == null)
+            return;
+        if (!receipt.confirms(load(outbox, key)))
+            throw new IllegalArgumentException("The receipt is not from the recipient of the message");
+        unit.record(UserSyncUnitOperationProto.newBuilder()
+                .setMessageDelivered(MessageDeliveredOperationProto.newBuilder().setReceipt(receipt.signed()))
+                .build());
+    }
+
+    /** Marks a message of the inbox as read. Does nothing if it is missing or read already. */
+    public void markRead(MessageKey key) {
+        InboxIndexEntryProto entry = inboxIndex.get(key);
+        if (entry == null || entry.getState() != InboxStateProto.UNREAD)
+            return;
+        unit.record(UserSyncUnitOperationProto.newBuilder()
+                .setMessageMarkRead(MessageMarkReadOperationProto.newBuilder()
+                        .setSender(key.sender().toProto())
+                        .setMessageId(key.messageId().toProto()))
+                .build());
+    }
+
+    /**
+     * Deletes a message from the inbox. A message to oneself remains in the sent
+     * messages. Does nothing if it is missing.
+     */
+    public void deleteInboxMessage(MessageKey key) {
+        InboxIndexEntryProto entry = inboxIndex.get(key);
+        if (entry != null && entry.getState() != InboxStateProto.DELETED)
+            deleteMessage(MessageBoxProto.INBOX, key);
+    }
+
+    /**
+     * Deletes a message from the outbox, which cancels its delivery, or from the
+     * sent messages. Does nothing if it is missing.
+     */
+    public void deleteOutgoingMessage(FullGuid messageId) {
+        ShortGuid id = shortNodeIds.findShort(messageId);
+        if (id != null && outgoingIndex.contains(id))
+            deleteMessage(MessageBoxProto.OUTGOING, new MessageKey(owner, messageId));
+    }
+
+    private void deleteMessage(MessageBoxProto box, MessageKey key) {
+        unit.record(UserSyncUnitOperationProto.newBuilder()
+                .setMessageDelete(MessageDeleteOperationProto.newBuilder()
+                        .setBox(box)
+                        .setSender(key.sender().toProto())
+                        .setMessageId(key.messageId().toProto()))
+                .build());
+    }
+
+    /**
+     * Uses a message in the outbox as partial message of the recipient, which is
+     * another user of this node. The content is shared, not copied.
+     *
+     * @return false if the message is not in the outbox, for example because it was
+     *         deleted
+     */
+    boolean copyFromOutbox(MessageKey key, PartialMessageStore target) {
+        OutgoingKey outgoing = outboxKey(key.messageId());
+        if (outgoing == null)
+            return false;
+        target.copyFrom(outbox, outgoing, key);
+        return true;
+    }
+
+    /** The key of a message in the outbox, {@code null} if it is not there. */
+    private OutgoingKey outboxKey(FullGuid messageId) {
+        ShortGuid id = shortNodeIds.findShort(messageId);
+        OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
+        return entry == null || entry.getDelivered() ? null : new OutgoingKey(entry.getSentAtMillis(), id);
+    }
+
+    // ------------------------------------------------------------------
+    // Operations
+    // ------------------------------------------------------------------
+
+    /**
+     * See {@link UserSyncUnit#apply}.
+     *
+     * @return false if the operation is not a message or draft operation
+     * @throws IllegalArgumentException if the operation is malformed
+     */
+    public boolean apply(TimestampP2P timestamp, UserSyncUnitOperationProto operation) {
+        switch (operation.getOperationCase()) {
+            case MESSAGESEND -> applyMessageSend(timestamp, operation.getMessageSend());
+            case MESSAGEDELIVERED -> applyMessageDelivered(operation.getMessageDelivered());
+            case MESSAGERECEIVE -> applyMessageReceive(timestamp, operation.getMessageReceive());
+            case MESSAGEMARKREAD -> applyMessageMarkRead(operation.getMessageMarkRead());
+            case MESSAGEDELETE -> applyMessageDelete(operation.getMessageDelete());
+            case DRAFTADDATTACHMENT -> {
+                // a draft can only be sent once, so the attachment is not needed anymore
+                if (!outgoingIndex.contains(shortNodeIds
+                        .toShort(FullGuid.fromProto(operation.getDraftAddAttachment().getDraftId()))))
+                    drafts.apply(timestamp, operation);
+            }
+            default -> {
+                return drafts.apply(timestamp, operation);
+            }
+        }
+        return true;
+    }
+
+    /** Whether the text and the files exist and have the size given in the message. */
+    private static <K> boolean hasContent(BlobPartMap<K> parts, K key, Message message) {
+        return hasDataParts(parts, key, message.lastPart())
+                && message.files().stream().allMatch(file -> parts.length(key, file.part()) == file.size());
+    }
+
+    private static <K> boolean hasDataParts(BlobPartMap<K> parts, K key, int lastPart) {
+        var dataParts = parts.parts(key).stream().filter(part -> part != 0).toList();
+        return dataParts.equals(IntStream.rangeClosed(1, lastPart).boxed().toList());
+    }
+
+    // The signature of a message is not verified when applying an operation, as this
+    // would require reading all parts. The content is covered by the signatures of the
+    // operations.
+
+    private void applyMessageSend(TimestampP2P timestamp, MessageSendOperationProto send) {
+        Message message = Message.fromProto(send.getMessage(), "");
+        if (!hasDataParts(operations.parts, timestamp, Message.TEXT_PART) || !message.sender().equals(owner))
+            return;
+        ShortGuid id = shortNodeIds.toShort(message.key().messageId());
+        if (outgoingIndex.contains(id))
+            return;
+        List<ShortGuid> files = drafts.findFiles(message, send.getAttachmentIdsList());
+        if (files == null)
+            return;
+        var key = new OutgoingKey(message.sentAtMillis(), id);
+        outgoingIndex.put(id, OutgoingIndexEntryProto.newBuilder()
+                .setSentAtMillis(message.sentAtMillis())
+                .setDelivered(message.toOneself())
+                .build());
+        // the content is shared, not copied
+        TypedBlobPartMap<OutgoingKey, MessageProto> target = message.toOneself() ? sent : outbox;
+        target.writeObject(key, send.getMessage().toBuilder().clearReceipt().clearReceivedAtMillis().build());
+        target.copyFrom(operations.parts, timestamp, Message.TEXT_PART, key, Message.TEXT_PART);
+        for (int i = 0; i < files.size(); i++)
+            drafts.copyFile(files.get(i), target, key, Message.TEXT_PART + 1 + i);
+        drafts.removeSent(id, files);
+        if (message.toOneself())
+            putIntoInbox(sent, key, message, send.getMessage(), message.sentAtMillis(), InboxStateProto.READ);
+    }
+
+    private void applyMessageDelivered(MessageDeliveredOperationProto delivered) {
+        MessageReceipt receipt = MessageReceipt.verify(delivered.getReceipt());
+        OutgoingKey key = outboxKey(receipt.key().messageId());
+        if (key == null || !receipt.confirms(load(outbox, key)))
+            return;
+        sent.copyFrom(outbox, key, key);
+        sent.writeObject(key, outbox.readObject(key).toBuilder().setReceipt(delivered.getReceipt())
+                .build());
+        outbox.remove(key);
+        outgoingIndex.put(key.messageId(),
+                outgoingIndex.get(key.messageId()).toBuilder().setDelivered(true).build());
+    }
+
+    private void applyMessageReceive(TimestampP2P timestamp, MessageReceiveOperationProto receive) {
+        Message message = Message.fromProto(receive.getMessage(), "");
+        if (hasContent(operations.parts, timestamp, message) && message.recipient().equals(owner) && !message.toOneself())
+            putIntoInbox(operations.parts, timestamp, message, receive.getMessage(), receive.getReceivedAtMillis(),
+                    InboxStateProto.UNREAD);
+    }
+
+    /**
+     * Adds a message to the inbox, unless it has been received before. The content
+     * is shared with the source.
+     */
+    private <S> void putIntoInbox(BlobPartMap<S> source, S sourceKey, Message message, MessageProto object,
+            long receivedAtMillis, InboxStateProto state) {
+        if (inboxIndex.contains(message.key()))
+            return;
+        putInboxIndex(message.key(), null, InboxIndexEntryProto.newBuilder()
+                .setReceivedAtMillis(receivedAtMillis)
+                .setState(state)
+                .build());
+        var key = new InboxKey(receivedAtMillis, message.key());
+        inbox.writeObject(key, object.toBuilder().clearReceipt().setReceivedAtMillis(receivedAtMillis).build());
+        for (int part = 1; part <= message.lastPart(); part++)
+            inbox.copyFrom(source, sourceKey, part, key, part);
+    }
+
+    /**
+     * Adds or replaces an entry of the {@link #inboxIndex} and updates the number
+     * of unread messages.
+     *
+     * @param existing the current entry, {@code null} if there is none
+     */
+    private void putInboxIndex(MessageKey key, InboxIndexEntryProto existing, InboxIndexEntryProto entry) {
+        inboxIndex.put(key, entry);
+        if (existing != null && existing.getState() == InboxStateProto.UNREAD)
+            unreadCount--;
+        if (entry.getState() == InboxStateProto.UNREAD)
+            unreadCount++;
+    }
+
+    private void applyMessageMarkRead(MessageMarkReadOperationProto markRead) {
+        var key = new MessageKey(UserId.fromProto(markRead.getSender()), FullGuid.fromProto(markRead.getMessageId()));
+        InboxIndexEntryProto entry = inboxIndex.get(key);
+        if (entry != null && entry.getState() == InboxStateProto.UNREAD)
+            putInboxIndex(key, entry, entry.toBuilder().setState(InboxStateProto.READ).build());
+    }
+
+    private void applyMessageDelete(MessageDeleteOperationProto delete) {
+        FullGuid messageId = FullGuid.fromProto(delete.getMessageId());
+        switch (delete.getBox()) {
+            case INBOX -> {
+                var key = new MessageKey(UserId.fromProto(delete.getSender()), messageId);
+                InboxIndexEntryProto entry = inboxIndex.get(key);
+                if (entry != null && entry.getState() != InboxStateProto.DELETED) {
+                    inbox.remove(new InboxKey(entry.getReceivedAtMillis(), key));
+                    putInboxIndex(key, entry, entry.toBuilder().setState(InboxStateProto.DELETED).build());
+                }
+            }
+            case OUTGOING -> {
+                ShortGuid id = shortNodeIds.findShort(messageId);
+                OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
+                if (entry != null) {
+                    var key = new OutgoingKey(entry.getSentAtMillis(), id);
+                    if (entry.getDelivered())
+                        sent.remove(key);
+                    else
+                        outbox.remove(key);
+                    outgoingIndex.remove(id);
+                }
+            }
+            default -> {
+                // unknown box: ignore
+            }
+        }
+    }
+}

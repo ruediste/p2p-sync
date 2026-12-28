@@ -1,5 +1,7 @@
 package com.github.ruediste.p2psync.libp2p.security.noise;
 
+import java.nio.ByteBuffer;
+
 import com.github.ruediste.p2psync.libp2p.core.P2POutputStream;
 
 /**
@@ -60,9 +62,9 @@ public final class NoiseXXFramedOutputStream extends P2POutputStream {
         byte[] chunk = new byte[len];
         System.arraycopy(plaintext, off, chunk, 0, len);
         byte[] ciphertext = outbound.encryptWithAd(null, chunk);
-        out.write((ciphertext.length >>> 8) & 0xFF);
-        out.write(ciphertext.length & 0xFF);
-        out.write(ciphertext);
+        // a single write, as each one can result in a separate TCP packet
+        out.write(ByteBuffer.allocate(Short.BYTES + ciphertext.length).putShort((short) ciphertext.length)
+                .put(ciphertext).array());
         // each transport frame is an independent unit the remote decrypts as
         // soon as it completes; flush so a buffered peer doesn't stall waiting
         // for the frame that never arrived.

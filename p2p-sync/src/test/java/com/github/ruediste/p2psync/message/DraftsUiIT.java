@@ -1,0 +1,292 @@
+package com.github.ruediste.p2psync.message;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.TestNodes;
+import com.github.ruediste.p2psync.ui.DesktopApp;
+import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
+import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
+
+/**
+ * Tests writing and sending drafts using the UI of the running application,
+ * without a network. Requires a display.
+ */
+@Tag("integration")
+public class DraftsUiIT {
+    @TempDir
+    Path tempDir;
+
+    private Node node;
+    private DesktopApp app;
+    private SwingDriveServer server;
+    private SwingDriveClient ui;
+    private CountDownLatch closed;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        SwingDriveClient.assumeDisplayAvailable();
+        try (Node prepared = new Node()) {
+            prepared.start(tempDir.resolve("node.db").toString());
+            prepared.createUser("Alice");
+        }
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        System.clearProperty(MessagesPage.SAVE_INTERVAL_PROPERTY);
+        if (app != null)
+            stop();
+    }
+
+    /** Starts the application and shows the drafts. */
+    private void start() throws Exception {
+        start(new Node());
+    }
+
+    private void start(Node newNode) throws Exception {
+        node = newNode;
+        node.start(tempDir.resolve("node.db").toString());
+        closed = new CountDownLatch(1);
+        app = new DesktopApp(node, closed::countDown);
+        app.showWindow();
+        server = SwingDriveServer.start(0, app::frame, app::saveInput);
+        ui = new SwingDriveClient(server.port());
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (app.frame() == null || !app.frame().isShowing()) {
+            assertTrue(System.nanoTime() < deadline, "The window did not appear");
+            Thread.sleep(10);
+        }
+        ui.click("nav-messages");
+        ui.click("messages-drafts");
+    }
+
+    /** Quits the application like the user does. */
+    private void stop() throws Exception {
+        app.close();
+        assertTrue(closed.await(10, TimeUnit.SECONDS));
+        app = null;
+        server.close();
+        node.close();
+    }
+
+    /**
+     * Writes drafts, and leaves the form by showing another page, by writing another
+     * message and by quitting. Verifies that the drafts are available after a
+     * restart, except for those without content.
+     */
+    @Test
+    void draftsAreSavedWhenLeavingTheForm() throws Exception {
+        start();
+        ui.click("newMessage");
+        ui.type("composeText", "first");
+        ui.click("nav-overview");
+        ui.click("nav-messages");
+        ui.waitForText("messageList", "first");
+
+        ui.click("newMessage"); // only a recipient: not stored
+        ui.select("messageRecipient", "Myself");
+        ui.click("newMessage");
+        UserId bob = UserId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
+        ui.type("messageRecipient", bob.hex());
+        ui.type("composeText", "second");
+        stop();
+
+        start();
+        assertEquals(2, ui.items("messageList").size());
+        ui.select("messageList", "second");
+        assertEquals(List.of("second"), ui.texts("composeText"));
+        assertEquals(List.of(bob.hex()), ui.texts("messageRecipient"));
+
+        ui.type("composeText", " "); // a draft without content is deleted
+        ui.select("messageList", "first");
+        ui.waitForNoText("messageList", "second");
+        assertEquals(1, ui.items("messageList").size());
+        assertEquals(List.of("first"), ui.texts("composeText"));
+    }
+
+    /**
+     * Saves using SwingDrive while the form is open. Verifies that the draft is
+     * stored, and that further changes are saved to the same draft.
+     */
+    @Test
+    void draftIsSavedOnRequest() throws Exception {
+        start();
+        ui.click("newMessage");
+        for (String text : List.of("saved", "changed")) {
+            ui.type("composeText", text);
+            ui.save();
+            ui.waitForText("messageList", text);
+            assertEquals(List.of(text), ui.texts("composeText"));
+            assertEquals(1, ui.items("messageList").size());
+        }
+    }
+
+    /** Keeps the form open. Verifies that the draft is saved regularly. */
+    @Test
+    void draftIsSavedRegularly() throws Exception {
+        System.setProperty(MessagesPage.SAVE_INTERVAL_PROPERTY, "100");
+        start();
+        ui.click("newMessage");
+        ui.type("composeText", "saved");
+        ui.waitForText("messageList", "saved");
+        ui.type("composeText", "changed");
+        ui.waitForText("messageList", "changed");
+        assertEquals(List.of("changed"), ui.texts("composeText"));
+        assertEquals(1, ui.items("messageList").size());
+    }
+
+    /**
+     * Attaches files and an invite to a new message, removes one of the files and
+     * sends the message to oneself. Verifies the attachments in the form and in the
+     * sent message, that a missing file is reported, and that the draft is gone.
+     */
+    @Test
+    void draftWithAttachmentsIsSent() throws Exception {
+        start();
+        ui.click("newMessage");
+        ui.click("attachFiles");
+        ui.chooseFile(Files.write(tempDir.resolve("a.txt"), new byte[10]),
+                Files.write(tempDir.resolve("b.txt"), new byte[3000]));
+        ui.waitForText("attachment", "b.txt");
+        ui.waitForEnabled("attachFiles");
+        assertEquals(List.of("a.txt (10 bytes)", "b.txt (2.9 KiB)"), ui.texts("attachment"));
+
+        ui.click("attachFiles");
+        ui.chooseFile(tempDir.resolve("missing"));
+        ui.waitForDialog("is not a file");
+        ui.clickText("OK");
+
+        ui.click("addSampleInvite");
+        ui.send("POST", "/ui/type", Map.of("role", "textbox", "value", "join us"));
+        ui.clickText("OK");
+        ui.waitForText("attachment", "join us");
+        ui.send("POST", "/ui/click", Map.of("name", "removeAttachment", "matchIndex", 0));
+        ui.waitForNoText("attachment", "a.txt");
+
+        ui.select("messageRecipient", "Myself");
+        ui.type("composeText", "with attachments");
+        ui.click("sendMessage");
+        ui.waitForText("status", "The message has been delivered");
+        ui.waitForText("messageList", "with attachments");
+        ui.select("messageList", "with attachments");
+        assertEquals(List.of("b.txt (2.9 KiB)"), ui.texts("attachment"));
+        assertEquals(List.of("Sample invite: join us"), ui.texts("sampleInvite"));
+        ui.click("messages-drafts");
+        assertEquals(List.of(), ui.items("messageList"));
+    }
+
+    /**
+     * Leaves the form while drafts cannot be saved, by showing another folder and by
+     * selecting another user. Verifies that the form stays open in the first case, that
+     * the content is shown again once the user is selected again in the second case, and
+     * that it can be saved as soon as the problem is solved.
+     */
+    @Test
+    void contentIsKeptIfSavingFails() throws Exception {
+        try (Node prepared = new Node()) {
+            prepared.start(tempDir.resolve("node.db").toString());
+            prepared.createUser("Bob");
+        }
+        var failing = new AtomicBoolean();
+        start(new Node() {
+            @Override
+            public synchronized <T> T modifySilently(Supplier<T> modification) {
+                if (failing.get())
+                    throw new IllegalStateException("Simulated failure");
+                return super.modifySilently(modification);
+            }
+        });
+        ui.click("newMessage");
+        ui.type("composeText", "important");
+        failing.set(true);
+
+        ui.click("messages-inbox");
+        ui.waitForDialog("Could not save the draft");
+        ui.clickText("OK");
+        assertEquals(List.of("important"), ui.texts("composeText"));
+
+        ui.click("nav-users");
+        ui.waitForDialog("Could not save the draft");
+        ui.clickText("OK");
+        ui.click("selectUser-1");
+        ui.waitForDialog("Could not save the draft");
+        ui.clickText("OK");
+        ui.click("nav-messages");
+        assertEquals(List.of(), ui.texts("composeText"));
+
+        ui.click("nav-users");
+        ui.click("selectUser-0");
+        ui.click("nav-messages");
+        assertEquals(List.of("important"), ui.texts("composeText"));
+
+        failing.set(false);
+        ui.click("messages-inbox");
+        assertEquals(List.of(), ui.texts("composeText"));
+        ui.click("messages-drafts");
+        ui.waitForText("messageList", "important");
+    }
+
+    /**
+     * Lets the node fail while saving a draft. Verifies that the user is told to restart
+     * the application, that the text remains visible while all actions are disabled, and
+     * that the application can be closed and started again.
+     */
+    @Test
+    void blockedNodeIsReported() throws Exception {
+        start();
+        ui.click("newMessage");
+        ui.type("composeText", "saved");
+        ui.save();
+        TestNodes.failCommits(node, () -> true);
+        ui.type("composeText", "important");
+        ui.click("messages-inbox");
+        ui.waitForDialog("Simulated failure");
+        ui.clickText("OK");
+        ui.waitForText("nodeBlocked", "please restart p2p-sync");
+        assertEquals(List.of("important"), ui.texts("composeText"));
+        for (String button : List.of("messages-inbox", "sendMessage", "nav-overview"))
+            assertEquals(false, ui.query(button).get(0).get("enabled"), button);
+        stop();
+
+        start();
+        ui.waitForText("messageList", "saved");
+    }
+
+    /** Cancels and confirms the deletion of a draft. Verifies that only the latter deletes it. */
+    @Test
+    void draftIsDeletedAfterConfirmation() throws Exception {
+        start();
+        ui.click("newMessage");
+        ui.type("composeText", "unwanted");
+        ui.click("messages-drafts");
+        ui.waitForText("messageList", "unwanted");
+        ui.select("messageList", "unwanted");
+        assertEquals("Delete draft", ui.click("deleteDraft").dialog().get("title"));
+        ui.clickText("Cancel");
+        assertEquals(List.of("unwanted"), ui.texts("composeText"));
+        ui.click("deleteDraft");
+        ui.clickText("OK");
+        assertEquals(List.of(), ui.items("messageList"));
+        ui.waitForText("status", "Deleted the draft");
+    }
+}

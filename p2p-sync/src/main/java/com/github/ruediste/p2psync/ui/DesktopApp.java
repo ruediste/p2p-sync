@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.ui;
 
+import java.awt.Container;
 import java.awt.AWTException;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -18,11 +19,16 @@ import java.awt.TrayIcon;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.InvocationTargetException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import javax.swing.JScrollBar;
+import javax.swing.JList;
+import javax.swing.JComboBox;
+import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -34,7 +40,12 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
+import com.github.ruediste.p2psync.contact.ContactsPage;
+import com.github.ruediste.p2psync.message.MessagesPage;
 import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.OverviewPage;
+import com.github.ruediste.p2psync.user.UserActions;
+import com.github.ruediste.p2psync.user.UsersPage;
 
 /**
  * Single-window desktop application: a sidebar with the current user and the
@@ -46,7 +57,9 @@ public final class DesktopApp implements AutoCloseable {
     private final Runnable shutdown;
     private final Node node;
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean messagesRefreshPending = new AtomicBoolean();
 
+    private final JLabel blockedBanner = new JLabel();
     private final JLabel statusLabel = Theme.muted("Ready");
     private final CardLayout pageLayout = new CardLayout();
     private final JPanel pagePanel = new JPanel(pageLayout);
@@ -101,8 +114,23 @@ public final class DesktopApp implements AutoCloseable {
         actions = new UserActions(node, this::frame, this::status, this::usersChanged);
         addPage(new SetupPage(actions));
         addPage(new OverviewPage(actions, () -> showPage(UsersPage.NAME)));
-        addPage(new ContactsPage(actions));
+        var messages = new MessagesPage(actions, this::unreadChanged);
+        addPage(new ContactsPage(actions, userId -> {
+            showPage(MessagesPage.NAME);
+            messages.compose(userId);
+        }));
+        addPage(messages);
+        node.changed.addListener(ignored -> {
+            // several changes in a row only cause a single refresh
+            if (messagesRefreshPending.compareAndSet(false, true))
+                SwingUtilities.invokeLater(() -> {
+                    messagesRefreshPending.set(false);
+                    if (!closed.get())
+                        messages.refresh();
+                });
+        });
         addPage(new UsersPage(actions));
+        node.blocked.addListener(ignored -> SwingUtilities.invokeLater(this::showBlocked));
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.PAPER);
@@ -110,10 +138,47 @@ public final class DesktopApp implements AutoCloseable {
         JPanel main = new JPanel(new BorderLayout());
         main.setBackground(Theme.PAPER);
         pagePanel.setBackground(Theme.PAPER);
+        main.add(buildBlockedBanner(), BorderLayout.NORTH);
         main.add(pagePanel, BorderLayout.CENTER);
         main.add(buildStatusBar(), BorderLayout.SOUTH);
         root.add(main, BorderLayout.CENTER);
         return root;
+    }
+
+    private JLabel buildBlockedBanner() {
+        blockedBanner.setName("nodeBlocked");
+        blockedBanner.setOpaque(true);
+        blockedBanner.setBackground(Theme.DANGER);
+        blockedBanner.setForeground(Color.WHITE);
+        blockedBanner.setFont(Theme.BODY);
+        blockedBanner.setBorder(new EmptyBorder(12, 18, 12, 18));
+        blockedBanner.setVisible(false);
+        return blockedBanner;
+    }
+
+    /**
+     * Tells the user to restart the application. The shown page remains visible, so
+     * unsaved input can be copied, but nothing else can be done with it.
+     */
+    private void showBlocked() {
+        Throwable error = node.blockedBy();
+        String detail = error.getMessage() == null ? error.toString() : error.getMessage();
+        blockedBanner.setText("<html><b>An error occurred, please restart p2p-sync.</b><br>"
+                + "Nothing can be changed or saved until then. Copy text you have not saved yet.<br>"
+                + Theme.escape(detail) + "</html>");
+        blockedBanner.setVisible(true);
+        navButtons.values().forEach(button -> button.setEnabled(false));
+        currentUserButton.setEnabled(false);
+        disableActions(pagePanel);
+    }
+
+    private static void disableActions(Container container) {
+        for (Component component : container.getComponents()) {
+            if (component instanceof AbstractButton || component instanceof JList || component instanceof JComboBox)
+                component.setEnabled(false);
+            else if (component instanceof Container child && !(component instanceof JScrollBar))
+                disableActions(child);
+        }
     }
 
     private void addPage(Page page) {
@@ -123,6 +188,8 @@ public final class DesktopApp implements AutoCloseable {
 
     /** Refreshes all pages and leaves or enters the setup page as needed. */
     private void usersChanged() {
+        if (node.blockedBy() != null)
+            return;
         pages.values().forEach(Page::refresh);
         var current = actions.currentUserConfiguration();
         currentUserButton.setText(current == null ? "No user" : UserActions.displayName(current));
@@ -135,7 +202,16 @@ public final class DesktopApp implements AutoCloseable {
             showPage(currentPage == null ? OverviewPage.NAME : UsersPage.NAME);
     }
 
+    /** Shows the number of unread messages of the current user in the navigation. */
+    private void unreadChanged(int count) {
+        JButton button = navButtons.get(MessagesPage.NAME);
+        if (button != null)
+            button.setText(count == 0 ? "Messages" : "Messages (" + count + ")");
+    }
+
     private void showPage(String name) {
+        if (!name.equals(currentPage))
+            saveInput();
         currentPage = name;
         pageLayout.show(pagePanel, name);
         navButtons.forEach((page, button) -> {
@@ -168,6 +244,8 @@ public final class DesktopApp implements AutoCloseable {
         nav.add(navButton(OverviewPage.NAME, "Overview"));
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(ContactsPage.NAME, "Contacts"));
+        nav.add(Box.createVerticalStrut(2));
+        nav.add(navButton(MessagesPage.NAME, "Messages"));
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(UsersPage.NAME, "Users"));
         return nav;
@@ -343,10 +421,32 @@ public final class DesktopApp implements AutoCloseable {
             current.dispose();
     }
 
+    /** Saves unsaved input of the shown page, such as a draft. Must be called on the EDT. */
+    public void saveInput() {
+        if (currentPage != null)
+            pages.get(currentPage).saveInput();
+    }
+
+    /** The application can be closed by any thread. */
+    private void saveInputOnClose() {
+        if (SwingUtilities.isEventDispatchThread())
+            saveInput();
+        else {
+            try {
+                SwingUtilities.invokeAndWait(this::saveInput);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (InvocationTargetException e) {
+                System.err.println("Could not save the input: " + e.getCause());
+            }
+        }
+    }
+
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true))
             return;
+        saveInputOnClose();
         dispose();
         shutdown.run();
     }

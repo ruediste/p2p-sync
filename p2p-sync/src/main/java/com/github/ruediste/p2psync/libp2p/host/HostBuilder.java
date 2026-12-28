@@ -8,6 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.github.ruediste.p2psync.libp2p.core.ConnectionEstablishedListener;
 import com.github.ruediste.p2psync.libp2p.core.Host;
+import com.github.ruediste.p2psync.libp2p.core.PeerListener;
 import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
@@ -47,6 +48,7 @@ public final class HostBuilder {
     private final List<String> listenAddresses = new ArrayList<>();
     private final CopyOnWriteArrayList<ConnectionEstablishedListener> connectionHandlers = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<ProtocolBinding<?, ?>> protocolHandlers = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<PeerListener> discoveryListeners = new CopyOnWriteArrayList<>();
     private boolean discoverMdns;
     private Optional<InetAddress> mdnsAddress = Optional.empty();
 
@@ -77,6 +79,12 @@ public final class HostBuilder {
     public HostBuilder discoverMdnsAddress(InetAddress address) {
         this.mdnsAddress = Optional.of(address);
         this.discoverMdns = true;
+        return this;
+    }
+
+    /** Adds a listener notified about peers found and lost by discovery. */
+    public HostBuilder discoveryListener(PeerListener listener) {
+        this.discoveryListeners.add(listener);
         return this;
     }
 
@@ -138,6 +146,6 @@ public final class HostBuilder {
         return new HostImpl(key, network, addressBook, listenAddrs,
                 protocolHandlers,
                 connectionHandlers,
-                discoverMdns, mdnsAddress);
+                discoverMdns, mdnsAddress, discoveryListeners);
     }
 }

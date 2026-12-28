@@ -1,20 +1,67 @@
 package com.github.ruediste.p2psync.node;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.identity.NodeId;
 import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.message.DraftService;
+import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
+import com.github.ruediste.p2psync.message.MessageReceptionService;
+import com.github.ruediste.p2psync.message.MessageService;
+import com.github.ruediste.p2psync.message.PartialMessageService;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationsProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.sync.SaveArgs;
+import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.github.ruediste.p2psync.util.Event;
 
 public class Node implements AutoCloseable {
+    private static final Logger LOG = LoggerFactory.getLogger(Node.class);
+
     DataStorage storage;
 
     SaveArgs saveArgs;
     NodeState nodeState;
+
+    /**
+     * Triggered after the node state was modified by {@link #modify(Supplier)} or
+     * the delivery status of a message changed. The listeners are called on the
+     * modifying thread, so they must not block or wait for other threads.
+     */
+    public final Event<Node> changed = new Event<>();
+
+    /**
+     * Triggered on a separate thread after the node was blocked, with the error which
+     * occurred. See {@link #blockedBy()}.
+     */
+    public final Event<Throwable> blocked = new Event<>();
+
+    private boolean closed;
+    /** Whether a modification is running. */
+    private boolean modifying;
+    private volatile Throwable blockedBy;
+
+    final PartialMessageService partialMessages = new PartialMessageService(this);
+    /** Receiving messages for the users. */
+    public final MessageReceptionService messageReception = new MessageReceptionService(this, partialMessages);
+    /** Writing the drafts of the users. */
+    public final DraftService drafts = new DraftService(this, partialMessages);
+    /** Sending the messages of the users. */
+    public final MessageService messages = new MessageService(this, partialMessages, messageReception);
+
+    /** Guards starting and stopping {@link #network}. Acquired before the node lock, never after it. */
+    private final Object networkLock = new Object();
+    private volatile NodeNetwork network;
 
     public synchronized void start(String nodeDbFile) {
         storage = new DataStorage();
@@ -22,11 +69,12 @@ public class Node implements AutoCloseable {
         storage.newFileInitialized.addListener(ignored -> nodeState.initializeNewStorage());
         storage.open(nodeDbFile);
         nodeState.load();
+        partialMessages.removeAbandoned(true);
     }
 
-    public synchronized void save() {
-        nodeState.save(saveArgs);
-        storage.commit();
+    /** Saves the node, without modifying it before. */
+    public void save() {
+        modifySilently(() -> null);
     }
 
     /** The id of this node, derived from the node key pair. */
@@ -48,9 +96,11 @@ public class Node implements AutoCloseable {
         Objects.requireNonNull(label, "label");
         var config = NodeUserConfigs.generate(label);
         var userId = NodeUserConfigs.userId(config);
-        addUserSyncUnit(userId, config);
-        updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
-        return userId;
+        return modifySilently(() -> {
+            addUserSyncUnit(userId, config);
+            updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
+            return userId;
+        });
     }
 
     /**
@@ -60,10 +110,13 @@ public class Node implements AutoCloseable {
      */
     public synchronized void setUserLabel(UserId userId, String label) {
         Objects.requireNonNull(label, "label");
-        int index = userIndex(userId);
-        var configs = nodeState.nodeUserConfigurations.toBuilder();
-        configs.setConfigs(index, configs.getConfigs(index).toBuilder().setUserLabel(label));
-        updateUserConfigurations(configs.build());
+        modifySilently(() -> {
+            int index = userIndex(userId);
+            var configs = nodeState.nodeUserConfigurations.toBuilder();
+            configs.setConfigs(index, configs.getConfigs(index).toBuilder().setUserLabel(label));
+            updateUserConfigurations(configs.build());
+            return null;
+        });
     }
 
     /**
@@ -74,11 +127,14 @@ public class Node implements AutoCloseable {
      * @throws IllegalArgumentException if this node has no such user
      */
     public synchronized void removeUser(UserId userId) {
-        int index = userIndex(userId);
-        var syncUnitId = UserSyncUnit.syncUnitId(userId);
-        if (nodeState.syncUnits.remove(syncUnitId) != null)
-            nodeState.removedSyncUnits.add(syncUnitId);
-        updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().removeConfigs(index).build());
+        modifySilently(() -> {
+            int index = userIndex(userId);
+            var syncUnitId = UserSyncUnit.syncUnitId(userId);
+            if (nodeState.syncUnits.remove(syncUnitId) != null)
+                nodeState.removedSyncUnits.add(syncUnitId);
+            updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().removeConfigs(index).build());
+            return null;
+        });
     }
 
     /**
@@ -89,6 +145,7 @@ public class Node implements AutoCloseable {
      * @throws IllegalArgumentException if this node has no such user
      */
     public synchronized byte[] exportUserKeyPair(UserId userId) {
+        checkNotBlocked();
         return NodeUserConfigs.serialize(nodeState.nodeUserConfigurations.getConfigs(userIndex(userId)));
     }
 
@@ -110,10 +167,12 @@ public class Node implements AutoCloseable {
     public synchronized UserId importUserKeyPair(byte[] data) {
         var config = NodeUserConfigs.parse(data);
         var userId = NodeUserConfigs.userId(config);
-        if (findUserIndex(userId) >= 0)
-            throw new IllegalArgumentException("User " + userId + " already exists on this node");
-        updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
-        return userId;
+        return modifySilently(() -> {
+            if (findUserIndex(userId) >= 0)
+                throw new IllegalArgumentException("User " + userId + " already exists on this node");
+            updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
+            return userId;
+        });
     }
 
     // ------------------------------------------------------------------
@@ -125,6 +184,7 @@ public class Node implements AutoCloseable {
      * {@link #userSyncUnit(UserId)}, while holding the node lock.
      */
     public synchronized <T> T read(Supplier<T> reader) {
+        checkOpen();
         return reader.get();
     }
 
@@ -132,17 +192,168 @@ public class Node implements AutoCloseable {
      * Runs a modification of the node state, such as changing a sync unit
      * obtained by {@link #userSyncUnit(UserId)}, while holding the node lock, and
      * saves the node if the modification completes normally.
+     *
+     * <p>
+     * The modification has to validate everything before changing something. An
+     * exception thrown before the first change is passed on without consequences. If it
+     * is thrown later, or if saving fails, the state in memory is not usable anymore,
+     * so the node is blocked, see {@link #blockedBy()}.
+     *
+     * <p>
+     * Must not be called by another modification, as this would save the incomplete
+     * changes of the outer one.
      */
-    public synchronized <T> T modify(Supplier<T> modification) {
-        T result = modification.get();
-        save();
+    public <T> T modify(Supplier<T> modification) {
+        T result = modifySilently(modification);
+        changed.trigger(this);
         return result;
     }
 
+    /**
+     * Like {@link #modify(Supplier)}, but does not trigger {@link #changed}. Used
+     * for changes which are not visible, such as those of partial messages.
+     */
+    public synchronized <T> T modifySilently(Supplier<T> modification) {
+        checkOpen();
+        if (modifying)
+            throw new IllegalStateException("Modifications must not be nested");
+        modifying = true;
+        long changeCount = storage.changeCount();
+        boolean saving = false;
+        try {
+            T result = modification.get();
+            saving = true;
+            nodeState.save(saveArgs);
+            storage.commit();
+            return result;
+        } catch (Throwable e) {
+            if (saving || storage.changeCount() != changeCount || nodeState.hasUnsavedChanges())
+                block(e);
+            throw e;
+        } finally {
+            modifying = false;
+        }
+    }
+
+    private void block(Throwable error) {
+        blockedBy = error;
+        LOG.error("A modification failed after changing the node state, the node is blocked", error);
+        // the network cannot be stopped while holding the node lock
+        Thread.ofPlatform().daemon().name("node-blocked").start(() -> {
+            try {
+                blocked.trigger(error);
+            } finally {
+                stopNetwork();
+            }
+        });
+    }
+
+    /**
+     * The error which blocked the node, or {@code null} if it is working. The state in
+     * memory of a blocked node contains incomplete changes. They must neither be used
+     * nor saved, so every access fails with a {@link NodeBlockedException} and the
+     * network is stopped. The database still contains the state before the failed
+     * modification, which is loaded when the node is started again.
+     */
+    public Throwable blockedBy() {
+        return blockedBy;
+    }
+
+    private void checkNotBlocked() {
+        if (blockedBy != null)
+            throw new NodeBlockedException(blockedBy);
+    }
+
+    private void checkOpen() {
+        if (closed)
+            throw new IllegalStateException("The node has been closed");
+        checkNotBlocked();
+    }
+
     /** See {@link #modify(Supplier)}. */
-    public synchronized void modify(Runnable modification) {
-        modification.run();
-        save();
+    public void modify(Runnable modification) {
+        modify(() -> {
+            modification.run();
+            return null;
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Hosted users
+    // ------------------------------------------------------------------
+
+    /**
+     * The private keys of those of the given users which are hosted by this node,
+     * even if their USER sync unit is not available yet.
+     */
+    public synchronized List<PrivKey> hostedUserKeys(Collection<UserId> userIds) {
+        checkNotBlocked();
+        return userIds.stream().filter(userId -> findUserIndex(userId) >= 0)
+                .map(userId -> nodeState.author(userId).userKey()).toList();
+    }
+
+    public Stream<UserSyncUnit> userSyncUnits() {
+        return nodeState.syncUnits.values().stream()
+                .filter(UserSyncUnit.class::isInstance).map(UserSyncUnit.class::cast);
+    }
+
+    /**
+     * The USER sync unit of a user, or {@code null} if it is not available on this
+     * node. Much faster than searching the user configurations, which derives the
+     * user ids from the private keys.
+     */
+    public UserSyncUnit findUserSyncUnit(UserId userId) {
+        return (UserSyncUnit) nodeState.syncUnits.get(UserSyncUnit.syncUnitId(userId));
+    }
+
+    // ------------------------------------------------------------------
+    // Network
+    // ------------------------------------------------------------------
+
+    /**
+     * Connects this node to the network: accepts connections of other nodes,
+     * discovers them if configured, and delivers pending messages. Blocks until
+     * the network is running; must not be called while holding the node lock.
+     *
+     * @throws IllegalStateException if the network is running already or cannot be
+     *                               started
+     */
+    public void startNetwork(NetworkConfig config) {
+        synchronized (networkLock) {
+            if (network != null)
+                throw new IllegalStateException("The network has been started already");
+            PrivKey key;
+            synchronized (this) {
+                if (closed || nodeState == null)
+                    throw new IllegalStateException("The node is not running");
+                checkNotBlocked();
+                key = nodeState.nodePrivateKey;
+            }
+            var starting = new NodeNetwork(this, key, config);
+            starting.start();
+            network = starting;
+        }
+    }
+
+    /** Disconnects this node from the network. Does nothing if it is not connected. */
+    public void stopNetwork() {
+        synchronized (networkLock) {
+            NodeNetwork stopping = network;
+            network = null;
+            if (stopping != null)
+                stopping.close();
+        }
+    }
+
+    /** The network of this node, or {@code null} if it is not running. */
+    public NodeNetwork network() {
+        return network;
+    }
+
+    /** The delivery of messages to other nodes, or {@code null} if the network is not running. */
+    public MessageDeliveryAppCtrl messageDelivery() {
+        NodeNetwork current = network;
+        return current == null ? null : current.messageDelivery;
     }
 
     /**
@@ -153,8 +364,10 @@ public class Node implements AutoCloseable {
      * @throws IllegalArgumentException if this node has no such user
      */
     public synchronized boolean hasUserSyncUnit(UserId userId) {
-        userIndex(userId);
-        return nodeState.syncUnits.containsKey(UserSyncUnit.syncUnitId(userId));
+        if (findUserSyncUnit(userId) != null)
+            return true;
+        checkUserExists(userId);
+        return false;
     }
 
     /**
@@ -166,12 +379,13 @@ public class Node implements AutoCloseable {
      *                                  {@link #hasUserSyncUnit(UserId)}
      */
     public synchronized UserSyncUnit userSyncUnit(UserId userId) {
-        userIndex(userId);
-        var unit = nodeState.syncUnits.get(UserSyncUnit.syncUnitId(userId));
-        if (unit == null)
+        UserSyncUnit unit = findUserSyncUnit(userId);
+        if (unit == null) {
+            checkUserExists(userId);
             throw new IllegalStateException("The data of user " + userId
                     + " is not available on this node yet: the node has not joined the user's sync unit");
-        return (UserSyncUnit) unit;
+        }
+        return unit;
     }
 
     /** Creates the USER sync unit of a newly created user. */
@@ -184,7 +398,11 @@ public class Node implements AutoCloseable {
     private void updateUserConfigurations(NodeUserConfigurationsProto configs) {
         nodeState.nodeUserConfigurations = configs;
         nodeState.nodeUserConfigurationsChanged = true;
-        save();
+    }
+
+    /** @throws IllegalArgumentException if this node has no such user */
+    private void checkUserExists(UserId userId) {
+        userIndex(userId);
     }
 
     private int userIndex(UserId userId) {
@@ -205,9 +423,15 @@ public class Node implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
-        if (storage != null) {
-            storage.close();
+    public void close() {
+        try {
+            stopNetwork();
+        } finally {
+            synchronized (this) {
+                closed = true;
+                if (storage != null)
+                    storage.close();
+            }
         }
     }
 }

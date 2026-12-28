@@ -77,6 +77,36 @@ public class BTreeTest {
      * Inserts ascending fixed-size entries and checks leaf occupancy so repeated
      * splits cannot leave one-entry leaves behind.
      */
+    /**
+     * Looks up the previous and the last entry while randomly adding and removing
+     * keys, such that leaves lose their lowest keys. Verifies the results against a
+     * {@link TreeMap}.
+     */
+    @Test
+    void lowerAndLastEntryMatchTreeMap() {
+        var tree = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, LONG_KEYS,
+                BTreeConfig.BYTE_ARRAY_VALUE_TYPE);
+        var expected = new TreeMap<Long, byte[]>();
+        var random = new Random(1);
+        assertNull(tree.lastEntry());
+        for (int i = 0; i < 4000; i++) {
+            long key = random.nextInt(500);
+            // mostly grow first, then mostly shrink
+            if (random.nextInt(4000) > i) {
+                tree.put(key, new byte[10]);
+                expected.put(key, new byte[10]);
+            } else {
+                tree.remove(key);
+                expected.remove(key);
+            }
+            long probe = random.nextInt(502);
+            var lower = tree.lowerEntry(probe);
+            assertEquals(expected.lowerKey(probe), lower == null ? null : lower.key);
+            var last = tree.lastEntry();
+            assertEquals(expected.isEmpty() ? null : expected.lastKey(), last == null ? null : last.key);
+        }
+    }
+
     @Test
     void ascendingInsertsKeepLeavesBalanced() {
         var tree = newTree();

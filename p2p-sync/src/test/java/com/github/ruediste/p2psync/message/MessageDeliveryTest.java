@@ -1,0 +1,630 @@
+package com.github.ruediste.p2psync.message;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.libp2p.core.Host;
+import com.github.ruediste.p2psync.libp2p.core.P2PStream;
+import com.github.ruediste.p2psync.libp2p.core.PeerInfo;
+import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
+import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
+import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
+import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
+import com.github.ruediste.p2psync.message.Message.SampleInvite;
+import com.github.ruediste.p2psync.node.NetworkConfig;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.RequestProtocol;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryRejection;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryResponse;
+import com.github.ruediste.p2psync.proto.Sync.MessageChunk;
+import com.github.ruediste.p2psync.proto.Sync.MessageOffer;
+import com.github.ruediste.p2psync.proto.Sync.MessagePosition;
+import com.github.ruediste.p2psync.proto.Sync.MessageProto;
+import com.github.ruediste.p2psync.proto.Sync.UserProofProto;
+import com.github.ruediste.p2psync.proto.Sync.UserProofRequest;
+import com.github.ruediste.p2psync.proto.Sync.UserProofResponse;
+import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.UserProofProtocol;
+import com.github.ruediste.p2psync.user.UserProofs;
+import com.google.protobuf.ByteString;
+import com.google.protobuf.MessageLite;
+import com.google.protobuf.Parser;
+
+/**
+ * Verifies the delivery of messages between nodes over loopback TCP
+ * connections. The nodes are introduced to each other directly instead of by
+ * mDNS discovery, so the tests are fast and do not depend on multicast.
+ */
+public class MessageDeliveryTest {
+    private static final long TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
+
+    @TempDir
+    Path tempDir;
+
+    private final List<Node> nodes = new ArrayList<>();
+    private final List<Host> hosts = new ArrayList<>();
+
+    @AfterEach
+    void tearDown() throws Exception {
+        for (Node node : nodes)
+            node.close();
+        for (Host host : hosts)
+            host.stop().get(10, TimeUnit.SECONDS);
+    }
+
+    private Node start(String name) {
+        Node node = new Node();
+        node.start(tempDir.resolve(name).toString());
+        nodes.add(node);
+        node.startNetwork(NetworkConfig.loopback());
+        return node;
+    }
+
+    /** Makes a node known to another one, as discovery would do. */
+    private static void introduce(Node node, Node peer) {
+        node.network().peerFound(peer.network().self());
+    }
+
+    private static void waitFor(String description, BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TIMEOUT_NANOS;
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, "Timeout: " + description);
+            Thread.sleep(5);
+        }
+    }
+
+    private static List<String> inbox(Node node, UserId user) {
+        return node.read(() -> node.userSyncUnit(user).messages.inbox(null, 1000).stream().map(m -> m.message().textPreview()).toList());
+    }
+
+    private static int outboxSize(Node node, UserId user) {
+        return node.read(() -> node.userSyncUnit(user).messages.outbox(null, 1000).size());
+    }
+
+    private static int sentSize(Node node, UserId user) {
+        return node.read(() -> node.userSyncUnit(user).messages.sent(null, 1000).size());
+    }
+
+    /**
+     * Sends messages in both directions, including one with a text and files which
+     * require many chunks. Verifies that all arrive with identical content and are
+     * moved to the sent messages. Only one of the nodes knows the other one, so the
+     * answer has to use the existing connection.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void messagesAreDeliveredInBothDirections() throws Exception {
+        Node a = start("a.db");
+        Node b = start("b.db");
+        UserId alice = a.createUser("Alice");
+        UserId bob = b.createUser("Bob");
+        byte[] content = random(5_000_000);
+        Path large = Files.write(tempDir.resolve("large"), content);
+        Path empty = Files.createFile(tempDir.resolve("empty"));
+        String text = "x".repeat(1_500_000);
+        TestMessages.send(a, alice, bob, text, List.of(large, empty), new SampleInvite("join"));
+        TestMessages.send(a, alice, bob, "second");
+        introduce(a, b);
+        waitFor("messages delivered", () -> outboxSize(a, alice) == 0);
+        assertEquals(2, sentSize(a, alice));
+        Message received = b.read(() -> b.userSyncUnit(bob).messages.inbox(null, 1000)).get(1).message();
+        assertEquals(new SampleInvite("join"), received.attachments().get(2));
+        assertArrayEquals(text.getBytes(StandardCharsets.UTF_8), content(b, bob, received.key(), 1));
+        assertArrayEquals(content, content(b, bob, received.key(), 2));
+        assertEquals(0, content(b, bob, received.key(), 3).length);
+
+        TestMessages.send(b, bob, alice, "answer");
+        waitFor("answer delivered", () -> outboxSize(b, bob) == 0);
+        assertEquals(List.of("answer"), inbox(a, alice));
+    }
+
+    private static byte[] random(int length) {
+        byte[] result = new byte[length];
+        new Random(length).nextBytes(result);
+        return result;
+    }
+
+    private static byte[] content(Node node, UserId user, MessageKey key, int part) {
+        return node.read(() -> node.userSyncUnit(user).messages.readContent(MessageBox.INBOX, key, part, 0,
+                Integer.MAX_VALUE));
+    }
+
+    /**
+     * Sends a message while the recipient cannot be reached, restarts the sending
+     * node, and then starts the node of the recipient. Verifies that the message is
+     * pending with an error first and delivered once the recipient is available.
+     */
+    @Test
+    void messageIsDeliveredOnceRecipientIsAvailable() throws Exception {
+        Node b = start("b.db");
+        UserId bob = b.createUser("Bob");
+        b.close();
+
+        Node a = start("a.db");
+        UserId alice = a.createUser("Alice");
+        Message message = TestMessages.send(a, alice, bob, "hello");
+        waitFor("delivery attempted", () -> a.messageDelivery().status(message) != null);
+        assertNotNull(a.messageDelivery().status(message).lastError());
+        assertEquals(1, outboxSize(a, alice));
+        a.close();
+
+        Node a2 = start("a.db");
+        Node b2 = start("b.db");
+        introduce(a2, b2);
+        waitFor("message delivered", () -> outboxSize(a2, alice) == 0);
+        assertEquals(List.of("hello"), inbox(b2, bob));
+    }
+
+    /**
+     * Imports the recipient into a node, whose USER sync unit is not available
+     * there. Verifies that the node proves to host the recipient, but rejects the
+     * message, so it stays pending.
+     */
+    @Test
+    void nodeWithUnavailableUnitDoesNotReceiveMessages() throws Exception {
+        Node a = start("a.db");
+        Node b = start("b.db");
+        UserId alice = a.createUser("Alice");
+        UserId bob = b.importUserKeyPair(NodeUserConfigs.serialize(NodeUserConfigs.generate("Bob")));
+        introduce(a, b);
+        assertEquals(Set.of(bob), a.network().userProofs.hostedUsers(connect(a, b), Set.of(bob)));
+        Message message = TestMessages.send(a, alice, bob, "hello");
+        waitFor("delivery attempted", () -> a.messageDelivery().status(message) != null);
+        assertEquals("The data of the recipient is not available on the node yet",
+                a.messageDelivery().status(message).lastError());
+        assertEquals(1, outboxSize(a, alice));
+    }
+
+    /**
+     * Sends messages to two users of a node, which fails to receive the first one
+     * because the inbox of the recipient is damaged. Verifies that the second one is
+     * delivered nevertheless, and that the status of the first one shows that the
+     * transfer failed.
+     */
+    @Test
+    void failingMessageDoesNotAffectOthers() throws Exception {
+        Node a = start("a.db");
+        Node b = start("b.db");
+        UserId alice = a.createUser("Alice");
+        UserId bob = b.createUser("Bob");
+        UserId carol = b.createUser("Carol");
+        b.read(() -> b.userSyncUnit(bob).messages.inboxIndex.rootOffset = Long.MAX_VALUE);
+        Message failing = TestMessages.send(a, alice, bob, "to bob");
+        Message other = TestMessages.send(a, alice, carol, "to carol");
+        introduce(a, b);
+        waitFor("message delivered", () -> a.read(() -> !a.userSyncUnit(alice).messages.isPending(other.key())));
+        assertEquals(List.of("to carol"), inbox(b, carol));
+        waitFor("failure reported", () -> {
+            var status = a.messageDelivery().status(failing);
+            return status != null && status.lastError() != null
+                    && status.lastError().startsWith("The transfer failed");
+        });
+        assertEquals(1, outboxSize(a, alice));
+    }
+
+    private static Connection connect(Node node, Node peer) {
+        return node.network().connect(peer.network().self().getPeerId());
+    }
+
+    /**
+     * Challenges a node for a hosted and an unknown user. Verifies that only the
+     * hosted one is proven, that a message to a user who was not proven is not
+     * sent, and that proofs do not carry over to a new connection.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void deliveryRequiresProofOnTheSameConnection() {
+        Node a = start("a.db");
+        Node b = start("b.db");
+        UserId bob = b.createUser("Bob");
+        introduce(a, b);
+        var protocol = a.network().messageProtocol;
+        var proofs = a.network().userProofs;
+        Connection first = connect(a, b);
+        Message message = message(bob, "hello").message();
+
+        assertThrows(IllegalStateException.class, () -> protocol.deliver(first, message));
+        assertEquals(Set.of(bob), proofs.hostedUsers(first, Set.of(bob, message.sender())));
+
+        first.close();
+        Connection second = connect(a, b);
+        assertThrows(IllegalStateException.class, () -> protocol.deliver(second, message));
+        assertEquals(List.of(), inbox(b, bob));
+    }
+
+    private static SignedMessage message(UserId recipient, String text, byte[]... files) {
+        return SignedMessage.create(PrivKey.generate(KeyType.ED25519), 1, recipient, 1, text, files);
+    }
+
+    /**
+     * Delivers to a node which rejects the message after the first chunk and stops
+     * reading. Verifies that the sender stops sending and reports the rejection,
+     * instead of waiting for the other node to accept more data.
+     */
+    @Test
+    void rejectionDuringTransferEndsIt() throws Exception {
+        PrivKey bobKey = PrivKey.generate(KeyType.ED25519);
+        UserId bob = UserId.fromPublicKey(bobKey.publicKey());
+        PrivKey hostKey = PrivKey.generate(KeyType.ED25519);
+        Host rejecting = startHost(hostKey, new RawProtocol(UserProofProtocol.PROTOCOL) {
+            @Override
+            public Void initResponder(P2PStream stream, String selectedProtocol) {
+                var request = RequestProtocol.readFrame(stream.getIn(), UserProofRequest.parser());
+                var verifier = stream.getRemotePeer().get();
+                var context = new UserProofs.Context(verifier.channelBinding(),
+                        NodeId.fromPublicKey(verifier.publicKey()), NodeId.fromPublicKey(hostKey.publicKey()),
+                        request.getNonce().toByteArray());
+                RequestProtocol.writeFrame(stream.getOut(), UserProofResponse.newBuilder()
+                        .addProofs(UserProofs.create(context, bobKey)).build());
+                return super.initResponder(stream, selectedProtocol);
+            }
+        }, new RawProtocol(MessageProtocol.PROTOCOL) {
+            @Override
+            public Void initResponder(P2PStream stream, String selectedProtocol) {
+                RequestProtocol.readFrame(stream.getIn(), MessageOffer.parser());
+                RequestProtocol.writeFrame(stream.getOut(), DeliveryResponse.newBuilder()
+                        .setPosition(MessagePosition.getDefaultInstance()).build());
+                RequestProtocol.readFrame(stream.getIn(), MessageChunk.parser());
+                RequestProtocol.writeFrame(stream.getOut(), rejected(DeliveryRejection.TOO_LARGE));
+                return super.initResponder(stream, selectedProtocol);
+            }
+        });
+        Node a = start("a.db");
+        UserId alice = a.createUser("Alice");
+        Path file = Files.write(tempDir.resolve("file"), random(3_000_000));
+        Message message = TestMessages.send(a, alice, bob, "", List.of(file));
+        a.network().peerFound(new PeerInfo(rejecting.peerId(), rejecting.network().listenAddresses()));
+        String error = "The node of the recipient considers the message too large";
+        waitFor("message rejected", () -> {
+            var status = a.messageDelivery().status(message);
+            return status != null && status.lastError().equals(error);
+        });
+        assertEquals(1, outboxSize(a, alice));
+    }
+
+    /**
+     * Places a node between the sender and the real node of the recipient, which
+     * forwards every request. Verifies that the real node answers the forwarded
+     * request with a proof, that the sender rejects it, and that the message is not
+     * delivered. Finally verifies that the message is delivered
+     * directly, so the setup would have worked without the check.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void forwardedChallengeIsRejected() throws Exception {
+        Node a = start("a.db");
+        Node b = start("b.db");
+        UserId alice = a.createUser("Alice");
+        UserId bob = b.createUser("Bob");
+
+        var responses = new CopyOnWriteArrayList<UserProofResponse>();
+        PeerInfo target = b.network().self();
+        Host[] middle = new Host[1];
+        middle[0] = startHost(new RawProtocol(UserProofProtocol.PROTOCOL) {
+            @Override
+            public Void initResponder(P2PStream stream, String selectedProtocol) {
+                var request = RequestProtocol.readFrame(stream.getIn(), UserProofRequest.parser());
+                try (var forward = middle[0].newStream(
+                        List.of(new RawProtocol(UserProofProtocol.PROTOCOL)), connect(middle[0], target))) {
+                    RequestProtocol.writeFrame(forward.getOut(), request);
+                    var response = RequestProtocol.readFrame(forward.getIn(), UserProofResponse.parser());
+                    responses.add(response);
+                    RequestProtocol.writeFrame(stream.getOut(), response);
+                }
+                stream.close();
+                return null;
+            }
+        });
+
+        Message message = TestMessages.send(a, alice, bob, "secret");
+        a.network().peerFound(new PeerInfo(middle[0].peerId(), middle[0].network().listenAddresses()));
+        waitFor("challenge forwarded", () -> !responses.isEmpty());
+        assertEquals(1, responses.get(0).getProofsCount());
+        assertEquals(Set.of(), a.network().userProofs
+                .hostedUsers(a.network().connect(middle[0].peerId()), Set.of(bob)));
+        waitFor("delivery attempt finished", () -> a.messageDelivery().status(message) != null);
+        assertEquals(1, outboxSize(a, alice));
+
+        introduce(a, b);
+        waitFor("message delivered directly", () -> outboxSize(a, alice) == 0);
+        assertEquals(List.of("secret"), inbox(b, bob));
+    }
+
+    /**
+     * Requests proofs for the same nonce on two connections. Verifies that each
+     * proof is valid for its connection, but not for the other one.
+     */
+    @Test
+    void proofCannotBeReplayedOnAnotherConnection() throws Exception {
+        Node b = start("b.db");
+        UserId bob = b.createUser("Bob");
+        Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
+        var request = request(32, bob);
+
+        Connection first = connect(client, b.network().self());
+        UserProofProto firstProof = proof(client, first, request);
+        assertEquals(bob, UserProofs.verify(context(client, first), firstProof));
+        client.network().disconnect(first).get(10, TimeUnit.SECONDS);
+
+        Connection second = connect(client, b.network().self());
+        assertEquals(bob, UserProofs.verify(context(client, second), proof(client, second, request)));
+        assertThrows(IllegalArgumentException.class,
+                () -> UserProofs.verify(context(client, second), firstProof));
+    }
+
+    private static UserProofs.Context context(Host client, Connection connection) {
+        return new UserProofs.Context(connection.secureSession().getChannelBinding(),
+                NodeId.fromPublicKey(client.privKey().publicKey()),
+                NodeId.fromPublicKey(connection.secureSession().getRemotePubKey()), new byte[32]);
+    }
+
+    private static UserProofRequest request(int nonceLength, UserId userId) {
+        return UserProofRequest.newBuilder().setNonce(ByteString.copyFrom(new byte[nonceLength]))
+                .addUserIds(userId.toProto()).build();
+    }
+
+    private static UserProofProto proof(Host client, Connection connection, UserProofRequest request) {
+        return exchange(client, connection, UserProofProtocol.PROTOCOL, request, UserProofResponse.parser())
+                .getProofs(0);
+    }
+
+    private static <T extends MessageLite> T exchange(Host client, Connection connection, String protocol,
+            MessageLite request, Parser<T> parser) {
+        try (var stream = client.newStream(List.of(new RawProtocol(protocol)), connection)) {
+            RequestProtocol.writeFrame(stream.getOut(), request);
+            return RequestProtocol.readFrame(stream.getIn(), parser);
+        }
+    }
+
+    /** A client which transfers messages chunk by chunk. */
+    private static final class Transfer implements AutoCloseable {
+        final P2PStream stream;
+        final DeliveryResponse response;
+
+        /** Sends the offer. */
+        Transfer(Host client, Connection connection, MessageProto object) {
+            stream = client.newStream(List.of(new RawProtocol(MessageProtocol.PROTOCOL)), connection);
+            RequestProtocol.writeFrame(stream.getOut(), MessageOffer.newBuilder().setSender(object.getSender())
+                    .setMessageId(object.getId()).setRecipient(object.getRecipient()).build());
+            response = read();
+        }
+
+        DeliveryResponse read() {
+            return RequestProtocol.readFrame(stream.getIn(), DeliveryResponse.parser());
+        }
+
+        void sendChunk(int part, byte[] data, int from, int to) {
+            RequestProtocol.writeFrame(stream.getOut(), MessageChunk.newBuilder().setPart(part)
+                    .setData(ByteString.copyFrom(data, from, to - from)).setLastOfPart(to == data.length).build());
+        }
+
+        /** Sends a range of a part in chunks. */
+        void send(int part, byte[] data, int from, int to) {
+            int pos = from;
+            do {
+                int end = Math.min(to, pos + MessageProtocol.MAX_CHUNK_BYTES);
+                sendChunk(part, data, pos, end);
+                pos = end;
+            } while (pos < to);
+        }
+
+        void send(int part, byte[] data) {
+            send(part, data, 0, data.length);
+        }
+
+        @Override
+        public void close() {
+            stream.close();
+        }
+    }
+
+    /** Offers a message and sends it from the start, returning the last response. */
+    private static DeliveryResponse deliver(Host client, Connection connection, MessageProto offer,
+            SignedMessage message) {
+        try (var transfer = new Transfer(client, connection, offer)) {
+            if (!transfer.response.hasPosition())
+                return transfer.response;
+            assertEquals(MessagePosition.getDefaultInstance(), transfer.response.getPosition());
+            for (int part = 0; part <= message.parts().size(); part++)
+                transfer.send(part, message.part(part));
+            return transfer.read();
+        }
+    }
+
+    private static DeliveryResponse rejected(DeliveryRejection reason) {
+        return DeliveryResponse.newBuilder().setRejected(reason).build();
+    }
+
+    /**
+     * Sends messages which must not be accepted, without asking for a proof first.
+     * Verifies that each is rejected with the matching reason, and that a valid
+     * message is received afterwards, starting from the beginning even though its
+     * first transfer had an invalid signature. Offering it again results in the same
+     * receipt without a transfer.
+     */
+    @Test
+    void invalidMessagesAreRejected() throws Exception {
+        Node b = start("b.db");
+        UserId bob = b.createUser("Bob");
+        UserId imported = b.importUserKeyPair(NodeUserConfigs.serialize(NodeUserConfigs.generate("Imported")));
+        Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
+        Connection connection = connect(client, b.network().self());
+        SignedMessage valid = message(bob, "valid", new byte[10]);
+
+        var unknown = message(valid.message().sender(), "unknown recipient");
+        assertEquals(rejected(DeliveryRejection.NOT_HOSTED), deliver(client, connection, unknown.object(), unknown));
+        var unavailable = message(imported, "unavailable recipient");
+        assertEquals(rejected(DeliveryRejection.UNIT_UNAVAILABLE),
+                deliver(client, connection, unavailable.object(), unavailable));
+        assertEquals(rejected(DeliveryRejection.INVALID),
+                deliver(client, connection, MessageProto.getDefaultInstance(), valid));
+
+        var invalid = rejected(DeliveryRejection.INVALID);
+        var other = message(bob, "other");
+        assertEquals(invalid, deliver(client, connection, valid.object(), other)); // does not match the offer
+        assertEquals(invalid, deliver(client, connection, valid.object(),
+                valid.withObject(valid.object().toBuilder().setSignature(other.object().getSignature()).build())));
+        for (int size : new int[] { 9, 11 }) // does not match the size in the message object
+            assertEquals(invalid, deliver(client, connection, valid.object(),
+                    new SignedMessage(valid.object(), List.of(valid.part(1), new byte[size]))));
+        try (var transfer = new Transfer(client, connection, valid.object())) {
+            transfer.send(1, new byte[5]); // wrong part
+            assertEquals(invalid, transfer.read());
+        }
+        try (var transfer = new Transfer(client, connection, valid.object())) {
+            transfer.send(0, new byte[Message.MAX_OBJECT_BYTES + 1]);
+            assertEquals(rejected(DeliveryRejection.TOO_LARGE), transfer.read());
+        }
+        assertEquals(List.of(), inbox(b, bob));
+
+        var response = deliver(client, connection, valid.object(), valid);
+        assertTrue(MessageReceipt.verify(response.getReceipt()).confirms(valid.message()));
+        assertEquals(List.of("valid"), inbox(b, bob));
+        try (var transfer = new Transfer(client, connection, valid.object())) {
+            assertEquals(response, transfer.response);
+        }
+        assertEquals(List.of("valid"), inbox(b, bob));
+    }
+
+    /**
+     * Interrupts a transfer within a file, restarts the receiving node, and offers
+     * the message again. Verifies that a second transfer at the same time is
+     * rejected, that the receiving node requests the remaining data only, and that
+     * the content is complete afterwards.
+     */
+    @Test
+    void interruptedTransferContinues() throws Exception {
+        Node b = start("b.db");
+        UserId bob = b.createUser("Bob");
+        Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
+        byte[] file = random(2_000_000);
+        SignedMessage message = message(bob, "text", random(100), file);
+        Connection first = connect(client, b.network().self());
+        int sent = 1_300_000;
+        try (var transfer = new Transfer(client, first, message.object())) {
+            for (int part = 0; part <= 2; part++)
+                transfer.send(part, message.part(part));
+            transfer.send(3, file, 0, sent);
+            try (var concurrent = new Transfer(client, first, message.object())) {
+                assertEquals(rejected(DeliveryRejection.BUSY), concurrent.response);
+            }
+        }
+        waitFor("received data saved", () -> {
+            var state = b.read(() -> b.userSyncUnit(bob).messages.partialMessages.state(message.key()));
+            return state != null && state.getPart() == 3 && state.getOffset() == sent;
+        });
+        assertEquals(List.of(), inbox(b, bob));
+        b.close();
+
+        Node b2 = start("b.db");
+        try (var transfer = new Transfer(client, connect(client, b2.network().self()), message.object())) {
+            assertEquals(MessagePosition.newBuilder().setPart(3).setOffset(sent).build(),
+                    transfer.response.getPosition());
+            transfer.send(3, file, sent, file.length);
+            assertTrue(MessageReceipt.verify(transfer.read().getReceipt()).confirms(message.message()));
+        }
+        assertArrayEquals(file, content(b2, bob, message.key(), 3));
+    }
+
+    /**
+     * Sends an oversized frame length, a frame which is not a valid request, a proof
+     * request with a short nonce, and a chunk which is too large.
+     * Verifies that the node ends each stream without a response, and still answers a
+     * valid request on the same connection.
+     */
+    @Test
+    void malformedRequestsDoNotAffectTheNode() throws Exception {
+        Node b = start("b.db");
+        UserId bob = b.createUser("Bob");
+        Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
+        Connection connection = connect(client, b.network().self());
+
+        for (byte[] data : List.of(new byte[] { 0x7f, 0, 0, 0 }, new byte[] { 0, 0, 0, 1, (byte) 0xff })) {
+            try (var stream = client.newStream(List.of(new RawProtocol(MessageProtocol.PROTOCOL)), connection)) {
+                stream.getOut().write(data);
+                assertThrows(RuntimeException.class,
+                        () -> RequestProtocol.readFrame(stream.getIn(), DeliveryResponse.parser()));
+            }
+        }
+        assertThrows(RuntimeException.class, () -> proof(client, connection, request(8, bob)));
+        try (var transfer = new Transfer(client, connection, message(bob, "text").object())) {
+            int size = MessageProtocol.MAX_CHUNK_BYTES + 1;
+            transfer.sendChunk(0, new byte[size], 0, size);
+            assertThrows(RuntimeException.class, transfer::read);
+        }
+
+        assertNotNull(proof(client, connection, request(32, bob)));
+    }
+
+    private Host startHost(RawProtocol protocol) throws Exception {
+        return startHost(PrivKey.generate(KeyType.ED25519), protocol);
+    }
+
+    private Host startHost(PrivKey key, RawProtocol... protocols) throws Exception {
+        var builder = new HostBuilder().privateKey(key).listenAddress("/ip4/127.0.0.1/tcp/0");
+        for (var protocol : protocols)
+            builder.protocolHandler(protocol);
+        Host host = builder.build();
+        hosts.add(host);
+        host.start().get(10, TimeUnit.SECONDS);
+        return host;
+    }
+
+    private static Connection connect(Host host, PeerInfo peer) {
+        try {
+            return host.network().connect(peer.getPeerId(), peer.getAddresses().toArray(new Multiaddr[0]))
+                    .get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Gives access to the streams of a protocol, to misuse it. */
+    private static class RawProtocol implements ProtocolBinding<P2PStream, Void> {
+        private final String protocol;
+
+        RawProtocol(String protocol) {
+            this.protocol = protocol;
+        }
+
+        @Override
+        public ProtocolDescriptor getProtocolDescriptor() {
+            return new ProtocolDescriptor(protocol);
+        }
+
+        @Override
+        public P2PStream initInitiator(P2PStream stream, String selectedProtocol) {
+            return stream;
+        }
+
+        @Override
+        public Void initResponder(P2PStream stream, String selectedProtocol) {
+            stream.close();
+            return null;
+        }
+    }
+}

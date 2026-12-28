@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.github.ruediste.p2psync.node.NetworkConfig;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
@@ -78,7 +79,8 @@ public final class DesktopMain {
 
         if (options.drivePort() != null) {
             try {
-                SwingDriveServer server = SwingDriveServer.start(options.drivePort(), app::frame);
+                SwingDriveServer server = SwingDriveServer.start(options.drivePort(), app::frame,
+                        app::saveInput);
                 drive.set(server);
                 System.out.println("SwingDrive: http://127.0.0.1:" + server.port() + "/");
             } catch (IOException error) {
@@ -91,14 +93,29 @@ public final class DesktopMain {
         }
 
         app.showWindow();
+
+        if (options.network()) {
+            // starting the discovery takes a moment
+            Thread.ofPlatform().daemon().name("p2p-sync-network-start").start(() -> {
+                try {
+                    node.startNetwork(NetworkConfig.localNetwork());
+                } catch (RuntimeException error) {
+                    if (!stopping.get()) {
+                        System.err.println("Could not start the network: " + error.getMessage());
+                        app.reportStatus("Could not start the network: " + error.getMessage());
+                    }
+                }
+            });
+        }
     }
 
-    private record Options(Integer drivePort, String nodeDb) {
+    private record Options(Integer drivePort, String nodeDb, boolean network) {
     }
 
     private static Options parse(String[] args) {
         Integer drivePort = null;
         String nodeDb = null;
+        boolean network = true;
         for (int index = 0; index < args.length; index++) {
             String argument = args[index];
             if (argument.equals("-h") || argument.equals("--help")) {
@@ -115,6 +132,8 @@ public final class DesktopMain {
                 }
             } else if (argument.startsWith("--drive=") || argument.startsWith("--drive-port=")) {
                 drivePort = parsePort(argument.substring(argument.indexOf('=') + 1));
+            } else if (argument.equals("--no-network")) {
+                network = false;
             } else if (argument.startsWith("-")) {
                 throw new IllegalArgumentException("Unknown option " + argument);
             } else if (nodeDb == null) {
@@ -123,7 +142,7 @@ public final class DesktopMain {
                 throw new IllegalArgumentException("Unexpected argument " + argument);
             }
         }
-        return new Options(drivePort, nodeDb == null ? DEFAULT_NODE_DB : nodeDb);
+        return new Options(drivePort, nodeDb == null ? DEFAULT_NODE_DB : nodeDb, network);
     }
 
     private static boolean isPort(String value) {
@@ -151,6 +170,8 @@ public final class DesktopMain {
                 Usage: p2p-sync [options] [NODE_DB]
 
                 NODE_DB                Node database file (default node.db)
+
+                --no-network           Do not connect to other nodes
 
                 Development server options:
                   --drive[=PORT]       Start the SwingDrive UI/web bridge (default 9222)

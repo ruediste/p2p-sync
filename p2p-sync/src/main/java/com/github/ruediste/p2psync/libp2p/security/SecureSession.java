@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.libp2p.security;
 
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
+import com.github.ruediste.p2psync.libp2p.core.RemotePeer;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 
 /**
@@ -11,14 +12,12 @@ import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
  */
 public class SecureSession {
     private final PeerId localId;
-    private final PeerId remoteId;
-    private final PubKey remotePubKey;
+    private final RemotePeer remotePeer;
     private final P2PStream stream;
 
-    public SecureSession(PeerId localId, PeerId remoteId, PubKey remotePubKey, P2PStream stream) {
+    public SecureSession(PeerId localId, RemotePeer remotePeer, P2PStream stream) {
         this.localId = localId;
-        this.remoteId = remoteId;
-        this.remotePubKey = remotePubKey;
+        this.remotePeer = remotePeer;
         this.stream = stream;
     }
 
@@ -27,11 +26,19 @@ public class SecureSession {
     }
 
     public PeerId getRemoteId() {
-        return remoteId;
+        return remotePeer.id();
     }
 
     public PubKey getRemotePubKey() {
-        return remotePubKey;
+        return remotePeer.publicKey();
+    }
+
+    /**
+     * The final hash of the handshake: the same on both ends, and different for
+     * every connection. See {@link RemotePeer}.
+     */
+    public byte[] getChannelBinding() {
+        return remotePeer.channelBinding();
     }
 
     /**

@@ -274,7 +274,8 @@ separate home unit (below).
   published in this unit. They are what tells every node of the user which
   SyncUnits to synchronize. Participation changes are therefore visible to a
   newly joined node as part of its snapshot and subsequent log.
-- **Direct messages.** A message is first a signed `DIRECT_MESSAGE` operation in
+- **Direct messages.** The data model and the delivery over direct connections
+  are implemented, see [Messages](messages.md). A message is first a signed `MESSAGE_SEND` operation in
   the sender's USER log, which makes it available to the sender's other nodes
   and lets any of them deliver it. To reach the recipient, the sender also
   publishes an envelope at
@@ -282,7 +283,7 @@ separate home unit (below).
   contains the signed operation and is encrypted to the recipient user, because
   the relay may be publicly readable. Recipient nodes poll their inbox, verify
   the sender's user signature, store the message and publish a signed
-  `RECEIVE_MESSAGE` operation in the recipient's USER log. The same receipt is
+  `MESSAGE_RECEIVE` operation in the recipient's USER log. The same receipt is
   published at
   `user/<recipientUserId>/receipt/<senderNodeId>/<messageId>` so the sender's
   nodes can stop redelivering even though they do not host the recipient's USER
@@ -304,7 +305,7 @@ separate home unit (below).
 - **Retention.** Status, labels and participation are compacted into the routine
   snapshot at the stable timestamp. Contacts are compacted only into an explicit
   contact checkpoint; until then all contact operations remain in the log.
-  `DIRECT_MESSAGE` and `RECEIVE_MESSAGE` operations are not truncated until an
+  `MESSAGE_SEND` and `MESSAGE_RECEIVE` operations are not truncated until an
   explicit message checkpoint replaces them. Checkpoints are not part of routine
   snapshots, so compaction of large state does not cause repeated snapshot
   transfer.

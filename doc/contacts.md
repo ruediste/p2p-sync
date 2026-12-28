@@ -37,6 +37,9 @@ updates that would clear the last field are rejected. An update replayed from a
 remote node that leaves a contact empty removes that contact, preserving the
 same invariant on every node.
 
+A contact can have a size of at most 8000 bytes, as it has to fit into a storage block.
+Larger local creates and updates are rejected.
+
 ### Uniqueness
 
 Within one user's contact list:

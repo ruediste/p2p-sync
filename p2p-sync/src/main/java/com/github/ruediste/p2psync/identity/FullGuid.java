@@ -6,6 +6,8 @@ import java.util.HexFormat;
 import java.util.Objects;
 
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
+import com.github.ruediste.p2psync.proto.Sync.GuidProto;
+import com.google.protobuf.ByteString;
 
 /**
  * A full entity id consisting of a 32-byte NodeId followed by an 8-byte
@@ -63,6 +65,15 @@ public final class FullGuid {
 
     public long counter() {
         return counter;
+    }
+
+    /** @throws IllegalArgumentException if the id is missing or has the wrong length */
+    public static FullGuid fromProto(GuidProto proto) {
+        return fromBytes(proto.getData().toByteArray());
+    }
+
+    public GuidProto toProto() {
+        return GuidProto.newBuilder().setData(ByteString.copyFrom(bytes())).build();
     }
 
     public byte[] bytes() {

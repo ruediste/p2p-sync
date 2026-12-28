@@ -1,5 +1,7 @@
 package com.github.ruediste.p2psync.node;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -7,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -19,9 +23,13 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.proto.Libp2P.KeyPairProto;
 import com.github.ruediste.p2psync.proto.Libp2P.KeyType;
+import com.github.ruediste.p2psync.proto.Sync.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationsProto;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.sync.SyncUnitType;
+import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
@@ -137,6 +145,73 @@ public class NodeTest {
         var owner = UserSyncUnit.owner(id);
         UserSyncUnit.load(node.storage, owner, node.nodeState.author(owner), entry.rootBlockOffset());
         assertStorageConsistent();
+    }
+
+    /**
+     * Fails before changing anything: by a validation, by a nested modification, and by
+     * an unknown user. Verifies that the node can still be used.
+     */
+    @Test
+    void failedValidationDoesNotBlockTheNode() {
+        var alice = node.createUser("Alice");
+        assertThrows(IllegalArgumentException.class, () -> node.modify(
+                () -> node.userSyncUnit(alice).contacts.create(ContactProto.getDefaultInstance())));
+        assertThrows(IllegalStateException.class, () -> node.modify(() -> node.save()));
+        assertThrows(IllegalArgumentException.class,
+                () -> node.setUserLabel(NodeUserConfigs.userId(NodeUserConfigs.generate("other")), "new"));
+        assertNull(node.blockedBy());
+        node.setUserLabel(alice, "Alicia");
+        assertStorageConsistent();
+        assertEquals("Alicia", node.userConfigurations().get(0).getUserLabel());
+    }
+
+    /**
+     * Fails after creating a contact, after only allocating an id, and while committing.
+     * Verifies that the node cannot be used afterwards and stops its network, and that
+     * the state before the modification is available after a restart.
+     */
+    @Test
+    void failureAfterAChangeBlocksTheNode() throws Exception {
+        var alice = node.createUser("Alice");
+        var contact = ContactProto.newBuilder().setFirstName("Bob").build();
+        var error = new IllegalStateException("test");
+        List<Runnable> failing = List.of(
+                () -> node.modify(() -> {
+                    node.userSyncUnit(alice).contacts.create(contact);
+                    throw error;
+                }),
+                () -> node.modify(() -> {
+                    node.userSyncUnit(alice).nextGuid();
+                    throw error;
+                }),
+                () -> {
+                    node.storage.beforeCommit.addListener(ignored -> {
+                        throw error;
+                    });
+                    node.createUser("Carol");
+                });
+        for (Runnable modification : failing) {
+            node.startNetwork(NetworkConfig.loopback());
+            var blocked = new CompletableFuture<Throwable>();
+            node.blocked.addListener(blocked::complete);
+            assertSame(error, assertThrows(IllegalStateException.class, modification::run));
+            assertSame(error, blocked.get(10, TimeUnit.SECONDS));
+            assertSame(error, node.blockedBy());
+            for (Runnable access : List.<Runnable>of(() -> node.read(() -> null), () -> node.save(),
+                    () -> node.setUserLabel(alice, "new"), () -> node.exportUserKeyPair(alice),
+                    () -> node.startNetwork(NetworkConfig.loopback())))
+                assertSame(error, assertThrows(NodeBlockedException.class, access::run).getCause());
+            for (int i = 0; node.network() != null; i++) {
+                assertTrue(i < 1000, "The network was not stopped");
+                Thread.sleep(10);
+            }
+
+            restartNode();
+            assertEquals(1, node.userConfigurations().size());
+            assertEquals("Alice", node.userConfigurations().get(0).getUserLabel());
+            assertEquals(List.of(), node.read(() -> node.userSyncUnit(alice).contacts.list()));
+            assertStorageConsistent();
+        }
     }
 
     /**
@@ -270,5 +345,25 @@ public class NodeTest {
                         .setPrivateKey(ByteString.copyFrom(key))
                         .setPublicKey(ByteString.copyFrom(key)))
                 .build();
+    }
+
+    /**
+     * Removes a user with contacts. Verifies its sync unit is removed from the
+     * node and the storage, and the storage stays consistent.
+     */
+    @Test
+    void removingUserRemovesSyncUnit() {
+        var alice = node.createUser("Alice");
+        node.modify(() -> node.userSyncUnit(alice)
+                .contacts.create(ContactProto.newBuilder().setFirstName("Bob").build()));
+        var id = UserSyncUnit.syncUnitId(alice);
+        assertTrue(node.nodeState.syncUnitTree.contains(id));
+
+        node.removeUser(alice);
+        restartNode();
+
+        assertFalse(node.nodeState.syncUnitTree.contains(id));
+        assertFalse(node.nodeState.syncUnits.containsKey(id));
+        assertStorageConsistent();
     }
 }

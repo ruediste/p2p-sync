@@ -547,6 +547,40 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         return floorIterator(serializeKey(key), false);
     }
 
+    /** The entry with the greatest key less than {@code key}, or {@code null} if there is none. */
+    public Entry<K, V> lowerEntry(K key) {
+        return lowerEntry(serializeKey(key));
+    }
+
+    /** The entry with the greatest key, or {@code null} if the tree is empty. */
+    public Entry<K, V> lastEntry() {
+        return lowerEntry((byte[]) null);
+    }
+
+    /** @param key {@code null} for the last entry */
+    private Entry<K, V> lowerEntry(byte[] key) {
+        SerializedEntry entry = rootOffset == 0 ? null : lowerEntry(rootOffset, key);
+        return entry == null ? null : deserializeEntry(entry);
+    }
+
+    private SerializedEntry lowerEntry(long offset, byte[] key) {
+        byte[] block = readBlock(offset);
+        if (level(block) == 0) {
+            List<SerializedEntry> entries = parseLeaf(block, keySize);
+            int search = key == null ? -entries.size() - 1 : searchEntries(entries, key);
+            int index = search >= 0 ? search - 1 : -search - 2;
+            return index < 0 ? null : entries.get(index);
+        }
+        List<Ptr> ptrs = parseNode(block, keySize);
+        // all keys of a child can be greater, the entry is in a previous child then
+        for (int i = key == null ? ptrs.size() - 1 : findChild(ptrs, key); i >= 0; i--) {
+            SerializedEntry entry = lowerEntry(ptrs.get(i).blockptr, key);
+            if (entry != null)
+                return entry;
+        }
+        return null;
+    }
+
     /**
      * Returns entries in the half-open serialized-key range
      * {@code [fromInclusive, toExclusive)}. Keys are ordered by their serialized
@@ -807,6 +841,27 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
     private RefMode nodeRefMode(long offset, RefMode mode) {
         // exclusive nodes are never shared, so the mode does not change
         return blockType.exclusive ? mode : storage.childRefMode(offset, mode);
+    }
+
+    /**
+     * The mode in which the blocks referenced by the entry of {@code key} are
+     * owned: {@link RefMode#RETAIN} if any node on the path to the entry is
+     * shared, for example with a snapshot. The entry is then also reachable from
+     * the other owners, even if the blocks it references have a single reference.
+     */
+    RefMode entryRefMode(K key) {
+        byte[] serializedKey = serializeKey(key);
+        RefMode mode = RefMode.TRANSFER;
+        long offset = rootOffset;
+        while (offset != 0) {
+            mode = nodeRefMode(offset, mode);
+            byte[] block = readBlock(offset);
+            if (level(block) == 0)
+                break;
+            List<Ptr> pointers = parseNode(block, keySize);
+            offset = pointers.get(findChild(pointers, serializedKey)).blockptr;
+        }
+        return mode;
     }
 
     private boolean containsInSubtree(long offset, byte[] key) {

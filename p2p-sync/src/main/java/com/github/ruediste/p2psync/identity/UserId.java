@@ -8,6 +8,8 @@ import java.util.Objects;
 
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.libp2p.security.CryptoUtils;
+import com.github.ruediste.p2psync.proto.Sync.UserIdProto;
+import com.google.protobuf.ByteString;
 
 public final class UserId implements Comparable<UserId> {
     public static final int LENGTH = 32;
@@ -33,6 +35,15 @@ public final class UserId implements Comparable<UserId> {
         byte[] key = publicKey.bytes();
         return new UserId(CryptoUtils.sha256(ByteBuffer.allocate(DOMAIN.length + key.length)
                 .put(DOMAIN).put(key).array()));
+    }
+
+    /** @throws IllegalArgumentException if the id is missing or has the wrong length */
+    public static UserId fromProto(UserIdProto proto) {
+        return fromBytes(proto.getData().toByteArray());
+    }
+
+    public UserIdProto toProto() {
+        return UserIdProto.newBuilder().setData(ByteString.copyFrom(bytes())).build();
     }
 
     public byte[] bytes() {

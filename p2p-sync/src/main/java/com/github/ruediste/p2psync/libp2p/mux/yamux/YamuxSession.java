@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.libp2p.mux.yamux;
 import java.io.EOFException;
 import java.io.UncheckedIOException;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.locks.ReentrantLock;
@@ -13,7 +14,7 @@ import org.slf4j.LoggerFactory;
 import com.github.ruediste.p2psync.libp2p.core.P2PInputStream;
 import com.github.ruediste.p2psync.libp2p.core.P2POutputStream;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
-import com.github.ruediste.p2psync.libp2p.core.PeerId;
+import com.github.ruediste.p2psync.libp2p.core.RemotePeer;
 import com.github.ruediste.p2psync.libp2p.multistream.Multistream;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.mux.MuxerSession;
@@ -54,22 +55,23 @@ public final class YamuxSession implements MuxerSession {
     private volatile boolean closed;
 
     private final Multistream<?, ?> appMultistream;
-    private final PeerId remotePeerId;
+    private final Optional<RemotePeer> remotePeer;
 
     public YamuxSession(P2PInputStream in, P2POutputStream out, boolean initiator,
-            Multistream<?, ?> appMultistream, PeerId remotePeerId) {
+            Multistream<?, ?> appMultistream, Optional<RemotePeer> remotePeer) {
         this.in = in;
         this.out = out;
         this.initiator = initiator;
         this.idGenerator = new YamuxStreamIdGenerator(initiator);
         this.appMultistream = appMultistream;
-        this.remotePeerId = remotePeerId;
+        this.remotePeer = remotePeer;
 
         Thread.ofVirtual().name("yamux-reader").start(this::readerLoop);
     }
 
-    public PeerId getRemotePeerId() {
-        return remotePeerId;
+    /** The authenticated remote peer, empty if the underlying stream is not secured. */
+    public Optional<RemotePeer> getRemotePeer() {
+        return remotePeer;
     }
 
     public boolean isInitiator() {
@@ -105,8 +107,9 @@ public final class YamuxSession implements MuxerSession {
                 LOG.warn("Yamux reader error", e);
             }
         } finally {
-            closeAllStreams();
-            notifyStreamsChanged();
+            // Without a reader the session is dead: mark it as closed, so it is
+            // not reused for new streams, and release the connection.
+            close();
         }
     }
 

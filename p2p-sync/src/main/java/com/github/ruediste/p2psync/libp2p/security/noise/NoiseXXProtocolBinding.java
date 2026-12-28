@@ -1,7 +1,10 @@
 package com.github.ruediste.p2psync.libp2p.security.noise;
 
+import java.util.Optional;
+
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
+import com.github.ruediste.p2psync.libp2p.core.RemotePeer;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
@@ -57,10 +60,10 @@ public final class NoiseXXProtocolBinding implements ProtocolBinding<SecureSessi
                 result.getInboundCipher());
         NoiseXXFramedOutputStream framedOut = new NoiseXXFramedOutputStream(stream.getOut(),
                 result.getOutboundCipher());
-        P2PStream securedStream = new P2PStream(framedIn, framedOut, initiator, result.getRemoteId());
+        RemotePeer remotePeer = new RemotePeer(result.getRemotePubKey(), result.getHandshakeHash());
+        P2PStream securedStream = new P2PStream(framedIn, framedOut, initiator, Optional.of(remotePeer));
 
-        return new SecureSession(result.getLocalId(), result.getRemoteId(), result.getRemotePubKey(),
-                securedStream);
+        return new SecureSession(result.getLocalId(), remotePeer, securedStream);
     }
 
     @Override

@@ -20,7 +20,7 @@ import javax.swing.border.EmptyBorder;
  * A page of the main area: a title, a description and vertically stacked
  * content, scrolling vertically when it does not fit.
  */
-abstract class Page extends JPanel {
+public abstract class Page extends JPanel {
 
     /** The content column; subclasses add their components here. */
     protected final JPanel content = Theme.column();
@@ -49,7 +49,11 @@ abstract class Page extends JPanel {
     }
 
     /** Rebuilds the page from the current node state. Called on the EDT. */
-    abstract void refresh();
+    public abstract void refresh();
+
+    /** Called when another page is shown or the application is closed, to save unsaved input. */
+    protected void saveInput() {
+    }
 
     protected static <T extends JComponent> T left(T component) {
         component.setAlignmentX(Component.LEFT_ALIGNMENT);

@@ -56,12 +56,22 @@ message SignedOperationTransferProto{
 	SignedOperationProto signedOperation = 2;
 }
 
+// Part 0 of an operation, see doc/core-concepts.md
 message SignedOperationProto{
 	// the serialized operation data
 	bytes data = 1;
 
-	// for the signature, the bytes of the timestamp are prepended to data
+	// over "p2p-sync:operation:v1:" || timestamp || content hash
 	SignatureProto signature = 2;
+}
+
+// State of an operation which was retrieved from another node and is not merged yet
+message OperationReceiveStateProto {
+	// whether the operation is complete and verified; the position is not set in this case
+	bool ready = 1;
+	// up to where the operation has been retrieved
+	uint32 part = 2;
+	uint64 offset = 3; // within the part
 }
 
 message UserSyncUnitOperationProto {
@@ -69,6 +79,16 @@ message UserSyncUnitOperationProto {
 		ContactCreateOperationProto create = 2;
 		ContactUpdateOperationProto update = 3;
 		ContactDeleteOperationProto delete = 4;
+		MessageSendOperationProto messageSend = 5;
+		MessageDeliveredOperationProto messageDelivered = 6;
+		MessageReceiveOperationProto messageReceive = 7;
+		MessageMarkReadOperationProto messageMarkRead = 8;
+		MessageDeleteOperationProto messageDelete = 9;
+		DraftCreateOperationProto draftCreate = 10;
+		DraftUpdateOperationProto draftUpdate = 11;
+		DraftAddAttachmentOperationProto draftAddAttachment = 12;
+		DraftRemoveAttachmentOperationProto draftRemoveAttachment = 13;
+		DraftDeleteOperationProto draftDelete = 14;
 	}
 }
 
@@ -84,4 +104,246 @@ message ContactUpdateOperationProto {
 
 message ContactDeleteOperationProto {
 	GuidProto id = 1;
+}
+
+message UserPublicKeyProto {
+  bytes data = 1; // serialized libp2p PublicKey
+}
+
+// ---------------------------------------------------------------------------
+// User proofs, see doc/core-concepts.md
+// protocol /p2p-sync/user-proof/1.0.0
+// ---------------------------------------------------------------------------
+
+// Asks the peer to prove that it hosts the given users
+message UserProofRequest {
+  bytes nonce = 1; // 32 random bytes, fresh for every request
+  repeated UserIdProto userIds = 2;
+}
+
+// Contains proofs only for the hosted users
+message UserProofResponse {
+  repeated UserProofProto proofs = 1;
+}
+
+message UserProofProto {
+  UserPublicKeyProto userPublicKey = 1;
+  // over "p2p-sync:user-proof:v1:" || channelBinding || verifierNodeId ||
+  // proverNodeId || nonce || userId
+  SignatureProto signature = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Direct messages, see doc/messages.md
+// ---------------------------------------------------------------------------
+
+// The message object, part 0 of a message. Part 1 is the text, followed by a
+// part for each file attachment.
+message MessageProto {
+  GuidProto id = 1; // FullGuid in the USER unit of the sender
+  UserIdProto sender = 2;
+  UserIdProto recipient = 3;
+  int64 sentAtMillis = 4; // informational, wall clock of the sender
+  repeated MessageAttachmentProto attachments = 5;
+
+  // The following fields are not signed
+
+  UserPublicKeyProto senderPublicKey = 6;
+  // over "p2p-sync:message:v1:" || content hash
+  SignatureProto signature = 7;
+  // only for sent messages, absent for messages to oneself
+  optional SignedMessageReceiptProto receipt = 8;
+  // only in the inbox
+  optional int64 receivedAtMillis = 9;
+}
+
+message MessageAttachmentProto {
+  oneof content {
+    FileAttachmentProto file = 1;
+    SampleInviteProto sampleInvite = 2;
+  }
+}
+
+// The n-th file attachment of a message is stored in part n + 1
+message FileAttachmentProto {
+  string name = 1;
+  string mediaType = 2;
+  int64 size = 3; // in bytes
+}
+
+// Placeholder for the invites to join a sync unit
+message SampleInviteProto {
+  string text = 1;
+}
+
+message MessageReceiptProto {
+  UserIdProto sender = 1;
+  GuidProto messageId = 2;
+  UserIdProto recipient = 3;
+  int64 receivedAtMillis = 4;
+}
+
+message SignedMessageReceiptProto {
+  bytes receipt = 1; // serialized MessageReceiptProto
+  UserPublicKeyProto recipientPublicKey = 2;
+  SignatureProto signature = 3; // over "p2p-sync:message-receipt:v1:" || receipt
+}
+
+// state entries
+
+// Progress of a message which is being received
+message PartialMessageStateProto {
+  // up to where the message has been received
+  uint32 part = 1;
+  uint64 offset = 2; // within the part
+  int64 lastReceivedMillis = 3;
+}
+
+// Locates an outgoing message by its id
+message OutgoingIndexEntryProto {
+  int64 sentAtMillis = 1;
+  bool delivered = 2; // whether it is in the sent tree instead of the outbox
+}
+
+enum InboxStateProto {
+  UNREAD = 0;
+  READ = 1;
+  // The message was removed from the inbox. The index entry remains, so a
+  // repeated delivery does not bring the message back.
+  DELETED = 2;
+}
+
+// Locates a received message by its id
+message InboxIndexEntryProto {
+  int64 receivedAtMillis = 1;
+  InboxStateProto state = 2;
+}
+
+// operations
+
+// Sends the draft with the same id. The text is data part 1 of the operation.
+message MessageSendOperationProto {
+  MessageProto message = 1;
+  // the attachments of the draft which contain the files of the message, in order
+  repeated GuidProto attachmentIds = 2;
+}
+
+message MessageDeliveredOperationProto {
+  SignedMessageReceiptProto receipt = 1;
+}
+
+// The text and the file attachments are the data parts of the operation
+message MessageReceiveOperationProto {
+  MessageProto message = 1;
+  int64 receivedAtMillis = 2;
+}
+
+message MessageMarkReadOperationProto {
+  UserIdProto sender = 1;
+  GuidProto messageId = 2;
+}
+
+enum MessageBoxProto {
+  MESSAGE_BOX_UNSPECIFIED = 0;
+  INBOX = 1;
+  OUTGOING = 2; // outbox or sent, wherever the message is
+}
+
+message MessageDeleteOperationProto {
+  MessageBoxProto box = 1;
+  UserIdProto sender = 2;
+  GuidProto messageId = 3;
+}
+
+// drafts
+
+// Part 0 of a draft, part 1 is the text
+message DraftProto {
+  optional UserIdProto recipient = 1;
+  int64 changedAtMillis = 2; // wall clock of the author
+  repeated GuidProto attachmentIds = 3;
+}
+
+// Part 0 of an attachment of a draft, part 1 is the content of a file
+message DraftAttachmentProto {
+  GuidProto draftId = 1;
+  MessageAttachmentProto attachment = 2;
+  // The file was removed or the draft deleted. A MessageSendOperationProto authored
+  // concurrently can still refer to the file.
+  bool removed = 3;
+}
+
+// The text is data part 1 of the operation
+message DraftCreateOperationProto {
+  GuidProto id = 1;
+  optional UserIdProto recipient = 2;
+  int64 changedAtMillis = 3;
+}
+
+// If the text changed, it is data part 1 of the operation
+message DraftUpdateOperationProto {
+  GuidProto id = 1;
+  bool recipientChanged = 2;
+  // the new recipient, absent to clear it
+  optional UserIdProto recipient = 3;
+  int64 changedAtMillis = 4;
+}
+
+// The content of a file is data part 1 of the operation
+message DraftAddAttachmentOperationProto {
+  GuidProto draftId = 1;
+  GuidProto id = 2;
+  MessageAttachmentProto attachment = 3;
+  int64 changedAtMillis = 4;
+}
+
+message DraftRemoveAttachmentOperationProto {
+  GuidProto id = 1;
+  int64 changedAtMillis = 2;
+}
+
+message DraftDeleteOperationProto {
+  GuidProto id = 1;
+}
+
+// protocol /p2p-sync/message/1.0.0
+
+// Starts the delivery of a message
+message MessageOffer {
+  UserIdProto sender = 1;
+  GuidProto messageId = 2;
+  UserIdProto recipient = 3;
+}
+
+message MessageChunk {
+  uint32 part = 1;
+  bytes data = 2;
+  bool lastOfPart = 3;
+}
+
+// Sent in response to the offer, and after the transfer
+message DeliveryResponse {
+  oneof response {
+    SignedMessageReceiptProto receipt = 1;
+    DeliveryRejection rejected = 2;
+    // only in response to the offer: where the transfer has to start
+    MessagePosition position = 3;
+    // the message is still being verified, another response follows
+    bool verifying = 4;
+  }
+}
+
+message MessagePosition {
+  uint32 part = 1;
+  uint64 offset = 2;
+}
+
+enum DeliveryRejection {
+  DELIVERY_REJECTION_UNSPECIFIED = 0;
+  NOT_HOSTED = 1;
+  UNIT_UNAVAILABLE = 2;
+  INVALID = 3;
+  TOO_LARGE = 4;
+  // the message is being received on another connection
+  BUSY = 5;
 }

@@ -325,7 +325,8 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         return addSlot(new RefSlot());
     }
 
-    protected RefSlot refSlot(BTreeConfig<?, ?> treeConfig) {
+    /** Adds a slot. Public, so a part of the slots can be defined by another class. */
+    public RefSlot refSlot(BTreeConfig<?, ?> treeConfig) {
         return refSlot(treeConfig.blockType);
     }
 
@@ -337,7 +338,8 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         return addSlot(new RefSlot(type));
     }
 
-    protected IntSlot intSlot() {
+    /** Adds a slot, see {@link #refSlot(BTreeConfig)}. */
+    public IntSlot intSlot() {
         return addSlot(new IntSlot());
     }
 

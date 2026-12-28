@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.libp2p.core;
 
 import java.io.Closeable;
+import java.util.Optional;
 
 /**
  * A single logical P2P stream: the {@link P2PInputStream}/{@link P2POutputStream} pair for it,
@@ -20,17 +21,17 @@ public final class P2PStream implements Closeable {
     private final P2PInputStream in;
     private final P2POutputStream out;
     private final boolean initiator;
-    private final PeerId remotePeerId;
+    private final Optional<RemotePeer> remotePeer;
 
     public P2PStream(P2PInputStream in, P2POutputStream out, boolean initiator) {
-        this(in, out, initiator, null);
+        this(in, out, initiator, Optional.empty());
     }
 
-    public P2PStream(P2PInputStream in, P2POutputStream out, boolean initiator, PeerId remotePeerId) {
+    public P2PStream(P2PInputStream in, P2POutputStream out, boolean initiator, Optional<RemotePeer> remotePeer) {
         this.in = in;
         this.out = out;
         this.initiator = initiator;
-        this.remotePeerId = remotePeerId;
+        this.remotePeer = remotePeer;
     }
 
     public P2PInputStream getIn() {
@@ -42,11 +43,20 @@ public final class P2PStream implements Closeable {
     }
 
     /**
-     * The authenticated remote peer identity, or {@code null} for streams that
+     * The authenticated remote peer identity, or empty for streams that
      * have not yet completed a security handshake (e.g. raw transport streams).
      */
-    public PeerId getRemotePeerId() {
-        return remotePeerId;
+    public Optional<PeerId> getRemotePeerId() {
+        return remotePeer.map(RemotePeer::id);
+    }
+
+    /**
+     * The authenticated remote peer and the channel binding of the connection
+     * carrying this stream, or empty for streams that have not yet
+     * completed a security handshake.
+     */
+    public Optional<RemotePeer> getRemotePeer() {
+        return remotePeer;
     }
 
     /**

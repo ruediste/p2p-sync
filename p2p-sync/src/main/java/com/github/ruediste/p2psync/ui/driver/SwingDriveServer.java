@@ -2,11 +2,14 @@ package com.github.ruediste.p2psync.ui.driver;
 
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Dialog;
 import java.awt.Graphics2D;
 import java.awt.KeyboardFocusManager;
+import java.awt.Window;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -19,17 +22,23 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JList;
 import javax.swing.JTabbedPane;
@@ -49,12 +58,18 @@ import com.sun.net.httpserver.HttpServer;
 public final class SwingDriveServer implements AutoCloseable {
     private static final int MAX_BODY_BYTES = 64 * 1024 * 1024;
     private static final long EDT_TIMEOUT_SECONDS = 10;
+    private static final long WAIT_POLL_MILLIS = 20;
+    private static final List<String> SELECTOR_FIELDS = List.of("id", "role", "name", "text", "exactText", "showing");
 
     private final Supplier<? extends Component> rootSupplier;
+    /** Saves unsaved input, {@code null} if not supported by the application. */
+    private final Runnable saveInput;
     private final HttpServer server;
     private final ExecutorService executor;
 
-    private SwingDriveServer(Supplier<? extends Component> rootSupplier, int port) throws IOException {
+    private SwingDriveServer(Supplier<? extends Component> rootSupplier, Runnable saveInput, int port)
+            throws IOException {
+        this.saveInput = saveInput;
         this.rootSupplier = Objects.requireNonNull(rootSupplier, "rootSupplier");
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -64,7 +79,13 @@ public final class SwingDriveServer implements AutoCloseable {
 
     public static SwingDriveServer start(int port, Supplier<? extends Component> rootSupplier)
             throws IOException {
-        var result = new SwingDriveServer(rootSupplier, port);
+        return start(port, rootSupplier, null);
+    }
+
+    /** @param saveInput saves unsaved input. Called on the EDT. */
+    public static SwingDriveServer start(int port, Supplier<? extends Component> rootSupplier, Runnable saveInput)
+            throws IOException {
+        var result = new SwingDriveServer(rootSupplier, saveInput, port);
         result.server.start();
         return result;
     }
@@ -97,7 +118,10 @@ public final class SwingDriveServer implements AutoCloseable {
                                 "POST /ui/click",
                                 "POST /ui/type",
                                 "POST /ui/select",
-                                "POST /ui/key")));
+                                "POST /ui/key",
+                                "POST /ui/choose-file",
+                                "POST /ui/wait",
+                                "POST /save")));
                 return;
             }
             if (path.equals("/state")) {
@@ -142,6 +166,25 @@ public final class SwingDriveServer implements AutoCloseable {
                 sendJson(exchange, 200, key(request, query));
                 return;
             }
+            if (path.equals("/ui/choose-file")) {
+                requireMethod(method, "POST");
+                var request = readJson(exchange);
+                sendJson(exchange, 200, chooseFile(request, query));
+                return;
+            }
+            if (path.equals("/ui/wait")) {
+                requireMethod(method, "POST");
+                var request = readJson(exchange);
+                sendJson(exchange, 200, waitFor(request, query));
+                return;
+            }
+            if (path.equals("/save")) {
+                requireMethod(method, "POST");
+                if (saveInput == null)
+                    throw new ApiException(501, "The application does not support saving");
+                sendJson(exchange, 200, perform(() -> new Action(Map.of("ok", true), saveInput)));
+                return;
+            }
             throw new ApiException(404, "Unknown endpoint " + path);
         } catch (ApiException error) {
             sendJson(exchange, error.status, Map.of("error", error.getMessage()));
@@ -162,18 +205,33 @@ public final class SwingDriveServer implements AutoCloseable {
         return root;
     }
 
+    /** The application window, followed by the other open windows. Must be called on the EDT. */
+    private List<Component> windows() {
+        var result = new ArrayList<Component>();
+        result.add(root());
+        for (Window window : Window.getWindows()) {
+            if (window != result.get(0) && window.isShowing())
+                result.add(window);
+        }
+        return result;
+    }
+
     private Object tree() {
-        Component root = root();
-        return onEdt(() -> SwingUiInspector.snapshot(root));
+        return onEdt(() -> {
+            List<Component> windows = windows();
+            var described = new ArrayList<Map<String, Object>>();
+            for (int index = 0; index < windows.size(); index++)
+                described.add(SwingUiInspector.describe(windows.get(index), String.valueOf(index)));
+            return Map.of("windows", described);
+        });
     }
 
     private byte[] screenshot(Map<String, String> query) {
-        Component root = root();
         return onEdt(() -> {
-            Component target = root;
+            Component target = root();
             Map<String, Object> selector = selector(Map.of(), query);
             if (!selector.isEmpty()) {
-                var matches = SwingUiInspector.matches(root, selector);
+                var matches = SwingUiInspector.matches(windows(), window -> true, selector);
                 if (matches.isEmpty())
                     throw new ApiException(404, "No component matches " + selector);
                 if (matches.size() > 1)
@@ -209,8 +267,9 @@ public final class SwingDriveServer implements AutoCloseable {
     }
 
     private Object state() {
-        Component root = root();
         return onEdt(() -> {
+            List<Component> windows = windows();
+            Component root = windows.get(0);
             var result = new LinkedHashMap<String, Object>();
             var window = new LinkedHashMap<String, Object>();
             window.put("role", SwingUiInspector.role(root));
@@ -224,6 +283,12 @@ public final class SwingDriveServer implements AutoCloseable {
             result.put("window", window);
             findNamed(root, "status").map(SwingUiInspector::componentText)
                     .ifPresent(text -> result.put("status", text));
+            var dialogs = new ArrayList<Map<String, Object>>();
+            for (int index = 0; index < windows.size(); index++) {
+                if (windows.get(index) instanceof Dialog dialog)
+                    dialogs.add(SwingUiInspector.describeDialog(dialog, String.valueOf(index)));
+            }
+            result.put("dialogs", dialogs);
             return result;
         });
     }
@@ -241,37 +306,182 @@ public final class SwingDriveServer implements AutoCloseable {
     }
 
     private Object queryUi(Map<String, String> query) {
-        Component root = root();
         return onEdt(() -> {
             Map<String, Object> selector = selector(Map.of(), query);
-            List<SwingUiInspector.Match> matches = SwingUiInspector.matches(root, selector);
-            var described = new ArrayList<Map<String, Object>>();
-            for (var match : matches)
-                described.add(SwingUiInspector.describe(match.component(), match.path()));
-            return Map.of("count", matches.size(), "matches", described);
+            List<SwingUiInspector.Match> matches = SwingUiInspector.matches(windows(), window -> true, selector);
+            return Map.of("count", matches.size(), "matches", describe(matches));
+        });
+    }
+
+    private static List<Map<String, Object>> describe(List<SwingUiInspector.Match> matches) {
+        return matches.stream().map(match -> SwingUiInspector.describe(match.component(), match.path())).toList();
+    }
+
+    /** Waits until the components matching the selector fulfill a condition. */
+    private Object waitFor(Map<String, Object> request, Map<String, String> query) {
+        Map<String, Object> selector = selector(request, query);
+        if (selector.isEmpty())
+            throw new ApiException(400, "Missing selector");
+        String condition = Objects.requireNonNullElse(actionValue(request, query, "condition"), "showing");
+        String containsText = actionValue(request, query, "containsText");
+        int timeoutMillis = actionInteger(request, query, "timeoutMillis", 5000);
+        Predicate<List<SwingUiInspector.Match>> fulfilled = switch (condition) {
+            case "showing" -> matches -> matches.stream().anyMatch(match -> match.component().isShowing());
+            case "enabled" -> matches -> matches.stream()
+                    .anyMatch(match -> match.component().isShowing() && match.component().isEnabled());
+            case "gone" -> matches -> matches.stream().noneMatch(match -> match.component().isShowing());
+            default -> throw new ApiException(400, "Unknown condition '" + condition
+                    + "': use showing, enabled or gone");
+        };
+        long start = System.nanoTime();
+        while (true) {
+            boolean expired = System.nanoTime() - start > TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+            Object result = onEdt(() -> {
+                var found = SwingUiInspector.matches(windows(), window -> true, selector);
+                var matches = found.stream().filter(match -> containsText == null
+                        || SwingUiInspector.containsText(match.component(), containsText)).toList();
+                if (fulfilled.test(matches))
+                    return Map.of("ok", true, "count", matches.size(), "matches", describe(matches));
+                if (expired)
+                    throw new ApiException(408, "Not " + condition + " after " + timeoutMillis + " ms: " + selector
+                            + (containsText == null ? "" : " containing '" + containsText + "'")
+                            + ". Components matching the selector: " + found.stream()
+                                    .map(match -> match.path() + (match.component().isShowing() ? "" : " (hidden)")
+                                            + " '" + SwingUiInspector.componentText(match.component()) + "'")
+                                    .toList());
+                return null;
+            });
+            if (result != null)
+                return result;
+            try {
+                Thread.sleep(WAIT_POLL_MILLIS);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new ApiException(500, "Interrupted while waiting");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Actions
+    // ------------------------------------------------------------------
+
+    /**
+     * An action whose target has been found.
+     *
+     * @param result the response
+     * @param effect can open a modal dialog, and then blocks until it is closed
+     */
+    private record Action(Map<String, Object> result, Runnable effect) {
+    }
+
+    /**
+     * Performs an action on the EDT. Returns as soon as it is completed or has
+     * opened a modal dialog, which is added to the response.
+     *
+     * @param preparation finds the target of the action
+     */
+    private Object perform(Callable<Action> preparation) {
+        Set<Component> dialogsBefore = onEdt(() -> Set.copyOf(dialogs()));
+        var result = new AtomicReference<Map<String, Object>>();
+        var responded = new AtomicBoolean();
+        var task = new FutureTask<Void>(() -> {
+            Action action = preparation.call();
+            result.set(action.result());
+            try {
+                action.effect().run();
+            } catch (RuntimeException | Error error) {
+                if (!responded.get())
+                    throw error;
+                // nobody is waiting for the task anymore
+                Thread thread = Thread.currentThread();
+                thread.getUncaughtExceptionHandler().uncaughtException(thread, error);
+            }
+            return null;
+        });
+        SwingUtilities.invokeLater(task);
+        long start = System.nanoTime();
+        boolean done = false;
+        while (true) {
+            try {
+                await(task, WAIT_POLL_MILLIS, TimeUnit.MILLISECONDS);
+                done = true;
+            } catch (TimeoutException error) {
+                // still running, or waiting for a dialog
+            }
+            // After closing a dialog, the code which opened it continues before this is executed.
+            // Thus a dialog opened by that code is found, too.
+            Map<String, Object> dialog = onEdt(() -> {
+                List<Component> windows = windows();
+                Dialog active = SwingUiInspector.activeModal(windows);
+                return active == null || dialogsBefore.contains(active) ? null
+                        : SwingUiInspector.describeDialog(active, String.valueOf(windows.indexOf(active)));
+            });
+            if (done || dialog != null && result.get() != null) {
+                responded.set(true);
+                var response = new LinkedHashMap<>(result.get());
+                if (dialog != null)
+                    response.put("dialog", dialog);
+                return response;
+            }
+            if (System.nanoTime() - start > TimeUnit.SECONDS.toNanos(EDT_TIMEOUT_SECONDS))
+                throw new ApiException(504, "Timed out waiting for the action to complete");
+        }
+    }
+
+    private List<Component> dialogs() {
+        return windows().stream().filter(Dialog.class::isInstance).toList();
+    }
+
+    /** The windows the user can interact with: those not blocked by a modal dialog. */
+    private static Predicate<Component> notBlocked(List<Component> windows) {
+        Dialog modal = SwingUiInspector.activeModal(windows);
+        return window -> modal == null || window == modal || SwingUiInspector.isOwnedBy(window, modal);
+    }
+
+    private Object chooseFile(Map<String, Object> request, Map<String, String> query) {
+        var files = new ArrayList<File>();
+        if (request.get("paths") instanceof List<?> paths)
+            paths.forEach(path -> files.add(new File(String.valueOf(path)).getAbsoluteFile()));
+        String path = actionValue(request, query, "path");
+        if (path != null)
+            files.add(new File(path).getAbsoluteFile());
+        if (files.isEmpty())
+            throw new ApiException(400, "Missing 'path' or 'paths'");
+        return perform(() -> {
+            Dialog dialog = SwingUiInspector.activeModal(windows());
+            JFileChooser chooser = dialog == null ? null : SwingUiInspector.find(dialog, JFileChooser.class);
+            if (chooser == null)
+                throw new ApiException(409, "No file dialog is open");
+            if (files.size() > 1 && !chooser.isMultiSelectionEnabled())
+                throw new ApiException(400, "The dialog only accepts a single file");
+            return new Action(Map.of("ok", true, "files", files.stream().map(File::getPath).toList()), () -> {
+                if (chooser.isMultiSelectionEnabled())
+                    chooser.setSelectedFiles(files.toArray(new File[0]));
+                else
+                    chooser.setSelectedFile(files.get(0));
+                chooser.approveSelection();
+            });
         });
     }
 
     private Object click(Map<String, Object> request, Map<String, String> query) {
-        Component root = root();
-        return onEdt(() -> {
-            Map<String, Object> selector = selector(request, query);
-            SwingUiInspector.Match match = uniqueActionable(root, selector);
+        return perform(() -> {
+            SwingUiInspector.Match match = uniqueActionable(selector(request, query),
+                    AbstractButton.class::isInstance);
             Component component = match.component();
             if (!(component instanceof AbstractButton button))
                 throw new ApiException(400, "Component " + match.path() + " is a "
                         + SwingUiInspector.role(component) + ", not a button");
-            button.doClick();
-            return actionResult(match, 1);
+            return new Action(actionResult(match, 1), button::doClick);
         });
     }
 
     private Object type(Map<String, Object> request, Map<String, String> query) {
-        Component root = root();
-        return onEdt(() -> {
-            Map<String, Object> selector = selector(request, query);
-            SwingUiInspector.Match match = uniqueActionable(root, selector);
-            Component component = match.component();
+        return perform(() -> {
+            SwingUiInspector.Match match = uniqueActionable(selector(request, query), SwingDriveServer::isTextInput);
+            Component component = match.component() instanceof JComboBox<?> combo
+                    && SwingUiInspector.editor(combo) != null ? SwingUiInspector.editor(combo) : match.component();
             if (!(component instanceof JTextComponent text))
                 throw new ApiException(400, "Component " + match.path() + " is a "
                         + SwingUiInspector.role(component) + ", not a text component");
@@ -284,56 +494,64 @@ public final class SwingDriveServer implements AutoCloseable {
             else
                 text.replaceSelection(value);
             boolean submit = actionBoolean(request, query, "submit", false);
-            if (submit) {
+            return new Action(actionResult(match, 1), () -> {
+                if (!submit)
+                    return;
                 if (text instanceof JTextField field)
                     field.postActionEvent();
                 else
                     dispatchKey(text, KeyEvent.VK_ENTER, 0);
-            }
-            return actionResult(match, 1);
+            });
         });
     }
 
+    private static boolean isTextInput(Component component) {
+        return component instanceof JTextComponent
+                || component instanceof JComboBox<?> combo && SwingUiInspector.editor(combo) != null;
+    }
+
     private Object select(Map<String, Object> request, Map<String, String> query) {
-        Component root = root();
-        return onEdt(() -> {
-            Map<String, Object> selector = selector(request, query);
-            SwingUiInspector.Match match = uniqueActionable(root, selector);
+        return perform(() -> {
+            SwingUiInspector.Match match = uniqueActionable(selector(request, query), component -> true);
             Component component = match.component();
             Integer requestedIndex = actionInteger(request, query, "selectIndex", null);
             String requestedValue = actionValue(request, query, "value");
+            Runnable effect;
             if (component instanceof JList<?> list) {
                 int index = requestedIndex != null ? requestedIndex : findListIndex(list, requestedValue);
                 validateIndex(index, list.getModel().getSize());
-                list.setSelectedIndex(index);
-                list.ensureIndexIsVisible(index);
+                effect = () -> {
+                    list.setSelectedIndex(index);
+                    list.ensureIndexIsVisible(index);
+                };
             } else if (component instanceof JComboBox<?> combo) {
                 int index = requestedIndex != null ? requestedIndex : findComboIndex(combo, requestedValue);
                 validateIndex(index, combo.getItemCount());
-                combo.setSelectedIndex(index);
+                effect = () -> combo.setSelectedIndex(index);
             } else if (component instanceof JTable table) {
                 int row = requestedIndex != null ? requestedIndex : findTableRow(table, requestedValue);
                 validateIndex(row, table.getRowCount());
-                table.setRowSelectionInterval(row, row);
-                table.scrollRectToVisible(table.getCellRect(row, 0, true));
+                effect = () -> {
+                    table.setRowSelectionInterval(row, row);
+                    table.scrollRectToVisible(table.getCellRect(row, 0, true));
+                };
             } else if (component instanceof JTabbedPane tabs) {
                 int index = requestedIndex != null ? requestedIndex : findTabIndex(tabs, requestedValue);
                 validateIndex(index, tabs.getTabCount());
-                tabs.setSelectedIndex(index);
+                effect = () -> tabs.setSelectedIndex(index);
             } else {
                 throw new ApiException(400, "Component " + match.path() + " is a "
                         + SwingUiInspector.role(component) + ", not selectable");
             }
-            return actionResult(match, 1);
+            return new Action(actionResult(match, 1), effect);
         });
     }
 
     private Object key(Map<String, Object> request, Map<String, String> query) {
-        Component root = root();
-        return onEdt(() -> {
+        return perform(() -> {
             Component target;
             if (hasSelector(request, query)) {
-                target = uniqueActionable(root, selector(request, query)).component();
+                target = uniqueActionable(selector(request, query), component -> true).component();
             } else {
                 target = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
                 if (target == null)
@@ -344,8 +562,8 @@ public final class SwingDriveServer implements AutoCloseable {
                 throw new ApiException(400, "Missing 'key'");
             int keyCode = keyCode(keyName);
             int modifiers = modifiers(actionValue(request, query, "modifiers"));
-            dispatchKey(target, keyCode, modifiers);
-            return Map.of("ok", true, "key", keyName, "target", SwingUiInspector.role(target));
+            return new Action(Map.of("ok", true, "key", keyName, "target", SwingUiInspector.role(target)),
+                    () -> dispatchKey(target, keyCode, modifiers));
         });
     }
 
@@ -442,13 +660,22 @@ public final class SwingDriveServer implements AutoCloseable {
         throw new ApiException(404, "No tab matches '" + requestedValue + "'");
     }
 
-    private static SwingUiInspector.Match uniqueActionable(Component root, Map<String, Object> selector) {
-        List<SwingUiInspector.Match> matches = SwingUiInspector.matches(root, selector);
+    /**
+     * Finds the component an action applies to.
+     *
+     * @param suitable components supporting the action, used to choose between
+     *                 several matches
+     */
+    private SwingUiInspector.Match uniqueActionable(Map<String, Object> selector, Predicate<Component> suitable) {
+        List<Component> windows = windows();
+        Predicate<Component> scope = notBlocked(windows);
+        List<SwingUiInspector.Match> matches = SwingUiInspector.matches(windows, scope, selector);
         if (matches.isEmpty())
-            throw new ApiException(404, "No component matches " + selector);
-        List<SwingUiInspector.Match> actionable = matches.stream()
-                .filter(match -> SwingUiInspector.isActionable(root, match))
-                .toList();
+            throw new ApiException(404, "No component matches " + selector + (scope.test(windows.get(0)) ? ""
+                    : " in the open dialog '" + SwingUiInspector.activeModal(windows).getTitle() + "'"));
+        List<SwingUiInspector.Match> actionable = matches.stream().filter(SwingUiInspector::isActionable).toList();
+        if (actionable.size() > 1 && actionable.stream().anyMatch(match -> suitable.test(match.component())))
+            actionable = actionable.stream().filter(match -> suitable.test(match.component())).toList();
         if (actionable.isEmpty())
             throw new ApiException(409, "All " + matches.size()
                     + " matching components are hidden or disabled; use /ui/query with the same selector to inspect them");
@@ -476,7 +703,9 @@ public final class SwingDriveServer implements AutoCloseable {
     private static boolean hasSelector(Map<String, Object> request, Map<String, String> query) {
         if (request.get("selector") != null)
             return true;
-        for (String key : List.of("id", "role", "name", "text", "exactText", "matchIndex"))
+        if (request.containsKey("matchIndex") || query.containsKey("matchIndex"))
+            return true;
+        for (String key : SELECTOR_FIELDS)
             if (request.containsKey(key) || query.containsKey(key))
                 return true;
         return false;
@@ -492,11 +721,13 @@ public final class SwingDriveServer implements AutoCloseable {
         } else if (nested != null) {
             throw new ApiException(400, "'selector' must be an object or an id string");
         } else {
-            for (String key : List.of("id", "role", "name", "text", "exactText", "index"))
+            for (String key : SELECTOR_FIELDS)
                 if (request.containsKey(key))
                     selector.put(key, request.get(key));
+            if (request.containsKey("index"))
+                selector.put("index", request.get("index"));
         }
-        for (String key : List.of("id", "role", "name", "text", "exactText"))
+        for (String key : SELECTOR_FIELDS)
             if (query.containsKey(key))
                 selector.put(key, query.get(key));
         if (request.containsKey("matchIndex"))
@@ -617,16 +848,23 @@ public final class SwingDriveServer implements AutoCloseable {
         return URLDecoder.decode(value, StandardCharsets.UTF_8);
     }
 
-    private static <T> T onEdt(java.util.concurrent.Callable<T> action) {
+    /** Runs a task which does not open a dialog. While a dialog is open, the events are processed as usual. */
+    private static <T> T onEdt(Callable<T> action) {
         FutureTask<T> task = new FutureTask<>(action);
         SwingUtilities.invokeLater(task);
         try {
-            return task.get(EDT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            return await(task, EDT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException error) {
+            throw new ApiException(504, "Timed out waiting for the Swing event thread");
+        }
+    }
+
+    private static <T> T await(FutureTask<T> task, long timeout, TimeUnit unit) throws TimeoutException {
+        try {
+            return task.get(timeout, unit);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new ApiException(500, "Interrupted while waiting for the Swing event thread");
-        } catch (TimeoutException error) {
-            throw new ApiException(504, "Timed out waiting for the Swing event thread");
         } catch (ExecutionException error) {
             Throwable cause = error.getCause();
             if (cause instanceof RuntimeException runtime)

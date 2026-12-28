@@ -2,18 +2,24 @@ package com.github.ruediste.p2psync.ui.driver;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dialog;
 import java.awt.Rectangle;
+import java.awt.Window;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
+import javax.swing.JDialog;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JOptionPane;
 import javax.swing.JPasswordField;
 import javax.swing.JTable;
 import javax.swing.JTabbedPane;
@@ -31,14 +37,22 @@ final class SwingUiInspector {
     private SwingUiInspector() {
     }
 
-    record Match(Component component, String path) {
+    /** @param window the window containing the component */
+    record Match(Component component, String path, Component window) {
     }
 
-    static List<Match> matches(Component root, Map<String, Object> selector) {
+    /**
+     * Finds the matching components.
+     *
+     * @param windows the index of a window is the first element of the paths
+     * @param scope   which windows to search
+     */
+    static List<Match> matches(List<Component> windows, Predicate<Component> scope, Map<String, Object> selector) {
         var result = new ArrayList<Match>();
-        if (root == null)
-            return result;
-        collect(root, "0", selector, result);
+        for (int window = 0; window < windows.size(); window++) {
+            if (scope.test(windows.get(window)))
+                collect(windows.get(window), windows.get(window), String.valueOf(window), selector, result);
+        }
         Object index = selector.get("index");
         int selected = -1;
         if (index instanceof Number number)
@@ -58,14 +72,14 @@ final class SwingUiInspector {
         return result;
     }
 
-    private static void collect(Component component, String path, Map<String, Object> selector,
+    private static void collect(Component window, Component component, String path, Map<String, Object> selector,
             List<Match> result) {
         if (matchesOne(component, path, selector))
-            result.add(new Match(component, path));
+            result.add(new Match(component, path, window));
         if (component instanceof Container container && !isOpaqueModel(component)) {
             Component[] children = container.getComponents();
             for (int index = 0; index < children.length; index++)
-                collect(children[index], path + "/" + index, selector, result);
+                collect(window, children[index], path + "/" + index, selector, result);
         }
     }
 
@@ -91,6 +105,9 @@ final class SwingUiInspector {
         }
         String exactText = string(selector.get("exactText"));
         if (exactText != null && !exactText.equals(componentText(component)))
+            return false;
+        String showing = string(selector.get("showing"));
+        if (showing != null && Boolean.parseBoolean(showing) != component.isShowing())
             return false;
         return true;
     }
@@ -127,6 +144,8 @@ final class SwingUiInspector {
             return "tabbedpane";
         if (component instanceof JFrame)
             return "window";
+        if (component instanceof Dialog)
+            return "dialog";
         if (component instanceof javax.swing.JScrollPane)
             return "scrollpane";
         if (component instanceof javax.swing.JSplitPane)
@@ -168,10 +187,109 @@ final class SwingUiInspector {
             return plain(label.getText());
         if (component instanceof JFrame frame)
             return frame.getTitle();
+        if (component instanceof Dialog dialog)
+            return dialog.getTitle();
+        if (component instanceof JComboBox<?> combo && editor(combo) != null)
+            return editor(combo).getText();
         if (component instanceof JComboBox<?> combo)
             return plain(String.valueOf(combo.getSelectedItem()));
         if (component instanceof JTabbedPane tabs && tabs.getSelectedIndex() >= 0)
             return tabs.getTitleAt(tabs.getSelectedIndex());
+        return null;
+    }
+
+    /** The text field of an editable combo box, {@code null} if it is not editable. */
+    static JTextComponent editor(JComboBox<?> combo) {
+        return combo.isEditable() && combo.getEditor().getEditorComponent() instanceof JTextComponent text ? text
+                : null;
+    }
+
+    /** Whether the text or an item of a list contains the given text, ignoring the case. */
+    static boolean containsText(Component component, String wanted) {
+        String expected = wanted.toLowerCase(Locale.ROOT);
+        String text = componentText(component);
+        if (text != null && text.toLowerCase(Locale.ROOT).contains(expected))
+            return true;
+        if (component instanceof JList<?> list) {
+            for (int index = 0; index < list.getModel().getSize(); index++) {
+                if (listItemText(list, index).toLowerCase(Locale.ROOT).contains(expected))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------
+    // Dialogs
+    // ------------------------------------------------------------------
+
+    /** The modal dialog blocking the other windows, or {@code null} if there is none. */
+    static Dialog activeModal(List<Component> windows) {
+        Dialog result = null;
+        for (Component window : windows) {
+            // of nested dialogs the innermost one, otherwise the one created last
+            if (window instanceof Dialog dialog && dialog.isModal() && dialog.isShowing()
+                    && (result == null || !isOwnedBy(result, dialog)))
+                result = dialog;
+        }
+        return result;
+    }
+
+    static boolean isOwnedBy(Component window, Component owner) {
+        Component current = window;
+        while (current instanceof Window w) {
+            current = w.getOwner();
+            if (current == owner)
+                return true;
+        }
+        return false;
+    }
+
+    /** A summary of a dialog: what it says, and how it can be answered. */
+    static Map<String, Object> describeDialog(Dialog dialog, String path) {
+        var result = new LinkedHashMap<String, Object>();
+        result.put("id", path);
+        result.put("title", dialog.getTitle());
+        result.put("modal", dialog.isModal());
+        JFileChooser chooser = find(dialog, JFileChooser.class);
+        if (chooser != null) {
+            result.put("type", chooser.getDialogType() == JFileChooser.SAVE_DIALOG ? "saveFile" : "openFile");
+            result.put("multiple", chooser.isMultiSelectionEnabled());
+            if (chooser.getSelectedFile() != null)
+                result.put("selectedFile", chooser.getSelectedFile().getPath());
+            return result;
+        }
+        JOptionPane pane = find(dialog, JOptionPane.class);
+        result.put("type", pane == null ? "other" : pane.getWantsInput() ? "input" : "message");
+        String message = pane != null && pane.getMessage() instanceof String text ? plain(text)
+                : collectComponentText(dialog instanceof JDialog d ? d.getContentPane() : dialog);
+        if (message != null)
+            result.put("message", message);
+        var buttons = new ArrayList<String>();
+        collectButtons(dialog, buttons);
+        result.put("buttons", buttons);
+        return result;
+    }
+
+    private static void collectButtons(Component component, List<String> result) {
+        if (component instanceof AbstractButton button && button.isShowing() && button.getText() != null
+                && !button.getText().isBlank())
+            result.add(plain(button.getText()));
+        if (component instanceof Container container)
+            for (Component child : container.getComponents())
+                collectButtons(child, result);
+    }
+
+    /** The first component of the given type, or {@code null} if there is none. */
+    static <T extends Component> T find(Component root, Class<T> type) {
+        if (type.isInstance(root))
+            return type.cast(root);
+        if (root instanceof Container container)
+            for (Component child : container.getComponents()) {
+                T result = find(child, type);
+                if (result != null)
+                    return result;
+            }
         return null;
     }
 
@@ -228,10 +346,6 @@ final class SwingUiInspector {
         if (component instanceof Container container)
             for (Component child : container.getComponents())
                 collectComponentText(child, texts);
-    }
-
-    static Map<String, Object> snapshot(Component root) {
-        return describe(root, "0");
     }
 
     static Map<String, Object> describe(Component component, String path) {
@@ -318,10 +432,10 @@ final class SwingUiInspector {
         return value == null ? null : String.valueOf(value);
     }
 
-    static boolean isActionable(Component root, Match match) {
+    static boolean isActionable(Match match) {
         Component component = match.component();
         if (!component.isEnabled() || !component.isVisible())
             return false;
-        return !root.isShowing() || component.isShowing();
+        return !match.window().isShowing() || component.isShowing();
     }
 }

@@ -5,6 +5,7 @@ import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketException;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -27,6 +28,13 @@ public final class SocketUtils {
      * socket from its tracking table without owning the connection lifecycle.
      */
     public static RawConnection toConnection(Socket socket, boolean isInitiator, Runnable onClose) {
+        try {
+            // The multiplexer writes complete frames and the peer often waits for them.
+            // Nagle's algorithm would delay them until earlier data is acknowledged.
+            socket.setTcpNoDelay(true);
+        } catch (SocketException e) {
+            // Only affects the speed. If the socket is closed, reading or writing fails.
+        }
         P2PInputStream rawIn = P2PInputStream.wrap(getInputStream(socket));
         P2POutputStream rawOut = P2POutputStream.wrap(getOutputStream(socket));
         AtomicBoolean closeNotified = new AtomicBoolean();

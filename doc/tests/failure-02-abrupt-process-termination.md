@@ -42,7 +42,7 @@ killed abruptly, and that previously committed operations are preserved.
 
    ```bash
    mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
-     -Dexec.mainClass=com.github.ruediste.p2psync.storage.StorageCheckMain \
+     -Dexec.mainClass=com.github.ruediste.p2psync.tools.StorageCheckMain \
      -Dexec.args="/absolute/path/node-a.db"
    ```
 

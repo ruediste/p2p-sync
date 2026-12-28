@@ -4,8 +4,7 @@ SwingDrive is a small HTTP server, built on the JDK `HttpServer`, that exposes
 the live Swing UI for inspection and automation. It is a development tool for
 driving the desktop application similarly to Playwright: read the component
 tree, find components by role and text, then send clicks, text, selections, and
-key events directly to them. It also exposes the combined file view that the
-FUSE mount would show, so scenarios can be exercised without FUSE or `/dev/fuse`.
+key events directly to them, and answer dialogs.
 
 SwingDrive binds to the loopback interface only and is intended for local
 development and end-to-end checks. It is not an authentication boundary.
@@ -19,12 +18,10 @@ Options may appear before or after the positional arguments:
 ```bash
 mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
   -Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
-  -Dexec.args="--no-mount --drive 9222 /absolute/path/node.db"
+  -Dexec.args="--no-network --drive 9222 /absolute/path/node.db"
 ```
 
-- `--no-mount` skips mounting the FUSE filesystem. The `NodeFuseFS` instance is
-  still created and used by SwingDrive, so `/fs/...` behaves like the mounted
-  combined root view.
+- `--no-network` does not connect to other nodes.
 - `--drive PORT` or `--drive=PORT` starts SwingDrive on `PORT`.
 - `--drive` without a port uses `9222`.
 - `--drive-port PORT` is equivalent to `--drive PORT`.
@@ -37,13 +34,15 @@ The window appears as usual. Requests made before the window exists return
 
 ## UI model
 
-`GET /ui` returns the component tree rooted at the application window. Each node
+`GET /ui` returns `{"windows":[...]}` with the component tree of each open window. The
+first one is the application window, followed by the open dialogs and popups. Each node
 contains:
 
-- `id`: stable path for the current tree, such as `0/0/1/2`
+- `id`: stable path for the current tree, such as `0/0/1/2`. The first number is the
+  index of the window
 - `role`: normalized Swing role (`button`, `textbox`, `textarea`, `password`,
   `label`, `list`, `table`, `combobox`, `tabbedpane`, `checkbox`, `radio`,
-  `window`, `panel`, ...)
+  `window`, `dialog`, `panel`, ...)
 - `class`: Java class name
 - `name`: `Component.getName()` when set
 - `text`: label, button text, field content, window title, and similar values
@@ -57,47 +56,50 @@ Password fields are reported like other text components: their current text is
 included and can be set through `/ui/type`. This is why SwingDrive must stay
 bound to the loopback interface and should only be enabled during development.
 
-The main window names these components for convenient selectors:
+Many components have a name for convenient selectors, for example:
 
 | Name | Component |
 | --- | --- |
-| `users` | user list |
-| `workspace-sections` | workspace section list |
+| `nav-messages`, `nav-contacts`, ... | navigation buttons |
 | `status` | status bar label |
-| `pending` | pending-operation label |
-| `peer` | peer ID label |
-| `sync-now` | "Sync now" button |
+| `messages-inbox`, `messages-drafts`, ... | folder buttons on the messages page |
+| `messageList` | list of messages or drafts |
+| `composeText`, `messageRecipient`, `sendMessage` | form for writing a message |
 
-`GET /state` is a compact summary of the same information: window title and
-size, status/pending/peer text, users, workspace sections, whether the sync
-button is enabled, and (when SwingDrive was started with a node) the full
-`peerId` and `networkPaused` flag.
+`GET /state` is a compact summary: title and size of the application window, the
+text of the status bar, and the open dialogs.
 
-## Peer identity and network control
+## Dialogs
 
-`GET /peer` returns the libp2p transport `PeerId` (base58 multihash) and the
-current networking state. The application `NodeId` is a separate 32-byte
-domain-separated hash used in operation identities:
+Each entry of `dialogs` in `GET /state` describes how the dialog can be answered:
 
 ```json
-{"peerId":"12D3KooW...","started":true,"paused":false,"listenAddresses":["/ip4/127.0.0.1/tcp/40001"]}
+{"id":"1","title":"Delete draft","modal":true,"type":"message","message":"Delete this draft?","buttons":["OK","Cancel"]}
 ```
 
-Pause and resume remote connectivity with `POST /network/pause` and
-`POST /network/resume`. Pausing closes the listening sockets, stops mDNS
-discovery, and drops open connections; the node identity and configured peer
-addresses are kept. Resuming listens again on the original address and restores
-any known peer addresses:
+The `type` is `message`, `input` (with a text field), `openFile`, `saveFile` or `other`.
+
+While a modal dialog is open, **actions only find components of this dialog**, as the user
+cannot use the other windows either. Queries, screenshots and `/ui/wait` still find the
+components of all windows.
+
+An action returns as soon as it is completed or has opened a modal dialog. In the latter
+case, the response contains the description of the dialog in the field `dialog`. The
+application can therefore open dialogs directly in event listeners.
 
 ```bash
-curl -s http://127.0.0.1:9222/peer
-curl -s -X POST http://127.0.0.1:9222/network/pause
-curl -s -X POST http://127.0.0.1:9222/network/resume
+# returns the confirmation dialog
+curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"deleteDraft"}}'
+curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"exactText":"OK"}}'
 ```
 
-Both actions return the same shape as `GET /peer` plus `"ok":true`. These
-endpoints return `501` when SwingDrive was started without a node, and `409`
-when remote networking has not been started by the application.
+A file dialog is answered using `/ui/choose-file` with a `path`, or with `paths` if several
+files can be selected:
+
+```bash
+curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"attachFiles"}}'
+curl -s -X POST http://127.0.0.1:9222/ui/choose-file -d '{"paths":["/tmp/a.txt","/tmp/b.txt"]}'
+```
 
 ## Selectors
 
@@ -110,12 +112,14 @@ Selectors are JSON objects (or query parameters) with these optional fields:
 | `name` | exact `Component.getName()` |
 | `text` | case-insensitive substring of the component text |
 | `exactText` | case-sensitive exact component text |
+| `showing` | `true` to only match components which are shown on the screen, `false` for the others |
 | `matchIndex` | 0-based match when several components match (inside a JSON `selector` object use `index`) |
 
 Selectors are evaluated against the whole tree. Actions require a unique,
 enabled, visible component (and a showing component once the window is showing).
-A selector that matches several actionable components returns `409` with the
-candidate paths; add `matchIndex` or make the selector more specific. Hidden
+If a selector matches several actionable components, those supporting the action are
+preferred, for example buttons for `/ui/click`. If there are still several, the response is
+`409` with the candidate paths; add `matchIndex` or make the selector more specific. Hidden
 CardLayout pages are still part of the tree, so prefer role plus text/name over
 raw paths when the window changes.
 
@@ -163,7 +167,7 @@ curl -s -X POST http://127.0.0.1:9222/ui/click \
   -d '{"selector":{"role":"button","text":"Sync now"}}'
 ```
 
-Type into a text field or text area. `clear` defaults to `true`; `submit`
+Type into a text field, a text area or an editable combo box. `clear` defaults to `true`; `submit`
 fires the field's action (Enter) and defaults to `false`:
 
 ```bash
@@ -207,72 +211,57 @@ Query parameters work as a fallback for selector-only requests, for example
 `clear`, `submit`, and `selectIndex` can also be supplied as query parameters.
 Form-encoded POST bodies are accepted as well.
 
-## Filesystem access
+### Waiting
 
-The filesystem endpoints operate on the combined root view exposed by
-`NodeFuseFS`: `/<user>/<root>/<path>`, where roots are `home` and accepted shared
-folders by label. These endpoints work whether or not the FUSE mount is active.
-Paths must be URL-encoded when they contain spaces or special characters.
+`POST /ui/wait` waits until the components matching a selector fulfill a `condition`:
 
-List a directory:
+- `showing` (default): at least one of them is shown
+- `enabled`: at least one of them is shown and enabled
+- `gone`: none of them is shown
 
-```bash
-curl -s 'http://127.0.0.1:9222/fs/list?path=/alice'
-curl -s 'http://127.0.0.1:9222/fs/list?path=/alice/home'
-```
-
-Read and write raw file content:
+With `containsText`, only components containing this text are considered (ignoring the case).
+For a list, an item has to contain it. If the condition is not fulfilled after
+`timeoutMillis` (default 5000), the response is `408` with the actual texts of the
+components.
 
 ```bash
-curl -s 'http://127.0.0.1:9222/fs/content?path=/alice/home/notes.txt'
-
-curl -s -X PUT 'http://127.0.0.1:9222/fs/content?path=/alice/home/notes.txt' \
-  --data-binary 'hello from curl'
+curl -s -X POST http://127.0.0.1:9222/ui/wait \
+  -d '{"selector":{"name":"messageList"},"containsText":"hello"}'
+curl -s -X POST http://127.0.0.1:9222/ui/wait \
+  -d '{"selector":{"name":"composeDetail"},"condition":"gone","timeoutMillis":1000}'
 ```
 
-Create, move, and delete entries:
+### Saving
 
-```bash
-curl -s -X POST 'http://127.0.0.1:9222/fs/directory?path=/alice/home/docs'
-curl -s -X POST 'http://127.0.0.1:9222/fs/file?path=/alice/home/docs/empty.txt'
-curl -s -X POST 'http://127.0.0.1:9222/fs/move?from=/alice/home/notes.txt&to=/alice/home/docs/notes.txt'
-curl -s -X DELETE 'http://127.0.0.1:9222/fs?path=/alice/home/docs&recursive=true'
-```
-
-Stat one path:
-
-```bash
-curl -s 'http://127.0.0.1:9222/fs/stat?path=/alice/home/notes.txt'
-```
-
-Response bodies describe `kind` (`directory` or `file`) and `size`. Filesystem
-failures use the FUSE errno and a matching HTTP status: `404` for `ENOENT`,
-`409` for `EEXIST`/`ENOTEMPTY`, `403` for permission errors, and `400` for other
-invalid requests. Request bodies are limited to 64 MiB.
+`POST /save` saves unsaved input of the shown page immediately, such as the draft in the
+form for writing a message. The form stays open. Without it, drafts are saved every 30
+seconds. The interval can be changed using the system property
+`p2psync.draftSaveIntervalMillis`.
 
 ## Typical end-to-end flow
 
 ```bash
-# Inspect the window and find the Add user button
-curl -s 'http://127.0.0.1:9222/ui/query?role=button&text=Add%20user'
+# Write a message to oneself
+curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"nav-messages"}}'
+curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"newMessage"}}'
+curl -s -X POST http://127.0.0.1:9222/ui/select -d '{"selector":{"name":"messageRecipient"},"value":"Myself"}'
+curl -s -X POST http://127.0.0.1:9222/ui/type -d '{"selector":{"name":"composeText"},"value":"hello"}'
+curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"sendMessage"}}'
 
-# Open the Add user page
-curl -s -X POST http://127.0.0.1:9222/ui/click \
-  -H 'Content-Type: application/json' \
-  -d '{"selector":{"role":"button","text":"Add user"}}'
-
-# Fill the local name and submit
-curl -s -X POST http://127.0.0.1:9222/ui/type \
-  -H 'Content-Type: application/json' \
-  -d '{"selector":{"role":"textbox"},"value":"alice","submit":false}'
-
-curl -s -X POST http://127.0.0.1:9222/ui/click \
-  -H 'Content-Type: application/json' \
-  -d '{"selector":{"role":"button","text":"Create user"}}'
-
-# Check the result and exercise the file view
+# Check the result
+curl -s -X POST http://127.0.0.1:9222/ui/wait -d '{"selector":{"name":"status"},"containsText":"delivered"}'
 curl -s http://127.0.0.1:9222/state
-curl -s 'http://127.0.0.1:9222/fs/list?path=/alice/home'
+```
+
+## UI Tests
+
+JUnit tests use `SwingDriveClient`, see `DraftsUiIT` for an example. The test starts the
+application with a temporary database and a random port. UI tests are integration tests and
+are skipped if there is no display. As the windows appear on the screen, it is best to use a
+virtual display:
+
+```bash
+xvfb-run -a mvn test -Pit
 ```
 
 # Missing Features
