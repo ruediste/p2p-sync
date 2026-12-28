@@ -675,7 +675,7 @@ public class FileTree {
         while (true) {
             if (sameGuid(current, ancestor))
                 return true;
-            if (!visited.add(new GuidKey(current.shortNodeId(), current.counter())))
+            if (!visited.add(new GuidKey(current.shortAuthorId(), current.counter())))
                 throw new IllegalStateException("Directory parent cycle detected at " + formatGuid(current));
             byte[] header = getHeader(current, EntryType.DIR_HEADER);
             if (header == null)
@@ -938,7 +938,7 @@ public class FileTree {
     }
 
     private static String formatGuid(ShortGuid guid) {
-        return guid.shortNodeId() + ":" + Long.toUnsignedString(guid.counter());
+        return guid.shortAuthorId() + ":" + Long.toUnsignedString(guid.counter());
     }
 
     private static void requireOffset(long offset) {

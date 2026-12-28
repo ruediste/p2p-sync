@@ -37,7 +37,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
 import com.github.ruediste.p2psync.sync.OperationList;
-import com.github.ruediste.p2psync.sync.ShortNodeIdMap;
+import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -87,7 +87,7 @@ public final class MessageStore {
 
     private final UserSyncUnit unit;
     private final UserId owner;
-    private final ShortNodeIdMap shortNodeIds;
+    private final ShortAuthorIdMap shortAuthorIds;
     private final OperationList operations;
     /** The messages to be delivered, by send time. Never contains messages to the owner. */
     final TypedBlobPartMap<OutgoingKey, MessageProto> outbox;
@@ -105,13 +105,14 @@ public final class MessageStore {
     final BTree<MessageKey, InboxIndexEntryProto> inboxIndex;
     /** The number of unread messages in {@link #inboxIndex}. */
     private int unreadCount;
-    final PartialMessageStore partialMessages;
+    /** Not part of the current state, so it is loaded and saved separately. */
+    public final PartialMessageStore partialMessages;
     final DraftStore drafts;
 
     public MessageStore(DataStorage storage, UserSyncUnit unit) {
         this.unit = unit;
         owner = unit.owner;
-        shortNodeIds = unit.shortNodeIds;
+        shortAuthorIds = unit.shortAuthorIds;
         operations = unit.operations;
         outbox = new TypedBlobPartMap<>(storage, OUTGOING_CONFIG, MessageProto.parser());
         sent = new TypedBlobPartMap<>(storage, OUTGOING_CONFIG, MessageProto.parser());
@@ -122,7 +123,8 @@ public final class MessageStore {
         drafts = new DraftStore(storage, unit, partialMessages);
     }
 
-    public void load(Slots state, PartialMessageStore.Slots partial) {
+    /** Loads the messages and drafts of the current state. */
+    public void load(Slots state) {
         outbox.setRootOffset(state.outbox.blockOffset);
         sent.setRootOffset(state.sent.blockOffset);
         outgoingIndex.rootOffset = state.outgoingIndex.blockOffset;
@@ -130,10 +132,9 @@ public final class MessageStore {
         inboxIndex.rootOffset = state.inboxIndex.blockOffset;
         unreadCount = state.unreadCount.value;
         drafts.load(state.drafts);
-        partialMessages.load(partial);
     }
 
-    public void save(Slots state, PartialMessageStore.Slots partial) {
+    public void save(Slots state) {
         state.outbox.blockOffset = outbox.rootOffset();
         state.sent.blockOffset = sent.rootOffset();
         state.outgoingIndex.blockOffset = outgoingIndex.rootOffset;
@@ -141,7 +142,6 @@ public final class MessageStore {
         state.inboxIndex.blockOffset = inboxIndex.rootOffset;
         state.unreadCount.value = unreadCount;
         drafts.save(state.drafts);
-        partialMessages.save(partial);
     }
 
     /**
@@ -179,7 +179,7 @@ public final class MessageStore {
      * @return whether the message was sent. If not, nothing is changed.
      */
     SendResult send(FullGuid id, MessageKey text, ByteString operation, byte[] contentHash) {
-        ShortGuid existing = shortNodeIds.findShort(id);
+        ShortGuid existing = shortAuthorIds.findShort(id);
         if (existing != null && outgoingIndex.contains(existing))
             return new SendResult.Rejected(SendResult.Reason.SENT_ALREADY);
         MessageSendOperationProto send = parse(operation).getMessageSend();
@@ -190,7 +190,7 @@ public final class MessageStore {
             return new SendResult.Rejected(SendResult.Reason.INVALID);
 
         partialMessages.record(operation, text, contentHash);
-        if (!outgoingIndex.contains(shortNodeIds.toShort(id)))
+        if (!outgoingIndex.contains(shortAuthorIds.toShort(id)))
             throw new IllegalStateException("The message was not sent");
         partialMessages.remove(text);
         return new SendResult.Sent(message);
@@ -215,7 +215,7 @@ public final class MessageStore {
      * @param limit  the maximum number of messages returned
      */
     public List<Message> outbox(MessageCursor before, int limit) {
-        return page(OutgoingKey.of(before, shortNodeIds), limit, outbox::lowerKey, key -> load(outbox, key));
+        return page(OutgoingKey.of(before, shortAuthorIds), limit, outbox::lowerKey, key -> load(outbox, key));
     }
 
     /**
@@ -225,12 +225,12 @@ public final class MessageStore {
      *              the oldest
      */
     public List<Message> oldestOutbox(MessageCursor after, int limit) {
-        return page(OutgoingKey.of(after, shortNodeIds), limit, outbox::higherKey, key -> load(outbox, key));
+        return page(OutgoingKey.of(after, shortAuthorIds), limit, outbox::higherKey, key -> load(outbox, key));
     }
 
     /** The delivered messages, latest first. For the parameters see {@link #outbox}. */
     public List<SentMessage> sent(MessageCursor before, int limit) {
-        return page(OutgoingKey.of(before, shortNodeIds), limit, sent::lowerKey, key -> {
+        return page(OutgoingKey.of(before, shortAuthorIds), limit, sent::lowerKey, key -> {
             MessageProto object = sent.readObject(key);
             Message message = load(sent, key, object);
             return new SentMessage(message, object.hasReceipt()
@@ -258,7 +258,7 @@ public final class MessageStore {
 
     /** Whether a message sent by the owner still has to be delivered. */
     public boolean isPending(MessageKey key) {
-        ShortGuid id = key.sender().equals(owner) ? shortNodeIds.findShort(key.messageId()) : null;
+        ShortGuid id = key.sender().equals(owner) ? shortAuthorIds.findShort(key.messageId()) : null;
         OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
         return entry != null && !entry.getDelivered();
     }
@@ -318,7 +318,7 @@ public final class MessageStore {
             if (entry != null && entry.getState() != InboxStateProto.DELETED)
                 return access.apply(inbox, new InboxKey(entry.getReceivedAtMillis(), key));
         } else {
-            ShortGuid id = key.sender().equals(owner) ? shortNodeIds.findShort(key.messageId()) : null;
+            ShortGuid id = key.sender().equals(owner) ? shortAuthorIds.findShort(key.messageId()) : null;
             OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
             if (entry != null)
                 return access.apply(entry.getDelivered() ? sent : outbox,
@@ -339,7 +339,7 @@ public final class MessageStore {
      */
     public MessageReceipt receipt(MessageKey key) {
         InboxIndexEntryProto entry = key.sender().equals(owner) ? null : inboxIndex.get(key);
-        return entry == null ? null : MessageReceipt.create(key, entry.getReceivedAtMillis(), unit.author.userKey());
+        return entry == null ? null : MessageReceipt.create(key, entry.getReceivedAtMillis(), unit.userKey);
     }
 
     /**
@@ -418,7 +418,7 @@ public final class MessageStore {
      * sent messages. Does nothing if it is missing.
      */
     public void deleteOutgoingMessage(FullGuid messageId) {
-        ShortGuid id = shortNodeIds.findShort(messageId);
+        ShortGuid id = shortAuthorIds.findShort(messageId);
         if (id != null && outgoingIndex.contains(id))
             deleteMessage(MessageBoxProto.OUTGOING, new MessageKey(owner, messageId));
     }
@@ -449,7 +449,7 @@ public final class MessageStore {
 
     /** The key of a message in the outbox, {@code null} if it is not there. */
     private OutgoingKey outboxKey(FullGuid messageId) {
-        ShortGuid id = shortNodeIds.findShort(messageId);
+        ShortGuid id = shortAuthorIds.findShort(messageId);
         OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
         return entry == null || entry.getDelivered() ? null : new OutgoingKey(entry.getSentAtMillis(), id);
     }
@@ -473,7 +473,7 @@ public final class MessageStore {
             case MESSAGEDELETE -> applyMessageDelete(operation.getMessageDelete());
             case DRAFTADDATTACHMENT -> {
                 // a draft can only be sent once, so the attachment is not needed anymore
-                if (!outgoingIndex.contains(shortNodeIds
+                if (!outgoingIndex.contains(shortAuthorIds
                         .toShort(FullGuid.fromProto(operation.getDraftAddAttachment().getDraftId()))))
                     drafts.apply(timestamp, operation);
             }
@@ -503,7 +503,7 @@ public final class MessageStore {
         Message message = Message.fromProto(send.getMessage(), "");
         if (!hasDataParts(operations.parts, timestamp, Message.TEXT_PART) || !message.sender().equals(owner))
             return;
-        ShortGuid id = shortNodeIds.toShort(message.key().messageId());
+        ShortGuid id = shortAuthorIds.toShort(message.key().messageId());
         if (outgoingIndex.contains(id))
             return;
         List<ShortGuid> files = drafts.findFiles(message, send.getAttachmentIdsList());
@@ -596,7 +596,7 @@ public final class MessageStore {
                 }
             }
             case OUTGOING -> {
-                ShortGuid id = shortNodeIds.findShort(messageId);
+                ShortGuid id = shortAuthorIds.findShort(messageId);
                 OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
                 if (entry != null) {
                     var key = new OutgoingKey(entry.getSentAtMillis(), id);

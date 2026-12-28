@@ -13,11 +13,11 @@ Each user has a participation list of SyncUnits, and the node synchronizes the u
 
 ### User SyncUnits
 
-Every user has exactly one `USER` SyncUnit. Its id is derived from the `UserId`, so every node hosting the user arrives at the same id without any coordination or additional state: the 32 bytes of the `UserId` take the place of the `NodeId` in the `FullGuid`, and the counter is 0.
+Every user has exactly one `USER` SyncUnit. Its id is derived from the `UserId`, so every node hosting the user arrives at the same id without any coordination or additional state: the 32 bytes of the `UserId` take the place of the `AuthorId` in the `FullGuid`, and the counter is 0.
 
 ```C
 struct UserSyncUnitId { // a FullGuid
-    uint8_t userId[32]; // UserId of the owner, in place of the NodeId
+    uint8_t userId[32]; // UserId of the owner, in place of the AuthorId
     uint64_t counter;   // always 0
 };
 ```
@@ -26,7 +26,7 @@ The owner of a `USER` SyncUnit is recovered from its id the same way.
 
 How a node obtains the SyncUnit depends on how the user got onto the node:
 
-- **Creating a user**: the user, and thus its SyncUnit, is new and exists on no other node. The node creates the SyncUnit locally: the Lamport clock is set to 1 and the initial, empty snapshot is stored at timestamp `(0, NodeId 0…0)`.
+- **Creating a user**: the user, and thus its SyncUnit, is new and exists on no other node. The node creates the SyncUnit locally: the Lamport clock is set to 1 and the initial, empty snapshot is stored at timestamp `(0, AuthorId 0…0)`.
 - **Importing a user**: the SyncUnit already exists on the nodes hosting the user. Creating a fresh, empty SyncUnit would start a diverging history, so the importing node instead looks for an existing node hosting the SyncUnit and joins it (see [Joining](#joining)): it downloads the causally stable snapshot and then all operations after it. Until the join is complete, the SyncUnit is not available on the importing node, and neither is the user's data, such as the contact list.
 
 When a user is removed from a node, its SyncUnit is removed from that node as well.
@@ -46,17 +46,18 @@ The following table gives an overview of the key concepts and terms related to i
 - **node** (running replica and its local database): One running `Node` instance and its `node.db`. A node has one node key pair and can host multiple users.
 - **NodeId** (node identity): A 32-byte identifier derived as `SHA-256(ASCII("p2p-sync:node-id:v1:") || PubKey.bytes())`. `PubKey.bytes()` is the canonical serialized libp2p `PublicKey` protobuf (key type and raw key data). A remote node's identifier may be named `peerNodeId`.
 - **node key pair** (node key material): The Ed25519 key pair associated with a node. The public key derives its `NodeId`; the private key authenticates the node.
+- **AuthorId** (node identity within a sync unit): A random 32-byte identifier, generated each time a node creates or joins a sync unit, and stored in the unit. It replaces the `NodeId` in timestamps and guids. The clock and the guid counter of a unit are lost when it is removed from a node. Using the `NodeId`, the node could create the same timestamps and guids again with a different content after joining again, and the nodes would never converge.
 - **peer** (communication partner): A node with which this node communicates, typically a remote node. Identify it by the peer's `NodeId` (`peerNodeId`). `PeerId` is a distinct libp2p transport encoding, not an alias for `NodeId`.
 - **user** (user identity): An identity independent of any one node. The same user can be hosted on multiple nodes. A user's `USER` SyncUnit is its replicated data, not the identity itself.
 - **user key pair** (user key material): The Ed25519 key pair whose public key derives the `UserId`; the private key signs user-authored operations.
 - **UserId** (user identifier): A 32-byte identifier derived as `SHA-256(ASCII("p2p-sync:user-id:v1:") || PubKey.bytes())`. Public keys are retained separately wherever signature verification is required.
 - **node configuration** (node key storage): The node key pair is generated when the `node.db` is created and stored as a `NodeConfigurationProto` under root ref handle 3. It never changes afterwards.
-- **guid** (entity identifier): A globally unique identifier, built from a `NodeId` and a counter. The counter is scoped to a node/sync unit, so the id is only unique within its scope. Represented by a `FullGuid` or `ShortGuid`.
-- **`FullGuid`** (full entity identifier): `NodeId[32], counter[8]`, a 40-byte representation of the guid, containing the full `NodeId` an dhte counter
-- **short node ID** (local GUID node component): A mapped 32-bit, node-local number used only in `ShortGuid`. It is not globally meaningful and must not be confused with `NodeId`.
-- **`ShortGuid`** (local entity identifier): `shortNodeId[4], counter[8]`, a 12-byte identifier used only in local file/GUID trees
+- **guid** (entity identifier): A globally unique identifier, built from an `AuthorId` and a counter. The counter is scoped to a node/sync unit, so the id is only unique within its scope. Represented by a `FullGuid` or `ShortGuid`.
+- **`FullGuid`** (full entity identifier): `AuthorId[32], counter[8]`, a 40-byte representation of the guid, containing the full `AuthorId` and the counter
+- **short author ID** (local GUID author component): A mapped 32-bit, node-local number used only in `ShortGuid`. It is not globally meaningful and must not be confused with `AuthorId`.
+- **`ShortGuid`** (local entity identifier): `shortAuthorId[4], counter[8]`, a 12-byte identifier used only in local file/GUID trees
 
-The goal of the short node ID and the short GUID is to reduce the storage overhead of using the full guid, by mapping the 32 byte nodeId to a much shorter 4 byte local ID. This mapping is local to each node and sync unit, and local IDs are never exchanged between nodes, except potentially during initial snapshot transfers. The short IDs are allocated on-demand. Note that the node entries are never removed (they might live indefinitely in the data), thus the mapping table grows indefinitely, although slowly.
+The goal of the short author ID and the short GUID is to reduce the storage overhead of using the full guid, by mapping the 32 byte author ID to a much shorter 4 byte local ID. This mapping is local to each node and sync unit, and local IDs are never exchanged between nodes, except potentially during initial snapshot transfers. The short IDs are allocated on-demand. Note that the author entries are never removed (they might live indefinitely in the data), thus the mapping table grows indefinitely, although slowly.
 
 ## User Proofs
 
@@ -92,12 +93,12 @@ Known limitations:
 
 Each SyncUnit typically maintains a 64-bit Lamport clock. A node increments the unit clock for every operation it authors in that unit. Received operations advance the unit clock to at least the received value.
 
-To obtain a global ordering of states or operations, the lamport clock (big endian) is prepended to the `NodeId`, forming a `Timestamp`. They can then be compared lexicographically to create a global order.
+To obtain a global ordering of states or operations, the lamport clock (big endian) is prepended to the `AuthorId`, forming a `Timestamp`. They can then be compared lexicographically to create a global order.
 
 ```C
 struct Timestamp {
     uint64_t lamportClock; // big endian
-    uint8_t nodeHash[32]; // SHA-256 hash of the node's public key
+    uint8_t authorId[32];
 };
 ```
 
@@ -124,7 +125,7 @@ The lengths are 8 bytes, big endian. Using a hash allows signing and verifying l
 
 Binding the timestamp into the signature prevents moving an operation to another position in the history. The prefix prevents using a signature created for another purpose as an operation: everything signed with a user key starts with a different prefix.
 
-When authoring an operation locally, the node increments the SyncUnit clock, builds the timestamp from the new clock value and its own `NodeId`, signs the operation, appends it to the operation list and applies it to the current state.
+When authoring an operation locally, the node increments the SyncUnit clock, builds the timestamp from the new clock value and its own `AuthorId`, signs the operation, appends it to the operation list and applies it to the current state.
 
 ## Active Nodes
 
@@ -193,9 +194,12 @@ This section describes how sync units which use operation based synchronization 
 - `OperationList`: The operations of the sync unit, both applied and received ones. A `BlobPartMap` (see [Blob Parts](data-storage.md#blob-parts)) with the operation timestamp as key
 - `SnapshotTree`: References a snapshot after a certain number of operations in order to enable quick operation revert/redo.
 - `OperationReceiveStates`: Contains an entry for each operation in the `OperationList` which was retrieved from another node and has not been applied yet
+- `ReceivedClocks`: For each author, the clock value of its last complete operation, including the own ones
 - `CurrentState`: Snapshot containing the current state of the sync unit, after applying all operations of the `OperationList` without an entry in the `OperationReceiveStates`
 
-Note: retrieving and merging operations from other nodes is not implemented yet. Only the storage exists: `OperationList` can store received data and verify complete operations.
+This is implemented by `OperationBasedSyncUnit`, independent of the content of the sync unit. The subclasses define the state and how an operation is applied to it.
+
+Note: the protocol retrieving operations from other nodes is not implemented yet. Received data can be stored, verified and merged.
 
 In order to incorporate operations received from other nodes, the state of the sync unit has to be reversed to a state before the new operations are applied. This is achieved by periodically keeping snapshots of state.
 
@@ -216,13 +220,20 @@ struct SnapshotValue {
 When a new operation is created locally, it is appended to the operation list and applied to the current state. This is possible, since by definition the new operation comes after all other known operations. Operations retrieved from other nodes are only merged periodically, as this requires reverting to an earlier state and applying all later operations again:
 
 1. Determine the earliest operation which is ready to be merged.
-2. Remove all snapshots at or after this operation, and revert to the latest remaining one.
-3. Remove the receive states of all ready operations.
-4. Apply all operations after the snapshot in order, skipping those which still have a receive state.
+2. If the current state contains a later operation, remove all snapshots at or after the operation determined, and revert to the latest remaining one. Otherwise, continue with the current state.
+3. Apply all following operations in order. Ready operations lose their receive state, those which are not complete are skipped.
+
+Applying an operation has to be deterministic. Malformed operations are ignored by all nodes. As they remain in the list, they must not cause an error: this would block the node again after each restart.
+
+#### Snapshots
+
+A snapshot is created after every 100 operations applied, also while merging. Older ones are removed, such that the distance between snapshots grows with their age: a snapshot is not needed if the distance between its neighbors is at most half of the age of the newer one, both measured in clock values. Thus the number of snapshots only grows logarithmically, and reverting to an operation replays at most about half as many additional operations as there are after it. The initial snapshot is always kept.
+
+A snapshot shares its blocks with the current state. The current state in memory is not reference counted, which is a problem if it is the same as a snapshot: the roots of the trees seem to have a single owner, so the next modification would change the snapshot or take over its blocks (see [RefModes](data-storage.md#reference-count-tree-and-refmodes)). Therefore, whenever a snapshot is created or reverted to, an additional block referencing the current state is written. It is freed when the unit is saved.
 
 ### Operation Retrieval
 
-The goal of each node is to retrieve all operations of all other nodes. Operations are always retrieved in-order per peer node (ordered by the distributed clock), without gaps. Thus to keep track of the progress, a node simply has to keep track of the maximum operation retrieved per node. (Stored in the active node info)
+The goal of each node is to retrieve all operations of all other nodes. Operations are always retrieved in-order per peer node (ordered by the distributed clock), without gaps. Thus to keep track of the progress, a node simply has to keep track of the maximum operation retrieved per node. (Stored in the `ReceivedClocks`)
 
 To request operations from a peer, a node sends a list of node ids / clock pairs. The peer responds with the next operations (per node) which are stored on the peer.
 
@@ -233,7 +244,7 @@ Retrieved data is written directly to the `OperationList`, so it does not have t
 
 A peer responds with a list of operations. All operations but the last have to be complete. The data of the last operation may be truncated at any position in any part. The remaining data is requested from the same or another peer, starting at the position in the receive state. No further operations of a node are retrieved until its incomplete operation has been retrieved completely.
 
-Once an operation is complete, its signature is verified. If it is valid, the operation becomes ready and the maximum retrieved clock value in the `ActiveNodeInfo` is updated. Otherwise, the operation is removed and retrieved again.
+Once an operation is complete, its signature is verified. If it is valid, the operation becomes ready and the maximum retrieved clock value in the `ReceivedClocks` and the clock of the sync unit are updated. Otherwise, the operation is removed and retrieved again.
 
 ### Log Truncation
 

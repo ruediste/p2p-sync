@@ -1,0 +1,90 @@
+package com.github.ruediste.p2psync.sync;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Supplier;
+
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.storage.SlotBlock;
+
+import com.google.protobuf.MessageLite;
+
+/** Gives tests in other packages access to internals of sync units, and transfers operations between them. */
+public final class TestSyncUnits {
+    private static final int CHUNK_SIZE = 100_000;
+
+    private TestSyncUnits() {
+    }
+
+    /** All operations of a unit in order, including those which are not merged yet. */
+    public static List<TimestampP2P> operations(OperationBasedSyncUnit<?> unit) {
+        var result = new ArrayList<TimestampP2P>();
+        unit.operations.parts.forEach(result::add);
+        return result;
+    }
+
+    /**
+     * Transfers the complete operations which the target is missing, without merging them.
+     *
+     * @param limit the maximum number of operations
+     * @return the number of operations transferred
+     */
+    public static int transfer(OperationBasedSyncUnit<?> source, OperationBasedSyncUnit<?> target, int limit) {
+        int count = 0;
+        for (var timestamp : operations(source)) {
+            if (count == limit)
+                break;
+            if (timestamp.counter() > source.receivedClock(timestamp.authorId())
+                    || timestamp.counter() <= target.receivedClock(timestamp.authorId()))
+                continue;
+            transfer(source, target, timestamp);
+            if (!target.completeReceive(timestamp))
+                throw new IllegalStateException("Invalid operation " + timestamp);
+            count++;
+        }
+        return count;
+    }
+
+    /** Transfers the data of a single operation in chunks. */
+    public static void transfer(OperationBasedSyncUnit<?> source, OperationBasedSyncUnit<?> target,
+            TimestampP2P timestamp) {
+        for (int part : source.operations.parts.parts(timestamp)) {
+            byte[] data = source.operations.parts.read(timestamp, part, 0, Integer.MAX_VALUE);
+            int offset = 0;
+            do {
+                int end = Math.min(data.length, offset + CHUNK_SIZE);
+                target.receive(timestamp, part, offset, Arrays.copyOfRange(data, offset, end));
+                offset = end;
+            } while (offset < data.length);
+        }
+    }
+
+    /** The timestamps of the snapshots in order. */
+    public static List<TimestampP2P> snapshots(OperationBasedSyncUnit<?> unit) {
+        var result = new ArrayList<TimestampP2P>();
+        unit.snapshotTree.forEach((key, value) -> result.add(key));
+        return result;
+    }
+
+    /** Evaluates the reader while the unit contains the state of a snapshot. It must not change the unit. */
+    public static <S extends SlotBlock<S>, T> T readSnapshot(
+            OperationBasedSyncUnit<S> unit, TimestampP2P snapshot, Supplier<T> reader) {
+        S current = unit.currentState();
+        unit.setCurrentState(unit.readSnapshot(snapshot));
+        try {
+            return reader.get();
+        } finally {
+            unit.setCurrentState(current);
+        }
+    }
+
+    /**
+     * Applies an operation to the current state, without adding it to the operations
+     * of the unit. Used to test how operations are applied independent of merging.
+     */
+    public static void apply(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp, MessageLite operation) {
+        unit.markChanged();
+        unit.applyOperation(timestamp, operation.toByteString());
+    }
+}

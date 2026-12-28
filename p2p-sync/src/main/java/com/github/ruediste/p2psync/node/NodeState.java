@@ -14,17 +14,16 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.proto.Sync.NodeConfigurationProto;
-import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationsProto;
-import com.github.ruediste.p2psync.storage.BTree.NodeBlock;
 import com.github.ruediste.p2psync.storage.BTree;
-import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
+import com.github.ruediste.p2psync.storage.BTree.NodeBlock;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
+import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
 import com.github.ruediste.p2psync.storage.BlockChain;
 import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
+import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage.RootRefHandle;
-import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.sync.SaveArgs;
 import com.github.ruediste.p2psync.sync.SyncUnit;
 import com.github.ruediste.p2psync.sync.SyncUnitType;
@@ -37,15 +36,23 @@ public class NodeState {
     public boolean nodeUserConfigurationsChanged;
     public NodeUserConfigurationsProto nodeUserConfigurations;
 
-    /** The node configuration. Never changes after the node database was created. */
+    /**
+     * The node configuration. Never changes after the node database was created.
+     */
     public NodeConfigurationProto nodeConfiguration;
-    /** The private key of the node key pair, derived from {@link #nodeConfiguration}. */
+    /**
+     * The private key of the node key pair, derived from
+     * {@link #nodeConfiguration}.
+     */
     public PrivKey nodePrivateKey;
     /** The id of this node, derived from {@link #nodeConfiguration}. */
     public NodeId nodeId;
 
     public Map<FullGuid, SyncUnit> syncUnits = new HashMap<>();
-    /** Sync units removed from {@link #syncUnits}, to be removed from storage on the next save. */
+    /**
+     * Sync units removed from {@link #syncUnits}, to be removed from storage on the
+     * next save.
+     */
     public Set<FullGuid> removedSyncUnits = new HashSet<>();
     public BTree<FullGuid, SyncUnitEntry> syncUnitTree;
 
@@ -113,12 +120,12 @@ public class NodeState {
             switch (entry.value.type()) {
                 case USER -> {
                     var owner = UserSyncUnit.owner(entry.key);
-                    var author = author(owner);
-                    if (author == null)
+                    var userKey = userKey(owner);
+                    if (userKey == null)
                         throw new IllegalStateException("The node database contains the USER sync unit of user "
                                 + owner + ", which is not a user of this node");
                     syncUnits.put(entry.key,
-                            UserSyncUnit.load(storage, owner, author, entry.value.rootBlockOffset()));
+                            UserSyncUnit.load(storage, owner, userKey, entry.value.rootBlockOffset()));
                 }
                 default -> throw new IllegalStateException("Unsupported sync unit type " + entry.value.type());
             }
@@ -126,23 +133,21 @@ public class NodeState {
     }
 
     /**
-     * The author of operations of the given user on this node, or {@code null} if
-     * this node has no such user.
+     * The private key of the given user, or {@code null} if this node has no such
+     * user.
      */
-    public UserSyncUnit.Author author(UserId userId) {
+    public PrivKey userKey(UserId userId) {
         for (var config : nodeUserConfigurations.getConfigsList()) {
             if (NodeUserConfigs.userId(config).equals(userId))
-                return author(config);
+                return NodeUserConfigs.privateKey(config.getKeyPair());
         }
         return null;
     }
 
-    /** The author of operations of the user with the given configuration on this node. */
-    public UserSyncUnit.Author author(NodeUserConfigurationProto config) {
-        return new UserSyncUnit.Author(nodeId, NodeUserConfigs.privateKey(config.getKeyPair()));
-    }
-
-    /** Whether there are changes which have not been passed to the storage yet by {@link #save}. */
+    /**
+     * Whether there are changes which have not been passed to the storage yet by
+     * {@link #save}.
+     */
     boolean hasUnsavedChanges() {
         return nodeUserConfigurationsChanged || !removedSyncUnits.isEmpty()
                 || syncUnits.values().stream().anyMatch(SyncUnit::hasUnsavedChanges);

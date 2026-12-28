@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -327,6 +328,51 @@ public class DataStorageTest {
             storage.decrementRefCount(new BlockType.BlockRef(parent, ReferenceBlock.TYPE));
             assertTrue(!storage.refCountUpdates.containsKey(secondChild));
         }
+    }
+
+    /**
+     * Releases a block which was never referenced. Verifies that it can be reused
+     * immediately, that its child is freed as well, and that a child which has
+     * another reference is kept.
+     */
+    @Test
+    void releaseUnreferencedBlockFreesBlockAndReferences() {
+        long child = storage.writeNewBlock(new ReferenceBlock(0));
+        long sharedChild = storage.writeNewBlock(new ReferenceBlock(0));
+        storage.incrementRefCount(new BlockType.BlockRef(sharedChild, ReferenceBlock.TYPE));
+        long first = storage.writeNewBlock(new ReferenceBlock(child));
+        long second = storage.writeNewBlock(new ReferenceBlock(sharedChild));
+
+        storage.releaseUnreferencedBlock(new BlockType.BlockRef(first, ReferenceBlock.TYPE));
+        storage.releaseUnreferencedBlock(new BlockType.BlockRef(second, ReferenceBlock.TYPE));
+
+        for (long offset : List.of(first, second, child)) {
+            assertTrue(!storage.modifiedBlocks.containsKey(offset));
+            assertTrue(!storage.refCountUpdates.containsKey(offset));
+            assertTrue(storage.freeBlocks.get(DataStorage.Area.DATA).contains(offset));
+        }
+        assertEquals(1, storage.refCountUpdates.get(sharedChild).count);
+        storage.commit();
+        assertEquals(1, storage.getRefPersistedCount(sharedChild));
+    }
+
+    /**
+     * Tries to release a block which is referenced, and one of an earlier
+     * transaction. Verifies that both are rejected and keep their reference count,
+     * and that the offset zero is ignored.
+     */
+    @Test
+    void releaseUnreferencedBlockRejectsOtherBlocks() {
+        var ref = new BlockType.BlockRef(storage.writeNewBlock(new ReferenceBlock(0)), ReferenceBlock.TYPE);
+        storage.incrementRefCount(ref);
+        assertThrows(IllegalStateException.class, () -> storage.releaseUnreferencedBlock(ref));
+        assertEquals(1, storage.refCountUpdates.get(ref.blockOffset()).count);
+
+        storage.commit();
+        assertThrows(IllegalStateException.class, () -> storage.releaseUnreferencedBlock(ref));
+        assertEquals(1, storage.getRefPersistedCount(ref.blockOffset()));
+
+        storage.releaseUnreferencedBlock(new BlockType.BlockRef(0, ReferenceBlock.TYPE));
     }
 
     /**

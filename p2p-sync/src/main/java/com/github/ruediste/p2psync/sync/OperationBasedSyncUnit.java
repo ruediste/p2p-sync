@@ -1,13 +1,536 @@
 package com.github.ruediste.p2psync.sync;
 
-public class OperationBasedSyncUnit extends SyncUnit {
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Consumer;
 
-    public OperationBasedSyncUnit(SyncUnitType type) {
-        super(type);
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
+import com.github.ruediste.p2psync.storage.BTree;
+import com.github.ruediste.p2psync.storage.BTreeConfig;
+import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
+import com.github.ruediste.p2psync.storage.BlobPartMap;
+import com.github.ruediste.p2psync.storage.BlockType;
+import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
+import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
+import com.github.ruediste.p2psync.storage.SlotBlock;
+import com.github.ruediste.p2psync.storage.SlotBlock.BytesSlot;
+import com.github.ruediste.p2psync.storage.SlotBlock.IntSlot;
+import com.github.ruediste.p2psync.storage.SlotBlock.LongSlot;
+import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
+import com.google.protobuf.ByteString;
+
+/**
+ * A sync unit whose state is the result of applying signed operations in the
+ * order of their
+ * timestamps, see {@code doc/core-concepts.md}. This class contains the
+ * operations, the
+ * clocks and the snapshots, and merges operations of other nodes. The
+ * subclasses define the
+ * state and the effect of the operations.
+ *
+ * <p>
+ * Like all node state, a sync unit must only be accessed while holding the node
+ * lock.
+ *
+ * @param <S> the block referencing the state, used for the current state and
+ *            the snapshots.
+ *            It must not reference exclusive blocks, as they cannot be shared.
+ */
+public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends SyncUnit {
+
+    /** The timestamp of the initial, empty snapshot. Lower than any operation. */
+    public static final TimestampP2P INITIAL_SNAPSHOT = new TimestampP2P(0,
+            AuthorId.fromBytes(new byte[AuthorId.LENGTH]));
+
+    /** The number of operations after which a snapshot is created. */
+    static final int SNAPSHOT_INTERVAL = 100;
+
+    /**
+     * Leaves enough clock values for local operations after receiving any valid
+     * operation.
+     */
+    private static final long MAX_CLOCK = Long.MAX_VALUE / 2;
+
+    /**
+     * The storage format of {@link #receivedClocks}
+     */
+    private static final BTreeConfig<AuthorId, Long> RECEIVED_CLOCKS_CONFIG = BTreeConfig.create(Area.META,
+            AuthorId.KEY_TYPE, BTreeConfig.valueType(DataStorage.LONG_SERIALIZER));
+
+    /**
+     * The type of the block referencing the state, and of the tree containing the
+     * snapshots.
+     */
+    protected record StateType<S>(BlockType<S> blockType, BTreeConfig<TimestampP2P, Long> snapshotTreeConfig) {
+        public StateType(BlockType<S> blockType) {
+            this(blockType, BTreeConfig.create(Area.META, TimestampP2P.KEY_TYPE, ValueType.blockRef(blockType)));
+        }
     }
-    // all persistent:
-    // - operations (OperationList), including the receive states
-    // - snapshotTree
-    // - currentState
 
+    /**
+     * The slots of the root block of the unit which are common to all operation
+     * based units.
+     */
+    protected static final class Slots {
+        private final RefSlot operations;
+        private final RefSlot receiveStates;
+        private final RefSlot receivedClocks;
+        private final RefSlot snapshotTree;
+        private final IntSlot operationsSinceSnapshot;
+        private final RefSlot currentState;
+        private final RefSlot shortAuthorIds;
+        private final RefSlot shortAuthorIdsReverse;
+        private final IntSlot lastShortAuthorId;
+        private final BytesSlot authorId;
+        private final LongSlot clock;
+        private final LongSlot guidCounter;
+
+        public Slots(SlotBlock<?> block, StateType<?> stateType) {
+            operations = block.refSlot(OperationList.OPERATIONS_CONFIG);
+            receiveStates = block.refSlot(OperationList.RECEIVE_STATES_CONFIG);
+            receivedClocks = block.refSlot(RECEIVED_CLOCKS_CONFIG);
+            snapshotTree = block.refSlot(stateType.snapshotTreeConfig);
+            operationsSinceSnapshot = block.intSlot();
+            currentState = block.refSlot(stateType.blockType);
+            shortAuthorIds = block.refSlot(ShortAuthorIdMap.forwardConfig);
+            shortAuthorIdsReverse = block.refSlot(ShortAuthorIdMap.reverseConfig);
+            lastShortAuthorId = block.intSlot();
+            authorId = block.bytesSlot();
+            clock = block.longSlot();
+            guidCounter = block.longSlot();
+        }
+    }
+
+    /** The author of the operations of this node. */
+    public final AuthorId authorId;
+
+    /** Signs the operations of this node. */
+    public final PrivKey userKey;
+
+    public final OperationList operations;
+    public final ShortAuthorIdMap shortAuthorIds;
+
+    /**
+     * For each author, the clock value of the last operation which is complete,
+     * i.e.
+     * all of its data has been received and its signature is valid. It does not
+     * matter whether it is merged already. Includes the operations of this node.
+     *
+     * <p>
+     * All earlier operations of the author are complete as well, provided that they
+     * are received in order. This cannot be verified here, since the clock values
+     * of
+     * an author normally have gaps. If an operation was skipped, it would never be
+     * retrieved. Therefore, the order has to be guaranteed by the sync protocol.
+     */
+    private final BTree<AuthorId, Long> receivedClocks;
+
+    /** The state after applying the operation used as key, and all earlier ones. */
+    final BTree<TimestampP2P, Long> snapshotTree;
+
+    /**
+     * The number of operations applied to the current state since the last
+     * snapshot.
+     */
+    private int operationsSinceSnapshot;
+
+    /** The Lamport clock of this unit: the highest clock value known. */
+    private long clock;
+    /** The counter of the last guid generated by this node for this unit. */
+    private long guidCounter;
+
+    /** Whether the unit has been modified since it was last saved. */
+    private boolean changed;
+
+    /**
+     * The offset of a temporarily written copy of the current state block, which
+     * gives the state its own reference until the unit is saved. 0 if there is none.
+     * See {@link #writeCurrentStateBlock()}.
+     */
+    private long currentStateBlock;
+
+    private final DataStorage storage;
+    private final StateType<S> stateType;
+
+    protected OperationBasedSyncUnit(SyncUnitType type, DataStorage storage, StateType<S> stateType,
+            AuthorId authorId, PrivKey userKey) {
+        super(type);
+        this.storage = storage;
+        this.stateType = stateType;
+        this.authorId = Objects.requireNonNull(authorId, "authorId");
+        this.userKey = Objects.requireNonNull(userKey, "userKey");
+        operations = new OperationList(storage);
+        shortAuthorIds = new ShortAuthorIdMap(storage);
+        receivedClocks = new BTree<>(storage, RECEIVED_CLOCKS_CONFIG, 0);
+        snapshotTree = new BTree<>(storage, stateType.snapshotTreeConfig, 0);
+    }
+
+    // ------------------------------------------------------------------
+    // Defined by the subclasses
+    // ------------------------------------------------------------------
+
+    /**
+     * Creates a block referencing the current state. The block is not written to
+     * the storage.
+     */
+    protected abstract S currentState();
+
+    /** Replaces the current state with the one referenced by the block. */
+    protected abstract void setCurrentState(S state);
+
+    /**
+     * Applies an operation to the current state. This has to be deterministic: the
+     * result only
+     * depends on the state and the operation, on every node.
+     *
+     * <p>
+     * An operation which is malformed or not applicable has to be ignored without
+     * changing the
+     * state. An exception blocks the node, also after a restart, as the operation
+     * remains in
+     * the list.
+     *
+     * @param timestamp identifies the data parts in {@link #operations}
+     * @param data      the content of the operation object
+     */
+    protected abstract void applyOperation(TimestampP2P timestamp, ByteString data);
+
+    /** The key which has to be used to sign an operation of another node. */
+    protected abstract PubKey signingKey(TimestampP2P timestamp);
+
+    // ------------------------------------------------------------------
+    // Loading and saving
+    // ------------------------------------------------------------------
+
+    /**
+     * Sets up a new unit: the clock is set to 1, and the initial snapshot is
+     * created.
+     */
+    protected final void initialize() {
+        clock = 1;
+        snapshotTree.put(INITIAL_SNAPSHOT, storage.writeNewBlock(currentState()));
+        changed = true;
+    }
+
+    /** The author id contained in the root block of a unit. */
+    protected static AuthorId authorId(Slots slots) {
+        return AuthorId.fromBytes(slots.authorId.value);
+    }
+
+    protected final void load(Slots slots) {
+        operations.parts.setRootOffset(slots.operations.blockOffset);
+        operations.receiveStates.rootOffset = slots.receiveStates.blockOffset;
+        receivedClocks.rootOffset = slots.receivedClocks.blockOffset;
+        snapshotTree.rootOffset = slots.snapshotTree.blockOffset;
+        operationsSinceSnapshot = slots.operationsSinceSnapshot.value;
+        shortAuthorIds.forward.rootOffset = slots.shortAuthorIds.blockOffset;
+        shortAuthorIds.reverse.rootOffset = slots.shortAuthorIdsReverse.blockOffset;
+        shortAuthorIds.lastShortAuthorId = slots.lastShortAuthorId.value;
+        clock = slots.clock.value;
+        guidCounter = slots.guidCounter.value;
+        setCurrentState(storage.readBlock(slots.currentState.blockOffset, stateType.blockType));
+    }
+
+    /**
+     * Sets the slots to the current values of this unit. Also writes the block
+     * containing the current state, which is referenced by one of the slots.
+     */
+    private void fillCommonSlots(Slots slots) {
+        slots.operations.blockOffset = operations.parts.rootOffset();
+        slots.receiveStates.blockOffset = operations.receiveStates.rootOffset;
+        slots.receivedClocks.blockOffset = receivedClocks.rootOffset;
+        slots.snapshotTree.blockOffset = snapshotTree.rootOffset;
+        slots.operationsSinceSnapshot.value = operationsSinceSnapshot;
+        slots.currentState.blockOffset = storage.writeNewBlock(currentState());
+        slots.shortAuthorIds.blockOffset = shortAuthorIds.forward.rootOffset;
+        slots.shortAuthorIdsReverse.blockOffset = shortAuthorIds.reverse.rootOffset;
+        slots.lastShortAuthorId.value = shortAuthorIds.lastShortAuthorId;
+        slots.authorId.value = authorId.bytes();
+        slots.clock.value = clock;
+        slots.guidCounter.value = guidCounter;
+        // the block written above references the state now
+        releaseCurrentStateBlock();
+    }
+
+    /**
+     * Creates the root block of the unit, fills it and writes it to the storage.
+     *
+     * <p>
+     * The root block is defined by the subclass, but contains the {@link Slots} of
+     * this class. The subclass has to pass them to {@code fillCommonSlots}, and to
+     * fill all other slots itself.
+     *
+     * @param fillCommonSlots sets the values of the {@link Slots} passed to it. Has
+     *                        to be called exactly once, before writing the block.
+     * @return the offset of the block written
+     */
+    protected abstract long writeRootBlock(Consumer<Slots> fillCommonSlots);
+
+    @Override
+    public final boolean hasUnsavedChanges() {
+        return changed || shortAuthorIds.changed;
+    }
+
+    @Override
+    public final Optional<Long> save(SaveArgs args) {
+        if (!hasUnsavedChanges())
+            return Optional.empty();
+        long offset = writeRootBlock(this::fillCommonSlots);
+        changed = false;
+        shortAuthorIds.changed = false;
+        return Optional.of(offset);
+    }
+
+    /** Has to be called after a modification which is not recorded as operation. */
+    public final void markChanged() {
+        changed = true;
+    }
+
+    // ------------------------------------------------------------------
+    // Local operations
+    // ------------------------------------------------------------------
+
+    /** Allocates the id of a new object, such as a contact or a draft. */
+    public final FullGuid nextGuid() {
+        changed = true;
+        return new FullGuid(authorId, ++guidCounter);
+    }
+
+    /**
+     * Records a new local operation: advances the clock, signs the operation with
+     * the user
+     * key, appends it to the operation list and applies it to the current state. As
+     * it is
+     * later than all complete operations, it can be applied directly. The order
+     * relative to
+     * operations which are not merged yet is established by {@link #merge()}.
+     */
+    protected final void record(ByteString data) {
+        TimestampP2P timestamp = nextTimestamp();
+        operations.append(timestamp, data, userKey);
+        applyAndCount(timestamp, data);
+    }
+
+    /**
+     * Records a new local operation with data parts. For the parameters see
+     * {@link OperationList#append(TimestampP2P, ByteString, PrivKey, BlobPartMap, Object, byte[])}.
+     */
+    protected final <K> void record(ByteString data, BlobPartMap<K> source, K sourceKey, byte[] contentHash) {
+        TimestampP2P timestamp = nextTimestamp();
+        operations.append(timestamp, data, userKey, source, sourceKey, contentHash);
+        applyAndCount(timestamp, data);
+    }
+
+    private TimestampP2P nextTimestamp() {
+        changed = true;
+        receivedClocks.put(authorId, ++clock);
+        return new TimestampP2P(clock, authorId);
+    }
+
+    // ------------------------------------------------------------------
+    // Operations of other nodes
+    // ------------------------------------------------------------------
+
+    /**
+     * The clock value up to which all operations of an author are complete, 0 if
+     * there are
+     * none. See {@link #receivedClocks}.
+     */
+    public final long receivedClock(AuthorId author) {
+        Long result = receivedClocks.get(author);
+        return result == null ? 0 : result;
+    }
+
+    /**
+     * Adds data of an operation retrieved from another node, see
+     * {@link OperationList#receive}.
+     * The operations of an author have to be received in order. The next one must
+     * only be
+     * started after calling {@link #completeReceive} for the previous one.
+     *
+     * @throws IllegalArgumentException if the data is not expected. Nothing is
+     *                                  changed in this
+     *                                  case.
+     */
+    public final void receive(TimestampP2P timestamp, int part, long offset, byte[] data) {
+        if (timestamp.counter() < 1 || timestamp.counter() > MAX_CLOCK)
+            throw new IllegalArgumentException("Invalid clock value " + timestamp.counter());
+        if (timestamp.counter() <= receivedClock(timestamp.authorId()))
+            throw new IllegalArgumentException("The operation " + timestamp + " or a later one of the same author"
+                    + " has been received already");
+        operations.receive(timestamp, part, offset, data);
+        changed = true;
+    }
+
+    /**
+     * Verifies an operation after all of its data has been received. If it is
+     * valid, it is
+     * going to be merged by the next call of {@link #merge()}. Otherwise it is
+     * removed.
+     *
+     * @return whether the operation is valid
+     */
+    public final boolean completeReceive(TimestampP2P timestamp) {
+        boolean valid = operations.completeReceive(timestamp, signingKey(timestamp));
+        changed = true;
+        if (valid) {
+            receivedClocks.put(timestamp.authorId(), timestamp.counter());
+            // local operations have to be later than all operations known when they are
+            // authored
+            clock = Math.max(clock, timestamp.counter());
+        }
+        return valid;
+    }
+
+    /**
+     * Merges the complete operations of other nodes into the current state. If
+     * there are
+     * operations in the current state which are later than one of them, the unit is
+     * reverted
+     * to an earlier snapshot, and all operations after it are applied again.
+     *
+     * @return whether there were operations to merge
+     */
+    public final boolean merge() {
+        TimestampP2P firstReady = firstReady();
+        if (firstReady == null)
+            return false;
+        changed = true;
+        TimestampP2P timestamp = firstReady;
+        if (isAppliedAfter(firstReady))
+            timestamp = operations.parts.higherKey(revertBefore(firstReady));
+        // the list is not modified by applying the operations, only the receive states
+        for (; timestamp != null; timestamp = operations.parts.higherKey(timestamp)) {
+            var state = operations.receiveStates.get(timestamp);
+            if (state != null) {
+                if (!state.getReady())
+                    continue;
+                operations.receiveStates.remove(timestamp);
+            }
+            applyAndCount(timestamp, operations.get(timestamp).getData());
+        }
+        return true;
+    }
+
+    /**
+     * The first complete operation which is not merged, {@code null} if there is
+     * none.
+     */
+    private TimestampP2P firstReady() {
+        for (var entry : operations.receiveStates) {
+            if (entry.value.getReady())
+                return entry.key;
+        }
+        return null;
+    }
+
+    /** Whether the current state contains an operation later than the given one. */
+    private boolean isAppliedAfter(TimestampP2P timestamp) {
+        for (var next = operations.parts.higherKey(timestamp); next != null; next = operations.parts.higherKey(next)) {
+            if (!operations.receiveStates.contains(next))
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * Reverts the current state to the latest snapshot before the given operation,
+     * and removes
+     * the later snapshots.
+     *
+     * @return the timestamp of the snapshot
+     */
+    private TimestampP2P revertBefore(TimestampP2P timestamp) {
+        var snapshot = snapshotTree.lastEntry();
+        while (snapshot.key.compareTo(timestamp) >= 0) {
+            snapshotTree.remove(snapshot.key);
+            snapshot = snapshotTree.lastEntry();
+        }
+        setCurrentState(readSnapshot(snapshot.key));
+        writeCurrentStateBlock();
+        operationsSinceSnapshot = 0;
+        return snapshot.key;
+    }
+
+    private void applyAndCount(TimestampP2P timestamp, ByteString data) {
+        applyOperation(timestamp, data);
+        if (++operationsSinceSnapshot >= SNAPSHOT_INTERVAL)
+            createSnapshot(timestamp);
+    }
+
+    // ------------------------------------------------------------------
+    // Snapshots
+    // ------------------------------------------------------------------
+
+    /** Reads the state of an existing snapshot from the storage. */
+    final S readSnapshot(TimestampP2P timestamp) {
+        return storage.readBlock(snapshotTree.get(timestamp), stateType.blockType);
+    }
+
+    /**
+     * Creates a snapshot of the current state, which is the one after applying the
+     * given operation.
+     */
+    private void createSnapshot(TimestampP2P timestamp) {
+        snapshotTree.put(timestamp, storage.writeNewBlock(currentState()));
+        writeCurrentStateBlock();
+        operationsSinceSnapshot = 0;
+        removeRedundantSnapshots();
+    }
+
+    /**
+     * Writes the current state to {@link #currentStateBlock}, replacing the previous
+     * one. Has to be called whenever the current state is the same as a snapshot.
+     *
+     * <p>
+     * If the root of a tree has only a single reference, modifying the tree changes
+     * the root in place, or takes over the blocks it references. The current state
+     * in memory is not counted as reference. Without this block, the snapshot would
+     * be the only one referencing the roots, and would be damaged by the next
+     * operation applied. Saving the unit writes a block referencing the state as
+     * well, so this one is released then.
+     */
+    private void writeCurrentStateBlock() {
+        long previous = currentStateBlock;
+        currentStateBlock = storage.writeNewBlock(currentState());
+        // released after writing the new block, such that trees referenced by both
+        // always keep a reference
+        storage.releaseUnreferencedBlock(new BlockRef(previous, stateType.blockType));
+    }
+
+    private void releaseCurrentStateBlock() {
+        storage.releaseUnreferencedBlock(new BlockRef(currentStateBlock, stateType.blockType));
+        currentStateBlock = 0;
+    }
+
+    /**
+     * Removes snapshots such that the distance between them grows with their age. A
+     * snapshot
+     * is not needed if the distance between its neighbors is at most half of their
+     * age. Thus,
+     * reverting by a number of clock values replays at most about 1.5 times as
+     * many, plus
+     * those between the latest snapshots, while the number of snapshots only grows
+     * logarithmically. The first and the last snapshot are always kept.
+     */
+    private void removeRedundantSnapshots() {
+        var newer = snapshotTree.lastEntry();
+        long latest = newer.key.counter();
+        var candidate = snapshotTree.lowerEntry(newer.key);
+        while (candidate != null) {
+            var older = snapshotTree.lowerEntry(candidate.key);
+            if (older == null)
+                return;
+            if (newer.key.counter() - older.key.counter() <= (latest - newer.key.counter()) / 2)
+                snapshotTree.remove(candidate.key);
+            else
+                newer = candidate;
+            candidate = older;
+        }
+    }
 }

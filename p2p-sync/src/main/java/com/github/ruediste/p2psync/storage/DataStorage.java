@@ -624,14 +624,42 @@ public class DataStorage implements Closeable {
             // check if this is a block that was newly allocated in this transaction and the
             // count reached zero. If so, remove it.
             if (ref.blockOffset() != refCountBeingApplied && modifiedBlocks.containsKey(ref.blockOffset())
-                    && update.initialCount == 0) {
-                releaseReferencedBlocks(ref.blockOffset(), ref.type());
-                freeAllocatedBlock(ref.blockOffset(), ref.type().area);
-                refCountUpdates.remove(ref.blockOffset());
-            }
+                    && update.initialCount == 0)
+                freeUnreferencedAllocatedBlock(ref);
         } else if (ref.blockOffset() != refCountBeingApplied && update.count == update.initialCount) {
             refCountUpdates.remove(ref.blockOffset());
         }
+    }
+
+    /**
+     * Frees a block immediately which was written in the current transaction and has
+     * never been referenced, including its references to other blocks. Without this,
+     * it would be freed at commit. Use {@link #decrementRefCount} to drop a reference
+     * to a block instead. Does nothing if the offset is zero.
+     *
+     * @throws IllegalStateException if the block was not written in the current
+     *                               transaction, or if it is referenced. Nothing is
+     *                               changed in this case.
+     */
+    public void releaseUnreferencedBlock(BlockRef ref) {
+        if (ref.blockOffset() == 0)
+            return;
+        if (!modifiedBlocks.containsKey(ref.blockOffset()))
+            throw new IllegalStateException(ref.type().area + " block " + ref.blockOffset()
+                    + " was not written in the current transaction");
+        var update = refCountUpdates.get(ref.blockOffset());
+        if (update != null && update.count != 0)
+            throw new IllegalStateException(ref.type().area + " block " + ref.blockOffset() + " is referenced "
+                    + update.count + " times");
+        changeCount++;
+        freeUnreferencedAllocatedBlock(ref);
+    }
+
+    /** Frees a block allocated in the current transaction with a ref count of zero. */
+    private void freeUnreferencedAllocatedBlock(BlockRef ref) {
+        releaseReferencedBlocks(ref.blockOffset(), ref.type());
+        freeAllocatedBlock(ref.blockOffset(), ref.type().area);
+        refCountUpdates.remove(ref.blockOffset());
     }
 
     private void releaseReferencedBlocks(long blockOffset, BlockType<?> type) {

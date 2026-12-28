@@ -18,7 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
@@ -40,7 +40,7 @@ public class OperationListTest {
     Path tempDir;
 
     private final PrivKey key = PrivKey.generate(KeyType.ED25519);
-    private final NodeId nodeId = NodeId.fromPublicKey(key.publicKey());
+    private final AuthorId authorId = AuthorId.generate();
     private DataStorage storage;
     private OperationList list;
     private BlobPartMap<Long> source;
@@ -66,7 +66,7 @@ public class OperationListTest {
     }
 
     private TimestampP2P timestamp(long counter) {
-        return new TimestampP2P(counter, nodeId);
+        return new TimestampP2P(counter, authorId);
     }
 
     private List<Long> applied(OperationList list) {

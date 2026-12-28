@@ -118,7 +118,7 @@ In `TRANSFER` mode we know that there is exactly one existing reference to the o
 
 When traversing the graph downwards in `TRANSFER` mode, whenever a block with a reference count greater than one is encountered, we have to switch to `RETAIN` mode, as the old version of the block will still be referenced after the commit. Also, the reference count of any referenced children by the new version has to be incremented. Note that the `RETAIN` mode is transitive: whenever a parent is referenced by multiple other blocks, all its children will remain referenced after the commit as well, as the old version of the parent will still be reachable.
 
-Reference count updates are applied by the storage layer: writing a block increments the refs of the blocks it references and decrements the refs of references it replaces. Blocks whose refcount reaches zero are freed through the deferred free list, since the last committed transaction can still reach them until the next superblock is published.
+Reference count updates are applied by the storage layer: writing a block increments the refs of the blocks it references and decrements the refs of references it replaces. Blocks whose refcount reaches zero are freed through the deferred free list, since the last committed transaction can still reach them until the next superblock is published. Newly written blocks have a refcount of zero. If they are never referenced, they are freed at commit, or earlier using `releaseUnreferencedBlock`.
 
 ### Blob Data Storage
 

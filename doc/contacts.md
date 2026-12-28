@@ -28,7 +28,7 @@ Each contact has a stable internal contact ID and the following fields:
 | notes        | no       | Free-form text                                  |
 
 The contact ID is generated like file and directory entity IDs: the 32-byte
-`NodeId` followed by a per-SyncUnit counter. Local edits trim leading and
+`AuthorId` followed by a per-SyncUnit counter. Local edits trim leading and
 trailing whitespace from text fields. Empty values are stored as empty strings;
 an unset user ID is stored as `null`.
 
@@ -98,7 +98,7 @@ and the protobuf serialized contact as value.
 ## Conflict Resolution
 
 Operations are applied in the existing total order: Lamport clock first, then
-`NodeId`. Within one contact and one field, the later operation wins.
+`AuthorId`. Within one contact and one field, the later operation wins.
 
 - Concurrent updates to the same field: the later value wins.
 - Concurrent updates to different fields: both changes survive.
@@ -111,8 +111,8 @@ Malformed contact operations are ignored during replay so that they cannot break
 processing of the rest of the user's history. A replayed contact that references
 the owner's own user ID is treated as unlinked.
 
-Inter-node synchronization of the operations is not implemented yet: currently,
-operations are only authored and applied locally.
+Operations of other nodes can be merged, but the protocol retrieving them is not implemented
+yet.
 
 ## Desktop UI
 

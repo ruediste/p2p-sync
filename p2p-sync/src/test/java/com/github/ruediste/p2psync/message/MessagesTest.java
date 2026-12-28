@@ -28,7 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.proto.Sync.DeliveryRejection;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -45,6 +45,7 @@ import com.github.ruediste.p2psync.proto.Sync.MessageSendOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
@@ -120,8 +121,8 @@ public class MessagesTest {
         assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
     }
 
-    private static NodeId randomNode() {
-        return NodeId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
+    private static AuthorId randomNode() {
+        return AuthorId.generate();
     }
 
     private List<String> outboxTexts() {
@@ -640,6 +641,6 @@ public class MessagesTest {
         var timestamp = new TimestampP2P(1000, randomNode());
         for (int i = 0; i < parts.size(); i++)
             unit().operations.parts.write(timestamp, i + 1, 0, parts.get(i));
-        unit().apply(timestamp, operation);
+        TestSyncUnits.apply(unit(), timestamp, operation);
     }
 }

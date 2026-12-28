@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.libp2p.crypto.keys;
 
 import java.math.BigInteger;
 import java.security.GeneralSecurityException;
+import java.security.InvalidKeyException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.Signature;
@@ -66,9 +67,10 @@ public final class Ed25519PublicKey extends PubKey {
             verifier.initVerify(pub);
             verifier.update(data);
             return verifier.verify(signature);
-        } catch (SignatureException e) {
-            // The provider rejects the signature encoding; treat it as an
-            // invalid signature so callers can surface InvalidRemotePubKey.
+        } catch (SignatureException | InvalidKeyException e) {
+            // The provider rejects the signature encoding, or the key is not a
+            // point on the curve; treat it as an invalid signature so callers
+            // can surface InvalidRemotePubKey.
             return false;
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Ed25519 verification failed", e);

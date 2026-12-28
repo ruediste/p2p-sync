@@ -55,12 +55,12 @@ public final class PartialMessageStore {
         states = new BTree<>(storage, STATES_CONFIG, 0);
     }
 
-    void load(Slots slots) {
+    public void load(Slots slots) {
         messages.setRootOffset(slots.messages.blockOffset);
         states.rootOffset = slots.states.blockOffset;
     }
 
-    void save(Slots slots) {
+    public void save(Slots slots) {
         slots.messages.blockOffset = messages.rootOffset();
         slots.states.blockOffset = states.rootOffset;
     }
@@ -129,7 +129,7 @@ public final class PartialMessageStore {
      * @param contentHash the hash of the operation, {@code null} to calculate it
      */
     void record(ByteString operation, MessageKey key, byte[] contentHash) {
-        unit.record(operation, messages, key, contentHash);
+        unit.recordWithParts(operation, messages, key, contentHash);
     }
 
     void remove(MessageKey key) {

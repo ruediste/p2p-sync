@@ -289,7 +289,7 @@ public class Node implements AutoCloseable {
     public synchronized List<PrivKey> hostedUserKeys(Collection<UserId> userIds) {
         checkNotBlocked();
         return userIds.stream().filter(userId -> findUserIndex(userId) >= 0)
-                .map(userId -> nodeState.author(userId).userKey()).toList();
+                .map(userId -> nodeState.userKey(userId)).toList();
     }
 
     public Stream<UserSyncUnit> userSyncUnits() {
@@ -392,7 +392,8 @@ public class Node implements AutoCloseable {
     private void addUserSyncUnit(UserId userId, NodeUserConfigurationProto config) {
         var id = UserSyncUnit.syncUnitId(userId);
         nodeState.removedSyncUnits.remove(id);
-        nodeState.syncUnits.put(id, UserSyncUnit.create(storage, userId, nodeState.author(config)));
+        nodeState.syncUnits.put(id, UserSyncUnit.create(storage, userId,
+                NodeUserConfigs.privateKey(config.getKeyPair())));
     }
 
     private void updateUserConfigurations(NodeUserConfigurationsProto configs) {

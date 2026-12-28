@@ -330,7 +330,8 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         return refSlot(treeConfig.blockType);
     }
 
-    protected RefSlot refSlot(BlockType<?> type) {
+    /** Adds a slot, see {@link #refSlot(BTreeConfig)}. */
+    public RefSlot refSlot(BlockType<?> type) {
         return refSlot(() -> type);
     }
 
@@ -343,7 +344,8 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         return addSlot(new IntSlot());
     }
 
-    protected SlotBlock.LongSlot longSlot() {
+    /** Adds a slot, see {@link #refSlot(BTreeConfig)}. */
+    public SlotBlock.LongSlot longSlot() {
         return addSlot(new SlotBlock.LongSlot());
     }
 
@@ -355,7 +357,8 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         return addSlot(new SlotBlock.RefsSlot(type));
     }
 
-    protected BytesSlot bytesSlot() {
+    /** Adds a slot, see {@link #refSlot(BTreeConfig)}. */
+    public BytesSlot bytesSlot() {
         return addSlot(new BytesSlot());
     }
 

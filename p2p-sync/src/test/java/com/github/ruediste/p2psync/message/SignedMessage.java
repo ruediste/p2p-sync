@@ -5,7 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
@@ -22,7 +22,7 @@ public record SignedMessage(MessageProto object, List<byte[]> parts) {
 
     public static SignedMessage create(PrivKey sender, long counter, UserId recipient, long sentAt, String text,
             byte[]... files) {
-        var nodeId = NodeId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
+        var authorId = AuthorId.generate();
         var attachments = new ArrayList<Attachment>();
         var parts = new ArrayList<byte[]>();
         parts.add(text.getBytes(StandardCharsets.UTF_8));
@@ -31,7 +31,7 @@ public record SignedMessage(MessageProto object, List<byte[]> parts) {
             attachments.add(new FileAttachment("file", "", file.length, parts.size()));
         }
         var object = new Message(
-                new MessageKey(UserId.fromPublicKey(sender.publicKey()), new FullGuid(nodeId, counter)), recipient,
+                new MessageKey(UserId.fromPublicKey(sender.publicKey()), new FullGuid(authorId, counter)), recipient,
                 sentAt, "", attachments).toProto();
         return new SignedMessage(MessageSignatures.sign(object, contentHash(object, parts), sender), parts);
     }

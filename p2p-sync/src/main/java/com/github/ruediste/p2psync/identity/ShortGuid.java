@@ -30,11 +30,11 @@ public class ShortGuid {
 
     };
 
-    private final int shortNodeId;
+    private final int shortAuthorId;
     private final long counter;
 
-    public ShortGuid(int shortNodeId, long counter) {
-        this.shortNodeId = shortNodeId;
+    public ShortGuid(int shortAuthorId, long counter) {
+        this.shortAuthorId = shortAuthorId;
         this.counter = counter;
     }
 
@@ -55,8 +55,8 @@ public class ShortGuid {
         return fromBytes(HexFormat.of().parseHex(hex));
     }
 
-    public int shortNodeId() {
-        return shortNodeId;
+    public int shortAuthorId() {
+        return shortAuthorId;
     }
 
     public long counter() {
@@ -70,7 +70,7 @@ public class ShortGuid {
     }
 
     public void writeTo(ByteBuffer buffer) {
-        buffer.putInt(shortNodeId).putLong(counter);
+        buffer.putInt(shortAuthorId).putLong(counter);
     }
 
     public String hex() {
@@ -79,12 +79,12 @@ public class ShortGuid {
 
     @Override
     public boolean equals(Object obj) {
-        return obj instanceof ShortGuid other && counter == other.counter && shortNodeId == other.shortNodeId;
+        return obj instanceof ShortGuid other && counter == other.counter && shortAuthorId == other.shortAuthorId;
     }
 
     @Override
     public int hashCode() {
-        return 31 * Long.hashCode(counter) + Integer.hashCode(shortNodeId);
+        return 31 * Long.hashCode(counter) + Integer.hashCode(shortAuthorId);
     }
 
     @Override

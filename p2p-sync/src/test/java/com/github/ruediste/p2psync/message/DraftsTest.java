@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -37,14 +37,15 @@ import com.github.ruediste.p2psync.node.NodeState;
 import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * Tests writing and sending drafts. Synchronization between the nodes of a user
- * does not exist yet, so concurrent changes are tested by applying operations
- * as if they had been authored by another node.
+ * Tests writing and sending drafts. Concurrent changes are
+ * tested by applying operations as if they had been authored by another node.
+ * Merging the operations of several nodes is tested by {@link MergeTest}.
  */
 public class DraftsTest {
     @TempDir
@@ -56,7 +57,7 @@ public class DraftsTest {
     private final UserId bob = randomUser();
     private final UserId carol = randomUser();
     /** The node authoring the applied operations. */
-    private final NodeId otherNode = NodeId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
+    private final AuthorId otherNode = AuthorId.generate();
     private long otherClock = 1000;
 
     private static UserId randomUser() {
@@ -136,7 +137,7 @@ public class DraftsTest {
             if (content != null)
                 unit().operations.parts.write(timestamp, 1, 0, content);
             try {
-                unit().apply(timestamp, UserSyncUnitOperationProto.parseFrom(operation));
+                TestSyncUnits.apply(unit(), timestamp, UserSyncUnitOperationProto.parseFrom(operation));
             } catch (InvalidProtocolBufferException e) {
                 throw new IllegalStateException(e);
             }

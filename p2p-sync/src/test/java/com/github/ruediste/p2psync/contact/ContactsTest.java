@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -34,6 +34,7 @@ import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.PartsHasher;
 import com.github.ruediste.p2psync.sync.SignedOperations;
+import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.user.NodeUserConfigs;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
@@ -41,12 +42,12 @@ import com.google.protobuf.ByteString;
 /**
  * Verifies the contact list of a user: local mutations through {@link UserSyncUnit} within {@link Node#modify},
  * the signed operations they record, persistence, and the replay semantics of
- * {@link UserSyncUnit#apply(UserSyncUnitOperationProto)}.
+ * {@link TestSyncUnits#apply}.
  */
 public class ContactsTest {
     /** Only used to locate the data parts of an operation, which contacts do not have. */
     private static final TimestampP2P OPERATION_TIME = new TimestampP2P(1,
-            NodeId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey()));
+            AuthorId.generate());
 
 
     @TempDir
@@ -84,6 +85,10 @@ public class ContactsTest {
         node = new Node();
         node.start(dbPath);
         assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
+    }
+
+    private AuthorId authorId() {
+        return node.userSyncUnit(alice).authorId;
     }
 
     private List<Contact> contacts() {
@@ -126,14 +131,14 @@ public class ContactsTest {
     /**
      * Creates, updates and deletes contacts, restarting the node in between.
      * Verifies the contact list reflects every change after the restart, that
-     * text fields are trimmed, that the contact ids are built from the node id,
+     * text fields are trimmed, that the contact ids are built from the author id,
      * and that the storage stays consistent.
      */
     @Test
     void contactChangesSurviveRestart() {
         var bob = create(contact(" Bob ", "Builder"));
         var carol = create(ContactProto.newBuilder().setEmail("carol@example.com").build());
-        assertEquals(node.nodeId(), bob.nodeId());
+        assertEquals(authorId(), bob.authorId());
 
         restartNode();
         var contacts = contacts();
@@ -154,7 +159,7 @@ public class ContactsTest {
 
     /**
      * Records a create, an update and a delete. Verifies that each change is
-     * stored as an operation with increasing timestamps authored by this node,
+     * stored as an operation with increasing timestamps of the author id of the unit,
      * that the signature verifies with the user's public key but not with
      * another key or another timestamp, and that the update only contains the
      * changed field.
@@ -172,7 +177,7 @@ public class ContactsTest {
         var otherKey = NodeUserConfigs.publicKey(NodeUserConfigs.generate(""));
         for (int i = 0; i < ops.size(); i++) {
             var op = ops.get(i);
-            assertEquals(node.nodeId(), op.timestamp().nodeId());
+            assertEquals(authorId(), op.timestamp().authorId());
             var list = node.userSyncUnit(alice).operations;
             assertTrue(list.verify(op.timestamp(), publicKey));
             assertFalse(list.verify(op.timestamp(), otherKey));
@@ -180,7 +185,7 @@ public class ContactsTest {
             var signature = op.operation().getSignature();
             assertTrue(SignedOperations.verify(op.timestamp(), contentHash, signature, publicKey));
             assertFalse(SignedOperations.verify(new TimestampP2P(op.timestamp().counter() + 100,
-                    op.timestamp().nodeId()), contentHash, signature, publicKey));
+                    op.timestamp().authorId()), contentHash, signature, publicKey));
             if (i > 0)
                 assertTrue(ops.get(i - 1).timestamp().compareTo(op.timestamp()) < 0);
         }
@@ -209,7 +214,7 @@ public class ContactsTest {
                 ContactProto.newBuilder().setUserId(dave.toProto()).build()));
         assertThrows(IllegalArgumentException.class,
                 () -> update(bob, ContactProto.getDefaultInstance()));
-        var unknown = new FullGuid(node.nodeId(), 999);
+        var unknown = new FullGuid(authorId(), 999);
         assertThrows(IllegalArgumentException.class, () -> update(unknown, contact("X", "")));
         assertThrows(IllegalArgumentException.class, () -> delete(unknown));
 
@@ -228,42 +233,42 @@ public class ContactsTest {
     void replayResolvesConflicts() {
         var unit = node.userSyncUnit(alice);
         var dave = randomUser();
-        var nodeId = node.nodeId();
-        var bob = new FullGuid(nodeId, 101);
-        var onlyLink = new FullGuid(nodeId, 102);
-        var carol = new FullGuid(nodeId, 103);
+        var authorId = authorId();
+        var bob = new FullGuid(authorId, 101);
+        var onlyLink = new FullGuid(authorId, 102);
+        var carol = new FullGuid(authorId, 103);
 
-        unit.apply(OPERATION_TIME, createOp(bob, contact("Bob", "").toBuilder().setUserId(dave.toProto()).build()));
-        unit.apply(OPERATION_TIME, createOp(onlyLink, ContactProto.newBuilder().setUserId(randomUser().toProto()).build()));
-        unit.apply(OPERATION_TIME, createOp(carol, contact("Carol", "")));
+        TestSyncUnits.apply(unit, OPERATION_TIME, createOp(bob, contact("Bob", "").toBuilder().setUserId(dave.toProto()).build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME, createOp(onlyLink, ContactProto.newBuilder().setUserId(randomUser().toProto()).build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME, createOp(carol, contact("Carol", "")));
         assertEquals(3, unit.contacts.list().size());
 
         // carol takes the link of bob: bob stays, unlinked
-        unit.apply(OPERATION_TIME, updateOp(carol, ContactProtoUpdate.newBuilder().setHasUserId(true)
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, ContactProtoUpdate.newBuilder().setHasUserId(true)
                 .setUserId(dave.toProto()).build()));
         assertNull(unit.contacts.get(bob).userId());
         assertEquals(dave, unit.contacts.get(carol).userId());
 
         // a contact consisting only of its link is removed when the link moves
         var onlyLinkUser = unit.contacts.get(onlyLink).userId();
-        unit.apply(OPERATION_TIME, updateOp(bob, ContactProtoUpdate.newBuilder().setHasUserId(true)
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, ContactProtoUpdate.newBuilder().setHasUserId(true)
                 .setUserId(onlyLinkUser.toProto()).build()));
         assertNull(unit.contacts.get(onlyLink));
         assertEquals(onlyLinkUser, unit.contacts.get(bob).userId());
 
         // updates to a deleted contact are ignored
-        unit.apply(OPERATION_TIME, updateOp(onlyLink, ContactProtoUpdate.newBuilder().setFirstName("Ghost").build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(onlyLink, ContactProtoUpdate.newBuilder().setFirstName("Ghost").build()));
         assertNull(unit.contacts.get(onlyLink));
 
         // malformed operations are ignored
-        unit.apply(OPERATION_TIME, UserSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
+        TestSyncUnits.apply(unit, OPERATION_TIME, UserSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
                 .setId(GuidProto.newBuilder().setData(ByteString.copyFrom(new byte[3])))
                 .setContact(contact("Bad", ""))).build());
-        unit.apply(OPERATION_TIME, UserSyncUnitOperationProto.getDefaultInstance());
+        TestSyncUnits.apply(unit, OPERATION_TIME, UserSyncUnitOperationProto.getDefaultInstance());
         assertEquals(2, unit.contacts.list().size());
 
         // clearing the last field removes the contact
-        unit.apply(OPERATION_TIME, updateOp(carol, ContactProtoUpdate.newBuilder().setFirstName("").setHasUserId(true).build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, ContactProtoUpdate.newBuilder().setFirstName("").setHasUserId(true).build()));
         assertNull(unit.contacts.get(carol));
         assertEquals(1, unit.contacts.list().size());
     }
@@ -335,23 +340,23 @@ public class ContactsTest {
                 ContactProtoUpdate.newBuilder().setEmail(expected.getEmail()).build(),
                 ContactProtoUpdate.newBuilder().setPhone(expected.getPhone()).build(),
                 ContactProtoUpdate.newBuilder().setNotes(expected.getNotes()).build());
-        var bob = new FullGuid(node.nodeId(), 101);
-        var carol = new FullGuid(node.nodeId(), 102);
-        var unknown = new FullGuid(node.nodeId(), 103);
+        var bob = new FullGuid(authorId(), 101);
+        var carol = new FullGuid(authorId(), 102);
+        var unknown = new FullGuid(authorId(), 103);
 
         node.modify(() -> {
             var unit = node.userSyncUnit(alice);
-            unit.apply(OPERATION_TIME, createOp(bob, contact("Bob", "")));
-            unit.apply(OPERATION_TIME, createOp(carol, contact("Carol", "")));
-            updates.forEach(update -> unit.apply(OPERATION_TIME, updateOp(bob, update)));
-            updates.reversed().forEach(update -> unit.apply(OPERATION_TIME, updateOp(carol, update)));
+            TestSyncUnits.apply(unit, OPERATION_TIME, createOp(bob, contact("Bob", "")));
+            TestSyncUnits.apply(unit, OPERATION_TIME, createOp(carol, contact("Carol", "")));
+            updates.forEach(update -> TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, update)));
+            updates.reversed().forEach(update -> TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, update)));
             assertEquals(expected, unit.contacts.get(bob).data());
             assertEquals(expected, unit.contacts.get(carol).data());
 
             for (var update : tooLongUpdates()) {
                 var withLink = update.toBuilder().setHasUserId(true).setUserId(randomUser().toProto()).build();
-                unit.apply(OPERATION_TIME, updateOp(bob, withLink));
-                unit.apply(OPERATION_TIME,
+                TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, withLink));
+                TestSyncUnits.apply(unit, OPERATION_TIME,
                         createOp(unknown, Contact.apply(ContactProto.getDefaultInstance(), withLink)));
             }
             assertEquals(expected, unit.contacts.get(bob).data());

@@ -143,7 +143,7 @@ public class NodeTest {
         assertEquals(SyncUnitType.USER, entry.type());
         assertTrue(node.nodeState.syncUnits.get(id) instanceof UserSyncUnit);
         var owner = UserSyncUnit.owner(id);
-        UserSyncUnit.load(node.storage, owner, node.nodeState.author(owner), entry.rootBlockOffset());
+        UserSyncUnit.load(node.storage, owner, node.nodeState.userKey(owner), entry.rootBlockOffset());
         assertStorageConsistent();
     }
 

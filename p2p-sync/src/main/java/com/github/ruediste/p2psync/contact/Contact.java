@@ -50,7 +50,7 @@ public record Contact(FullGuid id, ContactProto data) {
         UserId userId = userId();
         if (userId != null)
             return "User " + userId.hex().substring(0, 8);
-        return "Contact " + id.nodeId().hex().substring(0, 8) + "-" + id.counter();
+        return "Contact " + id.authorId().hex().substring(0, 8) + "-" + id.counter();
     }
 
     /**

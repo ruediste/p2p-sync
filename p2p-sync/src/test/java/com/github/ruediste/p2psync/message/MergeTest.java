@@ -1,0 +1,573 @@
+package com.github.ruediste.p2psync.message;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.NodeState;
+import com.github.ruediste.p2psync.node.TestNodes;
+import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.storage.BlobPartMap;
+import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.sync.TestSyncUnits;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
+
+/**
+ * Tests merging the operations of several nodes hosting the same user. There is no network:
+ * the operations are transferred directly between the sync units. The state of the nodes is
+ * compared using a textual description of all contacts, drafts and messages.
+ */
+public class MergeTest {
+    @TempDir
+    Path tempDir;
+
+    private final PrivKey bobKey = PrivKey.generate(KeyType.ED25519);
+    private final UserId bob = UserId.fromPublicKey(bobKey.publicKey());
+    private final List<Replica> replicas = new ArrayList<>();
+    private UserId alice;
+    private byte[] aliceKeyPair;
+    /** Messages of bob, which can be received by several nodes. */
+    private final List<SignedMessage> bobsMessages = new ArrayList<>();
+
+    /** A node hosting alice. */
+    private final class Replica {
+        final String path;
+        Node node = new Node();
+
+        Replica(String name) {
+            path = tempDir.resolve(name + ".db").toString();
+            node.start(path);
+            if (alice == null) {
+                alice = node.createUser("Alice");
+                aliceKeyPair = node.exportUserKeyPair(alice);
+                for (int i = 0; i < 10; i++)
+                    bobsMessages.add(SignedMessage.create(bobKey, i, alice, i, "message " + i, new byte[i * 1000]));
+            } else
+                TestNodes.importWithEmptySyncUnit(node, aliceKeyPair);
+            replicas.add(this);
+        }
+
+        UserSyncUnit unit() {
+            return node.userSyncUnit(alice);
+        }
+
+        MessageStore messages() {
+            return unit().messages;
+        }
+
+        void restart() {
+            node.close();
+            node = new Node();
+            node.start(path);
+        }
+
+        /** Retrieves missing operations without merging them. */
+        int retrieve(Replica source, int limit) {
+            return node.modify(() -> source.node.read(() -> TestSyncUnits.transfer(source.unit(), unit(), limit)));
+        }
+
+        boolean merge() {
+            return node.modify(() -> unit().merge());
+        }
+
+        void sync(Replica source) {
+            retrieve(source, Integer.MAX_VALUE);
+            merge();
+        }
+
+        FullGuid createContact(String firstName) {
+            return node.modify(() -> unit().contacts
+                    .create(ContactProto.newBuilder().setFirstName(firstName).build()));
+        }
+
+        void updateContact(FullGuid id, ContactProto values) {
+            node.modify(() -> unit().contacts.update(id, values));
+        }
+
+        ContactProto contact(FullGuid id) {
+            return node.read(() -> unit().contacts.get(id).data());
+        }
+
+        String state() {
+            return node.read(this::describe);
+        }
+
+        /** Describes the state. The order of the lines does not depend on the node-local short ids. */
+        private String describe() {
+            var lines = new ArrayList<String>();
+            var ids = unit().shortAuthorIds;
+            unit().contacts.list().forEach(contact -> lines.add("contact " + contact));
+            MessageStore store = messages();
+            for (var key : store.outbox)
+                lines.add("outbox " + key.sentAtMillis() + " " + ids.toFull(key.messageId()) + parts(store.outbox, key));
+            for (var key : store.sent)
+                lines.add("sent " + key.sentAtMillis() + " " + ids.toFull(key.messageId()) + parts(store.sent, key));
+            for (var key : store.inbox)
+                lines.add("inbox " + key + parts(store.inbox, key));
+            for (var key : store.drafts.drafts)
+                lines.add("draft " + ids.toFull(key) + parts(store.drafts.drafts, key));
+            for (var key : store.drafts.attachments)
+                lines.add("attachment " + ids.toFull(key) + parts(store.drafts.attachments, key));
+            store.drafts.times.forEach((key, value) -> lines
+                    .add("time " + key.sentAtMillis() + " " + ids.toFull(key.messageId())));
+            store.outgoingIndex.forEach((key, value) -> lines.add("outgoing " + ids.toFull(key) + " " + value));
+            store.inboxIndex.forEach((key, value) -> lines.add("received " + key + " " + value));
+            lines.add("unread " + store.unreadCount());
+            lines.sort(null);
+            return String.join("\n", lines);
+        }
+
+        private static <K> String parts(BlobPartMap<K> map, K key) {
+            var result = new StringBuilder();
+            for (int part : map.parts(key))
+                result.append(" ").append(part).append(":").append(map.length(key, part)).append(":")
+                        .append(Arrays.hashCode(map.read(key, part, 0, Integer.MAX_VALUE)));
+            return result.toString();
+        }
+    }
+
+    @AfterEach
+    void closeNodes() {
+        replicas.forEach(replica -> replica.node.close());
+    }
+
+    private void checkStorage() {
+        for (Replica replica : replicas) {
+            replica.node.close();
+            var storage = new DataStorage();
+            new NodeState(storage); // registers the root handles required by the check
+            var report = StorageCheck.check(storage, replica.path);
+            assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
+        }
+    }
+
+    private void receive(Replica replica, SignedMessage message, long time) {
+        replica.node.modify(() -> {
+            MessageStore store = replica.messages();
+            if (store.receipt(message.key()) != null)
+                return;
+            for (int part = 0; part <= message.parts().size(); part++)
+                store.partialMessages.write(message.key(), part, 0, message.part(part), 0);
+            store.receive(message.key(), MessageStore.receiveOperation(message.object(), time), null);
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Random changes
+    // ------------------------------------------------------------------
+
+    private static <T> T pick(Random random, List<T> list) {
+        return list.get(random.nextInt(list.size()));
+    }
+
+    /** Performs a random change as a user would do. Can have no effect, for example if there are no drafts. */
+    private void change(Replica replica, Random random) throws Exception {
+        Node node = replica.node;
+        MessageStore store = replica.messages();
+        var contacts = node.read(() -> replica.unit().contacts.list());
+        var drafts = node.read(() -> store.drafts.list(null, 1000));
+        String text = "text " + "x".repeat(random.nextInt(4) == 0 ? 5000 : 10) + random.nextInt(1000);
+        switch (random.nextInt(14)) {
+            case 0 -> replica.createContact("name " + random.nextInt());
+            case 1, 2 -> {
+                if (!contacts.isEmpty()) {
+                    var contact = pick(random, contacts);
+                    var values = contact.data().toBuilder();
+                    switch (random.nextInt(3)) {
+                        case 0 -> values.setFirstName("first " + random.nextInt());
+                        case 1 -> values.setNotes("notes " + random.nextInt());
+                        default -> {
+                            if (contacts.stream().noneMatch(other -> bob.equals(other.userId())))
+                                values.setUserId(bob.toProto());
+                        }
+                    }
+                    replica.updateContact(contact.id(), values.build());
+                }
+            }
+            case 3 -> {
+                if (contacts.size() > 5)
+                    node.modify(() -> replica.unit().contacts.delete(pick(random, contacts).id()));
+            }
+            case 4 -> node.drafts.create(alice, random.nextBoolean() ? bob : alice, text);
+            case 5, 6 -> {
+                if (!drafts.isEmpty())
+                    node.drafts.update(alice, pick(random, drafts).id(), random.nextBoolean() ? bob : alice, text);
+            }
+            case 7, 8 -> {
+                if (!drafts.isEmpty()) {
+                    byte[] content = new byte[random.nextInt(10) == 0 ? 600_000 : random.nextInt(10_000)];
+                    random.nextBytes(content);
+                    Path file = Files.write(tempDir.resolve("file" + random.nextInt(3)), content);
+                    node.drafts.addFile(alice, pick(random, drafts).id(), file);
+                }
+            }
+            case 9 -> {
+                var withAttachments = drafts.stream().filter(draft -> !draft.attachments().isEmpty()).toList();
+                if (!withAttachments.isEmpty()) {
+                    var draft = pick(random, withAttachments);
+                    node.modify(() -> store.drafts.removeAttachment(draft.id(), pick(random, draft.attachments()).id()));
+                }
+            }
+            case 10 -> {
+                if (!drafts.isEmpty())
+                    node.modify(() -> store.drafts.delete(pick(random, drafts).id()));
+            }
+            case 11 -> {
+                if (!drafts.isEmpty())
+                    TestMessages.send(node, alice, pick(random, drafts).id());
+            }
+            case 12 -> receive(replica, pick(random, bobsMessages), random.nextInt(1000));
+            default -> {
+                var inbox = node.read(() -> store.inbox(null, 1000));
+                var outbox = node.read(() -> store.outbox(null, 1000));
+                if (!inbox.isEmpty()) {
+                    var key = pick(random, inbox).message().key();
+                    if (random.nextBoolean())
+                        node.modify(() -> store.markRead(key));
+                    else
+                        node.modify(() -> store.deleteInboxMessage(key));
+                }
+                if (!outbox.isEmpty()) {
+                    var key = pick(random, outbox).key();
+                    if (random.nextInt(3) > 0)
+                        node.modify(() -> store.markDelivered(MessageReceipt.create(key, random.nextInt(1000), bobKey)));
+                    else
+                        node.modify(() -> store.deleteOutgoingMessage(key.messageId()));
+                }
+            }
+        }
+    }
+
+    /**
+     * Three nodes perform random changes. In between, they retrieve a random number of
+     * operations from each other, merge them or continue without merging, and restart. In the
+     * end, all operations are exchanged in a different order for each node.
+     *
+     * <p>
+     * Verifies that all nodes have the same state. A further node applies all operations one
+     * by one in their final order, thus without reverting. Its state after each operation has
+     * to match the snapshots of the other nodes: they must not be affected by later changes.
+     */
+    @Tag("integration")
+    @ParameterizedTest
+    @ValueSource(longs = { 1, 2, 3 })
+    void randomConcurrentChangesConverge(long seed) throws Exception {
+        var random = new Random(seed);
+        for (String name : List.of("a", "b", "c"))
+            new Replica(name);
+        for (int i = 0; i < 600; i++) {
+            Replica replica = pick(random, replicas);
+            switch (random.nextInt(20)) {
+                case 0, 1 -> replica.retrieve(pick(random, replicas), 1 + random.nextInt(60));
+                case 2 -> replica.merge();
+                case 3 -> {
+                    if (random.nextInt(5) == 0)
+                        replica.restart();
+                }
+                default -> change(replica, random);
+            }
+        }
+        for (Replica target : replicas) {
+            for (int i = 0; i < replicas.size(); i++)
+                target.sync(replicas.get((replicas.indexOf(target) + i) % replicas.size()));
+        }
+
+        Replica first = replicas.get(0);
+        String expected = first.state();
+        for (Replica replica : replicas)
+            assertEquals(expected, replica.state());
+
+        var sequential = new Replica("sequential");
+        Map<TimestampP2P, String> states = new HashMap<>();
+        states.put(UserSyncUnit.INITIAL_SNAPSHOT, sequential.state());
+        for (var timestamp : TestSyncUnits.operations(first.unit())) {
+            assertEquals(1, sequential.retrieve(first, 1));
+            assertTrue(sequential.merge());
+            states.put(timestamp, sequential.state());
+        }
+        assertEquals(expected, sequential.state());
+        for (Replica replica : replicas) {
+            var snapshots = TestSyncUnits.snapshots(replica.unit());
+            assertTrue(snapshots.size() > 2, () -> "Only " + snapshots.size() + " snapshots");
+            for (var snapshot : snapshots)
+                assertEquals(states.get(snapshot),
+                        TestSyncUnits.readSnapshot(replica.unit(), snapshot, replica::state));
+        }
+        checkStorage();
+    }
+
+    // ------------------------------------------------------------------
+    // Conflicts
+    // ------------------------------------------------------------------
+
+    /**
+     * Two nodes change different fields and the same field of a contact, and link two contacts
+     * to the same user. Verifies that the changes of different fields survive, and that the
+     * same one of the conflicting changes wins on both nodes.
+     */
+    @Test
+    void concurrentContactChangesAreMerged() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        var first = a.createContact("First");
+        var second = a.createContact("Second");
+        b.sync(a);
+
+        a.updateContact(first, a.contact(first).toBuilder().setEmail("a").setNotes("a").setUserId(bob.toProto()).build());
+        b.updateContact(first, b.contact(first).toBuilder().setPhone("b").setNotes("b").build());
+        b.updateContact(second, b.contact(second).toBuilder().setUserId(bob.toProto()).build());
+        a.sync(b);
+        b.sync(a);
+
+        assertEquals(a.state(), b.state());
+        // the first change of both nodes has the same clock value, so the author id decides
+        String notes = a.unit().authorId.compareTo(b.unit().authorId) > 0 ? "a" : "b";
+        assertEquals(ContactProto.newBuilder().setFirstName("First").setEmail("a").setPhone("b").setNotes(notes).build(),
+                a.contact(first));
+        assertEquals(ContactProto.newBuilder().setFirstName("Second").setUserId(bob.toProto()).build(),
+                a.contact(second));
+    }
+
+    /**
+     * A draft with a file is sent on one node, while the other one removes the file, or
+     * deletes the draft, or sends it too. The other node performs more changes before, so its
+     * operation is later, or the other way round. Verifies that the message is sent exactly
+     * once with the file, and that the draft is gone.
+     */
+    @Test
+    void draftSentConcurrentlyKeepsItsFile() throws Exception {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        for (boolean sentLater : new boolean[] { false, true }) {
+            for (String change : List.of("remove", "delete", "send")) {
+                FullGuid draft = a.node.drafts.create(alice, bob, "text");
+                FullGuid file = a.node.drafts.addFile(alice, draft,
+                        Files.write(tempDir.resolve("file"), new byte[5000]));
+                b.sync(a);
+                (sentLater ? a : b).createContact("advances the clock");
+
+                Message message = TestMessages.send(a.node, alice, draft);
+                switch (change) {
+                    case "remove" -> b.node.modify(() -> b.messages().drafts.removeAttachment(draft, file));
+                    case "delete" -> b.node.modify(() -> b.messages().drafts.delete(draft));
+                    default -> TestMessages.send(b.node, alice, draft);
+                }
+                a.sync(b);
+                b.sync(a);
+
+                assertEquals(a.state(), b.state());
+                assertEquals(List.of(), b.node.read(() -> b.messages().drafts.list(null, 10)));
+                var outbox = b.node.read(() -> b.messages().outbox(null, 10));
+                assertEquals(List.of(draft), outbox.stream().map(m -> m.key().messageId()).toList());
+                assertEquals(message.attachments(), outbox.get(0).attachments());
+                assertEquals(5000, b.node.read(() -> b.messages().contentLength(MessageBox.OUTGOING, message.key(), 2)));
+                b.node.modify(() -> b.messages().deleteOutgoingMessage(draft));
+                a.sync(b);
+            }
+        }
+    }
+
+    /**
+     * The same message is received by two nodes, and read or deleted by one of them. Verifies
+     * that it is in the inbox once with the time of the earlier operation, and that the change
+     * is applied on both.
+     */
+    @Test
+    void messageReceivedTwiceIsKeptOnce() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        b.createContact("advances the clock");
+        receive(a, bobsMessages.get(1), 100);
+        receive(b, bobsMessages.get(1), 50);
+        var key = bobsMessages.get(1).key();
+        a.sync(b);
+        b.sync(a);
+        assertEquals(List.of(100L),
+                b.node.read(() -> b.messages().inbox(null, 10).stream().map(InboxMessage::receivedAtMillis).toList()));
+        assertEquals(1, b.messages().unreadCount());
+
+        b.node.modify(() -> b.messages().markRead(key));
+        a.node.modify(() -> a.messages().deleteInboxMessage(key));
+        a.sync(b);
+        b.sync(a);
+        assertEquals(a.state(), b.state());
+        assertEquals(0, a.messages().unreadCount());
+        assertFalse(b.messages().contains(MessageBox.INBOX, key));
+    }
+
+    // ------------------------------------------------------------------
+    // Receiving
+    // ------------------------------------------------------------------
+
+    /**
+     * Restarts a node after receiving a part of an operation, after completing it, and after
+     * merging it. Verifies that the state only changes by merging, that an incomplete
+     * operation is not merged, and that a local operation recorded in between is later than
+     * the received one.
+     */
+    @Test
+    void receivedOperationsSurviveRestart() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        a.node.drafts.create(alice, bob, "x".repeat(10_000));
+        a.createContact("Contact");
+        b.createContact("Local");
+        String before = b.state();
+        var timestamps = TestSyncUnits.operations(a.unit());
+
+        b.node.modify(() -> TestSyncUnits.transfer(a.unit(), b.unit(), timestamps.get(0)));
+        b.restart();
+        assertFalse(b.merge());
+        assertEquals(before, b.state());
+        b.node.modify(() -> b.unit().completeReceive(timestamps.get(0)));
+        b.retrieve(a, Integer.MAX_VALUE);
+        b.restart();
+        assertEquals(before, b.state());
+
+        b.createContact("Later");
+        var latest = TestSyncUnits.operations(b.unit()).getLast();
+        assertEquals(b.unit().authorId, latest.authorId());
+        assertTrue(latest.counter() > timestamps.getLast().counter());
+
+        assertTrue(b.merge());
+        assertFalse(b.merge());
+        String merged = b.state();
+        assertNotEquals(before, merged);
+        b.restart();
+        assertEquals(merged, b.state());
+        a.sync(b);
+        assertEquals(merged, a.state());
+        checkStorage();
+    }
+
+    /**
+     * Receives operations which are not acceptable: one which exists already, clock values
+     * outside of the valid range, one moved to another author, and one with modified data.
+     * Verifies that they are rejected and not merged, and that the valid operation can be
+     * received afterwards.
+     */
+    @Test
+    void invalidOperationsAreNotMerged() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        a.createContact("Contact");
+        String before = b.state();
+        var timestamp = TestSyncUnits.operations(a.unit()).get(0);
+        byte[] data = a.unit().operations.parts.read(timestamp, 0, 0, Integer.MAX_VALUE);
+
+        for (long clock : new long[] { -1, 0, Long.MAX_VALUE })
+            assertThrows(IllegalArgumentException.class, () -> b.node.modify(
+                    () -> b.unit().receive(new TimestampP2P(clock, timestamp.authorId()), 0, 0, data)));
+        assertThrows(IllegalArgumentException.class,
+                () -> a.node.modify(() -> a.unit().receive(timestamp, 0, 0, data)));
+
+        var moved = new TimestampP2P(timestamp.counter(), AuthorId.generate());
+        byte[] garbage = "garbage".getBytes(StandardCharsets.UTF_8);
+        b.node.modify(() -> {
+            b.unit().receive(moved, 0, 0, data);
+            assertFalse(b.unit().completeReceive(moved));
+            b.unit().receive(timestamp, 0, 0, garbage);
+            assertFalse(b.unit().completeReceive(timestamp));
+        });
+        assertEquals(0, b.unit().receivedClock(timestamp.authorId()));
+        assertFalse(b.merge());
+        assertEquals(before, b.state());
+
+        b.sync(a);
+        assertEquals(a.state(), b.state());
+        assertEquals(timestamp.counter(), b.unit().receivedClock(timestamp.authorId()));
+        checkStorage();
+    }
+
+    /**
+     * Creates contacts on one node in a single modification, which creates several snapshots.
+     * Then merges a contact created early on another node, which reverts to the initial
+     * snapshot, and one created later, which reverts to another one. Verifies that each
+     * snapshot contains exactly the contacts created up to its timestamp, thus is not modified
+     * by the following operations, and that the storage is consistent.
+     */
+    @Test
+    void snapshotsAreNotModified() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        String notes = "n".repeat(1000); // so the snapshots consist of several blocks
+        b.createContact("early");
+        a.node.modify(() -> {
+            for (int i = 0; i < 250; i++)
+                a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).setNotes(notes).build());
+        });
+        checkSnapshots(a, 250);
+        a.sync(b);
+        checkSnapshots(a, 251);
+
+        b.retrieve(a, 151);
+        b.createContact("late");
+        a.sync(b);
+        checkSnapshots(a, 252);
+        b.sync(a);
+        assertEquals(a.state(), b.state());
+        checkSnapshots(b, 252);
+        checkStorage();
+    }
+
+    /** Requires that each operation creates a contact. */
+    private static void checkSnapshots(Replica replica, int contacts) {
+        UserSyncUnit unit = replica.unit();
+        assertEquals(contacts, unit.contacts.list().size());
+        var operations = TestSyncUnits.operations(unit);
+        var snapshots = TestSyncUnits.snapshots(unit);
+        assertTrue(snapshots.size() > 2, snapshots::toString);
+        for (var snapshot : snapshots)
+            assertEquals(operations.indexOf(snapshot) + 1,
+                    TestSyncUnits.readSnapshot(unit, snapshot, () -> unit.contacts.list().size()));
+    }
+
+    /**
+     * Records many operations in a single modification. Verifies that the number of snapshots
+     * remains small, that the initial one is kept, and that their distance is at most about
+     * half of their age, so reverting does not replay much more than necessary.
+     */
+    @Test
+    void olderSnapshotsAreRemoved() {
+        var a = new Replica("a");
+        var id = a.createContact("Contact");
+        a.node.modify(() -> {
+            for (int i = 0; i < 1000; i++)
+                a.unit().contacts.update(id, ContactProto.newBuilder().setFirstName("" + i).build());
+        });
+        var clocks = TestSyncUnits.snapshots(a.unit()).stream().map(TimestampP2P::counter).toList();
+        assertEquals(0, clocks.get(0));
+        assertTrue(clocks.size() > 5 && clocks.size() < 13, clocks::toString);
+        for (int i = 1; i < clocks.size(); i++)
+            assertTrue(clocks.get(i) - clocks.get(i - 1) <= 101 + (clocks.getLast() - clocks.get(i)) / 2,
+                    clocks::toString);
+        checkStorage();
+    }
+}
