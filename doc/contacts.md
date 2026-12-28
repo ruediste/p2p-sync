@@ -37,8 +37,13 @@ updates that would clear the last field are rejected. An update replayed from a
 remote node that leaves a contact empty removes that contact, preserving the
 same invariant on every node.
 
-A contact can have a size of at most 8000 bytes, as it has to fit into a storage block.
-Larger local creates and updates are rejected.
+The first name, last name, email and phone number can each have at most 500 bytes in
+UTF-8, the notes 5000 bytes. Local creates and updates exceeding a limit are rejected,
+replayed ones are ignored as malformed.
+
+The limits exist because a contact has to fit into a storage block, together with a second
+one. They apply to each field instead of the whole contact, so concurrent updates of
+different fields cannot result in a contact which is too large.
 
 ### Uniqueness
 

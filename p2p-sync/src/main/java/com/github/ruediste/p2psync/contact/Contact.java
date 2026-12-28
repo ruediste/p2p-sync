@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.contact;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
@@ -13,6 +14,19 @@ import com.github.ruediste.p2psync.proto.Sync.UserIdProto;
  * the user's sync unit. See {@code doc/contacts.md}.
  */
 public record Contact(FullGuid id, ContactProto data) {
+
+    /**
+     * The maximum size of the first name, the last name, the email address and the phone
+     * number, each in UTF-8.
+     *
+     * <p>
+     * A contact is a single entry of a tree, and two of them have to fit into a block. The
+     * size is limited per field instead of per contact, so concurrent updates of different
+     * fields always result in a valid contact.
+     */
+    public static final int MAX_FIELD_BYTES = 500;
+    /** The maximum size of the notes in UTF-8, see {@link #MAX_FIELD_BYTES}. */
+    public static final int MAX_NOTES_BYTES = 5000;
 
     public Contact {
         Objects.requireNonNull(id, "id");
@@ -57,6 +71,22 @@ public record Contact(FullGuid id, ContactProto data) {
     static boolean isNonEmpty(ContactProto contact) {
         return userId(contact) != null || !contact.getFirstName().isEmpty() || !contact.getLastName().isEmpty()
                 || !contact.getEmail().isEmpty() || !contact.getPhone().isEmpty() || !contact.getNotes().isEmpty();
+    }
+
+    /** @throws IllegalArgumentException if a text field is too long */
+    static void checkFieldSizes(ContactProto contact) {
+        checkSize("first name", contact.getFirstName(), MAX_FIELD_BYTES);
+        checkSize("last name", contact.getLastName(), MAX_FIELD_BYTES);
+        checkSize("email address", contact.getEmail(), MAX_FIELD_BYTES);
+        checkSize("phone number", contact.getPhone(), MAX_FIELD_BYTES);
+        checkSize("text of the notes", contact.getNotes(), MAX_NOTES_BYTES);
+    }
+
+    private static void checkSize(String field, String value, int maxBytes) {
+        int size = value.getBytes(StandardCharsets.UTF_8).length;
+        if (size > maxBytes)
+            throw new IllegalArgumentException(
+                    "The " + field + " is too long: " + size + " bytes, at most " + maxBytes + " are possible");
     }
 
     /** Trims the text fields and removes an empty user id. */

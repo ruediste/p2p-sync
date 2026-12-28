@@ -33,12 +33,6 @@ public final class ContactStore {
             ShortGuid.KEY_TYPE,
             ContactProto.parser());
 
-    /**
-     * The maximum size of a contact. A contact is a single entry of the tree, and two of
-     * them have to fit into a block.
-     */
-    public static final int MAX_CONTACT_BYTES = 8000;
-
     /** The slots of a block referencing the contacts. */
     public static final class Slots {
         private final RefSlot contacts;
@@ -89,9 +83,9 @@ public final class ContactStore {
      * fields are trimmed.
      *
      * @return the id of the new contact
-     * @throws IllegalArgumentException if the contact is empty, references the
-     *                                  owner, or links a user already linked by
-     *                                  another contact
+     * @throws IllegalArgumentException if the contact is empty, has a field which is
+     *                                  too long, references the owner, or links a
+     *                                  user already linked by another contact
      */
     public FullGuid create(ContactProto contact) {
         contact = Contact.normalize(contact);
@@ -143,9 +137,7 @@ public final class ContactStore {
     private void validateLocal(ContactProto contact, ShortGuid self) {
         if (!Contact.isNonEmpty(contact))
             throw new IllegalArgumentException("A contact must have at least one non-empty field");
-        if (contact.getSerializedSize() > MAX_CONTACT_BYTES)
-            throw new IllegalArgumentException(
-                    "The contact is too large: at most " + MAX_CONTACT_BYTES + " bytes are possible");
+        Contact.checkFieldSizes(contact);
         UserId userId = Contact.userId(contact);
         if (userId == null)
             return;
@@ -203,6 +195,7 @@ public final class ContactStore {
 
     private void applyCreate(ContactCreateOperationProto create) {
         FullGuid id = FullGuid.fromProto(create.getId());
+        Contact.checkFieldSizes(create.getContact());
         ContactProto contact = withoutOwner(create.getContact());
         ShortGuid shortId = shortNodeIds.toShort(id);
         if (contacts.contains(shortId) || !Contact.isNonEmpty(contact))
@@ -214,6 +207,8 @@ public final class ContactStore {
         FullGuid id = FullGuid.fromProto(update.getId());
         if (update.getUpdate().hasUserId())
             Contact.userId(update.getUpdate().getUserId()); // validates the length
+        // only depends on the operation, not on the existing contact
+        Contact.checkFieldSizes(Contact.apply(ContactProto.getDefaultInstance(), update.getUpdate()));
         ShortGuid shortId = shortNodeIds.findShort(id);
         ContactProto existing = shortId == null ? null : contacts.get(shortId);
         if (existing == null)

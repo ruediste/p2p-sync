@@ -278,17 +278,85 @@ public class ContactsTest {
                 .setId(id.toProto()).setUpdate(update)).build();
     }
 
+    /** A contact with all text fields at their maximum size, using a character of two bytes. */
+    private static ContactProto largestContact() {
+        String text = "\u00e4".repeat(Contact.MAX_FIELD_BYTES / 2);
+        return ContactProto.newBuilder().setFirstName(text).setLastName(text).setEmail(text).setPhone(text)
+                .setNotes("\u00e4".repeat(Contact.MAX_NOTES_BYTES / 2)).build();
+    }
+
+    /** For each text field, an update setting only this field to one byte more than possible. */
+    private static List<ContactProtoUpdate> tooLongUpdates() {
+        String text = "n".repeat(Contact.MAX_FIELD_BYTES + 1);
+        return List.of(
+                ContactProtoUpdate.newBuilder().setFirstName(text).build(),
+                ContactProtoUpdate.newBuilder().setLastName(text).build(),
+                ContactProtoUpdate.newBuilder().setEmail(text).build(),
+                ContactProtoUpdate.newBuilder().setPhone(text).build(),
+                ContactProtoUpdate.newBuilder().setNotes("n".repeat(Contact.MAX_NOTES_BYTES + 1)).build());
+    }
+
     /**
-     * Creates several contacts of the maximum size, and one which is larger. Verifies that
-     * only the latter is rejected, and that the node can still be used.
+     * Creates several contacts with all fields at the maximum size and linked to a user, so
+     * the blocks of the tree have to be split. Then creates and updates contacts with a
+     * single field which is one byte longer. Verifies that only the latter are rejected,
+     * without recording an operation, and that the storage is consistent.
      */
     @Test
-    void sizeOfContactsIsLimited() {
-        String notes = "n".repeat(ContactStore.MAX_CONTACT_BYTES - 10);
+    void sizeOfFieldsIsLimited() {
         for (int i = 0; i < 20; i++)
-            create(ContactProto.newBuilder().setNotes(notes).setFirstName("" + i % 10).build());
-        assertThrows(IllegalArgumentException.class,
-                () -> create(ContactProto.newBuilder().setNotes(notes + "0123456789").build()));
-        assertEquals(20, node.read(() -> node.userSyncUnit(alice).contacts.list()).size());
+            create(largestContact().toBuilder().setUserId(randomUser().toProto()).build());
+        var bob = create(contact("Bob", ""));
+        int opCount = operations().size();
+
+        for (var update : tooLongUpdates()) {
+            var values = Contact.apply(contact("Bob", ""), update);
+            assertThrows(IllegalArgumentException.class, () -> create(values));
+            assertThrows(IllegalArgumentException.class, () -> update(bob, values));
+        }
+
+        assertEquals(opCount, operations().size());
+        assertEquals(21, contacts().size());
+        assertStorageConsistent();
+    }
+
+    /**
+     * Applies updates which set each field of a contact to its maximum size, as if they were
+     * authored concurrently by several nodes, once in the reverse order. Verifies that all
+     * of them survive. Then applies creates and updates with a field which is too long, and
+     * verifies that they are ignored, including the other changes they contain.
+     */
+    @Test
+    void replayedFieldsAreLimitedIndividually() {
+        var expected = largestContact();
+        var updates = List.of(
+                ContactProtoUpdate.newBuilder().setFirstName(expected.getFirstName()).build(),
+                ContactProtoUpdate.newBuilder().setLastName(expected.getLastName()).build(),
+                ContactProtoUpdate.newBuilder().setEmail(expected.getEmail()).build(),
+                ContactProtoUpdate.newBuilder().setPhone(expected.getPhone()).build(),
+                ContactProtoUpdate.newBuilder().setNotes(expected.getNotes()).build());
+        var bob = new FullGuid(node.nodeId(), 101);
+        var carol = new FullGuid(node.nodeId(), 102);
+        var unknown = new FullGuid(node.nodeId(), 103);
+
+        node.modify(() -> {
+            var unit = node.userSyncUnit(alice);
+            unit.apply(OPERATION_TIME, createOp(bob, contact("Bob", "")));
+            unit.apply(OPERATION_TIME, createOp(carol, contact("Carol", "")));
+            updates.forEach(update -> unit.apply(OPERATION_TIME, updateOp(bob, update)));
+            updates.reversed().forEach(update -> unit.apply(OPERATION_TIME, updateOp(carol, update)));
+            assertEquals(expected, unit.contacts.get(bob).data());
+            assertEquals(expected, unit.contacts.get(carol).data());
+
+            for (var update : tooLongUpdates()) {
+                var withLink = update.toBuilder().setHasUserId(true).setUserId(randomUser().toProto()).build();
+                unit.apply(OPERATION_TIME, updateOp(bob, withLink));
+                unit.apply(OPERATION_TIME,
+                        createOp(unknown, Contact.apply(ContactProto.getDefaultInstance(), withLink)));
+            }
+            assertEquals(expected, unit.contacts.get(bob).data());
+            assertNull(unit.contacts.get(unknown));
+        });
+        assertStorageConsistent();
     }
 }
