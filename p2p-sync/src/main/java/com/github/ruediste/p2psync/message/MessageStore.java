@@ -501,7 +501,7 @@ public final class MessageStore {
 
     private void applyMessageSend(TimestampP2P timestamp, MessageSendOperationProto send) {
         Message message = Message.fromProto(send.getMessage(), "");
-        if (!hasDataParts(operations.parts, timestamp, Message.TEXT_PART) || !message.sender().equals(owner))
+        if (!hasDataParts(operations.log, timestamp, Message.TEXT_PART) || !message.sender().equals(owner))
             return;
         ShortGuid id = shortAuthorIds.toShort(message.key().messageId());
         if (outgoingIndex.contains(id))
@@ -517,7 +517,7 @@ public final class MessageStore {
         // the content is shared, not copied
         TypedBlobPartMap<OutgoingKey, MessageProto> target = message.toOneself() ? sent : outbox;
         target.writeObject(key, send.getMessage().toBuilder().clearReceipt().clearReceivedAtMillis().build());
-        target.copyFrom(operations.parts, timestamp, Message.TEXT_PART, key, Message.TEXT_PART);
+        target.copyFrom(operations.log, timestamp, Message.TEXT_PART, key, Message.TEXT_PART);
         for (int i = 0; i < files.size(); i++)
             drafts.copyFile(files.get(i), target, key, Message.TEXT_PART + 1 + i);
         drafts.removeSent(id, files);
@@ -540,8 +540,8 @@ public final class MessageStore {
 
     private void applyMessageReceive(TimestampP2P timestamp, MessageReceiveOperationProto receive) {
         Message message = Message.fromProto(receive.getMessage(), "");
-        if (hasContent(operations.parts, timestamp, message) && message.recipient().equals(owner) && !message.toOneself())
-            putIntoInbox(operations.parts, timestamp, message, receive.getMessage(), receive.getReceivedAtMillis(),
+        if (hasContent(operations.log, timestamp, message) && message.recipient().equals(owner) && !message.toOneself())
+            putIntoInbox(operations.log, timestamp, message, receive.getMessage(), receive.getReceivedAtMillis(),
                     InboxStateProto.UNREAD);
     }
 

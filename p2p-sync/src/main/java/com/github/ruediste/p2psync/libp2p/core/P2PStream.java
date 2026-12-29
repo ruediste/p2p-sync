@@ -3,6 +3,8 @@ package com.github.ruediste.p2psync.libp2p.core;
 import java.io.Closeable;
 import java.util.Optional;
 
+import com.github.ruediste.p2psync.libp2p.mux.MuxerSession;
+
 /**
  * A single logical P2P stream: the {@link P2PInputStream}/{@link P2POutputStream} pair for it,
  * plus whether this side is the one that opened/dialed it (the _initiator_) or the one that
@@ -22,16 +24,23 @@ public final class P2PStream implements Closeable {
     private final P2POutputStream out;
     private final boolean initiator;
     private final Optional<RemotePeer> remotePeer;
+    private final Optional<MuxerSession> session;
 
     public P2PStream(P2PInputStream in, P2POutputStream out, boolean initiator) {
         this(in, out, initiator, Optional.empty());
     }
 
     public P2PStream(P2PInputStream in, P2POutputStream out, boolean initiator, Optional<RemotePeer> remotePeer) {
+        this(in, out, initiator, remotePeer, Optional.empty());
+    }
+
+    public P2PStream(P2PInputStream in, P2POutputStream out, boolean initiator, Optional<RemotePeer> remotePeer,
+            Optional<MuxerSession> session) {
         this.in = in;
         this.out = out;
         this.initiator = initiator;
         this.remotePeer = remotePeer;
+        this.session = session;
     }
 
     public P2PInputStream getIn() {
@@ -57,6 +66,14 @@ public final class P2PStream implements Closeable {
      */
     public Optional<RemotePeer> getRemotePeer() {
         return remotePeer;
+    }
+
+    /**
+     * The session this stream belongs to, or empty for streams which are not
+     * multiplexed. Allows the responder to open streams on the same connection.
+     */
+    public Optional<MuxerSession> getSession() {
+        return session;
     }
 
     /**

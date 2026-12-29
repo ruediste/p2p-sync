@@ -32,27 +32,45 @@ public final class OperationList implements Iterable<OperationList.Entry> {
     public static final BTreeConfig<TimestampP2P, OperationReceiveStateProto> RECEIVE_STATES_CONFIG = BTreeConfig
             .create(Area.META, TimestampP2P.KEY_TYPE, OperationReceiveStateProto.parser());
 
+    /**
+     * The maximum size of part 0 of an operation, as it has to be loaded into memory.
+     * Has to be the same on all nodes: an operation exceeding it is rejected by the
+     * others, so it must not be authored either.
+     */
+    public static final int MAX_OBJECT_BYTES = 4 * 1024 * 1024;
+    /** More than the size of everything but the data in a {@link SignedOperationProto}. */
+    private static final int SIGNATURE_RESERVE_BYTES = 1024;
+
     public record Entry(TimestampP2P timestamp, SignedOperationProto operation) {
     }
 
-    /** All parts of the operations. */
-    public final TypedBlobPartMap<TimestampP2P, SignedOperationProto> parts;
+    /** The operations with all of their parts, including those which are being received. */
+    public final TypedBlobPartMap<TimestampP2P, SignedOperationProto> log;
     /** The operations which are not part of the current state yet. */
     public final BTree<TimestampP2P, OperationReceiveStateProto> receiveStates;
 
     public OperationList(DataStorage storage) {
-        parts = new TypedBlobPartMap<>(storage, OPERATIONS_CONFIG, SignedOperationProto.parser());
+        log = new TypedBlobPartMap<>(storage, OPERATIONS_CONFIG, SignedOperationProto.parser());
         receiveStates = new BTree<>(storage, RECEIVE_STATES_CONFIG, 0);
     }
 
     /** The operation object, or {@code null} if there is no such operation. */
     public SignedOperationProto get(TimestampP2P timestamp) {
-        return parts.readObject(timestamp);
+        return log.readObject(timestamp);
     }
 
     // ------------------------------------------------------------------
     // Local operations
     // ------------------------------------------------------------------
+
+    /**
+     * Checks that an operation with the given data does not exceed
+     * {@link #MAX_OBJECT_BYTES}. Has to be called before changing anything.
+     */
+    static void checkDataSize(ByteString data) {
+        if (data.size() > MAX_OBJECT_BYTES - SIGNATURE_RESERVE_BYTES)
+            throw new IllegalArgumentException("The operation is too large: " + data.size() + " bytes");
+    }
 
     /** Signs and adds an operation without data parts. */
     public void append(TimestampP2P timestamp, ByteString data, PrivKey authorKey) {
@@ -74,18 +92,18 @@ public final class OperationList implements Iterable<OperationList.Entry> {
         checkNew(timestamp);
         for (int part : source.parts(sourceKey)) {
             if (part != 0)
-                parts.copyFrom(source, sourceKey, part, timestamp, part);
+                log.copyFrom(source, sourceKey, part, timestamp, part);
         }
         sign(timestamp, data, contentHash != null ? contentHash : contentHash(timestamp, data), authorKey);
     }
 
     private void checkNew(TimestampP2P timestamp) {
-        if (!parts.parts(timestamp).isEmpty())
+        if (!log.parts(timestamp).isEmpty())
             throw new IllegalArgumentException("The operation " + timestamp + " exists already");
     }
 
     private void sign(TimestampP2P timestamp, ByteString data, byte[] contentHash, PrivKey authorKey) {
-        parts.writeObject(timestamp, SignedOperationProto.newBuilder()
+        log.writeObject(timestamp, SignedOperationProto.newBuilder()
                 .setData(data)
                 .setSignature(SignedOperations.sign(timestamp, contentHash, authorKey))
                 .build());
@@ -103,7 +121,7 @@ public final class OperationList implements Iterable<OperationList.Entry> {
     }
 
     private byte[] contentHash(TimestampP2P timestamp, ByteString data) {
-        return new PartsHasher().addPart(data.toByteArray()).addDataParts(parts, timestamp).finish();
+        return new PartsHasher().addPart(data.toByteArray()).addDataParts(log, timestamp).finish();
     }
 
     // ------------------------------------------------------------------
@@ -119,6 +137,8 @@ public final class OperationList implements Iterable<OperationList.Entry> {
      *                                  operation is complete already
      */
     public void receive(TimestampP2P timestamp, int part, long offset, byte[] data) {
+        if (part == 0 && offset + data.length > MAX_OBJECT_BYTES)
+            throw new IllegalArgumentException("The operation " + timestamp + " is too large");
         OperationReceiveStateProto state = receiveStates.get(timestamp);
         boolean valid;
         if (state == null) {
@@ -130,28 +150,32 @@ public final class OperationList implements Iterable<OperationList.Entry> {
         if (!valid)
             throw new IllegalArgumentException("Unexpected data at part " + part + ", offset " + offset
                     + " of operation " + timestamp);
-        parts.write(timestamp, part, offset, data);
+        log.write(timestamp, part, offset, data);
         receiveStates.put(timestamp,
                 OperationReceiveStateProto.newBuilder().setPart(part).setOffset(offset + data.length).build());
     }
 
     /**
-     * Verifies an operation after all of its data has been received. If it is
-     * valid, it becomes ready to be merged. Otherwise it is removed.
-     *
-     * @return whether the operation is valid
+     * Marks an operation as ready to be merged, after all of its data has been
+     * received. Does not verify the signature: this has to be done before, without
+     * holding the node lock, as it requires reading all of the data.
      */
-    public boolean completeReceive(TimestampP2P timestamp, PubKey authorKey) {
+    public void completeReceive(TimestampP2P timestamp) {
+        checkReceiving(timestamp);
+        receiveStates.put(timestamp, OperationReceiveStateProto.newBuilder().setReady(true).build());
+    }
+
+    /** Removes an operation which is being received. */
+    public void discardReceive(TimestampP2P timestamp) {
+        checkReceiving(timestamp);
+        log.remove(timestamp);
+        receiveStates.remove(timestamp);
+    }
+
+    private void checkReceiving(TimestampP2P timestamp) {
         OperationReceiveStateProto state = receiveStates.get(timestamp);
         if (state == null || state.getReady())
             throw new IllegalArgumentException("The operation " + timestamp + " is not being received");
-        if (verify(timestamp, authorKey)) {
-            receiveStates.put(timestamp, OperationReceiveStateProto.newBuilder().setReady(true).build());
-            return true;
-        }
-        parts.remove(timestamp);
-        receiveStates.remove(timestamp);
-        return false;
     }
 
     // ------------------------------------------------------------------
@@ -161,7 +185,7 @@ public final class OperationList implements Iterable<OperationList.Entry> {
     /** The operations of the current state in order. The list must not be modified while iterating. */
     @Override
     public Iterator<Entry> iterator() {
-        var timestamps = parts.iterator();
+        var timestamps = log.iterator();
         return new Iterator<>() {
             private TimestampP2P next = advance();
 

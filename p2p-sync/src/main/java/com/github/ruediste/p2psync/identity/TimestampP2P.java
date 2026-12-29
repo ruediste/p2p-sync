@@ -5,7 +5,9 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 
+import com.github.ruediste.p2psync.proto.Sync.P2PTimestampProto;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
+import com.google.protobuf.ByteString;
 
 public class TimestampP2P implements Comparable<TimestampP2P> {
     public static final int LENGTH = Long.BYTES + AuthorId.LENGTH;
@@ -50,6 +52,15 @@ public class TimestampP2P implements Comparable<TimestampP2P> {
     public static TimestampP2P fromHex(String hex) {
         Objects.requireNonNull(hex, "hex");
         return fromBytes(HexFormat.of().parseHex(hex));
+    }
+
+    /** @throws IllegalArgumentException if the length is wrong */
+    public static TimestampP2P fromProto(P2PTimestampProto proto) {
+        return fromBytes(proto.getData().toByteArray());
+    }
+
+    public P2PTimestampProto toProto() {
+        return P2PTimestampProto.newBuilder().setData(ByteString.copyFrom(bytes())).build();
     }
 
     public AuthorId authorId() {

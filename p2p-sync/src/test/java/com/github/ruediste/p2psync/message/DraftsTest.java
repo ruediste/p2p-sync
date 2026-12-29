@@ -133,9 +133,9 @@ public class DraftsTest {
     private void apply(ByteString operation, byte[] content) {
         node.modify(() -> {
             var timestamp = new TimestampP2P(++otherClock, otherNode);
-            unit().operations.parts.write(timestamp, 0, 0, operation.toByteArray());
+            unit().operations.log.write(timestamp, 0, 0, operation.toByteArray());
             if (content != null)
-                unit().operations.parts.write(timestamp, 1, 0, content);
+                unit().operations.log.write(timestamp, 1, 0, content);
             try {
                 TestSyncUnits.apply(unit(), timestamp, UserSyncUnitOperationProto.parseFrom(operation));
             } catch (InvalidProtocolBufferException e) {

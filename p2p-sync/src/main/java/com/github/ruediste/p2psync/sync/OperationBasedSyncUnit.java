@@ -1,7 +1,10 @@
 package com.github.ruediste.p2psync.sync;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
@@ -9,6 +12,7 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
+import com.github.ruediste.p2psync.proto.Sync.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
@@ -149,10 +153,14 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /**
      * The offset of a temporarily written copy of the current state block, which
-     * gives the state its own reference until the unit is saved. 0 if there is none.
+     * gives the state its own reference until the unit is saved. 0 if there is
+     * none.
      * See {@link #writeCurrentStateBlock()}.
      */
     private long currentStateBlock;
+
+    /** See {@link #startReceiving()}. */
+    private final AtomicBoolean receiving = new AtomicBoolean();
 
     private final DataStorage storage;
     private final StateType<S> stateType;
@@ -223,7 +231,7 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     }
 
     protected final void load(Slots slots) {
-        operations.parts.setRootOffset(slots.operations.blockOffset);
+        operations.log.setRootOffset(slots.operations.blockOffset);
         operations.receiveStates.rootOffset = slots.receiveStates.blockOffset;
         receivedClocks.rootOffset = slots.receivedClocks.blockOffset;
         snapshotTree.rootOffset = slots.snapshotTree.blockOffset;
@@ -241,7 +249,7 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
      * containing the current state, which is referenced by one of the slots.
      */
     private void fillCommonSlots(Slots slots) {
-        slots.operations.blockOffset = operations.parts.rootOffset();
+        slots.operations.blockOffset = operations.log.rootOffset();
         slots.receiveStates.blockOffset = operations.receiveStates.rootOffset;
         slots.receivedClocks.blockOffset = receivedClocks.rootOffset;
         slots.snapshotTree.blockOffset = snapshotTree.rootOffset;
@@ -311,6 +319,7 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
      * operations which are not merged yet is established by {@link #merge()}.
      */
     protected final void record(ByteString data) {
+        OperationList.checkDataSize(data);
         TimestampP2P timestamp = nextTimestamp();
         operations.append(timestamp, data, userKey);
         applyAndCount(timestamp, data);
@@ -321,6 +330,7 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
      * {@link OperationList#append(TimestampP2P, ByteString, PrivKey, BlobPartMap, Object, byte[])}.
      */
     protected final <K> void record(ByteString data, BlobPartMap<K> source, K sourceKey, byte[] contentHash) {
+        OperationList.checkDataSize(data);
         TimestampP2P timestamp = nextTimestamp();
         operations.append(timestamp, data, userKey, source, sourceKey, contentHash);
         applyAndCount(timestamp, data);
@@ -348,10 +358,9 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /**
      * Adds data of an operation retrieved from another node, see
-     * {@link OperationList#receive}.
-     * The operations of an author have to be received in order. The next one must
-     * only be
-     * started after calling {@link #completeReceive} for the previous one.
+     * {@link OperationList#receive}. The operations of an author have to be
+     * received in order. The next one must only be started after calling
+     * {@link #completeReceive} for the previous one.
      *
      * @throws IllegalArgumentException if the data is not expected. Nothing is
      *                                  changed in this
@@ -368,23 +377,66 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     }
 
     /**
-     * Verifies an operation after all of its data has been received. If it is
-     * valid, it is
-     * going to be merged by the next call of {@link #merge()}. Otherwise it is
-     * removed.
-     *
-     * @return whether the operation is valid
+     * Whether an operation of another node can be received: its clock value is valid,
+     * and neither it nor a later operation of the same author is complete.
      */
-    public final boolean completeReceive(TimestampP2P timestamp) {
-        boolean valid = operations.completeReceive(timestamp, signingKey(timestamp));
+    public final boolean canReceive(TimestampP2P timestamp) {
+        return timestamp.counter() >= 1 && timestamp.counter() <= MAX_CLOCK
+                && timestamp.counter() > receivedClock(timestamp.authorId());
+    }
+
+    /**
+     * Marks an operation as complete after all of its data has been received, so it is
+     * merged by the next call of {@link #merge()}. The caller has to verify it before,
+     * using {@link #signingKey}.
+     */
+    public final void completeReceive(TimestampP2P timestamp) {
+        operations.completeReceive(timestamp);
         changed = true;
-        if (valid) {
-            receivedClocks.put(timestamp.authorId(), timestamp.counter());
-            // local operations have to be later than all operations known when they are
-            // authored
-            clock = Math.max(clock, timestamp.counter());
-        }
-        return valid;
+        receivedClocks.put(timestamp.authorId(), timestamp.counter());
+        // local operations have to be later than all operations known when they are
+        // authored
+        clock = Math.max(clock, timestamp.counter());
+    }
+
+    /** Removes an operation which is being received, for example because it is not valid. */
+    public final void discardReceive(TimestampP2P timestamp) {
+        operations.discardReceive(timestamp);
+        changed = true;
+    }
+
+    /** See {@link #receivedClock}, for all authors with at least one complete operation. */
+    public final Map<AuthorId, Long> receivedClocks() {
+        var result = new HashMap<AuthorId, Long>();
+        receivedClocks.forEach(result::put);
+        return result;
+    }
+
+    /** Up to where the operations which are not complete have been received. */
+    public final Map<TimestampP2P, OperationReceiveStateProto> incompleteOperations() {
+        var result = new HashMap<TimestampP2P, OperationReceiveStateProto>();
+        operations.receiveStates.forEach((timestamp, state) -> {
+            if (!state.getReady())
+                result.put(timestamp, state);
+        });
+        return result;
+    }
+
+    /**
+     * Has to be called before receiving operations from another node. If it returns
+     * true, {@link #endReceiving()} has to be called afterwards, even if the transfer
+     * fails. Ensures that operations are only received from one node at a time. Not
+     * persistent. Thread safe, the node lock is not required.
+     *
+     * @return false if operations are being received already
+     */
+    public final boolean startReceiving() {
+        return receiving.compareAndSet(false, true);
+    }
+
+    /** See {@link #startReceiving()}. Thread safe, the node lock is not required. */
+    public final void endReceiving() {
+        receiving.set(false);
     }
 
     /**
@@ -403,9 +455,9 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         changed = true;
         TimestampP2P timestamp = firstReady;
         if (isAppliedAfter(firstReady))
-            timestamp = operations.parts.higherKey(revertBefore(firstReady));
+            timestamp = operations.log.higherKey(revertBefore(firstReady));
         // the list is not modified by applying the operations, only the receive states
-        for (; timestamp != null; timestamp = operations.parts.higherKey(timestamp)) {
+        for (; timestamp != null; timestamp = operations.log.higherKey(timestamp)) {
             var state = operations.receiveStates.get(timestamp);
             if (state != null) {
                 if (!state.getReady())
@@ -431,7 +483,7 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /** Whether the current state contains an operation later than the given one. */
     private boolean isAppliedAfter(TimestampP2P timestamp) {
-        for (var next = operations.parts.higherKey(timestamp); next != null; next = operations.parts.higherKey(next)) {
+        for (var next = operations.log.higherKey(timestamp); next != null; next = operations.log.higherKey(next)) {
             if (!operations.receiveStates.contains(next))
                 return true;
         }
@@ -484,7 +536,8 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     }
 
     /**
-     * Writes the current state to {@link #currentStateBlock}, replacing the previous
+     * Writes the current state to {@link #currentStateBlock}, replacing the
+     * previous
      * one. Has to be called whenever the current state is the same as a snapshot.
      *
      * <p>

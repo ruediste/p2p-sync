@@ -1,0 +1,562 @@
+package com.github.ruediste.p2psync.sync;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.libp2p.core.Host;
+import com.github.ruediste.p2psync.libp2p.core.P2PStream;
+import com.github.ruediste.p2psync.libp2p.core.PeerInfo;
+import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
+import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
+import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
+import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
+import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.node.MessageFraming;
+import com.github.ruediste.p2psync.node.NetworkConfig;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.TestNodes;
+import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
+import com.github.ruediste.p2psync.proto.Sync.UserProofRequest;
+import com.github.ruediste.p2psync.proto.Sync.UserProofResponse;
+import com.github.ruediste.p2psync.sync.SyncResult.Status;
+import com.github.ruediste.p2psync.user.UserProofProtocol;
+import com.github.ruediste.p2psync.user.UserProofs;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.google.protobuf.ByteString;
+
+/**
+ * Tests retrieving the operations of a user from other nodes, over loopback TCP
+ * connections. The logs of the nodes are compared byte by byte. How operations
+ * are merged is
+ * tested by {@code MergeTest}.
+ */
+public class SyncServiceTest {
+    @TempDir
+    Path tempDir;
+
+    private final List<Node> nodes = new ArrayList<>();
+    private final List<Host> hosts = new ArrayList<>();
+    private UserId alice;
+    private byte[] aliceKeyPair;
+
+    @AfterEach
+    void tearDown() throws Exception {
+        for (Node node : nodes)
+            node.close();
+        for (Host host : hosts)
+            host.stop().get(10, TimeUnit.SECONDS);
+    }
+
+    /** Starts a node without users. */
+    private Node startEmpty(String name) {
+        Node node = new Node();
+        node.start(tempDir.resolve(name + ".db").toString());
+        nodes.add(node);
+        node.startNetwork(NetworkConfig.loopback());
+        return node;
+    }
+
+    /** Starts a node hosting alice. */
+    private Node start(String name) {
+        Node node = startEmpty(name);
+        if (alice == null) {
+            alice = node.createUser("Alice");
+            aliceKeyPair = node.exportUserKeyPair(alice);
+        } else
+            TestNodes.importWithEmptySyncUnit(node, aliceKeyPair);
+        return node;
+    }
+
+    private UserSyncUnit unit(Node node) {
+        return node.userSyncUnit(alice);
+    }
+
+    private static Connection connect(Node node, Node peer) {
+        node.network().peerFound(peer.network().self());
+        return node.network().connect(peer.network().self().getPeerId());
+    }
+
+    private SyncResult retrieve(Node target, Node source) {
+        return target.network().sync.retrieve(connect(target, source), alice);
+    }
+
+    private static SyncResult result(Status status, int operations) {
+        return new SyncResult(status, operations);
+    }
+
+    private void createContact(Node node, String name) {
+        node.modify(() -> unit(node).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
+    }
+
+    private List<String> contacts(Node node) {
+        return node.read(() -> unit(node).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
+                .toList());
+    }
+
+    private Path randomFile(int size) throws Exception {
+        byte[] content = new byte[size];
+        new Random(size).nextBytes(content);
+        return Files.write(tempDir.resolve("file" + size), content);
+    }
+
+    private void assertSameOperations(Node expected, Node actual) {
+        var timestamps = TestSyncUnits.operations(unit(expected));
+        assertEquals(timestamps, TestSyncUnits.operations(unit(actual)));
+        var expectedParts = unit(expected).operations.log;
+        var actualParts = unit(actual).operations.log;
+        for (var timestamp : timestamps) {
+            assertEquals(expectedParts.parts(timestamp), actualParts.parts(timestamp));
+            for (int part : expectedParts.parts(timestamp))
+                assertArrayEquals(expectedParts.read(timestamp, part, 0, Integer.MAX_VALUE),
+                        actualParts.read(timestamp, part, 0, Integer.MAX_VALUE));
+        }
+        assertEquals(unit(expected).receivedClocks(), unit(actual).receivedClocks());
+    }
+
+    // ------------------------------------------------------------------
+    // Transfers
+    // ------------------------------------------------------------------
+
+    /**
+     * Retrieves contacts, drafts with an empty text, an empty file and a large
+     * file, and a
+     * message which was sent. Verifies that the logs are identical and the
+     * operations are only
+     * applied by merging, that a second transfer is empty, and that a third node
+     * can retrieve
+     * the operations from the second one, together with those of the second one.
+     */
+    @Test
+    void operationsArriveAndAreForwarded() throws Exception {
+        Node a = start("a");
+        Node b = start("b");
+        Node c = start("c");
+        createContact(a, "Bob");
+        a.modify(() -> unit(a).contacts.delete(unit(a).contacts.list().get(0).id()));
+        createContact(a, "Carol");
+        a.drafts.create(alice, null, "");
+        TestMessages.send(a, alice, alice, "x".repeat(200_000),
+                List.of(randomFile(0), randomFile(1_500_000), randomFile(1000)));
+        int count = TestSyncUnits.operations(unit(a)).size();
+
+        assertEquals(result(Status.COMPLETED, count), retrieve(b, a));
+        assertSameOperations(a, b);
+        assertEquals(List.of(), contacts(b));
+        assertEquals(result(Status.COMPLETED, 0), retrieve(b, a));
+
+        createContact(b, "Dave");
+        // the operations of a are not merged yet
+        assertEquals(result(Status.COMPLETED, count + 1), retrieve(c, b));
+        assertSameOperations(b, c);
+        c.modify(() -> unit(c).merge());
+        assertEquals(List.of("Carol", "Dave"), contacts(c));
+        assertEquals(result(Status.COMPLETED, 1), retrieve(a, c));
+        assertSameOperations(c, a);
+    }
+
+    /**
+     * Closes the connection while a file is being transferred, and restarts the
+     * retrieving
+     * node. Verifies that the data received so far is kept, that a responding node
+     * is asked for
+     * the remaining data only, and that the operation is completed by another node.
+     */
+    @Test
+    void interruptedTransferContinuesWithAnotherNode() throws Exception {
+        Node a = start("a");
+        Node b = start("b");
+        Node c = start("c");
+        createContact(a, "Bob");
+        TestMessages.send(a, alice, alice, "text", List.of(randomFile(4_000_000)));
+        createContact(a, "Carol");
+        retrieve(c, a);
+        int count = TestSyncUnits.operations(unit(a)).size();
+
+        Connection connection = connect(b, a);
+        var commits = new AtomicInteger();
+        TestNodes.failCommits(b, () -> {
+            if (commits.incrementAndGet() == 2)
+                connection.close();
+            return false;
+        });
+        assertThrows(RuntimeException.class, () -> b.network().sync.retrieve(connection, alice));
+        b.close();
+        Node b2 = startEmpty("b");
+        var incomplete = b2.read(() -> unit(b2).incompleteOperations());
+        assertEquals(1, incomplete.size());
+        var entry = incomplete.entrySet().iterator().next();
+        assertTrue(entry.getValue().getPart() > 0);
+        assertTrue(entry.getValue().getOffset() >= 1_000_000 && entry.getValue().getOffset() < 4_000_000);
+
+        var request = SyncService.request(alice, unit(b2).receivedClocks(), incomplete);
+        var first = respond(c, request).get(1).getChunk();
+        assertEquals(entry.getKey().toProto(), first.getTimestamp());
+        assertEquals(entry.getValue().getPart(), first.getPart());
+        assertEquals(entry.getValue().getOffset(), first.getOffset());
+
+        int remaining = count - TestSyncUnits.operations(unit(b2)).size() + 1;
+        assertEquals(result(Status.COMPLETED, remaining), retrieve(b2, c));
+        assertSameOperations(a, b2);
+    }
+
+    /** The responses of a node, as if the requesting node had proven the user. */
+    private static List<SyncResponseProto> respond(Node node, SyncRequestProto request) {
+        var result = new ArrayList<SyncResponseProto>();
+        new SyncResponseService(node).respond(request, owner -> true, result::add);
+        return result;
+    }
+
+    /**
+     * Retrieves an operation of which the node already has more data than the
+     * operation
+     * contains. Verifies that the data is discarded and the operation transferred
+     * from the
+     * beginning, instead of failing each time.
+     */
+    @Test
+    void impossiblePositionRestartsOperation() {
+        Node a = start("a");
+        Node b = start("b");
+        createContact(a, "Bob");
+        var timestamp = TestSyncUnits.operations(unit(a)).get(0);
+        b.modify(() -> unit(b).receive(timestamp, 0, 0, new byte[10_000]));
+        assertEquals(result(Status.COMPLETED, 1), retrieve(b, a));
+        assertSameOperations(a, b);
+    }
+
+    /**
+     * Adds an operation while a response is being sent. Verifies that only the
+     * operations
+     * announced at the start are sent: later ones could be missing predecessors
+     * which were
+     * retrieved in the meantime.
+     */
+    @Test
+    void onlyAnnouncedOperationsAreSent() {
+        Node a = start("a");
+        createContact(a, "Bob");
+        var expected = TestSyncUnits.operations(unit(a)).get(0).toProto();
+        var responses = new ArrayList<SyncResponseProto>();
+        new SyncResponseService(a).respond(
+                SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build(),
+                owner -> true, response -> {
+                    if (response.hasStart())
+                        createContact(a, "Carol");
+                    responses.add(response);
+                });
+        assertEquals(3, responses.size());
+        assertEquals(expected, responses.get(1).getChunk().getTimestamp());
+        assertTrue(responses.get(2).hasEnd());
+    }
+
+    /**
+     * Retrieves more operations than are examined at once by the responding node,
+     * of which the
+     * first ones are known already. Verifies that all are received exactly once.
+     */
+    @Test
+    void largeLogIsSentInPages() {
+        Node a = start("a");
+        Node b = start("b");
+        createContact(a, "first");
+        retrieve(b, a);
+        int count = SyncResponseService.PAGE_SIZE + 10;
+        a.modify(() -> {
+            for (int i = 0; i < count; i++)
+                unit(a).contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
+        });
+        assertEquals(result(Status.COMPLETED, count), retrieve(b, a));
+        assertEquals(TestSyncUnits.operations(unit(a)), TestSyncUnits.operations(unit(b)));
+    }
+
+    // ------------------------------------------------------------------
+    // Invalid data
+    // ------------------------------------------------------------------
+
+    /**
+     * Damages operations in the log of the responding node: a small one, and one
+     * which is
+     * written in several steps before it can be verified. Verifies that only the
+     * operations
+     * before it are kept, and that all are retrieved once the log has been
+     * repaired.
+     */
+    @Test
+    void invalidSignatureEndsTransfer() throws Exception {
+        for (int size : new int[] { 1000, 3_000_000 }) {
+            alice = null;
+            Node a = start("a" + size);
+            Node b = start("b" + size);
+            createContact(a, "Bob");
+            TestMessages.send(a, alice, alice, "text", List.of(randomFile(size)));
+            var timestamps = TestSyncUnits.operations(unit(a));
+            var log = unit(a).operations.log;
+            var damaged = timestamps.stream().filter(t -> log.contains(t, 1) && log.length(t, 1) == size).findFirst()
+                    .get();
+            int valid = timestamps.indexOf(damaged);
+            assertTrue(valid > 0);
+            byte[] original = log.read(damaged, 1, size - 1, 1);
+
+            write(a, damaged, size - 1, (byte) (original[0] + 1));
+            assertEquals(result(Status.INVALID, valid), retrieve(b, a));
+            assertEquals(timestamps.subList(0, valid), TestSyncUnits.operations(unit(b)));
+            assertEquals(Map.of(), unit(b).incompleteOperations());
+
+            write(a, damaged, size - 1, original[0]);
+            assertEquals(result(Status.COMPLETED, timestamps.size() - valid), retrieve(b, a));
+            assertSameOperations(a, b);
+        }
+    }
+
+    /** Changes a byte of part 1 of an operation in the log. */
+    private void write(Node node, TimestampP2P timestamp, long offset, byte data) {
+        node.modify(() -> {
+            unit(node).markChanged();
+            unit(node).operations.log.write(timestamp, 1, offset, new byte[] { data });
+        });
+    }
+
+    /**
+     * Retrieves operations from a peer which hosts the user, but violates the
+     * protocol. Verifies
+     * that each response is recognized as invalid, that nothing is stored, and that
+     * the node
+     * continues to work.
+     */
+    @Test
+    void protocolViolationsAreRejected() throws Exception {
+        Node a = start("a");
+        Node b = start("b");
+        createContact(a, "Bob");
+        createContact(a, "Carol");
+        var valid = respond(a,
+                SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build());
+        assertEquals(4, valid.size());
+        SyncResponseProto start = valid.get(0), first = valid.get(1), second = valid.get(2), end = valid.get(3);
+        AuthorId author = unit(a).authorId;
+
+        var cases = List.of(
+                List.of(first, second, end), // no start
+                List.of(end),
+                List.of(start, end), // announced operations are missing
+                List.of(start, second, first, end), // wrong order
+                List.of(start, first, first, end), // sent twice
+                List.of(start, modified(first, c -> c.setLastOfOperation(false)), second, end), // incomplete
+                List.of(start, modified(first, c -> c.setLastOfOperation(false)), end),
+                List.of(start, modified(first, c -> c.setPart(1)), end), // does not start at the beginning
+                List.of(start, modified(first, c -> c.setOffset(1)), end),
+                List.of(start, modified(first, c -> c.setLastOfOperation(false)),
+                        modified(first, c -> c.setPart(2)), end), // part 1 is missing
+                List.of(start, modified(first, c -> c.setData(ByteString.copyFromUtf8("garbage"))), end),
+                List.of(start, modified(first, c -> c.clearTimestamp()), end),
+                List.of(start, modified(first, // not announced
+                        c -> c.setTimestamp(new TimestampP2P(100, author).toProto())), end),
+                List.of(start(Map.of(author, -1L)), modified(first, // clock value out of range
+                        c -> c.setTimestamp(new TimestampP2P(-1, author).toProto())), end),
+                List.of(SyncResponseProto.getDefaultInstance()));
+        var responses = new ArrayList<SyncResponseProto>();
+        Host malicious = startHost(aliceKey(), context -> context, stream -> {
+            MessageFraming.read(stream.getIn(), SyncRequestProto.parser());
+            for (var response : responses)
+                MessageFraming.write(stream.getOut(), response);
+            // the node closes the stream
+            assertThrows(RuntimeException.class,
+                    () -> MessageFraming.read(stream.getIn(), SyncRequestProto.parser()));
+        });
+        b.network().peerFound(new PeerInfo(malicious.peerId(), malicious.network().listenAddresses()));
+        for (var responseCase : cases) {
+            responses.clear();
+            responses.addAll(responseCase);
+            var result = b.network().sync.retrieve(b.network().connect(malicious.peerId()), alice);
+            assertEquals(Status.INVALID, result.status(), () -> "case " + cases.indexOf(responseCase));
+            // the first operation is kept if it was sent correctly
+            assertEquals(result.operations(), TestSyncUnits.operations(unit(b)).size());
+            assertEquals(Map.of(), unit(b).incompleteOperations());
+            if (result.operations() > 0) {
+                b.removeUser(alice);
+                TestNodes.importWithEmptySyncUnit(b, aliceKeyPair);
+            }
+        }
+        assertNull(b.blockedBy());
+        assertEquals(result(Status.COMPLETED, 2), retrieve(b, a));
+        assertSameOperations(a, b);
+    }
+
+    private static SyncResponseProto start(Map<AuthorId, Long> clocks) {
+        return SyncResponseProto.newBuilder()
+                .setStart(SyncStartProto.newBuilder().addAllClocks(AuthorClocksHelper.toProto(clocks))).build();
+    }
+
+    private static SyncResponseProto modified(SyncResponseProto response,
+            Consumer<OperationChunkProto.Builder> modification) {
+        var builder = response.toBuilder();
+        modification.accept(builder.getChunkBuilder());
+        return builder.build();
+    }
+
+    // ------------------------------------------------------------------
+    // Access
+    // ------------------------------------------------------------------
+
+    /**
+     * Requests the operations from hosts which do not know the key of alice: one
+     * does not return
+     * a proof, the other one a proof made for another connection. Verifies that no
+     * data is sent,
+     * and that a host with a valid proof gets the data.
+     */
+    @Test
+    void operationsAreOnlySentToNodesHostingTheUser() throws Exception {
+        Node a = start("a");
+        createContact(a, "Bob");
+        var notProven = SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NOT_PROVEN).build();
+        assertEquals(notProven, request(a, startHost(null, context -> context, P2PStream::close)));
+        assertEquals(notProven, request(a, startHost(aliceKey(),
+                context -> new UserProofs.Context(new byte[32], context.verifier(), context.prover(),
+                        context.nonce()),
+                P2PStream::close)));
+        assertTrue(request(a, startHost(aliceKey(), context -> context, P2PStream::close)).hasStart());
+    }
+
+    /** The first response to a request of all operations of alice. */
+    private SyncResponseProto request(Node node, Host host) throws Exception {
+        PeerInfo peer = node.network().self();
+        Connection connection = host.network()
+                .connect(peer.getPeerId(), peer.getAddresses().toArray(new Multiaddr[0])).get(10, TimeUnit.SECONDS);
+        try (P2PStream stream = connection.muxerSession()
+                .createStream(new RawProtocol(SyncProtocol.PROTOCOL, P2PStream::close))) {
+            MessageFraming.write(stream.getOut(),
+                    SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build());
+            return MessageFraming.read(stream.getIn(), SyncResponseProto.parser());
+        }
+    }
+
+    /**
+     * Requests operations from nodes which do not host the user, or do not have its
+     * data.
+     * Verifies the results. Then the user is imported on a node which was asked for
+     * it just
+     * before on the same connection. Verifies that its request is accepted at once.
+     */
+    @Test
+    void userImportedAfterChallengeIsAccepted() {
+        Node a = start("a");
+        Node b = startEmpty("b");
+        createContact(a, "Bob");
+        Connection connection = connect(a, b);
+        assertEquals(result(Status.NOT_HOSTED, 0), a.network().sync.retrieve(connection, alice));
+        TestNodes.importWithEmptySyncUnit(b, aliceKeyPair);
+        assertEquals(Set.of(), a.network().userProofs.hostedUsers(connection, List.of(alice)));
+        assertEquals(result(Status.COMPLETED, 1), retrieve(b, a));
+
+        Node c = startEmpty("c");
+        c.importUserKeyPair(aliceKeyPair);
+        assertEquals(result(Status.UNIT_UNAVAILABLE, 0), retrieve(a, c));
+        assertThrows(IllegalStateException.class, () -> retrieve(c, a));
+    }
+
+    /**
+     * Starts a second transfer while the first one is running. Verifies that it is
+     * refused, and
+     * possible again afterwards.
+     */
+    @Test
+    void onlyOneTransferAtATime() {
+        Node a = start("a");
+        Node b = start("b");
+        createContact(a, "Bob");
+        Connection connection = connect(b, a);
+        var concurrent = new ArrayList<SyncResult>();
+        TestNodes.failCommits(b, () -> {
+            concurrent.add(b.network().sync.retrieve(connection, alice));
+            return false;
+        });
+        assertEquals(result(Status.COMPLETED, 1), b.network().sync.retrieve(connection, alice));
+        assertEquals(List.of(result(Status.BUSY, 0)), concurrent);
+        assertEquals(result(Status.COMPLETED, 0), b.network().sync.retrieve(connection, alice));
+    }
+
+    private PrivKey aliceKey() {
+        return nodes.get(0).hostedUserKeys(List.of(alice)).get(0);
+    }
+
+    /**
+     * Starts a host which is not a node.
+     *
+     * @param userKey   used to prove a user, {@code null} to return no proofs
+     * @param context   modifies what the proofs are bound to
+     * @param responder handles synchronization requests
+     */
+    private Host startHost(PrivKey userKey, Function<UserProofs.Context, UserProofs.Context> context,
+            Consumer<P2PStream> responder) throws Exception {
+        PrivKey hostKey = PrivKey.generate(KeyType.ED25519);
+        Host host = new HostBuilder().privateKey(hostKey).listenAddress("/ip4/127.0.0.1/tcp/0")
+                .protocolHandler(new RawProtocol(UserProofProtocol.PROTOCOL, stream -> {
+                    var request = MessageFraming.read(stream.getIn(), UserProofRequest.parser());
+                    var verifier = stream.getRemotePeer().get();
+                    var response = UserProofResponse.newBuilder();
+                    if (userKey != null)
+                        response.addProofs(UserProofs.create(context.apply(new UserProofs.Context(
+                                verifier.channelBinding(), NodeId.fromPublicKey(verifier.publicKey()),
+                                NodeId.fromPublicKey(hostKey.publicKey()), request.getNonce().toByteArray())),
+                                userKey));
+                    MessageFraming.write(stream.getOut(), response.build());
+                    stream.close();
+                }))
+                .protocolHandler(new RawProtocol(SyncProtocol.PROTOCOL, responder)).build();
+        hosts.add(host);
+        host.start().get(10, TimeUnit.SECONDS);
+        return host;
+    }
+
+    /** Gives access to the streams of a protocol. */
+    private record RawProtocol(String protocol, Consumer<P2PStream> responder)
+            implements ProtocolBinding<P2PStream, Void> {
+        @Override
+        public ProtocolDescriptor getProtocolDescriptor() {
+            return new ProtocolDescriptor(protocol);
+        }
+
+        @Override
+        public P2PStream initInitiator(P2PStream stream, String selectedProtocol) {
+            return stream;
+        }
+
+        @Override
+        public Void initResponder(P2PStream stream, String selectedProtocol) {
+            responder.accept(stream);
+            return null;
+        }
+    }
+}

@@ -640,7 +640,7 @@ public class MessagesTest {
     private void apply(UserSyncUnitOperationProto operation, List<byte[]> parts) {
         var timestamp = new TimestampP2P(1000, randomNode());
         for (int i = 0; i < parts.size(); i++)
-            unit().operations.parts.write(timestamp, i + 1, 0, parts.get(i));
+            unit().operations.log.write(timestamp, i + 1, 0, parts.get(i));
         TestSyncUnits.apply(unit(), timestamp, operation);
     }
 }

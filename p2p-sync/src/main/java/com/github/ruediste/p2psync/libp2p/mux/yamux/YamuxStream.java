@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.libp2p.mux.yamux;
 
 import java.util.ArrayDeque;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
@@ -74,7 +75,8 @@ public final class YamuxStream {
     }
 
     public P2PStream asP2PStream(boolean initiator) {
-        return new P2PStream(inputStream, outputStream, initiator, connection.getRemotePeer());
+        return new P2PStream(inputStream, outputStream, initiator, connection.getRemotePeer(),
+                Optional.of(connection));
     }
 
     // ---- read side ----

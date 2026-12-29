@@ -85,24 +85,24 @@ public class OperationListTest {
         var timestamp = timestamp(1);
         list.append(timestamp, DATA, key, source, 1L, null);
         assertEquals(DATA, list.get(timestamp).getData());
-        assertEquals(List.of(0, 1, 2, 3), list.parts.parts(timestamp));
-        assertArrayEquals(large, list.parts.read(timestamp, 1, 0, large.length));
+        assertEquals(List.of(0, 1, 2, 3), list.log.parts(timestamp));
+        assertArrayEquals(large, list.log.read(timestamp, 1, 0, large.length));
         assertTrue(list.verify(timestamp, key.publicKey()));
         assertFalse(list.verify(timestamp, PrivKey.generate(KeyType.ED25519).publicKey()));
         assertThrows(IllegalArgumentException.class, () -> list.append(timestamp, DATA, key));
 
-        list.parts.write(timestamp, 1, large.length - 1, new byte[] { (byte) ~large[large.length - 1] });
+        list.log.write(timestamp, 1, large.length - 1, new byte[] { (byte) ~large[large.length - 1] });
         assertFalse(list.verify(timestamp, key.publicKey()));
-        list.parts.write(timestamp, 1, 0, large);
+        list.log.write(timestamp, 1, 0, large);
         assertTrue(list.verify(timestamp, key.publicKey()));
 
         // move the content of part 3 to part 2
-        list.parts.write(timestamp, 2, 0, new byte[] { 1, 2, 3 });
-        list.parts.remove(timestamp, 3);
-        list.parts.write(timestamp, 3, 0, new byte[0]);
+        list.log.write(timestamp, 2, 0, new byte[] { 1, 2, 3 });
+        list.log.remove(timestamp, 3);
+        list.log.write(timestamp, 3, 0, new byte[0]);
         assertFalse(list.verify(timestamp, key.publicKey()));
 
-        list.parts.remove(timestamp, 2);
+        list.log.remove(timestamp, 2);
         assertFalse(list.verify(timestamp, key.publicKey()));
     }
 
@@ -123,8 +123,8 @@ public class OperationListTest {
         assertThrows(IllegalArgumentException.class, () -> target.receive(received, 1, 0, new byte[1]));
         assertThrows(IllegalArgumentException.class, () -> target.receive(timestamp(1), 0, 0, new byte[1]));
         for (boolean modify : new boolean[] { true, false }) {
-            for (int part : list.parts.parts(received)) {
-                byte[] data = list.parts.read(received, part, 0, Integer.MAX_VALUE);
+            for (int part : list.log.parts(received)) {
+                byte[] data = list.log.read(received, part, 0, Integer.MAX_VALUE);
                 if (modify && part == 3)
                     data[0]++;
                 int offset = 0;
@@ -141,14 +141,18 @@ public class OperationListTest {
                         () -> target.receive(received, part + 2, 0, new byte[1]));
             }
             assertEquals(List.of(1L, 3L), applied(target));
-            assertEquals(!modify, target.completeReceive(received, key.publicKey()));
+            assertEquals(!modify, target.verify(received, key.publicKey()));
+            if (modify)
+                target.discardReceive(received);
+            else
+                target.completeReceive(received);
             assertEquals(modify, target.receiveStates.get(received) == null);
             assertEquals(modify, target.get(received) == null);
             assertEquals(List.of(1L, 3L), applied(target));
         }
         assertTrue(target.receiveStates.get(received).getReady());
         assertThrows(IllegalArgumentException.class, () -> target.receive(received, 4, 0, new byte[1]));
-        assertThrows(IllegalArgumentException.class, () -> target.completeReceive(received, key.publicKey()));
+        assertThrows(IllegalArgumentException.class, () -> target.completeReceive(received));
         assertNull(target.get(timestamp(9)));
     }
 
@@ -165,7 +169,7 @@ public class OperationListTest {
         source.write(1L, 1, 0, large);
         list.append(timestamp(1), DATA, key, source, 1L, null);
         source.remove(1L);
-        root.blockOffset = list.parts.rootOffset();
+        root.blockOffset = list.log.rootOffset();
         storage.commit();
         storage.close();
 
@@ -174,7 +178,7 @@ public class OperationListTest {
         assertEquals(List.of(), StorageCheck.check(storage, path).errors);
         storage.open(path);
         list = new OperationList(storage);
-        list.parts.setRootOffset(root.blockOffset);
+        list.log.setRootOffset(root.blockOffset);
         assertEquals(List.of(1L), applied(list));
         assertTrue(list.verify(timestamp(1), key.publicKey()));
     }

@@ -24,6 +24,9 @@ import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageDeliveryService;
 import com.github.ruediste.p2psync.message.MessageProtocol;
+import com.github.ruediste.p2psync.sync.SyncProtocol;
+import com.github.ruediste.p2psync.sync.SyncResponseService;
+import com.github.ruediste.p2psync.sync.SyncService;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
@@ -39,6 +42,8 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
 
     public final UserProofProtocol userProofs;
     public final MessageProtocol messageProtocol;
+    /** Retrieving operations from other nodes. */
+    public final SyncService sync;
     private final Host host;
     private final boolean discoverPeers;
     final MessageDeliveryAppCtrl messageDelivery;
@@ -51,11 +56,14 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
         messageProtocol = new MessageProtocol(node, node.messageReception, userProofs);
         messageDelivery = new MessageDeliveryAppCtrl(node, node.messages, node.partialMessages,
                 new MessageDeliveryService(node, this, node.messageReception, userProofs, messageProtocol));
+        var syncProtocol = new SyncProtocol(new SyncResponseService(node), userProofs);
+        sync = new SyncService(node, userProofs, syncProtocol);
         var builder = new HostBuilder()
                 .privateKey(nodeKey)
                 .listenAddress(config.listenAddress())
                 .protocolHandler(userProofs)
                 .protocolHandler(messageProtocol)
+                .protocolHandler(syncProtocol)
                 .connectionHandler(this::connected)
                 .discoveryListener(this);
         if (config.discoverPeers()) {

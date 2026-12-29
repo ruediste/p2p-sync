@@ -159,7 +159,11 @@ public sealed class BlobPartMap<K> implements Iterable<K> permits TypedBlobPartM
         return result == null ? null : result.key;
     }
 
-    /** Like {@link #lowerKey}, for ascending order. */
+    /**
+     * The smallest key greater than the given one, or the first key if {@code key}
+     * is {@code null}. Returns {@code null} if there is none. Allows processing the
+     * keys in ascending order, and modifying the map in between.
+     */
     public K higherKey(K key) {
         var iterator = key == null ? blobs.iterator() : blobs.iterator(new PartKey<>(key, MAX_PART_NUMBER));
         while (iterator.hasNext()) {

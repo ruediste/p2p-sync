@@ -77,7 +77,28 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
      * @return the users proven on this connection
      */
     public Set<UserId> hostedUsers(Connection connection, Collection<UserId> userIds) {
-        HostedUsers hosted = knownUsers(connection);
+        return hostedUsers(connection.muxerSession(), connection.secureSession().getRemotePeer(), userIds);
+    }
+
+    /**
+     * Challenges the node which opened a stream to prove that it hosts a user, unless
+     * this has been proven on the same connection before. The node is asked again even
+     * if it did not host the user a short time ago: it could have been imported since.
+     */
+    public boolean proveInitiator(P2PStream stream, UserId userId) {
+        var peer = stream.getRemotePeer()
+                .orElseThrow(() -> new IllegalStateException("The connection is not secured"));
+        var session = stream.getSession()
+                .orElseThrow(() -> new IllegalStateException("The stream is not multiplexed"));
+        HostedUsers hosted = knownUsers(session, peer);
+        synchronized (hosted) {
+            hosted.notHosted.remove(userId);
+        }
+        return hostedUsers(session, peer, List.of(userId)).contains(userId);
+    }
+
+    private Set<UserId> hostedUsers(MuxerSession session, RemotePeer peer, Collection<UserId> userIds) {
+        HostedUsers hosted = knownUsers(session, peer);
         var unknown = new ArrayList<UserId>();
         synchronized (hosted) {
             long now = System.nanoTime();
@@ -89,7 +110,7 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
         }
         for (int i = 0; i < unknown.size(); i += MAX_USERS_PER_REQUEST) {
             var requested = unknown.subList(i, Math.min(unknown.size(), i + MAX_USERS_PER_REQUEST));
-            var proven = requestProofs(connection, requested);
+            var proven = requestProofs(session, peer, requested);
             synchronized (hosted) {
                 hosted.proven.addAll(proven);
                 for (UserId userId : requested) {
@@ -105,24 +126,23 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
         }
     }
 
-    private Set<UserId> requestProofs(Connection connection, List<UserId> userIds) {
+    private Set<UserId> requestProofs(MuxerSession session, RemotePeer peer, List<UserId> userIds) {
         byte[] nonce = new byte[UserProofs.NONCE_LENGTH];
         RANDOM.nextBytes(nonce);
         var request = UserProofRequest.newBuilder().setNonce(ByteString.copyFrom(nonce));
         userIds.forEach(userId -> request.addUserIds(userId.toProto()));
-        var response = exchange(connection, request.build(), UserProofResponse.parser());
+        var response = exchange(session, request.build(), UserProofResponse.parser());
 
         // Everything but the nonce is taken from our own end of the connection
-        var context = new UserProofs.Context(connection.secureSession().getChannelBinding(), nodeId,
-                NodeId.fromPublicKey(connection.secureSession().getRemotePubKey()), nonce);
+        var context = new UserProofs.Context(peer.channelBinding(), nodeId,
+                NodeId.fromPublicKey(peer.publicKey()), nonce);
         var result = new HashSet<UserId>();
         for (UserProofProto proof : response.getProofsList()) {
             UserId userId;
             try {
                 userId = UserProofs.verify(context, proof);
             } catch (IllegalArgumentException e) {
-                LOG.warn("Peer {} sent an invalid user proof: {}",
-                        connection.secureSession().getRemoteId(), e.getMessage());
+                LOG.warn("Peer {} sent an invalid user proof: {}", peer.id(), e.getMessage());
                 continue;
             }
             if (userIds.contains(userId))
@@ -159,9 +179,12 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
     }
 
     private HostedUsers knownUsers(Connection connection) {
+        return knownUsers(connection.muxerSession(), connection.secureSession().getRemotePeer());
+    }
+
+    private HostedUsers knownUsers(MuxerSession session, RemotePeer peer) {
         hostedUsers.keySet().removeIf(MuxerSession::isClosed);
-        return hostedUsers.computeIfAbsent(connection.muxerSession(),
-                session -> new HostedUsers(connection.secureSession().getRemoteId()));
+        return hostedUsers.computeIfAbsent(session, key -> new HostedUsers(peer.id()));
     }
 
     // ------------------------------------------------------------------

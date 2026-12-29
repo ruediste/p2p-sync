@@ -32,10 +32,13 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeState;
 import com.github.ruediste.p2psync.node.TestNodes;
+import com.github.ruediste.p2psync.proto.Sync.ContactCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.sync.OperationList;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
@@ -446,7 +449,7 @@ public class MergeTest {
         b.restart();
         assertFalse(b.merge());
         assertEquals(before, b.state());
-        b.node.modify(() -> b.unit().completeReceive(timestamps.get(0)));
+        b.node.modify(() -> TestSyncUnits.completeReceive(b.unit(), timestamps.get(0)));
         b.retrieve(a, Integer.MAX_VALUE);
         b.restart();
         assertEquals(before, b.state());
@@ -468,6 +471,32 @@ public class MergeTest {
     }
 
     /**
+     * Records and receives operations exceeding the maximum size. Verifies that both are
+     * rejected before anything is changed, as the nodes are not blocked, and that a slightly
+     * smaller operation is accepted by both.
+     */
+    @Test
+    void tooLargeOperationsAreRejected() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        // malformed operations have no effect, but are part of the log
+        var tooLarge = operation(OperationList.MAX_OBJECT_BYTES);
+        assertThrows(IllegalArgumentException.class, () -> a.node.modify(() -> a.unit().record(tooLarge)));
+        assertThrows(IllegalArgumentException.class, () -> b.node.modify(() -> b.unit()
+                .receive(new TimestampP2P(1, a.unit().authorId), 0, 0, tooLarge.toByteArray())));
+        assertEquals(List.of(), TestSyncUnits.operations(a.unit()));
+
+        a.node.modify(() -> a.unit().record(operation(OperationList.MAX_OBJECT_BYTES - 2000)));
+        assertEquals(1, b.retrieve(a, Integer.MAX_VALUE));
+        assertTrue(b.merge());
+    }
+
+    private static UserSyncUnitOperationProto operation(int size) {
+        return UserSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
+                .setContact(ContactProto.newBuilder().setNotes("x".repeat(size)))).build();
+    }
+
+    /**
      * Receives operations which are not acceptable: one which exists already, clock values
      * outside of the valid range, one moved to another author, and one with modified data.
      * Verifies that they are rejected and not merged, and that the valid operation can be
@@ -480,7 +509,7 @@ public class MergeTest {
         a.createContact("Contact");
         String before = b.state();
         var timestamp = TestSyncUnits.operations(a.unit()).get(0);
-        byte[] data = a.unit().operations.parts.read(timestamp, 0, 0, Integer.MAX_VALUE);
+        byte[] data = a.unit().operations.log.read(timestamp, 0, 0, Integer.MAX_VALUE);
 
         for (long clock : new long[] { -1, 0, Long.MAX_VALUE })
             assertThrows(IllegalArgumentException.class, () -> b.node.modify(
@@ -492,9 +521,9 @@ public class MergeTest {
         byte[] garbage = "garbage".getBytes(StandardCharsets.UTF_8);
         b.node.modify(() -> {
             b.unit().receive(moved, 0, 0, data);
-            assertFalse(b.unit().completeReceive(moved));
+            assertFalse(TestSyncUnits.completeReceive(b.unit(), moved));
             b.unit().receive(timestamp, 0, 0, garbage);
-            assertFalse(b.unit().completeReceive(timestamp));
+            assertFalse(TestSyncUnits.completeReceive(b.unit(), timestamp));
         });
         assertEquals(0, b.unit().receivedClock(timestamp.authorId()));
         assertFalse(b.merge());

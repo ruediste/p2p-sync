@@ -1,0 +1,395 @@
+package com.github.ruediste.p2psync.sync;
+
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.proto.Sync.AuthorProgressProto;
+import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
+import com.github.ruediste.p2psync.proto.Sync.OperationReceiveStateProto;
+import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
+import com.github.ruediste.p2psync.storage.BlobPartMap;
+import com.github.ruediste.p2psync.sync.SyncResult.Status;
+import com.github.ruediste.p2psync.user.UserProofProtocol;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.google.protobuf.ByteString;
+import com.google.protobuf.InvalidProtocolBufferException;
+
+/**
+ * Retrieves the operations this node is missing from other nodes, see
+ * {@code doc/core-concepts.md}. The operations are verified and stored, but not
+ * merged.
+ * The counterpart on the other node is the {@link SyncResponseService}.
+ *
+ * <p>
+ * The node lock is only held to write a limited amount of data. It must not be
+ * held when
+ * calling this service.
+ */
+public final class SyncService {
+    private static final Logger LOG = LoggerFactory.getLogger(SyncService.class);
+    /** The received data is written once this amount has been reached. */
+    private static final int WRITE_BYTES = 1024 * 1024;
+    /** Limits the changes per transaction if the operations are small. */
+    private static final int MAX_CHANGES = 1000;
+
+    private final Node node;
+    private final UserProofProtocol userProofs;
+    private final SyncProtocol protocol;
+
+    public SyncService(Node node, UserProofProtocol userProofs, SyncProtocol protocol) {
+        this.node = node;
+        this.userProofs = userProofs;
+        this.protocol = protocol;
+    }
+
+    /**
+     * Retrieves all missing operations of a user from the node at the other end of
+     * the
+     * connection. Blocks until they have been transferred.
+     *
+     * @throws IllegalStateException if the sync unit is not available on this node
+     * @throws RuntimeException      if the transfer was interrupted. The data
+     *                               received so far
+     *                               is kept, and the next transfer continues there.
+     */
+    public SyncResult retrieve(Connection connection, UserId owner) {
+        UserSyncUnit unit = node.read(() -> node.userSyncUnit(owner));
+        if (!unit.startReceiving())
+            return new SyncResult(Status.BUSY, 0);
+        try {
+            if (!userProofs.hostedUsers(connection, List.of(owner)).contains(owner))
+                return new SyncResult(Status.NOT_HOSTED, 0);
+            var receiver = new Receiver(unit);
+            var result = protocol.request(connection, owner, receiver.request(), receiver::receive);
+            if (result.status() == Status.NOT_HOSTED)
+                userProofs.forgetProof(connection, owner);
+            if (result.status() == Status.INVALID)
+                LOG.warn("Peer {} sent invalid operations of user {}", connection.secureSession().getRemoteId(),
+                        owner);
+            return result;
+        } finally {
+            unit.endReceiving();
+        }
+    }
+
+    /**
+     * Creates a request.
+     *
+     * @param received   see {@link OperationBasedSyncUnit#receivedClocks()}
+     * @param incompleteOperations see {@link OperationBasedSyncUnit#incompleteOperations()}
+     */
+    static SyncRequestProto request(UserId owner, Map<AuthorId, Long> received,
+            Map<TimestampP2P, OperationReceiveStateProto> incompleteOperations) {
+        var authors = new HashMap<AuthorId, AuthorProgressProto.Builder>();
+        received.forEach((author, clock) -> progress(authors, author).setClock(clock));
+        incompleteOperations.forEach((timestamp, state) -> progress(authors, timestamp.authorId())
+                .setIncomplete(IncompleteOperationProto.newBuilder().setClock(timestamp.counter())
+                        .setPart(state.getPart()).setOffset(state.getOffset())));
+        var request = SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(owner).toProto());
+        authors.values().forEach(request::addAuthors);
+        return request.build();
+    }
+
+    private static AuthorProgressProto.Builder progress(Map<AuthorId, AuthorProgressProto.Builder> authors,
+            AuthorId author) {
+        return authors.computeIfAbsent(author, key -> AuthorProgressProto.newBuilder()
+                .setAuthorId(ByteString.copyFrom(key.bytes())));
+    }
+
+    /** The other node sent something which does not conform to the protocol. */
+    private static final class InvalidDataException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        InvalidDataException(String message) {
+            super(message);
+        }
+    }
+
+    /** Receives the operations sent in response to a request. */
+    private final class Receiver {
+        private final UserSyncUnit unit;
+        /**
+         * The clock value up to which the operations of each author have been received.
+         */
+        private final Map<AuthorId, Long> receivedClocks;
+        /** Operations of earlier transfers which are not complete. */
+        private final Map<TimestampP2P, OperationReceiveStateProto> incompleteOperations;
+        private SyncProtocol.ResponseReader responseReader;
+        /** What the other node has. */
+        private Map<AuthorId, Long> available;
+        private int count;
+
+        /**
+         * Changes of the unit which have not been made yet, and the operations
+         * concerned.
+         */
+        private final List<Runnable> changes = new ArrayList<>();
+        private final Set<TimestampP2P> changedOperations = new HashSet<>();
+        private int bufferedBytes;
+
+        /** The operation being received, {@code null} between two operations. */
+        private TimestampP2P current;
+        private TimestampP2P previous;
+        /** The position after the data received. */
+        private int part;
+        private long offset;
+        /**
+         * The parts of the operation, or {@code null} if some of the data has been
+         * written already.
+         */
+        private List<ByteArrayOutputStream> currentParts;
+        /** The size of {@link #changes} before the operation was started. */
+        private int changesBefore;
+
+        Receiver(UserSyncUnit unit) {
+            this.unit = unit;
+            receivedClocks = read(unit::receivedClocks);
+            incompleteOperations = read(unit::incompleteOperations);
+        }
+
+        SyncRequestProto request() {
+            return SyncService.request(unit.owner, receivedClocks, incompleteOperations);
+        }
+
+        SyncResult receive(SyncProtocol.ResponseReader responseReader) {
+            this.responseReader = responseReader;
+            try {
+                SyncResponseProto first = responseReader.next();
+                if (first.hasRejected())
+                    return new SyncResult(status(first.getRejected()), 0);
+                if (!first.hasStart())
+                    throw new InvalidDataException("The start is missing");
+                available = clocks(first);
+                SyncResponseProto response;
+                while ((response = next()).hasChunk())
+                    add(response.getChunk());
+                if (!response.hasEnd() || current != null)
+                    throw new InvalidDataException("Unexpected response");
+                for (var entry : available.entrySet()) {
+                    if (entry.getValue() > receivedClocks.getOrDefault(entry.getKey(), 0L))
+                        throw new InvalidDataException("Operations of author " + entry.getKey() + " are missing");
+                }
+                write();
+                return new SyncResult(Status.COMPLETED, count);
+            } catch (InvalidDataException e) {
+                LOG.debug("Received invalid data", e);
+                discardCurrent();
+                write();
+                return new SyncResult(Status.INVALID, count);
+            }
+        }
+
+        private static Status status(SyncRejectionProto rejection) throws InvalidDataException {
+            return switch (rejection) {
+                case SYNC_NOT_HOSTED -> Status.NOT_HOSTED;
+                case SYNC_UNIT_UNAVAILABLE -> Status.UNIT_UNAVAILABLE;
+                case SYNC_NOT_PROVEN -> Status.NOT_PROVEN;
+                default -> throw new InvalidDataException("Unknown rejection");
+            };
+        }
+
+        private static Map<AuthorId, Long> clocks(SyncResponseProto response) throws InvalidDataException {
+            try {
+                return AuthorClocksHelper.fromProto(response.getStart().getClocksList());
+            } catch (IllegalArgumentException e) {
+                throw new InvalidDataException("Malformed author id");
+            }
+        }
+
+        /**
+         * Waits for the next response. If this fails, the data received so far is kept.
+         */
+        private SyncResponseProto next() {
+            try {
+                return responseReader.next();
+            } catch (RuntimeException e) {
+                try {
+                    write();
+                } catch (RuntimeException e2) {
+                    e.addSuppressed(e2);
+                }
+                throw e;
+            }
+        }
+
+        private void add(OperationChunkProto chunk) throws InvalidDataException {
+            TimestampP2P timestamp;
+            try {
+                timestamp = TimestampP2P.fromProto(chunk.getTimestamp());
+            } catch (IllegalArgumentException e) {
+                throw new InvalidDataException("Malformed timestamp");
+            }
+            if (current == null)
+                start(timestamp, chunk);
+            else if (!timestamp.equals(current))
+                throw new InvalidDataException("The previous operation is not complete");
+            boolean samePart = chunk.getPart() == part && chunk.getOffset() == offset;
+            boolean nextPart = chunk.getPart() == part + 1 && chunk.getOffset() == 0
+                    && chunk.getPart() <= BlobPartMap.MAX_PART_NUMBER;
+            if (!samePart && !nextPart)
+                throw new InvalidDataException("Unexpected position");
+            byte[] data = chunk.getData().toByteArray();
+            part = chunk.getPart();
+            offset = chunk.getOffset() + data.length;
+            if (part == 0 && offset > OperationList.MAX_OBJECT_BYTES)
+                throw new InvalidDataException("The operation object is too large");
+
+            if (currentParts != null) {
+                if (currentParts.size() <= part)
+                    currentParts.add(new ByteArrayOutputStream());
+                currentParts.get(part).writeBytes(data);
+            }
+            change(timestamp, () -> unit.receive(timestamp, chunk.getPart(), chunk.getOffset(), data));
+            bufferedBytes += data.length;
+            if (chunk.getLastOfOperation())
+                complete();
+            if (bufferedBytes >= WRITE_BYTES || changes.size() >= MAX_CHANGES)
+                write();
+        }
+
+        private void start(TimestampP2P timestamp, OperationChunkProto chunk) throws InvalidDataException {
+            long clock = timestamp.counter();
+            AuthorId author = timestamp.authorId();
+            if (previous != null && timestamp.compareTo(previous) <= 0)
+                throw new InvalidDataException("The operations are not in order");
+            if (clock <= receivedClocks.getOrDefault(author, 0L) || clock > available.getOrDefault(author, 0L))
+                throw new InvalidDataException("The operation was not requested, or not announced");
+            var state = incompleteOperations.get(timestamp);
+            boolean continued = state != null && chunk.getPart() == state.getPart()
+                    && chunk.getOffset() == state.getOffset();
+            if (!continued && (chunk.getPart() != 0 || chunk.getOffset() != 0))
+                throw new InvalidDataException("The start of the operation is missing");
+            part = chunk.getPart();
+            offset = chunk.getOffset();
+            // The incomplete operation of the author is not used if the other node starts
+            // it from
+            // the beginning, or does not have it. In both cases it cannot be valid.
+            for (var other : List.copyOf(incompleteOperations.keySet())) {
+                if (!other.authorId().equals(author))
+                    continue;
+                incompleteOperations.remove(other);
+                if (!continued)
+                    change(other, () -> unit.discardReceive(other));
+            }
+            current = timestamp;
+            currentParts = continued ? null : new ArrayList<>();
+            changesBefore = changes.size();
+        }
+
+        /** Verifies the current operation after all of its data has been received. */
+        private void complete() throws InvalidDataException {
+            if (currentParts == null)
+                write();
+            if (!isValid())
+                throw new InvalidDataException("The signature of operation " + current + " is not valid");
+            TimestampP2P timestamp = current;
+            change(timestamp, () -> unit.completeReceive(timestamp));
+            receivedClocks.put(timestamp.authorId(), timestamp.counter());
+            previous = timestamp;
+            current = null;
+            currentParts = null;
+            count++;
+        }
+
+        private boolean isValid() {
+            TimestampP2P timestamp = current;
+            byte[] object = currentParts != null ? currentParts.get(0).toByteArray()
+                    : read(() -> unit.operations.log.read(timestamp, 0, 0, OperationList.MAX_OBJECT_BYTES));
+            SignedOperationProto operation;
+            try {
+                operation = SignedOperationProto.parseFrom(object);
+            } catch (InvalidProtocolBufferException e) {
+                return false;
+            }
+            var hasher = new PartsHasher().addPart(operation.getData().toByteArray());
+            for (int i = 1; i <= part; i++) {
+                int hashed = i;
+                if (currentParts != null)
+                    hasher.addPart(currentParts.get(i).toByteArray());
+                else
+                    hasher.addPart(read(() -> unit.operations.log.length(timestamp, hashed)), position -> {
+                        responseReader.keepAlive();
+                        return read(() -> unit.operations.log.read(timestamp, hashed, position,
+                                PartsHasher.CHUNK_SIZE));
+                    });
+            }
+            // the method is only accessible in the base class
+            OperationBasedSyncUnit<?> base = unit;
+            var key = read(() -> base.signingKey(timestamp));
+            return SignedOperations.verify(timestamp, hasher.finish(), operation.getSignature(), key);
+        }
+
+        /** Removes the data of the operation being received. */
+        private void discardCurrent() {
+            if (current == null)
+                return;
+            TimestampP2P timestamp = current;
+            if (currentParts != null)
+                // nothing has been written yet
+                changes.subList(changesBefore, changes.size()).clear();
+            else
+                change(timestamp, () -> unit.discardReceive(timestamp));
+            current = null;
+        }
+
+        private void change(TimestampP2P timestamp, Runnable change) {
+            changes.add(change);
+            changedOperations.add(timestamp);
+        }
+
+        /** Makes the changes in a single transaction. */
+        private void write() {
+            if (changes.isEmpty())
+                return;
+            node.modifySilently(() -> {
+                checkAvailable();
+                // Has been checked when the data arrived. In the meantime, this node could only
+                // have
+                // authored an operation itself, which matters if it has forgotten operations of
+                // its own.
+                for (var timestamp : changedOperations) {
+                    if (!unit.canReceive(timestamp))
+                        throw new IllegalStateException("The operation " + timestamp + " exists already");
+                }
+                changes.forEach(Runnable::run);
+                return null;
+            });
+            changes.clear();
+            changedOperations.clear();
+            bufferedBytes = 0;
+            if (current != null)
+                currentParts = null;
+            responseReader.keepAlive();
+        }
+
+        private <T> T read(Supplier<T> reader) {
+            return node.read(() -> {
+                checkAvailable();
+                return reader.get();
+            });
+        }
+
+        private void checkAvailable() {
+            if (node.findUserSyncUnit(unit.owner) != unit)
+                throw new IllegalStateException("The user has been removed");
+        }
+    }
+}

@@ -18,14 +18,27 @@ message NodeUserConfigurationsProto {
   repeated NodeUserConfigurationProto configs = 1;
 }
 
+// Identifies a user. See UserId and doc/core-concepts.md
 message UserIdProto {
-  bytes data = 1;
-}
-message GuidProto {
+  // 32 bytes: SHA-256("p2p-sync:user-id:v1:" || public key of the user), where the
+  // key is a serialized libp2p PublicKey
   bytes data = 1;
 }
 
+// Identifies an entity within a sync unit, such as a contact or a message, or a sync
+// unit itself. See FullGuid and doc/core-concepts.md
+message GuidProto {
+  // 40 bytes: the AuthorId (32 bytes), followed by a counter (8 bytes, big endian).
+  // The order is the opposite of P2PTimestampProto. The id of a USER sync unit contains
+  // the UserId of the owner instead of the AuthorId, and the counter is 0.
+  bytes data = 1;
+}
+
+// Identifies an operation within a sync unit, and defines the order of the
+// operations. See TimestampP2P and doc/core-concepts.md
 message P2PTimestampProto{
+	// 40 bytes: the value of the Lamport clock (8 bytes, big endian), followed by
+	// the AuthorId (32 bytes)
 	bytes data = 1;
 }
 
@@ -49,11 +62,6 @@ message ContactProtoUpdate {
   optional string email     = 5;
   optional string phone     = 6;
   optional string notes     = 7;
-}
-
-message SignedOperationTransferProto{
-	P2PTimestampProto timestamp = 1;
-	SignedOperationProto signedOperation = 2;
 }
 
 // Part 0 of an operation, see doc/core-concepts.md
@@ -346,4 +354,85 @@ enum DeliveryRejection {
   TOO_LARGE = 4;
   // the message is being received on another connection
   BUSY = 5;
+}
+
+// ---------------------------------------------------------------------------
+// Synchronization of sync units, see doc/core-concepts.md
+// protocol /p2p-sync/unit-sync/1.0.0
+// ---------------------------------------------------------------------------
+
+// Requests the operations the requesting node is missing
+message SyncRequestProto {
+  GuidProto unitId = 1;
+  // what the requesting node has. Authors of which it has nothing are omitted
+  repeated AuthorProgressProto authors = 2;
+}
+
+// Up to where the operations of an author have been retrieved
+message AuthorProgressProto {
+  bytes authorId = 1;
+  // all operations up to this clock value are complete, 0 if there are none
+  uint64 clock = 2;
+  // the operation following them, if a part of it has been retrieved
+  optional IncompleteOperationProto incomplete = 3;
+}
+
+// An operation of which only a part of the data has been retrieved
+message IncompleteOperationProto {
+  // the clock value of the timestamp of the operation. The author is that of the
+  // surrounding AuthorProgressProto
+  uint64 clock = 1;
+
+  // The position of the first byte which is missing: all earlier parts, and the data of
+  // this part before the offset, have been retrieved
+
+  uint32 part = 2;
+  uint64 offset = 3; // in bytes, within the part
+}
+
+// Sent repeatedly by the requesting node while it is busy, so the other side keeps waiting
+message SyncKeepAliveProto {
+}
+
+// Either a rejection, or the start followed by the operations and the end
+message SyncResponseProto {
+  oneof response {
+    SyncRejectionProto rejected = 1;
+    SyncStartProto start = 2;
+    OperationChunkProto chunk = 3;
+    // all operations up to the clocks of the start have been sent
+    SyncEndProto end = 4;
+  }
+}
+
+message SyncStartProto {
+  // what the responding node has
+  repeated AuthorClockProto clocks = 1;
+}
+
+// All operations of the author up to this clock value are available
+message AuthorClockProto {
+  bytes authorId = 1;
+  uint64 clock = 2;
+}
+
+// The operations are sent in the order of their timestamps, and the data of an
+// operation without gaps
+message OperationChunkProto {
+  P2PTimestampProto timestamp = 1;
+  uint32 part = 2;
+  uint64 offset = 3; // within the part
+  bytes data = 4;
+  bool lastOfOperation = 5;
+}
+
+message SyncEndProto {
+}
+
+enum SyncRejectionProto {
+  SYNC_REJECTION_UNSPECIFIED = 0;
+  SYNC_NOT_HOSTED = 1;
+  SYNC_UNIT_UNAVAILABLE = 2;
+  // the requesting node did not prove that it hosts the user
+  SYNC_NOT_PROVEN = 3;
 }

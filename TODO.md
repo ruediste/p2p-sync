@@ -18,44 +18,34 @@ Done, see [Operation Storage](doc/core-concepts.md#operation-storage-and-synchro
 
 ### Step 2: Sync Protocol
 
-New protocol `/p2p-sync/unit-sync/1.0.0`. The requesting node pulls the operations it is missing, one stream per round:
-
-1. **Request:** id of the unit, highest clock per author, and the position within incomplete operations.
-2. **Response:** a rejection (`NOT_HOSTED`, `UNIT_UNAVAILABLE`), or the highest clock per author of the responding node, followed by the operations.
-3. **Operations:** ordered by timestamp, thus in order and without gaps for each author. All parts, including part 0, are sent in chunks of up to 64 KiB with timestamp, part number, offset, and whether it is the last chunk of the part and of the operation.
-
-- [ ] Add the messages to `sync.proto`. Remove the unused `SignedOperationTransferProto`.
-- [ ] `SyncProtocol`: the exchange only. Share the watchdog and the chunking with `MessageProtocol`.
-- [ ] `SyncService`, responding: read the log in pages, starting at the first operation the requester is missing. Authors for which nothing is missing must not affect the start, otherwise a node which has been offline for long causes a scan of the whole log each time. Only send complete, verified operations, whether merged or not.
-- [ ] `SyncService`, requesting: write up to 1 MiB per transaction, as for messages. Calculate the content hash without holding the node lock; `OperationList.completeReceive` currently reads all parts while holding it.
-- [ ] Discard an invalid operation, end the round, and wait before using this peer again.
-- [ ] **Both sides prove that they host the user before anything is exchanged.** The responding node has to challenge the requester, as the operations contain private messages and contacts. This requires access to the `Connection` when handling an incoming stream; currently there is only `RemotePeer`.
-- [ ] When a node requests a unit, the responding node must challenge it again, even if it remembers that the node does not host the user (`UserProofProtocol` keeps this for five minutes): call `forgetNotHosted` for the requester before `hostedUsers`. Otherwise, a node which just imported the user can be rejected: the responding node might have asked it shortly before the import. A remembered positive proof can still be used.
-
-Tests:
-
-- Operations of all kinds arrive, including attachments larger than a chunk and empty texts.
-- An interrupted transfer continues at the same position, also with a third node.
-- A peer which does not host the user gets no data, neither does one reusing a proof of another connection.
-- A node is asked for a user it does not host, then imports the user and requests the unit on the same connection: the request is accepted at once.
-- Operations with an invalid signature are not merged.
-- A node forwards operations of a third node.
+Done, see [Sync Protocol](doc/core-concepts.md#sync-protocol). `NodeNetwork.sync.retrieve` retrieves the missing operations of a user from a connected node. It neither merges them, nor is it called yet. The tests are in `SyncServiceTest`.
 
 ### Step 3: Scheduling
 
-- [ ] `SyncAppCtrl`: a background thread, similar to `MessageDeliveryAppCtrl`. A round is started
-  - when the network starts, or a peer is discovered or connects
-  - about one second after a local operation, so several changes are combined
-  - when a retry is due after a failure, with increasing delay
-  - every few minutes, in case something was missed
-- [ ] The request also tells the responding node what the requester has. If the responding node is missing operations, it starts a round in the other direction. A separate notification is thus not required: a node with new operations simply starts a round. After receiving operations from one peer, start rounds with the others, so changes spread without a direct connection between all nodes.
-- [ ] Only one round per unit at a time, so an operation is not received twice.
-- [ ] Merge at the end of a round, and regularly during long ones.
+A node retrieves operations from one peer at a time, and cycles through all known peers. This is simple, and changes also spread through third nodes. As all operations come from a single peer in the order of their timestamps, an operation always arrives after those it builds upon.
+
+- [ ] `SyncAppCtrl`: a single background thread per node, similar to `MessageDeliveryAppCtrl`. For each peer, it calls `SyncService.retrieve` for all users hosted by both nodes, one after the other. Ask for the proofs of all users at once.
+- [ ] After a cycle, wait for about a minute. Start the next one early when a peer is discovered or connects. The cycle ensures that nothing is missed; quick updates are achieved by the notifications.
+- [ ] **Notify the other nodes of changes**, so they retrieve them at once. New protocol `/p2p-sync/unit-changed/1.0.0`, using `RequestProtocol`: contains the id of the unit and the highest clock per author, the response is empty.
+  - Sent about half a second after a local operation, so several changes are combined, and after operations have been received from another node, so changes spread through nodes without a direct connection.
+  - Sent to all peers which have proven that they host the user, at the same time and independent of the cycle. Thus neither a slow peer nor a running transfer delays it. At most one notification per peer is in progress; changes in the meantime lead to another one afterwards.
+  - The receiving node compares the clocks with its own. If it is missing something, the sender is the next peer it retrieves from, before continuing the cycle. Otherwise it does nothing, so nodes do not notify each other forever.
+  - It is only a hint: no operations are contained, and both nodes prove that they host the user when retrieving. A lost notification only causes a delay until the next cycle. Ignore notifications for unknown users, and from peers which are being skipped after a result `INVALID`.
+- [ ] Skip a peer for some time if it cannot be reached or a transfer fails, with increasing delay, and also if the result is `INVALID`. Discovering the peer again or receiving a notification from it ends the delay, except after `INVALID`.
+- [ ] Merge after retrieving from a peer, and regularly during long transfers. This also applies if the transfer was interrupted.
 - [ ] Trigger `Node.changed` after merging, and wake the message delivery: the merged operations can contain messages to be sent.
-- [ ] Start and stop it in `NodeNetwork`. Handle users being removed during a round.
+- [ ] Start and stop the controller in `NodeNetwork`. Stopping has to end a running transfer. Handle users being removed during a transfer.
 - [ ] Reduce how long the node lock is held when merging an operation from far back. Measured with a log of 10'000 small contacts: 1.2 s if all have to be replayed, 0.16 s for 1'000, 0.02 s for 10.
 
-Tests: changes propagate in both directions, and through a third node. Nodes which are up to date stop exchanging requests. One integration test uses mDNS, like `MessageDeliveryIT`.
+Tests:
+
+- Changes propagate in both directions without waiting for the next cycle, and through a third node if there is no direct connection.
+- A change arrives quickly at one node while the changed node is retrieving from another, slow one.
+- Several changes made shortly after each other lead to few notifications, and all of them arrive. If a notification is lost, the next cycle retrieves the change.
+- Nodes which are up to date stop sending notifications, and only exchange the requests of the cycle.
+- A peer which cannot be reached or sends invalid data does not prevent retrieving from the others.
+- An operation inserted before the position reached by a responding node does not lead to a gap, see [Avoiding Gaps](doc/core-concepts.md#avoiding-gaps).
+- One integration test uses mDNS, like `MessageDeliveryIT`.
 
 ### Step 4: Joining
 
@@ -79,6 +69,8 @@ Tests: import into an empty node; interrupt and restart while joining; use the u
 
 - If two nodes of a user receive the same message before synchronizing, each issues a receipt with its own receive time. The earlier operation determines the time shown.
 - Everybody who has the user key can author any operation, also in the name of another node. This cannot be prevented by synchronization.
+- A slow peer delays retrieving from the others: a peer which stopped responding for up to 30 seconds, and a large transfer until it is complete.
+- If an author is new to a node, or authors an operation after a long time, the responding node examines a large part of the log to find the operations. Only the timestamps are read.
 - If all other nodes hosting a user are lost, joining never completes.
 - Restoring an old copy of `node.db` can lead to duplicate timestamps, as the node has forgotten its latest operations.
 
@@ -86,3 +78,5 @@ Tests: import into an empty node; interrupt and restart while joining; use the u
 
 1. **Active nodes and truncation:** `ACKNOWLEDGE` operations, stable timestamp, snapshot transfer for joining, removing the content of deleted drafts, leaving. Consider adding nodes by an ordinary operation instead of exchanging versioned sets. As the operations of a node are retrieved in order, everybody would know the new node before the stable timestamp passes its first operation.
 2. **Participation list and shared folders**, using the same protocol and merge.
+3. **Retrieving from several peers concurrently**, if cycling through them turns out to be too slow. Has to preserve that operations arrive without gaps, and consider that they can arrive before those they build upon.
+4. **Use the `Proto` suffix for all protobuf messages**, as for those of the sync protocol. Still to be renamed in `sync.proto`: `UserProofRequest`, `UserProofResponse`, `MessageOffer`, `MessageChunk`, `DeliveryResponse`, `MessagePosition`, `DeliveryRejection` and `ContactProtoUpdate` (to `ContactUpdateProto`).

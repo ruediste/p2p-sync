@@ -35,9 +35,9 @@ import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
 import com.github.ruediste.p2psync.message.Message.SampleInvite;
+import com.github.ruediste.p2psync.node.MessageFraming;
 import com.github.ruediste.p2psync.node.NetworkConfig;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.RequestProtocol;
 import com.github.ruediste.p2psync.proto.Sync.DeliveryRejection;
 import com.github.ruediste.p2psync.proto.Sync.DeliveryResponse;
 import com.github.ruediste.p2psync.proto.Sync.MessageChunk;
@@ -273,23 +273,23 @@ public class MessageDeliveryTest {
         Host rejecting = startHost(hostKey, new RawProtocol(UserProofProtocol.PROTOCOL) {
             @Override
             public Void initResponder(P2PStream stream, String selectedProtocol) {
-                var request = RequestProtocol.readFrame(stream.getIn(), UserProofRequest.parser());
+                var request = MessageFraming.read(stream.getIn(), UserProofRequest.parser());
                 var verifier = stream.getRemotePeer().get();
                 var context = new UserProofs.Context(verifier.channelBinding(),
                         NodeId.fromPublicKey(verifier.publicKey()), NodeId.fromPublicKey(hostKey.publicKey()),
                         request.getNonce().toByteArray());
-                RequestProtocol.writeFrame(stream.getOut(), UserProofResponse.newBuilder()
+                MessageFraming.write(stream.getOut(), UserProofResponse.newBuilder()
                         .addProofs(UserProofs.create(context, bobKey)).build());
                 return super.initResponder(stream, selectedProtocol);
             }
         }, new RawProtocol(MessageProtocol.PROTOCOL) {
             @Override
             public Void initResponder(P2PStream stream, String selectedProtocol) {
-                RequestProtocol.readFrame(stream.getIn(), MessageOffer.parser());
-                RequestProtocol.writeFrame(stream.getOut(), DeliveryResponse.newBuilder()
+                MessageFraming.read(stream.getIn(), MessageOffer.parser());
+                MessageFraming.write(stream.getOut(), DeliveryResponse.newBuilder()
                         .setPosition(MessagePosition.getDefaultInstance()).build());
-                RequestProtocol.readFrame(stream.getIn(), MessageChunk.parser());
-                RequestProtocol.writeFrame(stream.getOut(), rejected(DeliveryRejection.TOO_LARGE));
+                MessageFraming.read(stream.getIn(), MessageChunk.parser());
+                MessageFraming.write(stream.getOut(), rejected(DeliveryRejection.TOO_LARGE));
                 return super.initResponder(stream, selectedProtocol);
             }
         });
@@ -327,13 +327,13 @@ public class MessageDeliveryTest {
         middle[0] = startHost(new RawProtocol(UserProofProtocol.PROTOCOL) {
             @Override
             public Void initResponder(P2PStream stream, String selectedProtocol) {
-                var request = RequestProtocol.readFrame(stream.getIn(), UserProofRequest.parser());
+                var request = MessageFraming.read(stream.getIn(), UserProofRequest.parser());
                 try (var forward = middle[0].newStream(
                         List.of(new RawProtocol(UserProofProtocol.PROTOCOL)), connect(middle[0], target))) {
-                    RequestProtocol.writeFrame(forward.getOut(), request);
-                    var response = RequestProtocol.readFrame(forward.getIn(), UserProofResponse.parser());
+                    MessageFraming.write(forward.getOut(), request);
+                    var response = MessageFraming.read(forward.getIn(), UserProofResponse.parser());
                     responses.add(response);
-                    RequestProtocol.writeFrame(stream.getOut(), response);
+                    MessageFraming.write(stream.getOut(), response);
                 }
                 stream.close();
                 return null;
@@ -395,8 +395,8 @@ public class MessageDeliveryTest {
     private static <T extends MessageLite> T exchange(Host client, Connection connection, String protocol,
             MessageLite request, Parser<T> parser) {
         try (var stream = client.newStream(List.of(new RawProtocol(protocol)), connection)) {
-            RequestProtocol.writeFrame(stream.getOut(), request);
-            return RequestProtocol.readFrame(stream.getIn(), parser);
+            MessageFraming.write(stream.getOut(), request);
+            return MessageFraming.read(stream.getIn(), parser);
         }
     }
 
@@ -408,17 +408,17 @@ public class MessageDeliveryTest {
         /** Sends the offer. */
         Transfer(Host client, Connection connection, MessageProto object) {
             stream = client.newStream(List.of(new RawProtocol(MessageProtocol.PROTOCOL)), connection);
-            RequestProtocol.writeFrame(stream.getOut(), MessageOffer.newBuilder().setSender(object.getSender())
+            MessageFraming.write(stream.getOut(), MessageOffer.newBuilder().setSender(object.getSender())
                     .setMessageId(object.getId()).setRecipient(object.getRecipient()).build());
             response = read();
         }
 
         DeliveryResponse read() {
-            return RequestProtocol.readFrame(stream.getIn(), DeliveryResponse.parser());
+            return MessageFraming.read(stream.getIn(), DeliveryResponse.parser());
         }
 
         void sendChunk(int part, byte[] data, int from, int to) {
-            RequestProtocol.writeFrame(stream.getOut(), MessageChunk.newBuilder().setPart(part)
+            MessageFraming.write(stream.getOut(), MessageChunk.newBuilder().setPart(part)
                     .setData(ByteString.copyFrom(data, from, to - from)).setLastOfPart(to == data.length).build());
         }
 
@@ -567,7 +567,7 @@ public class MessageDeliveryTest {
             try (var stream = client.newStream(List.of(new RawProtocol(MessageProtocol.PROTOCOL)), connection)) {
                 stream.getOut().write(data);
                 assertThrows(RuntimeException.class,
-                        () -> RequestProtocol.readFrame(stream.getIn(), DeliveryResponse.parser()));
+                        () -> MessageFraming.read(stream.getIn(), DeliveryResponse.parser()));
             }
         }
         assertThrows(RuntimeException.class, () -> proof(client, connection, request(8, bob)));

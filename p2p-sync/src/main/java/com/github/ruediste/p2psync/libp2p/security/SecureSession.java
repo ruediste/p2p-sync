@@ -25,6 +25,10 @@ public class SecureSession {
         return localId;
     }
 
+    public RemotePeer getRemotePeer() {
+        return remotePeer;
+    }
+
     public PeerId getRemoteId() {
         return remotePeer.id();
     }

@@ -83,7 +83,7 @@ final class DraftStore {
         attachments = new TypedBlobPartMap<>(storage, BLOBS_CONFIG, DraftAttachmentProto.parser());
         this.unit = unit;
         this.partialMessages = partialMessages;
-        operationParts = unit.operations.parts;
+        operationParts = unit.operations.log;
         shortAuthorIds = unit.shortAuthorIds;
     }
 

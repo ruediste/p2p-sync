@@ -20,7 +20,7 @@ public final class TestSyncUnits {
     /** All operations of a unit in order, including those which are not merged yet. */
     public static List<TimestampP2P> operations(OperationBasedSyncUnit<?> unit) {
         var result = new ArrayList<TimestampP2P>();
-        unit.operations.parts.forEach(result::add);
+        unit.operations.log.forEach(result::add);
         return result;
     }
 
@@ -39,18 +39,32 @@ public final class TestSyncUnits {
                     || timestamp.counter() <= target.receivedClock(timestamp.authorId()))
                 continue;
             transfer(source, target, timestamp);
-            if (!target.completeReceive(timestamp))
+            if (!completeReceive(target, timestamp))
                 throw new IllegalStateException("Invalid operation " + timestamp);
             count++;
         }
         return count;
     }
 
+    /**
+     * Verifies an operation after its data has been transferred, and completes or discards it.
+     *
+     * @return whether the operation is valid
+     */
+    public static boolean completeReceive(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp) {
+        boolean valid = unit.operations.verify(timestamp, unit.signingKey(timestamp));
+        if (valid)
+            unit.completeReceive(timestamp);
+        else
+            unit.discardReceive(timestamp);
+        return valid;
+    }
+
     /** Transfers the data of a single operation in chunks. */
     public static void transfer(OperationBasedSyncUnit<?> source, OperationBasedSyncUnit<?> target,
             TimestampP2P timestamp) {
-        for (int part : source.operations.parts.parts(timestamp)) {
-            byte[] data = source.operations.parts.read(timestamp, part, 0, Integer.MAX_VALUE);
+        for (int part : source.operations.log.parts(timestamp)) {
+            byte[] data = source.operations.log.read(timestamp, part, 0, Integer.MAX_VALUE);
             int offset = 0;
             do {
                 int end = Math.min(data.length, offset + CHUNK_SIZE);

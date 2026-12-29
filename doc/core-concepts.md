@@ -108,7 +108,7 @@ The `Timestamp`s are unique and used to order operations within a sync unit, or 
 
 ### Operation Parts
 
-An operation consists of a list of parts. Part 0 is the operation object, a protobuf message. It is small enough to be loaded into memory. It can be followed by data parts of any size, such as the attachments of a message or the content of a file. Their meaning depends on the operation.
+An operation consists of a list of parts. Part 0 is the operation object, a protobuf message. It is limited to 4 MiB, as it has to be loaded into memory. The limit applies when authoring an operation and when receiving one, so it has to be the same on all nodes. It can be followed by data parts of any size, such as the attachments of a message or the content of a file. Their meaning depends on the operation.
 
 Applying an operation does not read the data parts. If they become part of the state, they are copied by reference (see [Copying Blobs](data-storage.md#copying-blobs)).
 
@@ -199,7 +199,7 @@ This section describes how sync units which use operation based synchronization 
 
 This is implemented by `OperationBasedSyncUnit`, independent of the content of the sync unit. The subclasses define the state and how an operation is applied to it.
 
-Note: the protocol retrieving operations from other nodes is not implemented yet. Received data can be stored, verified and merged.
+Note: operations can be retrieved from other nodes and merged, but this is not started automatically yet.
 
 In order to incorporate operations received from other nodes, the state of the sync unit has to be reversed to a state before the new operations are applied. This is achieved by periodically keeping snapshots of state.
 
@@ -235,16 +235,75 @@ A snapshot shares its blocks with the current state. The current state in memory
 
 The goal of each node is to retrieve all operations of all other nodes. Operations are always retrieved in-order per peer node (ordered by the distributed clock), without gaps. Thus to keep track of the progress, a node simply has to keep track of the maximum operation retrieved per node. (Stored in the `ReceivedClocks`)
 
-To request operations from a peer, a node sends a list of node ids / clock pairs. The peer responds with the next operations (per node) which are stored on the peer.
+To request operations from a peer, a node sends a list of author ids / clock pairs. The peer responds with all later operations of each author which are stored on the peer, see [Sync Protocol](#sync-protocol).
 
 Retrieved data is written directly to the `OperationList`, so it does not have to be moved when the operation is merged. Until then, the operation has an entry in the `OperationReceiveStates`, mapping its timestamp to one of these states:
 
 - **receiving**: contains the part number and the offset within the part up to which the operation has been retrieved.
 - **ready**: the operation is complete and its signature has been verified, but it has not been merged yet.
 
-A peer responds with a list of operations. All operations but the last have to be complete. The data of the last operation may be truncated at any position in any part. The remaining data is requested from the same or another peer, starting at the position in the receive state. No further operations of a node are retrieved until its incomplete operation has been retrieved completely.
+A transfer can be interrupted at any position in any part of an operation. The remaining data is requested from the same or another peer, starting at the position in the receive state. No further operations of a node are retrieved until its incomplete operation has been retrieved completely.
 
 Once an operation is complete, its signature is verified. If it is valid, the operation becomes ready and the maximum retrieved clock value in the `ReceivedClocks` and the clock of the sync unit are updated. Otherwise, the operation is removed and retrieved again.
+
+### Sync Protocol
+
+The protocol `/p2p-sync/unit-sync/1.0.0` retrieves the operations a node is missing. One stream is used per transfer. The messages are protobuf messages, each preceded by its length (4 bytes, big endian).
+
+```mermaid
+sequenceDiagram
+    participant A as Requesting node
+    participant B as Responding node
+    A->>B: challenge to prove the user
+    B->>A: proof
+    A->>B: SyncRequestProto: unit, progress per author
+    B->>A: challenge to prove the user
+    A->>B: proof
+    B->>A: SyncStartProto: clocks
+    loop missing operations
+        B->>A: OperationChunkProto
+    end
+    B->>A: SyncEndProto
+```
+
+1. **Proofs.** Both nodes prove that they host the user, see [User Proofs](#user-proofs). The operations contain private messages and contacts, so nothing is sent to a node which did not prove it. A proof made earlier on the same connection is sufficient. If the requesting node did not host the user when it was challenged before, it is always challenged again, as the user could have been imported since.
+2. **Request.** It contains the id of the unit, and the progress for each author: the value from the `ReceivedClocks`, and the position within the following operation if it is incomplete. There is at most one per author, as the operations of an author are retrieved in order.
+3. **Start.** The responding node answers with its own `ReceivedClocks`, or with a reason for rejection.
+4. **Operations.** They are sent in the order of their timestamps, all parts in chunks of up to 64 KiB. Only complete, verified operations are sent, whether they are merged or not. Thus a node also forwards the operations of others.
+5. **End.** It allows distinguishing a complete transfer from an interrupted one.
+
+#### Avoiding Gaps
+
+Each node always has the operations of an author without gaps, up to the clock value in its `ReceivedClocks`. This has to be preserved by each transfer, even if it is interrupted. A gap would never be closed, as only operations after that clock value are requested. The requesting node cannot detect it either: the clock values of an author are not consecutive, since the clock also advances when operations of other authors are received.
+
+Sending the operations in the order of their timestamps is not sufficient, because the responding node can retrieve operations from a third node while sending. These are newer than the ones it already has of the same author, but not necessarily newer than those of other authors. They can therefore be inserted before the position reached in the log.
+
+For example, node B sends its operations to node A. The operations are shown as author:clock.
+
+| Step                                                                        | Log of B                                          | Sent to A                          |
+| --------------------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------- |
+| B starts sending                                                            | `C:30` `D:45` `D:50` `D:55`                       |                                    |
+| B has sent the operations up to `D:50`                                      | `C:30` `D:45` `D:50` `D:55`                       | `C:30` `D:45` `D:50`               |
+| B retrieves two operations of C, who authored `C:40` without knowing `D:45` | `C:30` **`C:40`** `D:45` `D:50` `D:55` **`C:60`** | `C:30` `D:45` `D:50`               |
+| B continues after `D:50`                                                    |                                                   | `C:30` `D:45` `D:50` `D:55` `C:60` |
+
+A would receive `C:60` without `C:40`, and set its clock value for C to 60. It would never request `C:40`.
+
+Therefore, the responding node reads its `ReceivedClocks` once at the start, and only sends operations up to these values. In the example, they are 30 for C and 55 for D, so neither `C:40` nor `C:60` is sent. A still has the value 30 for C afterwards, and retrieves both with the next request. All operations up to the values of the start were in the log from the beginning, so none of them can be inserted later.
+
+The values are also sent to the requesting node in the `SyncStartProto`. It rejects operations after them, and reports an error if any of the announced operations is missing at the end.
+
+Sending the operations of one author after the other would avoid the problem as well. However, this requires an additional index, and an interrupted transfer could leave operations without those they build upon, such as the change of a contact without its creation. When ordered by timestamp, these always come first.
+
+#### Incomplete and Invalid Operations
+
+If the position of an incomplete operation does not exist on the responding node, the data received so far cannot be valid. The operation is sent from the beginning.
+
+The requesting node verifies the content hash and the signature without holding the node lock. Up to 1 MiB is written per transaction. A larger operation is written in several steps, and read again to verify it. During this time, the requesting node sends a `SyncKeepAliveProto` every five seconds, as either node aborts a transfer after 30 seconds without progress.
+
+If an operation is not valid, or the response does not conform to the protocol, the transfer ends. The valid operations received before are kept. A unit only receives operations from one node at a time.
+
+The classes involved are `SyncProtocol`, `SyncService` for the requesting node, and `SyncResponseService` for the responding node.
 
 ### Log Truncation
 
