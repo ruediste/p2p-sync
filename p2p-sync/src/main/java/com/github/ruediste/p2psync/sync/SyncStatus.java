@@ -17,8 +17,19 @@ import java.time.Instant;
  *                      If no node hosting the user is known, a problem with any
  *                      other node is reported, as it could be the one hosting
  *                      the user.
+ * @param lostSupplier  the node from which a unit is being joined if it cannot
+ *                      be used at the moment, {@code null} otherwise. The user
+ *                      can wait for it, or switch to another one.
  */
-public record SyncStatus(int nodes, Transfer transfer, Instant lastCompleted, String problem) {
+public record SyncStatus(int nodes, Transfer transfer, Instant lastCompleted, String problem,
+        LostSupplier lostSupplier) {
+
+    /**
+     * @param nodeName       the name of the node
+     * @param otherAvailable whether another node hosting the user is known
+     */
+    public record LostSupplier(String nodeName, boolean otherAvailable) {
+    }
 
     /** What has been received during a transfer. The total amount is not known. */
     public record Transfer(int operations, long bytes) {

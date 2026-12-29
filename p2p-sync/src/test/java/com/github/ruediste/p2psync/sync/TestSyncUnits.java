@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
 import com.github.ruediste.p2psync.storage.TestSlotBlocks;
 import com.google.protobuf.MessageLite;
 
@@ -88,8 +89,18 @@ public final class TestSyncUnits {
      * @return whether the snapshot is valid
      */
     public static boolean transferSnapshot(OperationBasedSyncUnit<?> source, OperationBasedSyncUnit<?> target) {
+        return transferSnapshot(source, target, JoinSupplierProto.getDefaultInstance());
+    }
+
+    /**
+     * The same as
+     * {@link #transferSnapshot(OperationBasedSyncUnit, OperationBasedSyncUnit)},
+     * as if a peer had supplied the snapshot.
+     */
+    public static boolean transferSnapshot(OperationBasedSyncUnit<?> source, OperationBasedSyncUnit<?> target,
+            JoinSupplierProto supplier) {
         try (var reader = source.openBaseSnapshot()) {
-            target.startSnapshot(reader.id);
+            target.startSnapshot(reader.id, supplier);
             for (var chunk = reader.next(null); chunk != null; chunk = reader
                     .next(SnapshotReader.positionAfter(chunk)))
                 target.receiveSnapshot(List.of(chunk));

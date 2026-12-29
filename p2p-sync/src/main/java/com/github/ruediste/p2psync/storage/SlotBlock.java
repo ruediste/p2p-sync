@@ -25,6 +25,11 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
             this.constructor = constructor;
         }
 
+        /** Creates a block with empty references and values. */
+        public T newInstance() {
+            return constructor.get();
+        }
+
         @Override
         public List<BlockType.BlockRef> getReferencedBlocks(T value, DataStorage storage) {
             return value.slots.stream().flatMap(slot -> slot.getReferencedBlocks(storage).stream()).toList();

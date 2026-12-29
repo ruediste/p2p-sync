@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -25,6 +26,7 @@ import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Sync.AuthorProgressProto;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
@@ -59,6 +61,8 @@ public final class SyncService {
     private static final int MAX_CHANGES = 1000;
     /** How many operations are merged per transaction. */
     private static final int MERGE_OPERATIONS = 200;
+    /** How many operations are examined per transaction when truncating. */
+    private static final int TRUNCATE_OPERATIONS = 200;
     /** Between two merges while operations are being received. */
     private static final long MERGE_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(10);
 
@@ -109,6 +113,9 @@ public final class SyncService {
     private boolean retrieveAndMerge(Connection connection, UserId user, RetrievalObserver observer) {
         UserSyncUnit unit = node.read(() -> node.findAnyUserSyncUnit(user));
         if (unit == null)
+            return true;
+        var remote = ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes());
+        if (requiredSupplier(user).filter(supplier -> !supplier.getPeerId().equals(remote)).isPresent())
             return true;
         SyncResult result;
         try {
@@ -165,6 +172,32 @@ public final class SyncService {
         merged.trigger(unit.owner);
     }
 
+    /**
+     * The node supplying a unit which is being joined, see
+     * {@link OperationBasedSyncUnit#joinSupplier()}. Empty if the unit is
+     * available,
+     * no node has started yet, or the user has agreed to use another one.
+     */
+    Optional<JoinSupplierProto> requiredSupplier(UserId user) {
+        return node.read(() -> {
+            UserSyncUnit unit = node.findAnyUserSyncUnit(user);
+            if (unit == null || !unit.isJoining())
+                return Optional.empty();
+            var supplier = unit.joinSupplier();
+            return supplier.getPeerId().isEmpty() || supplier.getSwitchAllowed() ? Optional.empty()
+                    : Optional.of(supplier);
+        });
+    }
+
+    /** See {@link OperationBasedSyncUnit#allowOtherSupplier()}. */
+    void allowOtherSupplier(UserId user) {
+        node.modify(() -> {
+            UserSyncUnit unit = node.findAnyUserSyncUnit(user);
+            if (unit != null && unit.isJoining())
+                unit.allowOtherSupplier();
+        });
+    }
+
     /** Merges the operations of all users which have been received before. */
     void mergeAll() {
         node.read(() -> node.allUserSyncUnits().map(unit -> unit.owner).toList()).forEach(this::merge);
@@ -205,6 +238,22 @@ public final class SyncService {
                 if (unit != null && unit.needsAcknowledgment())
                     unit.acknowledge(System.currentTimeMillis());
             });
+        }
+    }
+
+    /**
+     * Removes the operations which are not needed anymore from the logs of all
+     * users, see {@link OperationBasedSyncUnit#truncate}.
+     */
+    void truncateAll() {
+        List<UserSyncUnit> units = node.read(() -> node.userSyncUnits()
+                .filter(UserSyncUnit::needsTruncation).toList());
+        for (UserSyncUnit unit : units) {
+            // ends if the user is removed
+            while (node.modifySilently(
+                    () -> node.findUserSyncUnit(unit.owner) == unit && unit.truncate(TRUNCATE_OPERATIONS)))
+                // see merge()
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
         }
     }
 

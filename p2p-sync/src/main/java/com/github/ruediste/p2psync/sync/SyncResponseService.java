@@ -17,6 +17,7 @@ import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
@@ -79,8 +80,15 @@ public final class SyncResponseService {
     void respond(SyncRequestProto request, Predicate<UserId> provesUser, Consumer<SyncResponseProto> responseSender) {
         UserSyncUnit unit = access.requestedUnit(request.getUnitId(), provesUser, reason -> responseSender
                 .accept(SyncResponseProto.newBuilder().setRejected(reason).build()));
-        if (unit != null)
-            new ResponseSender(unit, request, responseSender).send();
+        if (unit == null)
+            return;
+        var sender = new ResponseSender(unit, request, responseSender);
+        if (!sender.start()) {
+            responseSender.accept(
+                    SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_TRUNCATED).build());
+            return;
+        }
+        sender.send();
     }
 
     /** Sends the missing operations. */
@@ -94,7 +102,7 @@ public final class SyncResponseService {
          * meantime can be before those already sent, so sending a later one of the same
          * author would leave a gap.
          */
-        private final Map<AuthorId, Long> clocks;
+        private Map<AuthorId, Long> clocks;
 
         ResponseSender(UserSyncUnit unit, SyncRequestProto request, Consumer<SyncResponseProto> responseSender) {
             this.unit = unit;
@@ -106,7 +114,26 @@ public final class SyncResponseService {
                     positions.put(new TimestampP2P(progress.getIncomplete().getClock(), author),
                             progress.getIncomplete());
             }
-            clocks = read(unit::receivedClocks);
+        }
+
+        /**
+         * Has to be called first. Operations missing on the other node are not removed
+         * while sending: either this node waits for its acknowledgment, or it does not
+         * know the other one yet, which then got all removable operations while
+         * joining,
+         * see {@link OperationBasedSyncUnit#joinSupplier()}.
+         *
+         * @return false if some of the missing operations have been removed. Sending
+         *         the
+         *         others would leave a gap.
+         */
+        boolean start() {
+            return read(() -> {
+                if (unit.isTruncatedAfter(requesterClocks))
+                    return false;
+                clocks = unit.receivedClocks();
+                return true;
+            });
         }
 
         void send() {

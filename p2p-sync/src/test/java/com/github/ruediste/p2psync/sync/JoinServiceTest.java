@@ -262,7 +262,8 @@ public class JoinServiceTest {
      * meantime, the other nodes have changes and acknowledge them. Verifies that
      * only the remaining data is sent, as the new node keeps the base snapshot from
      * advancing. Then does the same with a further node, which continues with
-     * another supplying node having a snapshot at the same operation. Verifies that
+     * another supplying node having a snapshot at the same operation, as agreed by
+     * the user. Verifies that
      * the transfer starts again, as the short author ids can differ.
      */
     @Test
@@ -291,6 +292,8 @@ public class JoinServiceTest {
             assertEquals(continued ? state.getPosition().getOffset() : 0, first.getOffset());
             assertEquals(continued ? state.getPosition().getTree() : 0, first.getTree());
 
+            if (!continued)
+                node.modify(() -> unit(node).allowOtherSupplier());
             sync(node, source);
             assertTrue(node.hasUserSyncUnit(alice));
             assertEquals(contacts(source), contacts(node));
@@ -298,37 +301,72 @@ public class JoinServiceTest {
         }
     }
 
+    /** Lets a node receive the snapshot, but not the later operations. */
+    private void receiveSnapshot(Node node, Node source) {
+        var joinService = new JoinService(node, node.network().userProofs,
+                new JoinProtocol(new JoinResponseService(node), node.network().userProofs));
+        Connection connection = connect(node, source);
+        node.network().userProofs.hostedUsers(connection, List.of(alice));
+        assertEquals(SyncResult.Status.COMPLETED, joinService.join(connection, unit(node), bytes -> {
+        }).status());
+        assertTrue(joinState(node).getSnapshotReceived());
+    }
+
     /**
-     * The node which supplied the snapshot is lost before the operation adding the
-     * new node was retrieved. Verifies that the unit does not become available yet,
-     * also after a restart, and that joining is completed by another node without
-     * transferring the snapshot again.
+     * The node which supplied the snapshot is lost before the later operations have
+     * been retrieved. Verifies that another node is not used, also after a restart,
+     * until the user agrees to it, and that the new node then has the state of the
+     * other one, without the contact which only the lost node had.
      */
     @Test
-    void supplyingNodeIsLost() throws Exception {
+    void userCanSwitchToAnotherSupplier() throws Exception {
         Node a = startFirst();
         createContact(a, "1");
         Node b = startJoining("b");
         sync(b, a);
+        createContact(a, "lost");
         Node c = startJoining("c");
-        var joinService = new JoinService(c, c.network().userProofs, new JoinProtocol(new JoinResponseService(c),
-                c.network().userProofs));
-        Connection connection = connect(c, a);
-        c.network().userProofs.hostedUsers(connection, List.of(alice));
-        assertEquals(SyncResult.Status.COMPLETED, joinService.join(connection, unit(c), bytes -> {
-        }).status());
+        receiveSnapshot(c, a);
         a.close();
         Node c2 = start("c");
-        assertTrue(joinState(c2).getSnapshotReceived());
-        assertFalse(c2.hasUserSyncUnit(alice));
-        assertEquals(2, respond(b, unit(c2).authorId, joinState(c2)).size());
-
+        assertEquals(a.name(), unit(c2).joinSupplier().getNodeName());
         createContact(b, "2");
+        sync(c2, b);
+        assertFalse(c2.hasUserSyncUnit(alice));
+        assertTrue(joinState(c2).getSnapshotReceived());
+
+        c2.modify(() -> unit(c2).allowOtherSupplier());
+        assertTrue(joinState(c2).getSnapshotReceived()); // nothing has been discarded yet
         sync(c2, b);
         assertTrue(c2.hasUserSyncUnit(alice));
         assertEquals(List.of("1", "2"), contacts(c2));
         createContact(c2, "3");
         sync(b, c2);
+        assertEquals(List.of("1", "2", "3"), contacts(b));
+    }
+
+    /**
+     * The user agrees to use another node, but the one which supplied the snapshot
+     * returns first. Verifies that joining is completed using the snapshot received
+     * before, and that the other nodes accept the changes of the new one.
+     */
+    @Test
+    void joiningContinuesIfSupplierReturnsFirst() {
+        Node a = startFirst();
+        createContact(a, "1");
+        Node b = startJoining("b");
+        sync(b, a);
+        Node c = startJoining("c");
+        receiveSnapshot(c, a);
+        var snapshots = c.read(() -> TestSyncUnits.snapshots(unit(c)));
+        c.modify(() -> unit(c).allowOtherSupplier());
+        createContact(a, "2");
+        sync(c, a);
+        assertTrue(c.hasUserSyncUnit(alice));
+        assertEquals(snapshots.getFirst(), c.read(() -> unit(c).baseSnapshot()));
+        assertEquals(List.of("1", "2"), contacts(c));
+        createContact(c, "3");
+        sync(b, c);
         assertEquals(List.of("1", "2", "3"), contacts(b));
     }
 

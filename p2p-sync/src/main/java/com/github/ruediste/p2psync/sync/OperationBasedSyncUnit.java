@@ -17,6 +17,7 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.proto.Sync.CommonOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.JoinStateProto;
+import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Sync.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SnapshotIdProto;
@@ -25,7 +26,6 @@ import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
-import com.github.ruediste.p2psync.storage.BlockType;
 import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
@@ -36,6 +36,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock.BytesSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.IntSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.LongSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
+import com.github.ruediste.p2psync.storage.SlotBlock.SlotBlockType;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
@@ -71,17 +72,18 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     private static final long MAX_CLOCK = Long.MAX_VALUE / 2;
 
     /**
-     * The storage format of {@link #receivedClocks}
+     * The storage format of {@link #receivedClocks} and {@link #truncatedClocks}.
      */
-    private static final BTreeConfig<AuthorId, Long> RECEIVED_CLOCKS_CONFIG = BTreeConfig.create(Area.META,
+    private static final BTreeConfig<AuthorId, Long> CLOCKS_CONFIG = BTreeConfig.create(Area.META,
             AuthorId.KEY_TYPE, BTreeConfig.valueType(DataStorage.LONG_SERIALIZER));
 
     /**
      * The type of the block referencing the state, and of the tree containing the
      * snapshots.
      */
-    protected record StateType<S>(BlockType<S> blockType, BTreeConfig<TimestampP2P, Long> snapshotTreeConfig) {
-        public StateType(BlockType<S> blockType) {
+    protected record StateType<S extends SlotBlock<S>>(SlotBlockType<S> blockType,
+            BTreeConfig<TimestampP2P, Long> snapshotTreeConfig) {
+        public StateType(SlotBlockType<S> blockType) {
             this(blockType, BTreeConfig.create(Area.META, TimestampP2P.KEY_TYPE, ValueType.blockRef(blockType)));
         }
     }
@@ -104,6 +106,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         private final RefSlot operations;
         private final RefSlot receiveStates;
         private final RefSlot receivedClocks;
+        private final RefSlot truncatedClocks;
         private final RefSlot snapshotTree;
         private final IntSlot operationsSinceSnapshot;
         private final RefSlot currentState;
@@ -115,11 +118,13 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         private final LongSlot guidCounter;
         private final BoolSlot joining;
         private final BytesSlot joinState;
+        private final BytesSlot joinSupplier;
 
         public Slots(SlotBlock<?> block, StateType<?> stateType) {
             operations = block.refSlot(OperationList.OPERATIONS_CONFIG);
             receiveStates = block.refSlot(OperationList.RECEIVE_STATES_CONFIG);
-            receivedClocks = block.refSlot(RECEIVED_CLOCKS_CONFIG);
+            receivedClocks = block.refSlot(CLOCKS_CONFIG);
+            truncatedClocks = block.refSlot(CLOCKS_CONFIG);
             snapshotTree = block.refSlot(stateType.snapshotTreeConfig);
             operationsSinceSnapshot = block.intSlot();
             currentState = block.refSlot(stateType.blockType);
@@ -131,6 +136,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             guidCounter = block.longSlot();
             joining = block.boolSlot();
             joinState = block.bytesSlot();
+            joinSupplier = block.bytesSlot();
         }
     }
 
@@ -159,6 +165,14 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      */
     private final BTree<AuthorId, Long> receivedClocks;
 
+    /**
+     * For each author, the clock value of the last operation which has been removed
+     * from the log, see {@link #truncate}. All earlier ones have been removed too.
+     * After joining, these are the operations contained in the snapshot, which have
+     * never been in the log.
+     */
+    private final BTree<AuthorId, Long> truncatedClocks;
+
     /** The state after applying the operation used as key, and all earlier ones. */
     final BTree<TimestampP2P, Long> snapshotTree;
 
@@ -177,8 +191,20 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     private boolean joining;
     /** What has been received of the snapshot, only relevant while joining. */
     private JoinStateProto joinState = JoinStateProto.getDefaultInstance();
+    /** See {@link #joinSupplier()}. */
+    private JoinSupplierProto joinSupplier = JoinSupplierProto.getDefaultInstance();
     /** The number of {@link SnapshotReader}s which are open. */
     private final AtomicInteger snapshotReaders = new AtomicInteger();
+
+    /**
+     * The clock values up to which the operations of each author are removed by the
+     * truncation in progress or the last one, {@code null} if there was none since
+     * the unit was loaded.
+     */
+    private Map<AuthorId, Long> truncationLimits;
+    /** The last operation examined, {@code null} before the first one. */
+    private TimestampP2P truncationPosition;
+    private boolean truncationComplete;
 
     /** Whether the unit has been modified since it was last saved. */
     private boolean changed;
@@ -219,7 +245,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         operations = new OperationList(storage);
         shortAuthorIds = new ShortAuthorIdMap(storage);
         activeNodes = new ActiveNodeStore(storage);
-        receivedClocks = new BTree<>(storage, RECEIVED_CLOCKS_CONFIG, 0);
+        receivedClocks = new BTree<>(storage, CLOCKS_CONFIG, 0);
+        truncatedClocks = new BTree<>(storage, CLOCKS_CONFIG, 0);
         snapshotTree = new BTree<>(storage, stateType.snapshotTreeConfig, 0);
     }
 
@@ -320,6 +347,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         operations.log.setRootOffset(slots.operations.blockOffset);
         operations.receiveStates.rootOffset = slots.receiveStates.blockOffset;
         receivedClocks.rootOffset = slots.receivedClocks.blockOffset;
+        truncatedClocks.rootOffset = slots.truncatedClocks.blockOffset;
         snapshotTree.rootOffset = slots.snapshotTree.blockOffset;
         operationsSinceSnapshot = slots.operationsSinceSnapshot.value;
         shortAuthorIds.forward.rootOffset = slots.shortAuthorIds.blockOffset;
@@ -330,6 +358,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         joining = slots.joining.value;
         try {
             joinState = JoinStateProto.parseFrom(slots.joinState.value);
+            joinSupplier = JoinSupplierProto.parseFrom(slots.joinSupplier.value);
         } catch (InvalidProtocolBufferException e) {
             throw new IllegalStateException("Invalid stored object", e);
         }
@@ -344,6 +373,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         slots.operations.blockOffset = operations.log.rootOffset();
         slots.receiveStates.blockOffset = operations.receiveStates.rootOffset;
         slots.receivedClocks.blockOffset = receivedClocks.rootOffset;
+        slots.truncatedClocks.blockOffset = truncatedClocks.rootOffset;
         slots.snapshotTree.blockOffset = snapshotTree.rootOffset;
         slots.operationsSinceSnapshot.value = operationsSinceSnapshot;
         slots.currentState.blockOffset = storage.writeNewBlock(currentState());
@@ -355,6 +385,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         slots.guidCounter.value = guidCounter;
         slots.joining.value = joining;
         slots.joinState.value = joinState.toByteArray();
+        slots.joinSupplier.value = joinSupplier.toByteArray();
         // the block written above references the state now
         releaseCurrentStateBlock();
     }
@@ -417,6 +448,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             throw new IllegalStateException("This node has not been added to the sync unit");
         joining = false;
         joinState = JoinStateProto.getDefaultInstance();
+        joinSupplier = JoinSupplierProto.getDefaultInstance();
         changed = true;
         advanceBaseSnapshot();
     }
@@ -448,11 +480,10 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         TimestampP2P base = baseSnapshot();
         var clocks = new HashMap<AuthorId, Long>();
         receivedClocks.forEach((author, clock) -> {
-            // No operation before the base can arrive anymore. This is the highest clock
-            // value of the author which is not after the base.
-            long limit = author.compareTo(base.authorId()) <= 0 ? base.counter() : base.counter() - 1;
-            if (Math.min(clock, limit) > 0)
-                clocks.put(author, Math.min(clock, limit));
+            // no operation before the base can arrive anymore
+            long limit = Math.min(clock, highestClock(author, base));
+            if (limit > 0)
+                clocks.put(author, limit);
         });
         var id = SnapshotIdProto.newBuilder().setTimestamp(base.toProto())
                 .setAuthorId(ByteString.copyFrom(authorId.bytes())).build();
@@ -461,30 +492,84 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         return new SnapshotReader(id, clocks, shortAuthorIds, trees, snapshotReaders::decrementAndGet);
     }
 
+    /** The highest clock value of an author which is not after the timestamp. */
+    private static long highestClock(AuthorId author, TimestampP2P timestamp) {
+        return author.compareTo(timestamp.authorId()) <= 0 ? timestamp.counter() : timestamp.counter() - 1;
+    }
+
     /** What a joining unit has received so far. */
     final JoinStateProto joinState() {
         return joinState;
     }
 
     /**
-     * Prepares for receiving a snapshot from the beginning. Discards what has been
-     * received of another one. The state remains incomplete until
-     * {@link #completeSnapshot} is called.
+     * The node which has added this one, and supplies the snapshot and the later
+     * operations until the unit is available. The peer id is empty if there is none
+     * yet.
+     *
+     * <p>
+     * No other node is used while joining. The others might not know this node yet.
+     * They would not wait for its acknowledgments, so they could have removed
+     * operations it is missing. But they can only have removed operations which the
+     * supplier had when it added this node. Therefore, nothing is missing once
+     * everything has been retrieved from the supplier.
      */
-    final void startSnapshot(SnapshotIdProto id) {
-        discardSnapshot();
-        joinState = JoinStateProto.newBuilder().setSnapshot(id).build();
+    public final JoinSupplierProto joinSupplier() {
+        return joinSupplier;
     }
 
-    /** Removes what has been received of a snapshot which is not complete. */
-    final void discardSnapshot() {
-        if (!joining || joinState.getSnapshotReceived() || operations.log.higherKey(null) != null)
-            throw new IllegalStateException("No snapshot can be received");
+    /**
+     * Allows joining using another node than the {@link #joinSupplier()}. What has
+     * been received is only discarded once another one sends a snapshot, so joining
+     * continues if the supplier returns first.
+     */
+    public final void allowOtherSupplier() {
+        if (joinSupplier.getPeerId().isEmpty())
+            return;
+        joinSupplier = joinSupplier.toBuilder().setSwitchAllowed(true).build();
         changed = true;
-        // empty, as the unit is joining
-        setCurrentState(readSnapshot(INITIAL_SNAPSHOT));
+    }
+
+    /**
+     * Has to be called when joining continues with the same supplier.
+     */
+    final void continueWithSupplier() {
+        joinSupplier = joinSupplier.toBuilder().clearSwitchAllowed().build();
+        changed = true;
+    }
+
+    /**
+     * Prepares for receiving a snapshot from the beginning. Discards everything
+     * received before, also from another node. The state remains incomplete until
+     * {@link #completeSnapshot} is called.
+     */
+    final void startSnapshot(SnapshotIdProto id, JoinSupplierProto supplier) {
+        discardJoining();
+        joinState = JoinStateProto.newBuilder().setSnapshot(id).build();
+        joinSupplier = supplier;
+    }
+
+    /**
+     * Discards everything received while joining, including a complete snapshot and
+     * the later operations. Afterwards, any node can supply the unit.
+     */
+    final void discardJoining() {
+        if (!joining)
+            throw new IllegalStateException("The unit is not being joined");
+        changed = true;
+        activeMerger = null;
+        operations.log.setRootOffset(0);
+        operations.receiveStates.rootOffset = 0;
+        receivedClocks.rootOffset = 0;
+        truncatedClocks.rootOffset = 0;
+        snapshotTree.rootOffset = 0;
+        operationsSinceSnapshot = 0;
+        lastApplied = null;
         shortAuthorIds.clear();
+        setCurrentState(stateType.blockType.newInstance());
+        snapshotTree.put(INITIAL_SNAPSHOT, storage.writeNewBlock(currentState()));
         joinState = JoinStateProto.getDefaultInstance();
+        joinSupplier = JoinSupplierProto.getDefaultInstance();
     }
 
     /**
@@ -555,6 +640,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         changed = true;
         restoreDerivedValues();
         clocks.forEach(receivedClocks::put);
+        // Only their effect is known, so they cannot be sent to other nodes. The clocks
+        // of the snapshot can be higher than the last operation. Using them would
+        // reject
+        // requests of nodes which are not missing anything.
+        activeNodes.lastClocks().forEach(truncatedClocks::put);
         clock = Math.max(clock, timestamp.counter());
         snapshotTree.remove(INITIAL_SNAPSHOT);
         createSnapshot(timestamp);
@@ -957,15 +1047,16 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * The latest operation contained in the current state. If it is not in the
-     * operation list, the {@link #baseSnapshot()}: this is the state then.
+     * The latest operation contained in the current state. If there is none after
+     * the {@link #baseSnapshot()}, this is the state.
      */
     private TimestampP2P lastApplied() {
         if (lastApplied == null) {
             lastApplied = operations.log.lowerKey(null);
             while (lastApplied != null && operations.receiveStates.contains(lastApplied))
                 lastApplied = operations.log.lowerKey(lastApplied);
-            if (lastApplied == null)
+            // the later operations contained in the base snapshot can have been removed
+            if (lastApplied == null || lastApplied.compareTo(baseSnapshot()) < 0)
                 lastApplied = baseSnapshot();
         }
         return lastApplied;
@@ -973,11 +1064,99 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
 
     private void applyAndCount(TimestampP2P timestamp, ByteString data) {
         var common = commonOperation(data);
+        // Once the nodes have acknowledged the last change, the base snapshot can
+        // advance
+        // to this one. The last acknowledgment itself never becomes stable, as it is
+        // not
+        // acknowledged again.
+        if (common != null && common.hasAcknowledge() && operationsSinceSnapshot > 0)
+            createSnapshot(lastApplied());
         if (activeNodes.apply(timestamp, common) && common == null)
             applyOperation(timestamp, data);
         lastApplied = timestamp;
         if (++operationsSinceSnapshot >= SNAPSHOT_INTERVAL)
             createSnapshot(timestamp);
+    }
+
+    // ------------------------------------------------------------------
+    // Truncation
+    // ------------------------------------------------------------------
+
+    /**
+     * Whether operations can be removed from the log, or the base snapshot can be
+     * advanced to make this possible.
+     */
+    public final boolean needsTruncation() {
+        // an operation which is not merged yet could add a node
+        if (joining || canMerge())
+            return false;
+        if (snapshotReaders.get() == 0 && (isStateStable() || !latestStableSnapshot().equals(baseSnapshot())))
+            return true;
+        TimestampP2P first = operations.log.higherKey(null);
+        return first != null && first.compareTo(baseSnapshot()) <= 0
+                && !(truncationComplete && currentTruncationLimits().equals(truncationLimits));
+    }
+
+    /**
+     * Removes the operations which are not needed anymore: they are not after the
+     * {@link #baseSnapshot()}, so they are never replayed, and all active nodes
+     * have
+     * acknowledged them, so none of them is going to request them. This also frees
+     * the content of messages which have been deleted. Works in steps, so the node
+     * lock is not held for long. Has to be called until it returns false.
+     *
+     * @param maxOperations how many operations to examine
+     * @return whether there are more operations to examine
+     */
+    public final boolean truncate(int maxOperations) {
+        if (!needsTruncation())
+            return false;
+        // a unit with a single node, or which is rarely changed, is not merged
+        advanceBaseSnapshot();
+        var limits = currentTruncationLimits();
+        if (truncationComplete || !limits.equals(truncationLimits)) {
+            truncationLimits = limits;
+            truncationPosition = null;
+            truncationComplete = false;
+        }
+        TimestampP2P base = baseSnapshot();
+        for (int i = 0; i < maxOperations; i++) {
+            TimestampP2P next = operations.log.higherKey(truncationPosition);
+            if (next == null || next.compareTo(base) > 0) {
+                truncationComplete = true;
+                return false;
+            }
+            truncationPosition = next;
+            if (next.counter() <= limits.getOrDefault(next.authorId(), 0L)) {
+                changed = true;
+                operations.log.remove(next);
+                truncatedClocks.put(next.authorId(), next.counter());
+            }
+        }
+        return true;
+    }
+
+    /** The clock values up to which operations can be removed. */
+    private Map<AuthorId, Long> currentTruncationLimits() {
+        var result = new HashMap<AuthorId, Long>();
+        TimestampP2P base = baseSnapshot();
+        receivedClocks.forEach((author, clock) -> result.put(author,
+                Math.min(highestClock(author, base), activeNodes.acknowledgedByOthers(author, authorId))));
+        return result;
+    }
+
+    /**
+     * Whether operations following the given ones are not in the log anymore, or
+     * never have been as this node joined later.
+     *
+     * @param clocks the {@link #receivedClocks()} of another node
+     */
+    public final boolean isTruncatedAfter(Map<AuthorId, Long> clocks) {
+        for (var entry : truncatedClocks) {
+            if (entry.value > clocks.getOrDefault(entry.key, 0L))
+                return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------
@@ -1017,25 +1196,38 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     private void advanceBaseSnapshot() {
         if (joining || snapshotReaders.get() > 0 || canMerge())
             return;
-        long stableClock = stableClock();
         // otherwise, the base of a unit which is rarely changed would remain far behind
-        if (operationsSinceSnapshot > 0 && lastApplied().counter() <= stableClock)
+        if (isStateStable())
             createSnapshot(lastApplied());
-        // all timestamps with the stable clock value are lower than this
-        var base = snapshotTree.lowerEntry(
-                new TimestampP2P(stableClock + 1, AuthorId.fromBytes(new byte[AuthorId.LENGTH])));
-        // there is none if a node has been added which has not authored anything yet
-        if (base == null || base.key.equals(baseSnapshot()))
+        TimestampP2P base = latestStableSnapshot();
+        if (base.equals(baseSnapshot()))
             return;
         changed = true;
-        for (var older = snapshotTree.lowerEntry(base.key); older != null; older = snapshotTree
-                .lowerEntry(base.key))
+        for (var older = snapshotTree.lowerEntry(base); older != null; older = snapshotTree.lowerEntry(base))
             snapshotTree.remove(older.key);
         // only exist if an author is not active or did not adhere to the order
         for (var timestamp : incompleteOperations().keySet()) {
-            if (timestamp.compareTo(base.key) <= 0)
+            if (timestamp.compareTo(base) <= 0)
                 operations.discardReceive(timestamp);
         }
+    }
+
+    /** The latest snapshot before which no operation can arrive anymore. */
+    private TimestampP2P latestStableSnapshot() {
+        // all timestamps with the stable clock value are lower than this
+        var result = snapshotTree.lowerEntry(
+                new TimestampP2P(stableClock() + 1, AuthorId.fromBytes(new byte[AuthorId.LENGTH])));
+        // there is none if a node has been added which has not authored anything yet
+        return result == null ? baseSnapshot() : result.key;
+    }
+
+    /**
+     * Whether no operation before the current state can arrive anymore, and there
+     * is
+     * no snapshot of it yet.
+     */
+    private boolean isStateStable() {
+        return operationsSinceSnapshot > 0 && lastApplied().counter() <= stableClock();
     }
 
     /** Reads the state of an existing snapshot from the storage. */

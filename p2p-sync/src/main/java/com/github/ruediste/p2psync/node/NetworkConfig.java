@@ -17,24 +17,26 @@ import java.util.Objects;
  *                            from the other nodes, or {@code null} to neither
  *                            retrieve them automatically nor notify the others
  *                            of changes
- * @param acknowledgmentDelay how long to wait for further operations before
- *                            acknowledging those merged. Not used if {@code
- *                            syncInterval} is {@code null}
+ * @param logMaintenanceDelay how long to wait for further changes before
+ *                            acknowledging the operations merged and removing
+ *                            old
+ *                            ones. Neither is done if {@code syncInterval} is
+ *                            {@code null}
  */
 public record NetworkConfig(String listenAddress, boolean discoverPeers, InetAddress mdnsAddress,
-        Duration syncInterval, Duration acknowledgmentDelay) {
+        Duration syncInterval, Duration logMaintenanceDelay) {
     private static final Duration DEFAULT_SYNC_INTERVAL = Duration.ofMinutes(1);
-    private static final Duration DEFAULT_ACKNOWLEDGMENT_DELAY = Duration.ofMinutes(1);
+    private static final Duration DEFAULT_LOG_MAINTENANCE_DELAY = Duration.ofMinutes(1);
 
     public NetworkConfig {
         Objects.requireNonNull(listenAddress, "listenAddress");
-        Objects.requireNonNull(acknowledgmentDelay, "acknowledgmentDelay");
+        Objects.requireNonNull(logMaintenanceDelay, "logMaintenanceDelay");
     }
 
-    /** Uses the default {@link #acknowledgmentDelay}. */
+    /** Uses the default {@link #logMaintenanceDelay}. */
     public NetworkConfig(String listenAddress, boolean discoverPeers, InetAddress mdnsAddress,
             Duration syncInterval) {
-        this(listenAddress, discoverPeers, mdnsAddress, syncInterval, DEFAULT_ACKNOWLEDGMENT_DELAY);
+        this(listenAddress, discoverPeers, mdnsAddress, syncInterval, DEFAULT_LOG_MAINTENANCE_DELAY);
     }
 
     /** Listens on all interfaces and discovers the nodes of the local network. */
@@ -49,11 +51,11 @@ public record NetworkConfig(String listenAddress, boolean discoverPeers, InetAdd
 
     /** The same configuration with another {@link #syncInterval}. */
     public NetworkConfig withSyncInterval(Duration interval) {
-        return new NetworkConfig(listenAddress, discoverPeers, mdnsAddress, interval, acknowledgmentDelay);
+        return new NetworkConfig(listenAddress, discoverPeers, mdnsAddress, interval, logMaintenanceDelay);
     }
 
-    /** The same configuration with another {@link #acknowledgmentDelay}. */
-    public NetworkConfig withAcknowledgmentDelay(Duration delay) {
+    /** The same configuration with another {@link #logMaintenanceDelay}. */
+    public NetworkConfig withLogMaintenanceDelay(Duration delay) {
         return new NetworkConfig(listenAddress, discoverPeers, mdnsAddress, syncInterval, delay);
     }
 }

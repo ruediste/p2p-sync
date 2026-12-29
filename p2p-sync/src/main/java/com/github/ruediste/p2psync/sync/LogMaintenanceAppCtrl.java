@@ -7,52 +7,54 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.node.Node;
 
 /**
- * Decides when the operations of other nodes are acknowledged, see
- * {@code doc/core-concepts.md}. After operations have been merged, it waits for
- * some time, so many changes cause a single acknowledgment. The
- * {@link SyncService} determines what has to be acknowledged.
+ * Decides when the operations of other nodes are acknowledged, and when old
+ * operations are removed from the log, see {@code doc/core-concepts.md}. After
+ * a change, it waits for some time, so many changes are handled at once. The
+ * {@link SyncService} determines what has to be done.
  *
  * <p>
  * An acknowledgment tells the other nodes which operations this node has
  * received. Once all active nodes have acknowledged an operation, nobody has to
  * retrieve it anymore, and no operation authored without knowing it can arrive.
- * This will be used to remove old operations from the log, and the content of
- * deleted messages and drafts with them. Neither is implemented yet.
+ * Therefore it can be removed, which also frees the content of deleted messages
+ * and drafts.
  */
-public final class AcknowledgmentAppCtrl {
-    private static final Logger LOG = LoggerFactory.getLogger(AcknowledgmentAppCtrl.class);
+public final class LogMaintenanceAppCtrl {
+    private static final Logger LOG = LoggerFactory.getLogger(LogMaintenanceAppCtrl.class);
 
     private final SyncService service;
     private final long delayNanos;
-    private final Consumer<UserId> mergedListener = ignored -> merged();
+    private final Node node;
+    private final Consumer<Node> changedListener = ignored -> changed();
     private final Thread thread;
 
     // guarded by this
     /**
-     * Whether operations could have been merged since the last acknowledgment.
-     * Initially true, as the application could have been closed before
-     * acknowledging them.
+     * Whether there were changes since the last maintenance, local ones or those of
+     * other nodes. Initially true, as the application could have been closed before
+     * handling them.
      */
-    private boolean merged = true;
+    private boolean changed = true;
     private boolean stopped;
 
-    /** @param delay between merging operations and acknowledging them */
-    public AcknowledgmentAppCtrl(SyncService service, Duration delay) {
+    /** @param delay between a change and the maintenance */
+    public LogMaintenanceAppCtrl(Node node, SyncService service, Duration delay) {
+        this.node = node;
         this.service = service;
         delayNanos = delay.toNanos();
-        thread = Thread.ofVirtual().name("acknowledgment").unstarted(this::run);
+        thread = Thread.ofVirtual().name("log-maintenance").unstarted(this::run);
     }
 
     public void start() {
-        service.merged.addListener(mergedListener);
+        node.changed.addListener(changedListener);
         thread.start();
     }
 
     public synchronized void stop() {
-        service.merged.removeListener(mergedListener);
+        node.changed.removeListener(changedListener);
         stopped = true;
         notifyAll();
     }
@@ -69,8 +71,8 @@ public final class AcknowledgmentAppCtrl {
         }
     }
 
-    private synchronized void merged() {
-        merged = true;
+    private synchronized void changed() {
+        changed = true;
         notifyAll();
     }
 
@@ -79,23 +81,24 @@ public final class AcknowledgmentAppCtrl {
     }
 
     private void run() {
-        while (awaitMerged()) {
+        while (awaitChange()) {
             try {
                 service.acknowledgeAll();
+                service.truncateAll();
             } catch (RuntimeException e) {
                 if (!isStopped())
-                    LOG.warn("Acknowledging operations failed", e);
+                    LOG.warn("Maintaining the operation log failed", e);
             }
         }
     }
 
     /**
-     * Waits until operations have been merged, and then for the delay. Returns
-     * false if stopped.
+     * Waits until there is a change, and then for the delay. Returns false if
+     * stopped.
      */
-    private synchronized boolean awaitMerged() {
+    private synchronized boolean awaitChange() {
         try {
-            while (!merged && !stopped)
+            while (!changed && !stopped)
                 wait();
             long end = System.nanoTime() + delayNanos;
             long remaining;
@@ -104,7 +107,7 @@ public final class AcknowledgmentAppCtrl {
         } catch (InterruptedException e) {
             return false;
         }
-        merged = false;
+        changed = false;
         return !stopped;
     }
 }

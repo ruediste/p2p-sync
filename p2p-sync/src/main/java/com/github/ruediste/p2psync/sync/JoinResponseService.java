@@ -32,9 +32,11 @@ public final class JoinResponseService {
     /** The number of chunks read at once while holding the node lock. */
     private static final int PAGE_SIZE = 200;
 
+    private final Node node;
     private final UnitAccessService access;
 
     public JoinResponseService(Node node) {
+        this.node = node;
         access = new UnitAccessService(node);
     }
 
@@ -70,7 +72,7 @@ public final class JoinResponseService {
             boolean continued = state.hasPosition() && state.getSnapshot().equals(reader.id)
                     && access.read(unit, () -> reader.contains(state.getPosition()));
             responseSender.accept(JoinResponseProto.newBuilder().setStart(JoinStartProto.newBuilder()
-                    .setSnapshot(reader.id).setContinued(continued)
+                    .setSnapshot(reader.id).setContinued(continued).setNodeName(node.name())
                     .addAllClocks(AuthorClocksHelper.toProto(reader.clocks))).build());
             SnapshotPositionProto position = continued ? state.getPosition() : null;
             while (true) {

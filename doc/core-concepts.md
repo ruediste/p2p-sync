@@ -172,7 +172,7 @@ The node sets to not change frequently. To avoid repeated transfer between nodes
 When a user is imported, the node creates an empty unit with a new `AuthorId`, which is marked as _joining_. This is saved, so joining continues after a restart. Importing a user starts joining immediately, otherwise it happens as soon as a node hosting the user is available. There are two steps:
 
 1. The node is added to the unit and receives a snapshot, using the [Join Protocol](#join-protocol).
-2. The operations after the snapshot are retrieved and merged by the [Sync Protocol](#sync-protocol), in the same way as for units which are available.
+2. The operations after the snapshot are retrieved and merged by the [Sync Protocol](#sync-protocol), in the same way as for units which are available. They are retrieved from the same node as the snapshot, the _supplier_.
 
 While joining, the state of the unit is incomplete:
 
@@ -180,7 +180,7 @@ While joining, the state of the unit is incomplete:
 - No operations can be recorded.
 - The node rejects requests for its operations with `SYNC_UNIT_UNAVAILABLE`. Thus nodes which are both joining do not complete each other's units.
 
-The unit becomes available once a transfer of operations has been completed, all of them have been merged, and the node has received the operation adding itself. The node then has everything the other node had at the start of the transfer. The second step can be completed by any node. If all other nodes hosting the user are lost, joining never completes.
+The unit becomes available once a transfer of operations has been completed, all of them have been merged, and the node has received the operation adding itself. The node then has everything the other node had at the start of the transfer. If all other nodes hosting the user are lost, joining never completes.
 
 #### Join Protocol
 
@@ -194,9 +194,15 @@ The protocol `/p2p-sync/unit-join/1.0.0` uses the same message format, proofs an
 
 The base snapshot is used instead of the current state, as operations which are earlier than the current state could still arrive. Before adding the node, the responding one advances its base snapshot as far as possible. Afterwards, the base snapshot does not change until the new node has acknowledged something, since no later operation is stable.
 
-**Interrupted transfers.** Up to 1 MiB is written per transaction, together with the position reached. The next request contains the position and the snapshot it belongs to. If the responding node still has this snapshot, it continues there. Otherwise, the transfer starts from the beginning. This is also the case when using another node, even if its snapshot has the same timestamp, as its short author ids can be different.
+**Interrupted transfers.** Up to 1 MiB is written per transaction, together with the position reached. The next request contains the position and the snapshot it belongs to. If the responding node still has this snapshot, it continues there. Otherwise, the transfer starts from the beginning. The same applies after switching to another supplier, even if its snapshot has the same timestamp, as its short author ids can be different.
 
-**Supplying node lost.** While the unit is joining, the request is repeated before each transfer of operations. If the node has a snapshot already, it only makes sure that the other one has added it. Therefore, joining can be completed by a node which does not know the operation of the lost one.
+**A single supplier.** While joining, a node only uses the supplier. The other nodes do not know the new node yet, so they do not wait for its acknowledgments and can remove operations it is missing (see [Log Truncation](#log-truncation)). After joining, it can use any node:
+
+- Without knowing the `NODE_ADD`, another node only removes operations which the supplier authored or acknowledged before adding the new node. The operations of the supplier arrive in order, so its later ones only arrive after the `NODE_ADD`.
+- The supplier had all of these operations when it added the new node, so the new node has received them, or their effect as part of the snapshot.
+- The supplier itself waits for the acknowledgments of the new node, as it has added it before sending anything.
+
+**Supplier lost.** The new node stores the peer id and the name of the supplier. If the supplier cannot be used, for example because it is offline, the new node waits for it. The users page shows this, and if another node hosting the user is known, asks whether to use that one instead. Then the first node which sends a snapshot becomes the new supplier, and everything received before is discarded. If the previous supplier returns first, joining continues where it was interrupted.
 
 **Validation.** The format of each entry is checked before storing it. In the end, `StateCheck`s verify that the entries are consistent, for example that each message in the inbox has an entry in the index. An invalid snapshot is discarded, and the peer is not used for some time. Changes which do not affect the consistency cannot be recognized, such as a missing contact. This is not a restriction, as every node hosting the user can author such changes anyway.
 
@@ -263,7 +269,7 @@ Operations of authors which are not active are ignored when they are applied. Th
 
 For each node, the state contains its status, its name, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a node by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of nodes. This is implemented by `ActiveNodeStore`.
 
-Operations are acknowledged one minute after they have been merged, so many changes cause a single acknowledgment. `AcknowledgmentAppCtrl` decides when this happens.
+Operations are acknowledged one minute after they have been merged, so many changes cause a single acknowledgment. `LogMaintenanceAppCtrl` decides when this happens. It also starts the [Log Truncation](#log-truncation).
 
 #### Snapshots
 
@@ -273,6 +279,7 @@ A snapshot is created after every 100 operations applied, also while merging. Ol
 
 - The operations up to the minimum of the `ReceivedClocks` of all active nodes are stable. The local node is not considered, since its next operation is later than all known ones. This is determined after merging, as an operation which is not merged yet could add a node.
 - If all operations of the current state are stable, a snapshot of it is created first. Otherwise, the base of a unit which is rarely changed would remain far behind.
+- A snapshot is also created before each acknowledgment is applied. Once all nodes have acknowledged the last change, the base snapshot can advance to it. Otherwise it could remain far behind with three or more nodes: the last acknowledgment never becomes stable, as acknowledgments are not acknowledged themselves.
 - When a node is added which has not authored anything yet, no further operations are stable until its first acknowledgment. The base snapshot remains valid: a node can only advance beyond the `NODE_ADD` after having received it, and the new node only authors later operations.
 - An operation which is not after the base snapshot is rejected. A node which adheres to the protocol never sends one. If such an operation has been retrieved partially, it is removed.
 
@@ -407,4 +414,13 @@ In addition, it answers whether a node can still author operations without knowi
 - A node which is offline blocks the truncation until it returns or leaves the set of active nodes.
 - A joining node has to be added to the active nodes before it receives the snapshot, so no operations it needs are removed.
 
-Note: truncation is not implemented yet. For the acknowledgments see [Nodes of a Unit](#nodes-of-a-unit).
+For the acknowledgments see [Nodes of a Unit](#nodes-of-a-unit).
+
+**Removing operations.** One minute after a change, together with the acknowledgments, each node removes the operations which are not after the [base snapshot](#snapshots) and have been acknowledged by all active nodes, except by their author and the node itself. This is done in steps of 200 operations, so the node is not blocked for long. The content of a deleted message is freed with the operation which added it. If there is only a single node, all operations are removed.
+
+**Missing operations.** For each author, a node stores the clock of the last operation removed (`TruncatedClocks`). After joining, these are the clocks of the last operations contained in the snapshot, as the node never had the operations contained in it. If a node requests operations which are not available anymore, the request is rejected with `SYNC_TRUNCATED`. Sending only the later ones would leave a gap.
+
+- An active node can retrieve the operations from another node: at least their author still has them, as the requesting node has not acknowledged them.
+- A node which has just joined never misses a removed operation, see [Join Protocol](#join-protocol). But it does not have the operations contained in its snapshot, and rejects requests for them.
+
+**While sending.** Truncation does not have to wait until operations have been sent. The node lock is released in between, but the operations sent are those missing on the other node, which has therefore not acknowledged them.

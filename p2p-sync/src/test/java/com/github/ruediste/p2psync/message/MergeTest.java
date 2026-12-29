@@ -111,6 +111,10 @@ public class MergeTest {
             return node.modify(() -> source.node.read(() -> TestSyncUnits.transfer(source.unit(), unit(), limit)));
         }
 
+        void truncate(int maxOperations) {
+            node.modify(() -> unit().truncate(maxOperations));
+        }
+
         boolean merge() {
             merger = null;
             return node.modify(() -> TestSyncUnits.merge(unit()));
@@ -392,6 +396,74 @@ public class MergeTest {
             joined.sync(source);
             assertEquals(expected, joined.stateWithNodes());
             assertEquals(source.unit().receivedClocks(), joined.unit().receivedClocks());
+        }
+        checkStorage();
+    }
+
+    /**
+     * The same as {@link #randomConcurrentChangesConverge}, but the nodes also
+     * remove operations at random points, in steps of random size. Two further
+     * nodes
+     * join in the meantime, each using a single node. Verifies that a
+     * node never misses an operation which another one has removed, that all have
+     * the
+     * same state in the end, and that a node can join using each of them.
+     */
+    @Tag("integration")
+    @ParameterizedTest
+    @ValueSource(longs = { 1, 2, 3 })
+    void truncationDoesNotAffectState(long seed) throws Exception {
+        var random = new Random(seed);
+        for (String name : List.of("a", "b", "c"))
+            new Replica(name);
+        int removed = 0;
+        for (int i = 0; i < 600; i++) {
+            if (i == 200 || i == 400) {
+                Replica source = pick(random, replicas);
+                var joining = new Replica("joining" + i, true);
+                source.node.modify(() -> source.unit().addNode(joining.unit().authorId, "joining"));
+                assertTrue(joining.node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joining.unit())));
+                assertFalse(source.unit().isTruncatedAfter(joining.unit().receivedClocks()));
+                joining.sync(source);
+                joining.node.modify(() -> joining.unit().completeJoining());
+            }
+            Replica replica = pick(random, replicas);
+            switch (random.nextInt(20)) {
+                case 0, 1 -> {
+                    Replica source = pick(random, replicas);
+                    assertFalse(source.unit().isTruncatedAfter(replica.unit().receivedClocks()));
+                    replica.retrieve(source, 1 + random.nextInt(60));
+                }
+                case 2 -> replica.mergeNext(1 + random.nextInt(100));
+                case 3 -> replica.merge();
+                case 4 -> {
+                    int before = TestSyncUnits.operations(replica.unit()).size();
+                    replica.truncate(1 + random.nextInt(50));
+                    removed += before - TestSyncUnits.operations(replica.unit()).size();
+                }
+                case 5 -> {
+                    if (random.nextInt(5) == 0)
+                        replica.restart();
+                }
+                default -> change(replica, random);
+            }
+        }
+        assertEquals(5, replicas.size());
+        assertTrue(removed > 20, removed + " operations removed");
+        for (Replica target : replicas) {
+            for (int i = 0; i < replicas.size(); i++)
+                target.sync(replicas.get((replicas.indexOf(target) + i) % replicas.size()));
+        }
+        String expected = replicas.get(0).stateWithNodes();
+        for (Replica source : List.copyOf(replicas)) {
+            assertEquals(expected, source.stateWithNodes());
+            source.truncate(Integer.MAX_VALUE);
+            assertEquals(expected, source.stateWithNodes());
+            var joined = new Replica("joined" + replicas.size(), true);
+            assertTrue(joined.node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joined.unit())));
+            assertFalse(source.unit().isTruncatedAfter(joined.unit().receivedClocks()));
+            joined.sync(source);
+            assertEquals(expected, joined.stateWithNodes());
         }
         checkStorage();
     }

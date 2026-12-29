@@ -484,6 +484,8 @@ enum SyncRejectionProto {
   SYNC_UNIT_UNAVAILABLE      = 2;
   // the requesting node did not prove that it hosts the user
   SYNC_NOT_PROVEN = 3;
+  // the requesting node is missing operations which have been removed from the log
+  SYNC_TRUNCATED = 4;
 }
 
 // ---------------------------------------------------------------------------
@@ -530,6 +532,17 @@ message JoinStartProto {
   bool continued = 2;
   // for each author, up to where its operations are contained in the snapshot
   repeated AuthorClockProto clocks = 3;
+  // name of the responding node, shown to the user
+  string nodeName = 4;
+}
+
+// Stored in a sync unit which is being joined: the node supplying the snapshot and the
+// operations. Not sent to other nodes
+message JoinSupplierProto {
+  bytes  peerId   = 1; // empty if there is none yet
+  string nodeName = 2;
+  // the user agreed to start again with another node
+  bool switchAllowed = 3;
 }
 
 // The snapshot is sent in the order of the trees, the keys and the parts, without gaps.

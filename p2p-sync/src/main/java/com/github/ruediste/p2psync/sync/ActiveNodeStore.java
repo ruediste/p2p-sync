@@ -124,6 +124,18 @@ public final class ActiveNodeStore {
     }
 
     /**
+     * The clock values of the last operation of each node which has authored any.
+     */
+    Map<AuthorId, Long> lastClocks() {
+        var result = new HashMap<AuthorId, Long>();
+        nodes.forEach((author, node) -> {
+            if (node.getLastClock() > 0)
+                result.put(author, node.getLastClock());
+        });
+        return result;
+    }
+
+    /**
      * The clock value up to which a node has acknowledged the operations of an
      * author, 0 if there is no acknowledgment.
      */
@@ -151,6 +163,16 @@ public final class ActiveNodeStore {
                 key -> nodes.contains(key.node()) && nodes.contains(key.author())));
     }
 
+    /**
+     * The clock value up to which all active nodes have acknowledged the operations
+     * of an author, not considering the author and the local node.
+     * {@link Long#MAX_VALUE} if there are no other nodes.
+     */
+    long acknowledgedByOthers(AuthorId author, AuthorId self) {
+        return activeNodes().stream().filter(node -> !node.equals(author) && !node.equals(self))
+                .mapToLong(node -> acknowledged(node, author)).min().orElse(Long.MAX_VALUE);
+    }
+
     // ------------------------------------------------------------------
     // Creating operations
     // ------------------------------------------------------------------
@@ -164,7 +186,7 @@ public final class ActiveNodeStore {
                 .setAuthorId(ByteString.copyFrom(author.bytes())).setNodeName(nodeName)).build();
     }
 
-    private static boolean isValidName(String name) {
+    static boolean isValidName(String name) {
         return name.getBytes(StandardCharsets.UTF_8).length <= MAX_NAME_BYTES;
     }
 

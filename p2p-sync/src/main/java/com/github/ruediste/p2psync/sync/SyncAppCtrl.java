@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +18,7 @@ import org.slf4j.LoggerFactory;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.node.NodeNetwork;
+import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.util.RetryDelayHelper;
 
@@ -159,6 +161,20 @@ public final class SyncAppCtrl {
         return peers.size();
     }
 
+    /**
+     * Joins the unit of a user using any node, instead of waiting for the one which
+     * has supplied it so far. What has been received is discarded once another node
+     * starts sending.
+     */
+    public void switchSupplier(UserId user) {
+        service.allowOtherSupplier(user);
+        Set<PeerId> peers = network.peers();
+        synchronized (this) {
+            requested.addAll(peers);
+            notifyAll();
+        }
+    }
+
     /** Processes the notification of another node that it has changes. */
     void unitChanged(PeerId peer, UnitChangedProto notification) {
         if (service.isMissingOperations(notification))
@@ -169,7 +185,12 @@ public final class SyncAppCtrl {
     // Status
     // ------------------------------------------------------------------
 
-    public synchronized SyncStatus status(UserId user) {
+    public SyncStatus status(UserId user) {
+        // the node lock must not be requested while holding the one of this class
+        return status(user, service.requiredSupplier(user));
+    }
+
+    private synchronized SyncStatus status(UserId user, Optional<JoinSupplierProto> supplier) {
         int nodes = 0;
         String problem = null;
         String otherProblem = null;
@@ -189,7 +210,26 @@ public final class SyncAppCtrl {
         // the only node hosting the user could be one which cannot be reached
         if (nodes == 0)
             problem = otherProblem;
-        return new SyncStatus(nodes, user.equals(transferUser) ? transfer : null, lastCompleted.get(user), problem);
+        return new SyncStatus(nodes, user.equals(transferUser) ? transfer : null, lastCompleted.get(user), problem,
+                supplier.map(value -> lostSupplier(user, value)).orElse(null));
+    }
+
+    /**
+     * Returns {@code null} if the supplier can be used, or has not been tried yet.
+     */
+    private SyncStatus.LostSupplier lostSupplier(UserId user, JoinSupplierProto supplier) {
+        PeerId supplierId = new PeerId(supplier.getPeerId().toByteArray());
+        Set<PeerId> peers = network.peers();
+        PeerState state = peerStates.get(supplierId);
+        boolean refused = state != null
+                && (!state.hosted.contains(user) || state.rejections.containsKey(user));
+        if (peers.contains(supplierId) && !skips.containsKey(supplierId) && !refused)
+            return null;
+        boolean otherAvailable = peers.stream().anyMatch(peer -> !peer.equals(supplierId)
+                && !skips.containsKey(peer) && peerStates.containsKey(peer)
+                && peerStates.get(peer).hosted.contains(user));
+        return new SyncStatus.LostSupplier(
+                supplier.getNodeName().isBlank() ? supplierId.toBase58() : supplier.getNodeName(), otherAvailable);
     }
 
     /** Keeps track of the state of a peer while retrieving its operations. */
@@ -234,6 +274,8 @@ public final class SyncAppCtrl {
                             "The data of the user is not available there yet either");
                     case NOT_PROVEN -> state.rejections.put(user,
                             "It did not accept the proof that this node hosts the user");
+                    case TRUNCATED -> state.rejections.put(user,
+                            "It has removed changes which are missing on this node");
                     case INVALID, BUSY -> {
                         // the peer is skipped, or the operations are retrieved by someone else
                     }

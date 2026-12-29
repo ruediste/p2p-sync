@@ -20,6 +20,7 @@ import com.github.ruediste.p2psync.proto.Sync.JoinRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.JoinResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.JoinStartProto;
 import com.github.ruediste.p2psync.proto.Sync.JoinStateProto;
+import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SnapshotPositionProto;
@@ -31,8 +32,9 @@ import com.google.protobuf.ByteString;
 
 /**
  * Lets another node add this one to a sync unit, and retrieves a snapshot from
- * it, see {@code doc/core-concepts.md}. The later operations are retrieved by
- * the {@link SyncService} afterwards. The counterpart on the other node is the
+ * it, see {@code doc/core-concepts.md}. The later operations are retrieved from
+ * the same node by the {@link SyncService} afterwards. The counterpart on the
+ * other node is the
  * {@link JoinResponseService}.
  *
  * <p>
@@ -60,10 +62,11 @@ public final class JoinService {
 
     /**
      * Has to be called each time before retrieving operations for a unit which is
-     * being joined. If the unit has a snapshot already, only makes sure that the
-     * other node knows this one. Otherwise, it could not supply the operation
-     * adding this node, and joining would never complete if the node which supplied
-     * the snapshot is lost.
+     * being joined. If the unit has a snapshot of the other node already, only
+     * makes
+     * sure that it still knows this one. If the snapshot is of a different node,
+     * everything is discarded once the other one starts sending, see
+     * {@link OperationBasedSyncUnit#joinSupplier()}.
      *
      * @param written called whenever some of the data has been written, with the
      *                number of bytes received
@@ -76,7 +79,8 @@ public final class JoinService {
         if (!unit.startReceiving())
             return new SyncResult(Status.BUSY, 0);
         try {
-            var receiver = new Receiver(unit, written);
+            var receiver = new Receiver(unit, ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes()),
+                    written);
             Status status;
             try {
                 status = protocol.request(connection, unit.owner, receiver.request(), receiver::receive);
@@ -111,7 +115,9 @@ public final class JoinService {
         private final UserId owner;
         /** The methods used are only accessible in the base class. */
         private final OperationBasedSyncUnit<?> unit;
+        private final ByteString peerId;
         private final LongConsumer written;
+        /** What has been received from this peer before. */
         private final JoinStateProto initialState;
         /** Only used to check the format of the chunks. */
         private final List<SerializedTree> trees;
@@ -119,6 +125,8 @@ public final class JoinService {
         /** The timestamp of the snapshot, {@code null} if none is needed anymore. */
         private TimestampP2P timestamp;
         private Map<AuthorId, Long> clocks;
+        /** Whether the unit contains data of this snapshot. */
+        private boolean started;
         /** After the last chunk received, {@code null} at the beginning. */
         private SnapshotPositionProto position;
         /** The chunks which have not been written yet. */
@@ -126,11 +134,13 @@ public final class JoinService {
         private int bufferedBytes;
         private long receivedBytes;
 
-        Receiver(UserSyncUnit unit, LongConsumer written) {
+        Receiver(UserSyncUnit unit, ByteString peerId, LongConsumer written) {
             owner = unit.owner;
             this.unit = unit;
+            this.peerId = peerId;
             this.written = written;
-            initialState = read(this.unit::joinState);
+            initialState = read(() -> this.unit.joinSupplier().getPeerId().equals(peerId) ? this.unit.joinState()
+                    : JoinStateProto.getDefaultInstance());
             trees = read(this.unit::snapshotTrees);
         }
 
@@ -165,8 +175,10 @@ public final class JoinService {
         private void start(JoinStartProto start) throws InvalidDataException {
             if (start.hasSnapshot() == initialState.getSnapshotReceived())
                 throw new InvalidDataException("The snapshot is missing, or not expected");
-            if (!start.hasSnapshot())
+            if (!start.hasSnapshot()) {
+                continueWithSupplier();
                 return;
+            }
             try {
                 timestamp = TimestampP2P.fromProto(start.getSnapshot().getTimestamp());
                 clocks = AuthorClocksHelper.fromProto(start.getClocksList());
@@ -176,12 +188,22 @@ public final class JoinService {
             }
             if (!OperationBasedSyncUnit.isValidSnapshot(timestamp, clocks))
                 throw new InvalidDataException("The timestamp or a clock value is out of range");
+            if (!ActiveNodeStore.isValidName(start.getNodeName()))
+                throw new InvalidDataException("The node name is too long");
             if (start.getContinued()) {
                 if (!initialState.hasPosition() || !start.getSnapshot().equals(initialState.getSnapshot()))
                     throw new InvalidDataException("There is nothing to be continued");
                 position = initialState.getPosition();
+                continueWithSupplier();
             } else
-                modify(() -> unit.startSnapshot(start.getSnapshot()));
+                modify(() -> unit.startSnapshot(start.getSnapshot(), JoinSupplierProto.newBuilder()
+                        .setPeerId(peerId).setNodeName(start.getNodeName()).build()));
+            started = true;
+        }
+
+        private void continueWithSupplier() {
+            if (read(() -> unit.joinSupplier().getSwitchAllowed()))
+                modify(unit::continueWithSupplier);
         }
 
         /**
@@ -223,7 +245,8 @@ public final class JoinService {
             byte[] key = chunk.getKey().toByteArray();
             byte[] data = chunk.getData().toByteArray();
             // part 0 is an object, which has to be loaded into memory
-            return tree.isValidKey(key) && tree.canWrite(chunk.getPart(), chunk.getOffset(), data, chunk.getLastOfPart())
+            return tree.isValidKey(key)
+                    && tree.canWrite(chunk.getPart(), chunk.getOffset(), data, chunk.getLastOfPart())
                     && (chunk.getPart() != 0
                             || chunk.getOffset() <= OperationList.MAX_OBJECT_BYTES - data.length)
                     && (chunk.getTree() != 0 || ShortAuthorIdMap.canAdd(key, data));
@@ -271,8 +294,8 @@ public final class JoinService {
 
         /** Removes an invalid snapshot, so the next transfer starts again. */
         void discard() {
-            if (timestamp != null)
-                modify(unit::discardSnapshot);
+            if (started)
+                modify(unit::discardJoining);
         }
 
         private void modify(Runnable modification) {

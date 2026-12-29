@@ -20,6 +20,10 @@ public record SyncResult(Status status, int operations) {
         /** The other node did not accept the proof that this node hosts the user. */
         NOT_PROVEN,
         /**
+         * This node is missing operations which the other one has removed from its log.
+         */
+        TRUNCATED,
+        /**
          * The other node sent invalid data. It should not be used again for some time.
          */
         INVALID,
@@ -31,6 +35,7 @@ public record SyncResult(Status status, int operations) {
                 case SYNC_NOT_HOSTED -> NOT_HOSTED;
                 case SYNC_UNIT_UNAVAILABLE -> UNIT_UNAVAILABLE;
                 case SYNC_NOT_PROVEN -> NOT_PROVEN;
+                case SYNC_TRUNCATED -> TRUNCATED;
                 default -> throw new InvalidDataException("Unknown rejection");
             };
         }

@@ -55,21 +55,22 @@
 - [x] The base snapshot must not be replaced while it is being sent.
 - [x] Continue an interrupted transfer if the other node still has the same base snapshot, otherwise start again. This matters for large attachments.
 - [x] Validate the entries before storing them. A malformed snapshot must not block the node.
-- [x] Added to this step: if the supplying node is lost after the snapshot, another one adds the new node too, without sending a snapshot again.
+- [x] Added to this step: if the supplying node is lost after the snapshot, another one can be used. Changed in step 4: the user decides about it, and joining starts again.
 - [x] Tests: join while others make changes; join a second node through the first one; supplying node lost after the snapshot; interruption and restart on both sides; storage check afterwards.
 
 ### Step 4: Truncation
 
-- [ ] Remove operations which are not after the base snapshot and are acknowledged by all active nodes, in limited steps per transaction. Remember the clock of the last operation removed for each author.
-- [ ] `SyncResponseService`: if the requesting node is missing operations which are not available anymore, reject the request. `SYNC_NODE_REMOVED` if it is not an active node, `SYNC_TRUNCATED` otherwise. In the latter case, another node has the operations: a node which joined recently never had those contained in its snapshot.
-- [ ] Operations must not be removed while they are being sent.
-- [ ] Tests: the space of a deleted attachment is freed on all nodes; an offline node blocks truncation and receives everything when it returns.
-- [ ] The base snapshot advances after merging, and with each snapshot created by a local operation. If a unit has only a single node, up to 100 operations therefore remain in the log. Create a snapshot regularly in this case.
+- [x] Remove operations which are not after the base snapshot and are acknowledged by all active nodes, in limited steps per transaction. Remember the clock of the last operation removed for each author.
+- [x] `SyncResponseService`: if the requesting node is missing operations which are not available anymore, reject the request with `SYNC_TRUNCATED`. Another node has the operations: a node which joined recently never had those contained in its snapshot.
+- [x] A joining node only uses the node which has added it, so it is not missing any removed operations afterwards. If this node is lost, the user can switch to another one.
+- [x] Tests: the space of a deleted attachment is freed on all nodes; an offline node blocks truncation and receives everything when it returns.
+- [x] The base snapshot advances after merging, and with each snapshot created by a local operation. If a unit has only a single node, up to 100 operations therefore remain in the log. Create a snapshot regularly in this case.
 
 ### Step 5: Leaving and Removing Nodes
 
 - [ ] Removing a user from a node records `NODE_LEAVE`, and waits until another node has received it before removing the data. If no other node can be reached, ask the user whether to continue: the node then has to be removed by another one.
 - [ ] `NODE_REMOVE` with confirmations, see decision 4.
+- [ ] `SyncResponseService` rejects requests of nodes which are not active anymore with `SYNC_NODE_REMOVED`.
 - [ ] A node which finds out that it was removed joins again with a new `AuthorId`, and authors its operations nobody has received once more, see decision 7. They have to be kept until this is done, also if the application is closed.
 - [ ] Tests: the removed node has sent different operations to two others; two nodes remove each other; a second node is lost during the removal; a node is added during the removal; a removed node returns with new changes.
 

@@ -228,7 +228,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
 
     /** References the current state or a snapshot. */
     static class StateBlock extends OperationBasedSyncUnit.StateBlock<StateBlock> {
-        static final BlockType<StateBlock> TYPE = new SlotBlockType<>(Area.DATA, false, StateBlock::new);
+        static final SlotBlockType<StateBlock> TYPE = new SlotBlockType<>(Area.DATA, false, StateBlock::new);
         static final StateType<StateBlock> STATE_TYPE = new StateType<>(TYPE);
 
         final ContactStore.Slots contacts = new ContactStore.Slots(this);

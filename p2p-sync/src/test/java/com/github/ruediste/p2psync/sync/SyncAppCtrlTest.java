@@ -39,6 +39,7 @@ import com.github.ruediste.p2psync.node.NetworkConfig;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
@@ -48,6 +49,7 @@ import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedResponseProto;
 import com.github.ruediste.p2psync.sync.SimulatedPeer.RawProtocol;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.google.protobuf.ByteString;
 
 /**
  * Tests when operations are retrieved from other nodes, and that these are
@@ -77,14 +79,21 @@ public class SyncAppCtrlTest {
 
     /** Starts a node hosting alice, without starting its network. */
     private Node startOffline(String name) {
+        return startOffline(name, true);
+    }
+
+    /** @param join whether the unit of alice has to be available */
+    private Node startOffline(String name, boolean join) {
         Node node = new Node();
         nodes.add(node);
         node.start(tempDir.resolve(name + ".db").toString());
         if (alice == null) {
             alice = node.createUser("Alice");
             aliceKeyPair = node.exportUserKeyPair(alice);
-        } else
+        } else if (join)
             TestNodes.importAndJoin(node, aliceKeyPair, nodes.get(0));
+        else
+            node.importUserKeyPair(aliceKeyPair);
         return node;
     }
 
@@ -490,6 +499,37 @@ public class SyncAppCtrlTest {
     }
 
     /**
+     * A node has received a snapshot from another one, which cannot be reached
+     * anymore, while a third one is available. Verifies that the lost node and the
+     * alternative are reported, that joining does not continue with the third node,
+     * and that it is completed once the lost one returns.
+     */
+    @Test
+    void joiningWaitsForSupplier() throws Exception {
+        Node a = start("a");
+        createContact(a, "1");
+        Node b = start("b");
+        Node c = startOffline("c", false);
+        var supplier = JoinSupplierProto.newBuilder().setNodeName("laptop")
+                .setPeerId(ByteString.copyFrom(a.network().self().getPeerId().getBytes())).build();
+        a.modify(() -> a.userSyncUnit(alice).addNode(c.findAnyUserSyncUnit(alice).authorId, "c"));
+        assertTrue(c.modify(() -> a.read(() -> TestSyncUnits.transferSnapshot(a.userSyncUnit(alice),
+                c.findAnyUserSyncUnit(alice), supplier))));
+        c.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
+        assertEquals(new SyncStatus.LostSupplier("laptop", false), c.network().syncCtrl.status(alice).lostSupplier());
+        introduce(c, b);
+        waitFor("the alternative is reported", () -> new SyncStatus.LostSupplier("laptop", true)
+                .equals(c.network().syncCtrl.status(alice).lostSupplier()));
+        Thread.sleep(200);
+        assertFalse(c.hasUserSyncUnit(alice));
+
+        introduce(c, a);
+        waitForUnit(c);
+        assertEquals(null, c.network().syncCtrl.status(alice).lostSupplier());
+        assertEquals(List.of("1"), contacts(c));
+    }
+
+    /**
      * The whole synchronization including discovery: two nodes find each other
      * using mDNS on the loopback interface. Verifies that contacts created before
      * and afterwards arrive.
@@ -513,18 +553,28 @@ public class SyncAppCtrlTest {
     // Acknowledgments
     // ------------------------------------------------------------------
 
+    private long highestClock(Node node) {
+        return node.read(() -> node.userSyncUnit(alice).receivedClocks().values().stream().mapToLong(c -> c).max()
+                .getAsLong());
+    }
+
+    private int operationCount(Node node) {
+        return node.read(() -> TestSyncUnits.operations(node.userSyncUnit(alice)).size());
+    }
+
     /**
      * Two nodes acknowledge the operations of each other after a short delay, and
-     * both create contacts. Verifies that each node acknowledges the
-     * last change of the other one, that many changes are combined, and that no
-     * further operations are authored once the nodes are up to date.
+     * both create contacts. Verifies that each node acknowledges the last change of
+     * the other one, that both remove the operations from their logs, that many
+     * changes are combined, and that no further operations are authored once the
+     * nodes are up to date.
      */
     @Test
     @Tag("integration") // takes longer than a second
-    void operationsAreAcknowledged() throws Exception {
+    void operationsAreAcknowledgedAndRemoved() throws Exception {
         for (String name : List.of("a", "b"))
             startOffline(name).startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE)
-                    .withAcknowledgmentDelay(Duration.ofMillis(500)));
+                    .withLogMaintenanceDelay(Duration.ofMillis(500)));
         Node a = nodes.get(0);
         Node b = nodes.get(1);
         AuthorId authorA = a.userSyncUnit(alice).authorId;
@@ -541,15 +591,20 @@ public class SyncAppCtrlTest {
                 return active.acknowledged(authorB, authorA) >= lastChange
                         && active.acknowledged(authorA, authorB) > 0;
             }));
+            // only the latest acknowledgments remain
+            waitFor("the operations are removed", () -> operationCount(node) < 10);
         }
         Thread.sleep(2000);
-        var operations = a.read(() -> TestSyncUnits.operations(a.userSyncUnit(alice)));
-        assertEquals(operations, b.read(() -> TestSyncUnits.operations(b.userSyncUnit(alice))));
-        // two nodes added and 51 contacts
-        int acknowledgments = operations.size() - 53;
-        assertTrue(acknowledgments <= 8, acknowledgments + " acknowledgments");
+        long clock = highestClock(a);
+        assertEquals(clock, highestClock(b));
+        // Each operation increases the clock by one, unless authored concurrently.
+        // There
+        // are two nodes added and 51 contacts.
+        assertTrue(clock <= 53 + 9, "clock " + clock);
         Thread.sleep(1500);
-        assertEquals(operations.size(), a.read(() -> TestSyncUnits.operations(a.userSyncUnit(alice)).size()));
+        assertEquals(clock, highestClock(a));
+        assertEquals(51, contacts(a).size());
+        assertEquals(contacts(a), contacts(b));
     }
 
     // ------------------------------------------------------------------
@@ -567,7 +622,7 @@ public class SyncAppCtrlTest {
     void statusIsReported() throws Exception {
         Node a = start("a");
         var status = a.network().syncCtrl.status(alice);
-        assertEquals(new SyncStatus(0, null, null, null), status);
+        assertEquals(new SyncStatus(0, null, null, null, null), status);
 
         var valid = new AtomicBoolean();
         Host invalid = startPeer(stream -> {

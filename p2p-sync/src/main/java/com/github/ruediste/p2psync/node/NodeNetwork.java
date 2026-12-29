@@ -26,10 +26,10 @@ import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageDeliveryService;
 import com.github.ruediste.p2psync.message.MessageProtocol;
-import com.github.ruediste.p2psync.sync.AcknowledgmentAppCtrl;
 import com.github.ruediste.p2psync.sync.JoinProtocol;
 import com.github.ruediste.p2psync.sync.JoinResponseService;
 import com.github.ruediste.p2psync.sync.JoinService;
+import com.github.ruediste.p2psync.sync.LogMaintenanceAppCtrl;
 import com.github.ruediste.p2psync.sync.SyncAppCtrl;
 import com.github.ruediste.p2psync.sync.SyncNotificationAppCtrl;
 import com.github.ruediste.p2psync.sync.SyncProtocol;
@@ -59,7 +59,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     /** {@code null} if operations are not retrieved automatically. */
     private final SyncNotificationAppCtrl syncNotification;
     /** {@code null} if operations are not retrieved automatically. */
-    private final AcknowledgmentAppCtrl acknowledgment;
+    private final LogMaintenanceAppCtrl logMaintenance;
     private final Node node;
     private final Consumer<UserId> userImportedListener = this::userImported;
     private final Host host;
@@ -83,12 +83,12 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
             syncCtrl = null;
             unitChangedProtocol = null;
             syncNotification = null;
-            acknowledgment = null;
+            logMaintenance = null;
         } else {
             syncCtrl = new SyncAppCtrl(this, sync, config.syncInterval());
             unitChangedProtocol = new UnitChangedProtocol(syncCtrl);
             syncNotification = new SyncNotificationAppCtrl(node, this, sync, userProofs, unitChangedProtocol);
-            acknowledgment = new AcknowledgmentAppCtrl(sync, config.acknowledgmentDelay());
+            logMaintenance = new LogMaintenanceAppCtrl(node, sync, config.logMaintenanceDelay());
         }
         var builder = new HostBuilder()
                 .privateKey(nodeKey)
@@ -117,7 +117,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
             messageDelivery.start();
             if (syncCtrl != null) {
                 syncNotification.start();
-                acknowledgment.start();
+                logMaintenance.start();
                 syncCtrl.start();
                 node.userImported.addListener(userImportedListener);
             }
@@ -201,7 +201,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
         messageDelivery.stop();
         if (syncCtrl != null) {
             syncNotification.stop();
-            acknowledgment.stop();
+            logMaintenance.stop();
             syncCtrl.stop();
         }
         try {
@@ -216,7 +216,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
         if (syncCtrl != null) {
             unitChangedProtocol.close();
             syncNotification.awaitStopped();
-            acknowledgment.awaitStopped();
+            logMaintenance.awaitStopped();
             syncCtrl.awaitStopped();
         }
     }

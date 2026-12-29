@@ -37,6 +37,11 @@ public final class UsersPage extends Page {
     private final JButton syncNow = Theme.secondaryButton("Sync now");
     /** Shows the synchronization status of each user. */
     private final Map<UserId, JLabel> statusLabels = new HashMap<>();
+    /**
+     * Allow joining the unit of a user using another node. Only visible if this is
+     * possible.
+     */
+    private final Map<UserId, JButton> switchButtons = new HashMap<>();
     private final Timer statusTimer = new Timer(STATUS_INTERVAL_MILLIS, event -> {
         if (isShowing())
             refreshStatus();
@@ -84,12 +89,29 @@ public final class UsersPage extends Page {
                 : "Synchronizing with " + peers + (peers == 1 ? " node" : " nodes"));
     }
 
-    private void refreshStatus() {
-        if (actions.node.blockedBy() == null)
-            statusLabels.forEach((user, label) -> label.setText(statusText(user)));
+    private void switchSupplier(UserId user) {
+        var network = actions.node.network();
+        if (network == null || network.syncCtrl == null)
+            return;
+        network.syncCtrl.switchSupplier(user);
+        actions.status("Downloading the data from another node");
+        refreshStatus();
     }
 
-    private String statusText(UserId user) {
+    private void refreshStatus() {
+        if (actions.node.blockedBy() == null)
+            statusLabels.forEach((user, label) -> {
+                var network = actions.node.network();
+                SyncStatus status = network == null || network.syncCtrl == null ? null
+                        : network.syncCtrl.status(user);
+                label.setText(statusText(user, status));
+                switchButtons.get(user).setVisible(status != null && status.lostSupplier() != null
+                        && status.lostSupplier().otherAvailable());
+            });
+    }
+
+    /** @param status {@code null} if not connected to the network */
+    private String statusText(UserId user, SyncStatus status) {
         boolean joining = actions.node.read(() -> {
             var unit = actions.node.findAnyUserSyncUnit(user);
             return unit != null && unit.isJoining();
@@ -98,10 +120,8 @@ public final class UsersPage extends Page {
         if (joining)
             lines.append("The data of this user is not available on this node yet. It is downloaded from "
                     + "another node hosting the user.<br>");
-        var network = actions.node.network();
-        if (network == null || network.syncCtrl == null)
+        if (status == null)
             return lines.append("Not connected to the network.</div></html>").toString();
-        SyncStatus status = network.syncCtrl.status(user);
         lines.append(switch (status.nodes()) {
             case 0 -> "No other node hosting this user has been found.";
             case 1 -> "1 other node hosting this user has been found.";
@@ -114,6 +134,13 @@ public final class UsersPage extends Page {
         if (status.lastCompleted() != null)
             lines.append("<br>Last synchronized: ")
                     .append(DATE_TIME.format(status.lastCompleted().atZone(ZoneId.systemDefault())));
+        if (status.lostSupplier() != null) {
+            lines.append("<br>Waiting for the node \"").append(Theme.escape(status.lostSupplier().nodeName()))
+                    .append("\", which has supplied the data so far but cannot be used at the moment.");
+            if (status.lostSupplier().otherAvailable())
+                lines.append(" Do you want to download the data from another node instead? "
+                        + "What has been received so far is then discarded.");
+        }
         if (status.problem() != null)
             lines.append("<br>").append(Theme.escape(status.problem()));
         return lines.append("</div></html>").toString();
@@ -123,6 +150,7 @@ public final class UsersPage extends Page {
     public void refresh() {
         usersPanel.removeAll();
         statusLabels.clear();
+        switchButtons.clear();
         List<NodeUserConfigurationProto> configs = actions.node.userConfigurations();
         for (int index = 0; index < configs.size(); index++) {
             if (index > 0)
@@ -160,6 +188,12 @@ public final class UsersPage extends Page {
         status.setName("userSyncStatus-" + index);
         statusLabels.put(userId, status);
         card.add(status);
+        JButton switchSupplier = Theme.secondaryButton("Use another node");
+        switchSupplier.setName("switchSupplier-" + index);
+        switchSupplier.setVisible(false);
+        switchSupplier.addActionListener(event -> switchSupplier(userId));
+        switchButtons.put(userId, switchSupplier);
+        card.add(UserActions.row(switchSupplier));
         card.add(Box.createVerticalStrut(12));
 
         JTextField labelField = Theme.textField(24);
