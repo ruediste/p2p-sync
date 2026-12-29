@@ -3,18 +3,17 @@ package com.github.ruediste.p2psync.message;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.MulticastSocket;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.node.NetworkConfig;
 import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.TestNodes;
 
 /**
  * Verifies the whole message delivery including discovery: two nodes find each
@@ -28,8 +27,9 @@ public class MessageDeliveryIT {
 
     @Test
     void messageIsDeliveredToDiscoveredNode() throws Exception {
-        assumeMulticastAvailable();
-        var config = new NetworkConfig("/ip4/127.0.0.1/tcp/0", true, InetAddress.getByName("127.0.0.1"));
+        TestNodes.assumeMulticastAvailable();
+        var config = new NetworkConfig("/ip4/127.0.0.1/tcp/0", true, InetAddress.getByName("127.0.0.1"),
+                Duration.ofMinutes(1));
         try (Node a = new Node(); Node b = new Node()) {
             a.start(tempDir.resolve("a.db").toString());
             b.start(tempDir.resolve("b.db").toString());
@@ -46,16 +46,6 @@ public class MessageDeliveryIT {
             assertEquals(1, a.read(() -> a.userSyncUnit(alice).messages.sent(null, 1000).size()));
             assertEquals(List.of("hello"),
                     b.read(() -> b.userSyncUnit(bob).messages.inbox(null, 1000).stream().map(m -> m.message().textPreview()).toList()));
-        }
-    }
-
-    private static void assumeMulticastAvailable() {
-        try (MulticastSocket socket = new MulticastSocket()) {
-            InetAddress group = InetAddress.getByName("224.0.0.251");
-            socket.joinGroup(new InetSocketAddress(group, 0), null);
-            socket.leaveGroup(new InetSocketAddress(group, 0), null);
-        } catch (Exception e) {
-            Assumptions.assumeTrue(false, "mDNS multicast not available in this environment: " + e);
         }
     }
 }

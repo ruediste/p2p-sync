@@ -7,12 +7,18 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
@@ -25,18 +31,20 @@ import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
+import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
  * Retrieves the operations this node is missing from other nodes, see
- * {@code doc/core-concepts.md}. The operations are verified and stored, but not
- * merged.
- * The counterpart on the other node is the {@link SyncResponseService}.
+ * {@code doc/core-concepts.md}, and merges them. The operations are verified and
+ * stored first. {@link SyncAppCtrl} decides when this happens. The counterpart on the
+ * other node is the {@link SyncResponseService}.
  *
  * <p>
  * The node lock is only held to write a limited amount of data. It must not be
@@ -49,10 +57,19 @@ public final class SyncService {
     private static final int WRITE_BYTES = 1024 * 1024;
     /** Limits the changes per transaction if the operations are small. */
     private static final int MAX_CHANGES = 1000;
+    /** How many operations are merged per transaction. */
+    private static final int MERGE_OPERATIONS = 200;
+    /** Between two merges while operations are being received. */
+    private static final long MERGE_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(10);
 
     private final Node node;
     private final UserProofProtocol userProofs;
     private final SyncProtocol protocol;
+    /**
+     * Triggered after operations of a user have been merged, on the merging thread. The
+     * listeners must not block.
+     */
+    public final Event<UserId> merged = new Event<>();
 
     public SyncService(Node node, UserProofProtocol userProofs, SyncProtocol protocol) {
         this.node = node;
@@ -60,10 +77,115 @@ public final class SyncService {
         this.protocol = protocol;
     }
 
+    // ------------------------------------------------------------------
+    // All users
+    // ------------------------------------------------------------------
+
+    /**
+     * Retrieves and merges the missing operations of all users hosted by both this node
+     * and the one at the other end of the connection.
+     *
+     * @param stopped whether to end as soon as possible
+     * @return false if the other node sent invalid data and should not be used for some
+     *         time
+     * @throws RuntimeException if the transfer was interrupted. The operations received
+     *                          completely have been merged.
+     */
+    boolean retrieveAll(Connection connection, BooleanSupplier stopped) {
+        List<UserId> users = node.read(() -> node.userSyncUnits().map(unit -> unit.owner).toList());
+        // asks for all users at once
+        Set<UserId> hosted = userProofs.hostedUsers(connection, users);
+        for (UserId user : users) {
+            if (stopped.getAsBoolean())
+                break;
+            if (hosted.contains(user) && !retrieveAndMerge(connection, user))
+                return false;
+        }
+        return true;
+    }
+
+    private boolean retrieveAndMerge(Connection connection, UserId user) {
+        UserSyncUnit unit = node.read(() -> node.findUserSyncUnit(user));
+        if (unit == null)
+            return true;
+        SyncResult result;
+        try {
+            var lastMerge = new AtomicLong(System.nanoTime());
+            result = retrieve(connection, user, () -> {
+                if (System.nanoTime() - lastMerge.get() > MERGE_INTERVAL_NANOS) {
+                    merge(user);
+                    lastMerge.set(System.nanoTime());
+                }
+            });
+        } catch (RuntimeException e) {
+            // not a failure of the other node
+            if (node.read(() -> node.findUserSyncUnit(user)) != unit)
+                return true;
+            merge(user);
+            throw e;
+        }
+        merge(user);
+        LOG.debug("Synchronized user {} with peer {}: {}", user, connection.secureSession().getRemoteId(), result);
+        return result.status() != Status.INVALID;
+    }
+
+    /** Merges the operations of all users which have been received before. */
+    void mergeAll() {
+        node.read(() -> node.userSyncUnits().map(unit -> unit.owner).toList()).forEach(this::merge);
+    }
+
+    /** Merges the operations received, holding the node lock for a short time only. */
+    private void merge(UserId user) {
+        UserSyncUnit unit = node.read(() -> {
+            UserSyncUnit existing = node.findUserSyncUnit(user);
+            return existing != null && existing.canMerge() ? existing : null;
+        });
+        if (unit == null)
+            return;
+        // the type of the state is not accessible here
+        OperationBasedSyncUnit<?> base = unit;
+        OperationBasedSyncUnit<?>.OperationMerger merger = node.read(() -> base.startMerge());
+        // ends if the user is removed
+        while (node.modifySilently(() -> node.findUserSyncUnit(user) == unit && merger.next(MERGE_OPERATIONS)))
+            // otherwise, this thread would usually get the lock again before those waiting
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        node.changed.trigger(node);
+        merged.trigger(user);
+    }
+
+    /** What this node has of each user, see {@link OperationBasedSyncUnit#receivedClocks()}. */
+    Map<UserId, Map<AuthorId, Long>> receivedClocks() {
+        return node.read(() -> node.userSyncUnits()
+                .collect(Collectors.toMap(unit -> unit.owner, UserSyncUnit::receivedClocks)));
+    }
+
+    /**
+     * Whether another node has operations which are missing on this node.
+     *
+     * @return false if the sync unit is not available on this node
+     * @throws IllegalArgumentException if the notification is malformed
+     */
+    boolean isMissingOperations(UnitChangedProto notification) {
+        FullGuid unitId = FullGuid.fromProto(notification.getUnitId());
+        UserId owner = UserSyncUnit.owner(unitId);
+        if (!unitId.equals(UserSyncUnit.syncUnitId(owner)))
+            return false;
+        var clocks = AuthorClocksHelper.fromProto(notification.getClocksList());
+        return node.read(() -> {
+            UserSyncUnit unit = node.findUserSyncUnit(owner);
+            return unit != null && clocks.entrySet().stream()
+                    .anyMatch(entry -> entry.getValue() > unit.receivedClock(entry.getKey()));
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Single user
+    // ------------------------------------------------------------------
+
     /**
      * Retrieves all missing operations of a user from the node at the other end of
      * the
-     * connection. Blocks until they have been transferred.
+     * connection, without merging them. Blocks until they have been transferred.
      *
      * @throws IllegalStateException if the sync unit is not available on this node
      * @throws RuntimeException      if the transfer was interrupted. The data
@@ -71,13 +193,19 @@ public final class SyncService {
      *                               is kept, and the next transfer continues there.
      */
     public SyncResult retrieve(Connection connection, UserId owner) {
+        return retrieve(connection, owner, () -> {
+        });
+    }
+
+    /** @param written called whenever some of the data has been written */
+    private SyncResult retrieve(Connection connection, UserId owner, Runnable written) {
         UserSyncUnit unit = node.read(() -> node.userSyncUnit(owner));
         if (!unit.startReceiving())
             return new SyncResult(Status.BUSY, 0);
         try {
             if (!userProofs.hostedUsers(connection, List.of(owner)).contains(owner))
                 return new SyncResult(Status.NOT_HOSTED, 0);
-            var receiver = new Receiver(unit);
+            var receiver = new Receiver(unit, written);
             var result = protocol.request(connection, owner, receiver.request(), receiver::receive);
             if (result.status() == Status.NOT_HOSTED)
                 userProofs.forgetProof(connection, owner);
@@ -126,6 +254,7 @@ public final class SyncService {
     /** Receives the operations sent in response to a request. */
     private final class Receiver {
         private final UserSyncUnit unit;
+        private final Runnable written;
         /**
          * The clock value up to which the operations of each author have been received.
          */
@@ -159,8 +288,9 @@ public final class SyncService {
         /** The size of {@link #changes} before the operation was started. */
         private int changesBefore;
 
-        Receiver(UserSyncUnit unit) {
+        Receiver(UserSyncUnit unit, Runnable written) {
             this.unit = unit;
+            this.written = written;
             receivedClocks = read(unit::receivedClocks);
             incompleteOperations = read(unit::incompleteOperations);
         }
@@ -377,6 +507,7 @@ public final class SyncService {
             bufferedBytes = 0;
             if (current != null)
                 currentParts = null;
+            written.run();
             responseReader.keepAlive();
         }
 

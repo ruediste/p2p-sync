@@ -1,6 +1,5 @@
 package com.github.ruediste.p2psync.message;
 
-import java.time.Duration;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -30,8 +29,6 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 public final class MessageDeliveryService {
     private static final Logger LOG = LoggerFactory.getLogger(MessageDeliveryService.class);
     static final int PENDING_PAGE_SIZE = 50;
-    private static final Duration MIN_RETRY_DELAY = Duration.ofMinutes(1);
-    private static final Duration MAX_RETRY_DELAY = Duration.ofHours(1);
 
     /** Follows a delivery. The methods are called by the delivering thread. */
     interface Progress {
@@ -57,13 +54,6 @@ public final class MessageDeliveryService {
         this.reception = reception;
         this.userProofs = userProofs;
         this.protocol = protocol;
-    }
-
-    /** How long to wait after the given number of failed attempts to reach a recipient. */
-    static Duration retryDelay(int attempts) {
-        // limits the exponent to avoid an overflow
-        Duration delay = MIN_RETRY_DELAY.multipliedBy(1L << Math.min(attempts - 1, 10));
-        return delay.compareTo(MAX_RETRY_DELAY) < 0 ? delay : MAX_RETRY_DELAY;
     }
 
     /**

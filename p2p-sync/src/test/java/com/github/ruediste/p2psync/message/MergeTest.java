@@ -63,6 +63,8 @@ public class MergeTest {
     private final class Replica {
         final String path;
         Node node = new Node();
+        /** The merge in progress, if any. */
+        UserSyncUnit.OperationMerger merger;
 
         Replica(String name) {
             path = tempDir.resolve(name + ".db").toString();
@@ -87,6 +89,7 @@ public class MergeTest {
 
         void restart() {
             node.close();
+            merger = null;
             node = new Node();
             node.start(path);
         }
@@ -97,7 +100,18 @@ public class MergeTest {
         }
 
         boolean merge() {
-            return node.modify(() -> unit().merge());
+            merger = null;
+            return node.modify(() -> TestSyncUnits.merge(unit()));
+        }
+
+        /** Continues the current merge or starts one. Returns whether there are more operations to merge. */
+        boolean mergeNext(int maxOperations) {
+            if (merger == null)
+                merger = unit().startMerge();
+            boolean more = node.modify(() -> merger.next(maxOperations));
+            if (!more)
+                merger = null;
+            return more;
         }
 
         void sync(Replica source) {
@@ -270,8 +284,8 @@ public class MergeTest {
 
     /**
      * Three nodes perform random changes. In between, they retrieve a random number of
-     * operations from each other, merge them or continue without merging, and restart. In the
-     * end, all operations are exchanged in a different order for each node.
+     * operations from each other, merge all or some of them or continue without merging, and
+     * restart. In the end, all operations are exchanged in a different order for each node.
      *
      * <p>
      * Verifies that all nodes have the same state. A further node applies all operations one
@@ -289,7 +303,12 @@ public class MergeTest {
             Replica replica = pick(random, replicas);
             switch (random.nextInt(20)) {
                 case 0, 1 -> replica.retrieve(pick(random, replicas), 1 + random.nextInt(60));
-                case 2 -> replica.merge();
+                case 2 -> {
+                    if (random.nextBoolean())
+                        replica.merge();
+                    else
+                        replica.mergeNext(1 + random.nextInt(100));
+                }
                 case 3 -> {
                     if (random.nextInt(5) == 0)
                         replica.restart();
@@ -563,6 +582,90 @@ public class MergeTest {
         b.sync(a);
         assertEquals(a.state(), b.state());
         checkSnapshots(b, 252);
+        checkStorage();
+    }
+
+    /**
+     * Merges an operation from far back in several steps. In between, further contacts are
+     * created locally, an even earlier operation is received, and the node is restarted.
+     * Verifies that only the local changes are visible until the last step, that all
+     * contacts are present afterwards, and that the snapshots and the storage are
+     * consistent.
+     */
+    @Test
+    void operationsAreReplayedInSteps() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        var c = new Replica("c");
+        c.createContact("c1");
+        b.node.modify(() -> {
+            for (int i = 0; i < 150; i++)
+                b.unit().contacts.create(ContactProto.newBuilder().setFirstName("b" + i).build());
+        });
+        a.node.modify(() -> {
+            for (int i = 0; i < 450; i++)
+                a.unit().contacts.create(ContactProto.newBuilder().setFirstName("a" + i).build());
+        });
+        a.retrieve(b, Integer.MAX_VALUE);
+        assertTrue(a.mergeNext(200));
+        assertEquals(450, a.unit().contacts.list().size());
+        a.createContact("during replay");
+        assertTrue(a.mergeNext(1));
+        a.restart();
+        assertEquals(451, a.unit().contacts.list().size());
+        assertTrue(a.mergeNext(200));
+        a.retrieve(c, Integer.MAX_VALUE);
+        assertTrue(a.mergeNext(1));
+        // creates a snapshot of the state before the merge, which must not be kept
+        a.node.modify(() -> {
+            for (int i = 0; i < 120; i++)
+                a.unit().contacts.create(ContactProto.newBuilder().setFirstName("d" + i).build());
+        });
+        int steps = 1;
+        while (a.mergeNext(200)) {
+            assertEquals(571, a.unit().contacts.list().size());
+            steps++;
+        }
+        assertTrue(steps >= 3, "Only " + steps + " steps");
+        assertFalse(a.merge());
+        checkSnapshots(a, 722);
+
+        // later than everything in the current state, thus applied directly
+        for (var replica : List.of(b, c)) {
+            while (replica.unit().contacts.list().size() < 722) {
+                replica.retrieve(a, 300);
+                while (replica.mergeNext(70)) {
+                    // continue
+                }
+            }
+            assertEquals(a.state(), replica.state());
+            checkSnapshots(replica, 722);
+        }
+        checkStorage();
+    }
+
+    /**
+     * Starts another merge while operations are being replayed. Verifies that the first one
+     * cannot be continued without blocking the node, that the second one includes all
+     * operations, and that it cannot be continued after it has been completed.
+     */
+    @Test
+    void newMergeReplacesPreviousOne() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        b.createContact("early");
+        a.node.modify(() -> {
+            for (int i = 0; i < 250; i++)
+                a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
+        });
+        a.retrieve(b, 1);
+        var first = a.unit().startMerge();
+        assertTrue(a.node.modify(() -> first.next(100)));
+        var second = a.unit().startMerge();
+        assertThrows(IllegalStateException.class, () -> a.node.modify(() -> first.next(100)));
+        assertFalse(a.node.modify(() -> second.next(1000)));
+        assertThrows(IllegalStateException.class, () -> a.node.modify(() -> second.next(100)));
+        checkSnapshots(a, 251);
         checkStorage();
     }
 

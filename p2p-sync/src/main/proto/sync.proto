@@ -436,3 +436,17 @@ enum SyncRejectionProto {
   // the requesting node did not prove that it hosts the user
   SYNC_NOT_PROVEN = 3;
 }
+
+// ---------------------------------------------------------------------------
+// protocol /p2p-sync/unit-changed/1.0.0
+// ---------------------------------------------------------------------------
+
+// Tells another node that a sync unit has changed, so it can retrieve the operations
+message UnitChangedProto {
+  GuidProto unitId = 1;
+  // what the sending node has
+  repeated AuthorClockProto clocks = 2;
+}
+
+message UnitChangedResponseProto {
+}

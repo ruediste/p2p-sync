@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
-import com.github.ruediste.p2psync.identity.NodeId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
@@ -31,11 +30,7 @@ import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.core.PeerInfo;
 import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
-import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
-import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
-import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
-import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
 import com.github.ruediste.p2psync.message.TestMessages;
 import com.github.ruediste.p2psync.node.MessageFraming;
 import com.github.ruediste.p2psync.node.NetworkConfig;
@@ -47,10 +42,7 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
-import com.github.ruediste.p2psync.proto.Sync.UserProofRequest;
-import com.github.ruediste.p2psync.proto.Sync.UserProofResponse;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.user.UserProofs;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
@@ -83,7 +75,7 @@ public class SyncServiceTest {
         Node node = new Node();
         node.start(tempDir.resolve(name + ".db").toString());
         nodes.add(node);
-        node.startNetwork(NetworkConfig.loopback());
+        node.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
         return node;
     }
 
@@ -179,7 +171,7 @@ public class SyncServiceTest {
         // the operations of a are not merged yet
         assertEquals(result(Status.COMPLETED, count + 1), retrieve(c, b));
         assertSameOperations(b, c);
-        c.modify(() -> unit(c).merge());
+        c.modify(() -> TestSyncUnits.merge(unit(c)));
         assertEquals(List.of("Carol", "Dave"), contacts(c));
         assertEquals(result(Status.COMPLETED, 1), retrieve(a, c));
         assertSameOperations(c, a);
@@ -278,6 +270,47 @@ public class SyncServiceTest {
         assertEquals(3, responses.size());
         assertEquals(expected, responses.get(1).getChunk().getTimestamp());
         assertTrue(responses.get(2).hasEnd());
+    }
+
+    /**
+     * The example of the section "Avoiding Gaps" in {@code doc/core-concepts.md}: while
+     * node b is sending its operations, it retrieves two operations of c, one of which
+     * is inserted before the position reached. Verifies that neither of them is sent,
+     * and that both are sent in response to the next request.
+     */
+    @Test
+    void operationsInsertedWhileSendingLeaveNoGap() {
+        Node b = start("b");
+        Node c = start("c");
+        Node d = start("d");
+        createContact(c, "c1");
+        retrieve(b, c);
+        for (int i = 0; i < 4; i++)
+            createContact(d, "d" + i);
+        retrieve(b, d);
+        createContact(c, "c2"); // without knowing the operations of d
+        var inserted = TestSyncUnits.operations(unit(c)).getLast();
+        retrieve(c, d);
+        createContact(c, "c3");
+        var before = TestSyncUnits.operations(unit(b));
+        var clocks = unit(b).receivedClocks();
+
+        var sent = new ArrayList<TimestampP2P>();
+        new SyncResponseService(b).respond(SyncService.request(alice, Map.of(), Map.of()), owner -> true, response -> {
+            if (response.hasChunk())
+                sent.add(TimestampP2P.fromProto(response.getChunk().getTimestamp()));
+            if (sent.size() == before.size() - 1)
+                retrieve(b, c);
+        });
+        assertEquals(before, sent);
+        var after = TestSyncUnits.operations(unit(b));
+        assertTrue(after.indexOf(inserted) < before.size() - 1, "Not inserted before the position reached");
+
+        var remaining = respond(b, SyncService.request(alice, clocks, Map.of())).stream()
+                .filter(SyncResponseProto::hasChunk)
+                .map(response -> TimestampP2P.fromProto(response.getChunk().getTimestamp())).toList();
+        assertEquals(after.stream().filter(timestamp -> !before.contains(timestamp)).toList(), remaining);
+        assertEquals(2, remaining.size());
     }
 
     /**
@@ -455,7 +488,7 @@ public class SyncServiceTest {
         Connection connection = host.network()
                 .connect(peer.getPeerId(), peer.getAddresses().toArray(new Multiaddr[0])).get(10, TimeUnit.SECONDS);
         try (P2PStream stream = connection.muxerSession()
-                .createStream(new RawProtocol(SyncProtocol.PROTOCOL, P2PStream::close))) {
+                .createStream(new SimulatedPeer.RawProtocol(SyncProtocol.PROTOCOL, P2PStream::close))) {
             MessageFraming.write(stream.getOut(),
                     SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build());
             return MessageFraming.read(stream.getIn(), SyncResponseProto.parser());
@@ -511,52 +544,12 @@ public class SyncServiceTest {
         return nodes.get(0).hostedUserKeys(List.of(alice)).get(0);
     }
 
-    /**
-     * Starts a host which is not a node.
-     *
-     * @param userKey   used to prove a user, {@code null} to return no proofs
-     * @param context   modifies what the proofs are bound to
-     * @param responder handles synchronization requests
-     */
+    /** See {@link SimulatedPeer#start}, for synchronization requests only. */
     private Host startHost(PrivKey userKey, Function<UserProofs.Context, UserProofs.Context> context,
             Consumer<P2PStream> responder) throws Exception {
-        PrivKey hostKey = PrivKey.generate(KeyType.ED25519);
-        Host host = new HostBuilder().privateKey(hostKey).listenAddress("/ip4/127.0.0.1/tcp/0")
-                .protocolHandler(new RawProtocol(UserProofProtocol.PROTOCOL, stream -> {
-                    var request = MessageFraming.read(stream.getIn(), UserProofRequest.parser());
-                    var verifier = stream.getRemotePeer().get();
-                    var response = UserProofResponse.newBuilder();
-                    if (userKey != null)
-                        response.addProofs(UserProofs.create(context.apply(new UserProofs.Context(
-                                verifier.channelBinding(), NodeId.fromPublicKey(verifier.publicKey()),
-                                NodeId.fromPublicKey(hostKey.publicKey()), request.getNonce().toByteArray())),
-                                userKey));
-                    MessageFraming.write(stream.getOut(), response.build());
-                    stream.close();
-                }))
-                .protocolHandler(new RawProtocol(SyncProtocol.PROTOCOL, responder)).build();
+        Host host = SimulatedPeer.start(userKey, context,
+                new SimulatedPeer.RawProtocol(SyncProtocol.PROTOCOL, responder));
         hosts.add(host);
-        host.start().get(10, TimeUnit.SECONDS);
         return host;
-    }
-
-    /** Gives access to the streams of a protocol. */
-    private record RawProtocol(String protocol, Consumer<P2PStream> responder)
-            implements ProtocolBinding<P2PStream, Void> {
-        @Override
-        public ProtocolDescriptor getProtocolDescriptor() {
-            return new ProtocolDescriptor(protocol);
-        }
-
-        @Override
-        public P2PStream initInitiator(P2PStream stream, String selectedProtocol) {
-            return stream;
-        }
-
-        @Override
-        public Void initResponder(P2PStream stream, String selectedProtocol) {
-            responder.accept(stream);
-            return null;
-        }
     }
 }

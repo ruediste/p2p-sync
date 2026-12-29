@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.util.RetryDelayHelper;
 
 /**
  * Decides when the pending messages of the users of the node are delivered, see
@@ -42,7 +43,10 @@ public final class MessageDeliveryAppCtrl {
     private final PartialMessageService partialMessages;
     private final MessageDeliveryService service;
     private final Consumer<Message> messageSentListener = this::messageSent;
-    /** The outcome of the last attempt for the recipients which have pending messages. */
+    /**
+     * The outcome of the last attempt for the recipients which have pending
+     * messages.
+     */
     private final Map<UserId, DeliveryStatus> statuses = new ConcurrentHashMap<>();
     /**
      * Why messages were not delivered although a node hosting the recipient was
@@ -99,7 +103,10 @@ public final class MessageDeliveryAppCtrl {
         notifyAll();
     }
 
-    /** Waits a moment for the thread to end. It does not access the node after the node was closed. */
+    /**
+     * Waits a moment for the thread to end. It does not access the node after the
+     * node was closed.
+     */
     public void awaitStopped() {
         try {
             thread.join(2000);
@@ -115,9 +122,20 @@ public final class MessageDeliveryAppCtrl {
         wake();
     }
 
-    /** Attempts to deliver all pending messages immediately, as a new peer might host the recipients. */
+    /**
+     * Attempts to deliver all pending messages immediately, as a new peer might
+     * host the recipients.
+     */
     public synchronized void peerAvailable() {
         backoffs.clear();
+        wake();
+    }
+
+    /**
+     * Has to be called after merging operations of other nodes: they can contain
+     * messages sent there, which are delivered by any node hosting the sender.
+     */
+    public synchronized void messagesMerged() {
         wake();
     }
 
@@ -158,7 +176,10 @@ public final class MessageDeliveryAppCtrl {
         return stopped;
     }
 
-    /** Waits until an event occurs or a retry is due. Returns false if the delivery was stopped. */
+    /**
+     * Waits until an event occurs or a retry is due. Returns false if the delivery
+     * was stopped.
+     */
     private synchronized boolean awaitWork() {
         long now = System.nanoTime();
         long wakeAt = now + MAX_WAIT_NANOS;
@@ -214,7 +235,7 @@ public final class MessageDeliveryAppCtrl {
                 // after an event during the attempt, try again immediately
                 if (remaining.contains(recipient) && events == eventsBefore) {
                     int attempts = previous == null ? 1 : previous.attempts + 1;
-                    long delay = MessageDeliveryService.retryDelay(attempts).toNanos();
+                    long delay = RetryDelayHelper.after(attempts).toNanos();
                     backoffs.put(recipient, new Backoff(attempts, System.nanoTime() + delay));
                 }
             }

@@ -342,8 +342,8 @@ public class MessageDeliveryTest {
 
         Message message = TestMessages.send(a, alice, bob, "secret");
         a.network().peerFound(new PeerInfo(middle[0].peerId(), middle[0].network().listenAddresses()));
-        waitFor("challenge forwarded", () -> !responses.isEmpty());
-        assertEquals(1, responses.get(0).getProofsCount());
+        // a is also challenging for alice to synchronize, which b does not host
+        waitFor("challenge for bob answered", () -> responses.stream().anyMatch(r -> r.getProofsCount() == 1));
         assertEquals(Set.of(), a.network().userProofs
                 .hostedUsers(a.network().connect(middle[0].peerId()), Set.of(bob)));
         waitFor("delivery attempt finished", () -> a.messageDelivery().status(message) != null);

@@ -305,6 +305,36 @@ If an operation is not valid, or the response does not conform to the protocol, 
 
 The classes involved are `SyncProtocol`, `SyncService` for the requesting node, and `SyncResponseService` for the responding node.
 
+### Scheduling
+
+A node retrieves operations from one peer at a time, and cycles through all known peers. For each peer, it retrieves and merges the operations of all users hosted by both nodes. As all operations come from a single peer in the order of their timestamps, an operation always arrives after those it builds upon. Changes also spread through third nodes.
+
+There is a pause of one minute between two cycles. The cycle ensures that nothing is missed. To achieve quick updates, a peer is used next, without waiting for the cycle to continue, if
+
+- it was discovered, or connected to this node
+- it sent a notification that it has operations which are missing on this node
+
+These peers and those of the cycle take turns, so a peer with many changes does not prevent using the others.
+
+#### Change Notifications
+
+After a local change, and after merging operations of another node, a node notifies all connected peers which have proven that they host the user. It uses the protocol `/p2p-sync/unit-changed/1.0.0`: the `UnitChangedProto` contains the id of the unit and the `ReceivedClocks`, the response is empty.
+
+- Changes are combined for half a second. There is at most one notification per peer in progress.
+- Notifications are independent of the cycle, so neither a running transfer nor a slow peer delays them.
+- The receiving node compares the clocks with its own. If it is not missing anything, it does nothing. Thus the notifications end once all nodes are up to date.
+- A notification is only a hint. It contains no operations, and both nodes prove that they host the user when retrieving. If it is lost, the operations are retrieved in the next cycle.
+
+#### Failures
+
+A peer is skipped for some time if it cannot be reached, a transfer fails, or it sends invalid data. The delay is one minute after the first failure, and is doubled each time up to one hour. Discovering the peer again, a connection opened by it, or a notification ends the delay early, except after invalid data.
+
+#### Merging
+
+The operations are merged after each transfer, also if it was interrupted, and every ten seconds during long ones. At most about 200 operations are applied per transaction, so the application can be used in between. If the unit has to be reverted, the state before remains visible until all operations have been applied again. The progress is kept in a snapshot, see `OperationMerger`. If the application is closed meanwhile, the operations are still marked as ready, and merging starts again. Merged messages which have not been delivered yet are delivered by any node hosting the sender.
+
+`SyncAppCtrl` decides which peer is used next, `SyncNotificationAppCtrl` sends the notifications using the `UnitChangedProtocol`, and `SyncService` retrieves and merges.
+
 ### Log Truncation
 
 The operation log is used for two purposes: replaying operations when an earlier one is merged, and supplying other nodes with the operations they are missing. An operation can only be removed when it is not needed for either of them.

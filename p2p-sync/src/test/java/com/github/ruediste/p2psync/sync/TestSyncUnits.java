@@ -74,6 +74,18 @@ public final class TestSyncUnits {
         }
     }
 
+    /**
+     * Merges all complete operations in a single step.
+     *
+     * @return whether there were operations to merge
+     */
+    public static boolean merge(OperationBasedSyncUnit<?> unit) {
+        boolean result = unit.canMerge();
+        if (unit.startMerge().next(Integer.MAX_VALUE))
+            throw new IllegalStateException("The merge has not been completed");
+        return result;
+    }
+
     /** The timestamps of the snapshots in order. */
     public static List<TimestampP2P> snapshots(OperationBasedSyncUnit<?> unit) {
         var result = new ArrayList<TimestampP2P>();

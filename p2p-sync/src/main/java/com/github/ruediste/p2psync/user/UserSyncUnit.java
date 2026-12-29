@@ -21,6 +21,7 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.OperationList;
+import com.github.ruediste.p2psync.sync.SyncService;
 import com.github.ruediste.p2psync.sync.SyncUnitType;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -39,8 +40,8 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * the operation list; they are applied to the current state immediately. Like
  * all node state, a sync unit must only be accessed while holding the node
  * lock: use {@link Node#read} and {@link Node#modify}, the latter also saves
- * the changes. Operations of other nodes can be received and merged, but the protocol
- * retrieving them is not implemented yet.
+ * the changes. The operations of other nodes are retrieved and merged by the
+ * {@link SyncService}.
  */
 public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock> {
 

@@ -24,9 +24,12 @@ import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageDeliveryService;
 import com.github.ruediste.p2psync.message.MessageProtocol;
+import com.github.ruediste.p2psync.sync.SyncAppCtrl;
+import com.github.ruediste.p2psync.sync.SyncNotificationAppCtrl;
 import com.github.ruediste.p2psync.sync.SyncProtocol;
 import com.github.ruediste.p2psync.sync.SyncResponseService;
 import com.github.ruediste.p2psync.sync.SyncService;
+import com.github.ruediste.p2psync.sync.UnitChangedProtocol;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
@@ -44,6 +47,11 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     public final MessageProtocol messageProtocol;
     /** Retrieving operations from other nodes. */
     public final SyncService sync;
+    private final UnitChangedProtocol unitChangedProtocol;
+    /** {@code null} if operations are not retrieved automatically. */
+    private final SyncAppCtrl syncCtrl;
+    /** {@code null} if operations are not retrieved automatically. */
+    private final SyncNotificationAppCtrl syncNotification;
     private final Host host;
     private final boolean discoverPeers;
     final MessageDeliveryAppCtrl messageDelivery;
@@ -58,6 +66,16 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
                 new MessageDeliveryService(node, this, node.messageReception, userProofs, messageProtocol));
         var syncProtocol = new SyncProtocol(new SyncResponseService(node), userProofs);
         sync = new SyncService(node, userProofs, syncProtocol);
+        sync.merged.addListener(user -> messageDelivery.messagesMerged());
+        if (config.syncInterval() == null) {
+            syncCtrl = null;
+            unitChangedProtocol = null;
+            syncNotification = null;
+        } else {
+            syncCtrl = new SyncAppCtrl(this, sync, config.syncInterval());
+            unitChangedProtocol = new UnitChangedProtocol(syncCtrl);
+            syncNotification = new SyncNotificationAppCtrl(node, this, sync, userProofs, unitChangedProtocol);
+        }
         var builder = new HostBuilder()
                 .privateKey(nodeKey)
                 .listenAddress(config.listenAddress())
@@ -66,6 +84,8 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
                 .protocolHandler(syncProtocol)
                 .connectionHandler(this::connected)
                 .discoveryListener(this);
+        if (unitChangedProtocol != null)
+            builder.protocolHandler(unitChangedProtocol);
         if (config.discoverPeers()) {
             builder.discoverMdns(true);
             if (config.mdnsAddress() != null)
@@ -80,6 +100,10 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
             LOG.info("Network started: peer {} listening on {}, discovery {}", host.peerId(),
                     host.network().listenAddresses(), discoverPeers ? "enabled" : "disabled");
             messageDelivery.start();
+            if (syncCtrl != null) {
+                syncNotification.start();
+                syncCtrl.start();
+            }
         } catch (RuntimeException e) {
             close();
             throw e;
@@ -101,8 +125,14 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
             LOG.info("{} peer {} at {}", previous == null ? "Discovered" : "Updated addresses of", peer.getPeerId(),
                     peer.getAddresses());
             userProofs.forgetNotHosted(peer.getPeerId());
-            messageDelivery.peerAvailable();
+            peerAvailable(peer.getPeerId());
         }
+    }
+
+    private void peerAvailable(PeerId peer) {
+        messageDelivery.peerAvailable();
+        if (syncCtrl != null)
+            syncCtrl.peerAvailable(peer);
     }
 
     @Override
@@ -117,18 +147,21 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
                 connection.rawConnection().remoteAddress());
         // a connection opened by this node does not make a new peer available
         if (!outgoing)
-            messageDelivery.peerAvailable();
+            peerAvailable(connection.secureSession().getRemoteId());
     }
 
     /** The peers which can be contacted: those discovered and those connected to this node. */
     public Set<PeerId> peers() {
         var result = new LinkedHashSet<>(peers.keySet());
-        for (Connection connection : host.network().connections()) {
-            if (!connection.muxerSession().isClosed())
-                result.add(connection.secureSession().getRemoteId());
-        }
+        connections().forEach(connection -> result.add(connection.secureSession().getRemoteId()));
         result.remove(host.peerId());
         return result;
+    }
+
+    /** The open connections. There can be several to the same peer. */
+    public List<Connection> connections() {
+        return host.network().connections().stream().filter(connection -> !connection.muxerSession().isClosed())
+                .toList();
     }
 
     /** Returns an open connection to the peer, connecting to it if necessary. */
@@ -141,6 +174,10 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     @Override
     public void close() {
         messageDelivery.stop();
+        if (syncCtrl != null) {
+            syncNotification.stop();
+            syncCtrl.stop();
+        }
         try {
             await(host.stop(), STOP_TIMEOUT_SECONDS);
         } catch (RuntimeException e) {
@@ -150,6 +187,11 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
         messageProtocol.close();
         userProofs.close();
         messageDelivery.awaitStopped();
+        if (syncCtrl != null) {
+            unitChangedProtocol.close();
+            syncNotification.awaitStopped();
+            syncCtrl.awaitStopped();
+        }
     }
 
     private static <T> T await(CompletableFuture<T> future, long timeoutSeconds) {

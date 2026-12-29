@@ -159,6 +159,12 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
      */
     private long currentStateBlock;
 
+    /** See {@link #lastApplied()}, {@code null} if not determined since the unit was loaded. */
+    private TimestampP2P lastApplied;
+
+    /** The merge in progress, {@code null} if there is none. See {@link #startMerge()}. */
+    private OperationMerger activeMerger;
+
     /** See {@link #startReceiving()}. */
     private final AtomicBoolean receiving = new AtomicBoolean();
 
@@ -316,7 +322,7 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
      * it is
      * later than all complete operations, it can be applied directly. The order
      * relative to
-     * operations which are not merged yet is established by {@link #merge()}.
+     * operations which are not merged yet is established by merging them, see {@link #startMerge()}.
      */
     protected final void record(ByteString data) {
         OperationList.checkDataSize(data);
@@ -387,7 +393,7 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /**
      * Marks an operation as complete after all of its data has been received, so it is
-     * merged by the next call of {@link #merge()}. The caller has to verify it before,
+     * merged by the current or next merge, see {@link #startMerge()}. The caller has to verify it before,
      * using {@link #signingKey}.
      */
     public final void completeReceive(TimestampP2P timestamp) {
@@ -397,6 +403,8 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         // local operations have to be later than all operations known when they are
         // authored
         clock = Math.max(clock, timestamp.counter());
+        if (activeMerger != null)
+            activeMerger.operationCompleted(timestamp);
     }
 
     /** Removes an operation which is being received, for example because it is not valid. */
@@ -439,40 +447,26 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         receiving.set(false);
     }
 
-    /**
-     * Merges the complete operations of other nodes into the current state. If
-     * there are
-     * operations in the current state which are later than one of them, the unit is
-     * reverted
-     * to an earlier snapshot, and all operations after it are applied again.
-     *
-     * @return whether there were operations to merge
-     */
-    public final boolean merge() {
-        TimestampP2P firstReady = firstReady();
-        if (firstReady == null)
-            return false;
-        changed = true;
-        TimestampP2P timestamp = firstReady;
-        if (isAppliedAfter(firstReady))
-            timestamp = operations.log.higherKey(revertBefore(firstReady));
-        // the list is not modified by applying the operations, only the receive states
-        for (; timestamp != null; timestamp = operations.log.higherKey(timestamp)) {
-            var state = operations.receiveStates.get(timestamp);
-            if (state != null) {
-                if (!state.getReady())
-                    continue;
-                operations.receiveStates.remove(timestamp);
-            }
-            applyAndCount(timestamp, operations.get(timestamp).getData());
-        }
-        return true;
+    // ------------------------------------------------------------------
+    // Merging
+    // ------------------------------------------------------------------
+
+    /** Whether there are complete operations of other nodes which are not merged. */
+    public final boolean canMerge() {
+        return firstReady() != null;
     }
 
     /**
-     * The first complete operation which is not merged, {@code null} if there is
-     * none.
+     * Starts merging the complete operations of other nodes. Nothing is changed until
+     * {@link OperationMerger#next} is called. A previous merge which has not been
+     * completed is abandoned, and its merger cannot be used anymore.
      */
+    public final OperationMerger startMerge() {
+        activeMerger = new OperationMerger();
+        return activeMerger;
+    }
+
+    /** The first complete operation which is not merged, {@code null} if there is none. */
     private TimestampP2P firstReady() {
         for (var entry : operations.receiveStates) {
             if (entry.value.getReady())
@@ -481,36 +475,173 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         return null;
     }
 
-    /** Whether the current state contains an operation later than the given one. */
-    private boolean isAppliedAfter(TimestampP2P timestamp) {
-        for (var next = operations.log.higherKey(timestamp); next != null; next = operations.log.higherKey(next)) {
-            if (!operations.receiveStates.contains(next))
-                return true;
+    /**
+     * A single merge of the complete operations of other nodes into the current state of
+     * the unit, see {@link #startMerge()}. Includes operations completed meanwhile. This happens in steps, so the node lock is never held for
+     * long. The unit can be used and modified between the steps.
+     *
+     * <p>
+     * Usually, the operations are later than all those in the current state, and are
+     * applied directly. Otherwise, the operations following them have to be
+     * <em>replayed</em>: the unit is reverted to an earlier snapshot, and all operations
+     * after it are applied again. After each step but the last one, the previous state is
+     * restored, so the current state remains as it was until the replay has been
+     * completed. The next step continues with the last snapshot created.
+     *
+     * <p>
+     * The progress is not persistent. The operations are marked as not merged until the
+     * replay has been completed, so a merge can be abandoned at any time, for example
+     * because the application is closed. The next one starts the replay again.
+     */
+    public final class OperationMerger {
+        /**
+         * The operation at which the replay continues, {@code null} if there is no replay
+         * in progress. The snapshots before it are valid, the later ones are not.
+         */
+        private TimestampP2P replayPosition;
+
+        private OperationMerger() {
         }
-        return false;
+
+        /**
+         * Performs the next step. Has to be called until it returns false.
+         *
+         * @param maxOperations how many operations to apply. When replaying, this is
+         *                      rounded up to the next snapshot.
+         * @return whether there are more operations to merge. Otherwise, the merge has
+         *         been completed.
+         * @throws IllegalStateException if the merge has been completed before, or another
+         *                               one has been started. Nothing is changed.
+         */
+        public boolean next(int maxOperations) {
+            if (activeMerger != this)
+                throw new IllegalStateException("The merge is not in progress anymore");
+            boolean more = step(maxOperations);
+            if (!more)
+                activeMerger = null;
+            return more;
+        }
+
+        private boolean step(int maxOperations) {
+            TimestampP2P firstReady = firstReady();
+            if (firstReady == null)
+                return false;
+            changed = true;
+            if (replayPosition == null && lastApplied().compareTo(firstReady) < 0)
+                return applyReady(firstReady, maxOperations);
+            if (replayPosition == null)
+                replayPosition = firstReady;
+            return replayNext(maxOperations);
+        }
+
+        /**
+         * Has to be called when an operation has been completed. If it is before the
+         * position reached by a replay, this has to go back.
+         */
+        private void operationCompleted(TimestampP2P timestamp) {
+            if (replayPosition != null && timestamp.compareTo(replayPosition) < 0)
+                replayPosition = timestamp;
+        }
+
+        /** Applies operations which are later than all those in the current state. */
+        private boolean applyReady(TimestampP2P firstReady, int maxOperations) {
+            int count = 0;
+            // the list is not modified by applying the operations, only the receive states
+            for (var timestamp = firstReady; timestamp != null; timestamp = operations.log.higherKey(timestamp)) {
+                if (!operations.receiveStates.get(timestamp).getReady())
+                    continue;
+                if (count++ == maxOperations)
+                    return true;
+                operations.receiveStates.remove(timestamp);
+                applyAndCount(timestamp, operations.get(timestamp).getData());
+            }
+            return false;
+        }
+
+        /** Replays operations, beginning with the latest snapshot before {@link #replayPosition}. */
+        private boolean replayNext(int maxOperations) {
+            var previousState = new PreviousState();
+            int count = 0;
+            var timestamp = operations.log.higherKey(revertBefore(replayPosition));
+            for (; timestamp != null; timestamp = operations.log.higherKey(timestamp)) {
+                // the last snapshot has to contain the progress
+                if (count >= maxOperations && operationsSinceSnapshot == 0)
+                    break;
+                var state = operations.receiveStates.get(timestamp);
+                if (state != null && !state.getReady())
+                    continue;
+                applyAndCount(timestamp, operations.get(timestamp).getData());
+                count++;
+            }
+            replayPosition = timestamp;
+            if (replayPosition != null) {
+                previousState.restore();
+                return true;
+            }
+            previousState.discard();
+            for (var ready = firstReady(); ready != null; ready = firstReady())
+                operations.receiveStates.remove(ready);
+            return false;
+        }
+
+        /**
+         * Reverts the current state to the latest snapshot before the given operation, and
+         * removes the later snapshots.
+         *
+         * @return the timestamp of the snapshot
+         */
+        private TimestampP2P revertBefore(TimestampP2P timestamp) {
+            var snapshot = snapshotTree.lastEntry();
+            while (snapshot.key.compareTo(timestamp) >= 0) {
+                snapshotTree.remove(snapshot.key);
+                snapshot = snapshotTree.lastEntry();
+            }
+            setCurrentState(readSnapshot(snapshot.key));
+            writeCurrentStateBlock();
+            operationsSinceSnapshot = 0;
+            return snapshot.key;
+        }
     }
 
     /**
-     * Reverts the current state to the latest snapshot before the given operation,
-     * and removes
-     * the later snapshots.
-     *
-     * @return the timestamp of the snapshot
+     * Keeps the current state while operations are replayed. Either {@link #restore()} or
+     * {@link #discard()} has to be called in the same transaction.
      */
-    private TimestampP2P revertBefore(TimestampP2P timestamp) {
-        var snapshot = snapshotTree.lastEntry();
-        while (snapshot.key.compareTo(timestamp) >= 0) {
-            snapshotTree.remove(snapshot.key);
-            snapshot = snapshotTree.lastEntry();
+    private final class PreviousState {
+        /** Gives the state its own reference. */
+        private final long stateBlock = storage.writeNewBlock(currentState());
+        private final int previousOperationsSinceSnapshot = operationsSinceSnapshot;
+        private final TimestampP2P previousLastApplied = lastApplied();
+
+        /** Replaces the current state with this one. */
+        void restore() {
+            setCurrentState(storage.readBlock(stateBlock, stateType.blockType));
+            operationsSinceSnapshot = previousOperationsSinceSnapshot;
+            lastApplied = previousLastApplied;
+            releaseCurrentStateBlock();
+            currentStateBlock = stateBlock;
         }
-        setCurrentState(readSnapshot(snapshot.key));
-        writeCurrentStateBlock();
-        operationsSinceSnapshot = 0;
-        return snapshot.key;
+
+        void discard() {
+            storage.releaseUnreferencedBlock(new BlockRef(stateBlock, stateType.blockType));
+        }
+    }
+
+    /** The latest operation contained in the current state, {@link #INITIAL_SNAPSHOT} if there is none. */
+    private TimestampP2P lastApplied() {
+        if (lastApplied == null) {
+            lastApplied = operations.log.lowerKey(null);
+            while (lastApplied != null && operations.receiveStates.contains(lastApplied))
+                lastApplied = operations.log.lowerKey(lastApplied);
+            if (lastApplied == null)
+                lastApplied = INITIAL_SNAPSHOT;
+        }
+        return lastApplied;
     }
 
     private void applyAndCount(TimestampP2P timestamp, ByteString data) {
         applyOperation(timestamp, data);
+        lastApplied = timestamp;
         if (++operationsSinceSnapshot >= SNAPSHOT_INTERVAL)
             createSnapshot(timestamp);
     }

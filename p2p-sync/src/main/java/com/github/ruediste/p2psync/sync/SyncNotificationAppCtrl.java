@@ -1,0 +1,167 @@
+package com.github.ruediste.p2psync.sync;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.libp2p.core.PeerId;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.NodeNetwork;
+import com.github.ruediste.p2psync.user.UserProofProtocol;
+
+/**
+ * Notifies the other nodes hosting a user when its sync unit has changed, so they
+ * retrieve the changes at once instead of in their next cycle. Applies to local
+ * changes and to those merged from other nodes. Independent of {@link SyncAppCtrl},
+ * so a running transfer does not delay the notifications.
+ */
+public final class SyncNotificationAppCtrl {
+    private static final Logger LOG = LoggerFactory.getLogger(SyncNotificationAppCtrl.class);
+    /** Changes within this time are combined. */
+    private static final long DELAY_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
+
+    private final Node node;
+    private final NodeNetwork network;
+    private final SyncService service;
+    private final UserProofProtocol userProofs;
+    private final UnitChangedProtocol protocol;
+    private final Consumer<Node> changedListener = ignored -> changed();
+    private final Thread thread;
+    /** The clocks of all sync units when the other nodes were notified. Only used by the thread. */
+    private Map<UserId, Map<AuthorId, Long>> notified;
+
+    // guarded by this
+    private boolean changed;
+    private boolean stopped;
+    /**
+     * The users for which a peer has to be notified, with the connection to be used.
+     * Contains a peer as long as a thread is sending notifications to it.
+     */
+    private final Map<PeerId, Map<UserId, Connection>> pending = new HashMap<>();
+
+    public SyncNotificationAppCtrl(Node node, NodeNetwork network, SyncService service, UserProofProtocol userProofs,
+            UnitChangedProtocol protocol) {
+        this.node = node;
+        this.network = network;
+        this.service = service;
+        this.userProofs = userProofs;
+        this.protocol = protocol;
+        thread = Thread.ofVirtual().name("sync-notification").unstarted(this::run);
+    }
+
+    public void start() {
+        node.changed.addListener(changedListener);
+        notified = service.receivedClocks();
+        thread.start();
+    }
+
+    public synchronized void stop() {
+        node.changed.removeListener(changedListener);
+        stopped = true;
+        notifyAll();
+    }
+
+    /** Waits a moment for the thread to end. It does not access the node after the node was closed. */
+    public void awaitStopped() {
+        try {
+            thread.join(2000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private synchronized void changed() {
+        changed = true;
+        notifyAll();
+    }
+
+    private synchronized boolean isStopped() {
+        return stopped;
+    }
+
+    private void run() {
+        while (awaitChange()) {
+            try {
+                notifyPeers();
+            } catch (RuntimeException e) {
+                if (!isStopped())
+                    LOG.warn("Notifying other nodes failed", e);
+            }
+        }
+    }
+
+    /** Waits for a change and then for a moment, to combine it with others. Returns false if stopped. */
+    private synchronized boolean awaitChange() {
+        try {
+            while (!changed && !stopped)
+                wait();
+            long end = System.nanoTime() + DELAY_NANOS;
+            long remaining;
+            while (!stopped && (remaining = end - System.nanoTime()) > 0)
+                TimeUnit.NANOSECONDS.timedWait(this, remaining);
+        } catch (InterruptedException e) {
+            return false;
+        }
+        changed = false;
+        return !stopped;
+    }
+
+    private void notifyPeers() {
+        var current = service.receivedClocks();
+        // not every change of the node adds an operation
+        var changedUsers = current.keySet().stream()
+                .filter(user -> !current.get(user).equals(notified.get(user))).toList();
+        notified = current;
+        for (Connection connection : network.connections()) {
+            for (UserId user : changedUsers) {
+                if (userProofs.isProven(connection, user))
+                    notify(connection, user);
+            }
+        }
+    }
+
+    private synchronized void notify(Connection connection, UserId user) {
+        PeerId peer = connection.secureSession().getRemoteId();
+        var users = pending.get(peer);
+        if (users == null) {
+            users = new HashMap<>();
+            pending.put(peer, users);
+            Thread.ofVirtual().name("sync-notification-peer").start(() -> sendPending(peer));
+        }
+        users.put(user, connection);
+    }
+
+    /** Sends one notification after the other. Changes in the meantime lead to another one. */
+    private void sendPending(PeerId peer) {
+        while (true) {
+            Map.Entry<UserId, Connection> next;
+            synchronized (this) {
+                var users = pending.get(peer).entrySet().iterator();
+                if (stopped || !users.hasNext()) {
+                    pending.remove(peer);
+                    return;
+                }
+                var entry = users.next();
+                next = Map.entry(entry.getKey(), entry.getValue());
+                users.remove();
+            }
+            try {
+                var clocks = service.receivedClocks().get(next.getKey());
+                // the user might have been removed
+                if (clocks != null)
+                    protocol.send(next.getValue(), next.getKey(), clocks);
+            } catch (RuntimeException e) {
+                // the peer retrieves the changes in its next cycle
+                if (!isStopped())
+                    LOG.debug("Notifying peer {} failed", peer, e);
+            }
+        }
+    }
+}
