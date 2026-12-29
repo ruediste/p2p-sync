@@ -117,6 +117,12 @@ public final class UsersPage extends Page {
             return unit != null && unit.isJoining();
         });
         var lines = new StringBuilder("<html><div>");
+        if (actions.node.read(() -> {
+            var unit = actions.node.findAnyUserSyncUnit(user);
+            return unit != null && unit.hasLeft();
+        }))
+            lines.append("This user is being removed from this node. Waiting until another node has received "
+                    + "the latest changes.<br>");
         if (joining)
             lines.append("The data of this user is not available on this node yet. It is downloaded from "
                     + "another node hosting the user.<br>");

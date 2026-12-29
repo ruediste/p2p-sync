@@ -177,6 +177,7 @@ public final class SyncAppCtrl {
 
     /** Processes the notification of another node that it has changes. */
     void unitChanged(PeerId peer, UnitChangedProto notification) {
+        service.removeUserAfterLeaving(notification);
         if (service.isMissingOperations(notification))
             peerAvailable(peer);
     }
@@ -276,6 +277,10 @@ public final class SyncAppCtrl {
                             "It did not accept the proof that this node hosts the user");
                     case TRUNCATED -> state.rejections.put(user,
                             "It has removed changes which are missing on this node");
+                    case PEER_REMOVED -> state.rejections.put(user,
+                            "It has been removed from the nodes of the user, and has to join again");
+                    case NODE_REMOVED -> state.rejections.put(user,
+                            "This node has been removed from the nodes of the user, and joins again");
                     case INVALID, BUSY -> {
                         // the peer is skipped, or the operations are retrieved by someone else
                     }

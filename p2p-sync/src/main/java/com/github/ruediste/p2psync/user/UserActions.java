@@ -120,14 +120,73 @@ public final class UserActions {
 
     public void removeUser(UserId userId, NodeUserConfigurationProto config) {
         String name = displayName(config);
+        boolean otherNodes = node.read(() -> {
+            var unit = node.findUserSyncUnit(userId);
+            return unit != null && unit.hasOtherNodes();
+        });
+        if (otherNodes)
+            leaveUser(userId, name);
+        else
+            removeUserNow(userId, name);
+    }
+
+    /**
+     * Removes a user which other nodes host as well. They have to be told, and have
+     * to receive the latest changes of this node. If none is available, the user
+     * decides whether to wait for one.
+     */
+    private void leaveUser(UserId userId, String name) {
+        var network = node.network();
+        boolean available = network != null && network.syncCtrl != null
+                && network.syncCtrl.status(userId).nodes() > 0;
+        String title = "<html><b>Remove user \"" + Theme.escape(name) + "\" from this node?</b><br><br>";
+        int answer;
+        if (available) {
+            answer = JOptionPane.showConfirmDialog(frame.get(),
+                    title + "The user remains available on the other nodes. The latest changes<br>"
+                            + "are passed on to them before the data is deleted from this node.</html>",
+                    "Remove user", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        } else {
+            answer = JOptionPane.showOptionDialog(frame.get(),
+                    title + "No other node hosting the user can be reached at the moment.<br><br>"
+                            + "<b>Wait:</b> the user is removed as soon as another node has received the<br>"
+                            + "latest changes.<br>"
+                            + "<b>Remove now:</b> changes no other node has received are lost. This node<br>"
+                            + "has to be removed on one of the others as well.</html>",
+                    "Remove user", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
+                    new String[] { "Wait", "Remove now", "Cancel" }, "Wait");
+            if (answer == 1) {
+                removeUserConfirmed(userId, name);
+                return;
+            }
+        }
+        if (answer != 0)
+            return;
+        try {
+            node.modify(() -> {
+                var unit = node.findUserSyncUnit(userId);
+                if (unit != null)
+                    unit.leave();
+            });
+            usersChanged.run();
+            status.accept("Passing on the latest changes of user \"" + name + "\"");
+        } catch (RuntimeException error) {
+            reportError("Could not remove the user", error);
+        }
+    }
+
+    private void removeUserNow(UserId userId, String name) {
         int answer = JOptionPane.showConfirmDialog(frame.get(),
                 "<html><b>Remove user \"" + Theme.escape(name) + "\" from this node?</b><br><br>"
                         + "The key pair is deleted from this node. Unless it was exported or is<br>"
                         + "available on another node, the user identity is lost.<br><br>"
                         + "User ID " + userId.hex() + "</html>",
                 "Remove user", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (answer != JOptionPane.OK_OPTION)
-            return;
+        if (answer == JOptionPane.OK_OPTION)
+            removeUserConfirmed(userId, name);
+    }
+
+    private void removeUserConfirmed(UserId userId, String name) {
         try {
             node.removeUser(userId);
             usersChanged.run();

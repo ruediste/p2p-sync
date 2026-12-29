@@ -17,6 +17,7 @@ import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SnapshotPositionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
@@ -49,8 +50,20 @@ public final class JoinResponseService {
                 .accept(JoinResponseProto.newBuilder().setRejected(reason).build()));
         if (unit == null)
             return;
+        if (access.read(unit, unit::hasLeft)) {
+            responseSender.accept(
+                    JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_UNIT_UNAVAILABLE).build());
+            return;
+        }
         // has to be done before sending anything else
         addNode(unit, request.getNode());
+        // removed while joining
+        if (!access.read(unit, () -> unit.activeNodes
+                .isActive(AuthorId.fromBytes(request.getNode().getAuthorId().toByteArray())))) {
+            responseSender.accept(
+                    JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NODE_REMOVED).build());
+            return;
+        }
         if (request.getState().getSnapshotReceived())
             responseSender.accept(
                     JoinResponseProto.newBuilder().setStart(JoinStartProto.getDefaultInstance()).build());

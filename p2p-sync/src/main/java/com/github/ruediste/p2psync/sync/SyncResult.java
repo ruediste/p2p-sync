@@ -19,6 +19,10 @@ public record SyncResult(Status status, int operations) {
         UNIT_UNAVAILABLE,
         /** The other node did not accept the proof that this node hosts the user. */
         NOT_PROVEN,
+        /** This node has been removed from the unit, and has to join again. */
+        NODE_REMOVED,
+        /** The other node has been removed from the unit. */
+        PEER_REMOVED,
         /**
          * This node is missing operations which the other one has removed from its log.
          */
@@ -36,6 +40,7 @@ public record SyncResult(Status status, int operations) {
                 case SYNC_UNIT_UNAVAILABLE -> UNIT_UNAVAILABLE;
                 case SYNC_NOT_PROVEN -> NOT_PROVEN;
                 case SYNC_TRUNCATED -> TRUNCATED;
+                case SYNC_NODE_REMOVED -> NODE_REMOVED;
                 default -> throw new InvalidDataException("Unknown rejection");
             };
         }

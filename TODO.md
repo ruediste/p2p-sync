@@ -20,11 +20,7 @@
    - _Nothing the new node needs is removed._ An operation missing in the snapshot was not known to the supplying node at that time. It can only acknowledge the operation after the `NODE_ADD`. As its operations are retrieved in order, everybody who knows this acknowledgment also knows the new node, and waits for its acknowledgment too.
    - _The stable timestamp remains correct._ It can only pass the `NODE_ADD` on nodes which have received it. The new node only authors later operations.
 3. **Leaving does not need several phases.** A node which leaves records `NODE_LEAVE` as its last operation. Everybody who receives it has all operations of that node.
-4. **A lost node is removed by another one** using `NODE_REMOVE`. The remaining nodes can have received different operations of it, so they have to agree on the last one:
-   - Each active node confirms the removal by its next acknowledgment. After that, it only accepts operations of the removed node which are covered by the confirmation of another node.
-   - Once all active nodes have confirmed, the last operation is the highest one confirmed. Until everybody has received the operations up to it, the removed node still limits the stable timestamp.
-   - Another node can be lost before passing on the operations it has confirmed. When it is removed, the last operations of all removed nodes are determined again from the new confirmations.
-   - A `NODE_REMOVE` authored by a node which has been removed itself, according to the order of the operations, is ignored. Two nodes removing each other therefore do not both disappear.
+4. **A lost node is removed by another one** using `NODE_REMOVE`. Whoever knows the removal does not exchange anything with the removed node anymore, and confirms it with the next acknowledgment. Once all active nodes have confirmed, no further operations of it can arrive. See [Removing Lost Nodes](doc/core-concepts.md#removing-lost-nodes). The nodes do not have to agree on the last operation, as originally planned: operations are transferred in the order of their timestamps, so whoever has the confirmation of a node also has the operations it received before.
 5. **Joining always uses a snapshot.** Joining by downloading the whole log is removed. The new node receives the base snapshot, and then all later operations using the existing sync protocol. It cannot use the current state of the other node, as operations which are earlier than this state could still arrive.
 6. **The snapshot is transferred as entries, not as storage blocks.** The entries can be validated, and do not depend on the block layout. The short author ids are transferred too, as the keys contain them; the new node takes them over, since its own mapping is still empty. Drawback: content which is contained both in the snapshot and in an operation is transferred twice.
 7. **A removed node which returns joins again**, and authors its operations nobody has received once more using its new `AuthorId`. Thus no changes are lost.
@@ -68,11 +64,12 @@
 
 ### Step 5: Leaving and Removing Nodes
 
-- [ ] Removing a user from a node records `NODE_LEAVE`, and waits until another node has received it before removing the data. If no other node can be reached, ask the user whether to continue: the node then has to be removed by another one.
-- [ ] `NODE_REMOVE` with confirmations, see decision 4.
-- [ ] `SyncResponseService` rejects requests of nodes which are not active anymore with `SYNC_NODE_REMOVED`.
-- [ ] A node which finds out that it was removed joins again with a new `AuthorId`, and authors its operations nobody has received once more, see decision 7. They have to be kept until this is done, also if the application is closed.
-- [ ] Tests: the removed node has sent different operations to two others; two nodes remove each other; a second node is lost during the removal; a node is added during the removal; a removed node returns with new changes.
+- [x] Removing a user from a node records `NODE_LEAVE`, and waits until another node has received it before removing the data. If no other node can be reached, ask the user whether to continue: the node then has to be removed by another one.
+- [x] `NODE_REMOVE` with confirmations, see decision 4.
+- [x] `SyncResponseService` rejects requests of nodes which are not active anymore with `SYNC_NODE_REMOVED`.
+- [x] A node which finds out that it was removed joins again with a new `AuthorId`, and authors its operations nobody has received once more, see decision 7. They have to be kept until this is done, also if the application is closed.
+- [x] Added to this step: nodes which cannot reach each other can remove one another. They exchange the removals to determine who joins again.
+- [x] Tests: the removed node has sent different operations to two others; two nodes remove each other; a second node is lost during the removal; a node is added during the removal; a removed node returns with new changes; random changes, removals and restarts.
 
 ### Step 6: Content of Removed Attachments
 
@@ -95,6 +92,8 @@
 - If an author is new to a node, or authors an operation after a long time, the responding node examines a large part of the log to find the operations. Only the timestamps are read.
 - If all other nodes hosting a user are lost, joining never completes.
 - A node which has been added but never completes joining blocks truncation until it is removed.
+- If two groups of nodes have completely removed each other, one of them has to join the other. It has not kept the operations removed from its logs since, so these changes are lost. The same applies to a node which has removed all others by mistake.
+- Changes of a lost node which only another lost node has received are lost.
 - Restoring an old copy of `node.db` can lead to duplicate timestamps, as the node has forgotten its latest operations. After truncation, it can also be missing operations which no other node has anymore.
 
 ## Afterwards

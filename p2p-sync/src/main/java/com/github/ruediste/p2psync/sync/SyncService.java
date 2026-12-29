@@ -32,6 +32,7 @@ import com.github.ruediste.p2psync.proto.Sync.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
@@ -104,16 +105,23 @@ public final class SyncService {
         for (UserId user : users) {
             if (observer.isStopped())
                 break;
-            if (hosted.contains(user) && !retrieveAndMerge(connection, user, observer))
+            if (hosted.contains(user) && !retrieveAndMerge(connection, user, observer, true))
                 return false;
         }
         return true;
     }
 
-    private boolean retrieveAndMerge(Connection connection, UserId user, RetrievalObserver observer) {
+    /**
+     * @param canRejoin whether to join again if this node has been removed. Only
+     *                  done once, as a faulty node could reject each request.
+     */
+    private boolean retrieveAndMerge(Connection connection, UserId user, RetrievalObserver observer,
+            boolean canRejoin) {
         UserSyncUnit unit = node.read(() -> node.findAnyUserSyncUnit(user));
-        if (unit == null)
+        if (unit == null || node.read(unit::hasLeft))
             return true;
+        // the methods are only accessible in the base class
+        OperationBasedSyncUnit<?> base = unit;
         var remote = ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes());
         if (requiredSupplier(user).filter(supplier -> !supplier.getPeerId().equals(remote)).isPresent())
             return true;
@@ -121,6 +129,8 @@ public final class SyncService {
         try {
             if (node.read(unit::isJoining)) {
                 result = joinService.join(connection, unit, bytes -> observer.received(user, 0, bytes));
+                if (result.status() == Status.NODE_REMOVED && canRejoin)
+                    return rejoin(connection, unit, observer);
                 if (result.status() != Status.COMPLETED) {
                     observer.finished(user, result);
                     return result.status() != Status.INVALID;
@@ -142,8 +152,11 @@ public final class SyncService {
             throw e;
         }
         merge(user);
+        if (canRejoin && (result.status() == Status.NODE_REMOVED || node.read(base::isRemoved)))
+            return rejoin(connection, unit, observer);
         if (result.status() == Status.COMPLETED)
             completeJoining(unit);
+        publish(unit);
         observer.finished(user, result);
         LOG.debug("Synchronized user {} with peer {}: {}", user, connection.secureSession().getRemoteId(), result);
         return result.status() != Status.INVALID;
@@ -170,6 +183,55 @@ public final class SyncService {
         node.changed.trigger(node);
         // the messages have been merged before, but could not be delivered
         merged.trigger(unit.owner);
+    }
+
+    /** Joins a unit again using the node which knows that this one was removed. */
+    private boolean rejoin(Connection connection, UserSyncUnit unit, RetrievalObserver observer) {
+        LOG.info("This node has been removed from the sync unit of user {} and joins again", unit.owner);
+        node.rejoinUser(unit, ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes()));
+        return retrieveAndMerge(connection, unit.owner, observer, false);
+    }
+
+    /**
+     * After joining again, removes the previous author id of this node and authors
+     * the changes made before again, see
+     * {@link OperationBasedSyncUnit#publishNext()}.
+     */
+    private void publish(UserSyncUnit unit) {
+        OperationBasedSyncUnit<?> base = unit;
+        while (node.read(() -> base.activePreviousId().isPresent())) {
+            node.modify(() -> {
+                if (node.findAnyUserSyncUnit(unit.owner) == unit)
+                    base.activePreviousId().ifPresent(base::removeNode);
+            });
+        }
+        while (node.read(base::canPublish)) {
+            // one per transaction, as files have to be read to sign them
+            node.modify(() -> {
+                if (node.findAnyUserSyncUnit(unit.owner) == unit && base.canPublish())
+                    base.publishNext();
+            });
+        }
+    }
+
+    /**
+     * Removes a user from this node after it has left its unit, if the notification
+     * shows that another node has received all operations of this one.
+     */
+    void removeUserAfterLeaving(UnitChangedProto notification) {
+        UserId owner = UserSyncUnit.owner(FullGuid.fromProto(notification.getUnitId()));
+        var clocks = AuthorClocksHelper.fromProto(notification.getClocksList());
+        UserSyncUnit unit = node.read(() -> node.findAnyUserSyncUnit(owner));
+        if (unit == null || !node.read(() -> unit.hasLeft()
+                && clocks.getOrDefault(unit.authorId, 0L) >= unit.receivedClock(unit.authorId)))
+            return;
+        try {
+            node.removeUser(owner);
+        } catch (IllegalArgumentException e) {
+            return; // removed in the meantime
+        }
+        LOG.info("Left the sync unit of user {}", owner);
+        node.changed.trigger(node);
     }
 
     /**
@@ -260,10 +322,11 @@ public final class SyncService {
     /**
      * What this node has of each user, see
      * {@link OperationBasedSyncUnit#receivedClocks()}. Does not contain units which
-     * are being joined: they are not supplied to other nodes.
+     * are being joined: they are not supplied to other nodes. But contains those
+     * this node has left, as another one has to receive the last operations.
      */
     Map<UserId, Map<AuthorId, Long>> receivedClocks() {
-        return node.read(() -> node.userSyncUnits()
+        return node.read(() -> node.allUserSyncUnits().filter(unit -> !unit.isJoining())
                 .collect(Collectors.toMap(unit -> unit.owner, UserSyncUnit::receivedClocks)));
     }
 
@@ -376,6 +439,9 @@ public final class SyncService {
         private SyncProtocol.ResponseReader<SyncResponseProto> responseReader;
         /** What the other node has. */
         private Map<AuthorId, Long> available;
+        private AuthorId peer;
+        /** The nodes which have been removed according to the other node. */
+        private Map<AuthorId, TimestampP2P> removals;
         private int count;
         private long receivedBytes;
 
@@ -410,7 +476,9 @@ public final class SyncService {
         }
 
         SyncRequestProto request() {
-            return SyncService.request(unit.owner, receivedClocks, incompleteOperations);
+            return SyncService.request(unit.owner, receivedClocks, incompleteOperations).toBuilder()
+                    .setAuthorId(ByteString.copyFrom(unit.authorId.bytes()))
+                    .addAllRemovals(ActiveNodeStore.toProto(read(unit.activeNodes::removals))).build();
         }
 
         SyncResult receive(SyncProtocol.ResponseReader<SyncResponseProto> responseReader) {
@@ -418,10 +486,19 @@ public final class SyncService {
             try {
                 SyncResponseProto first = responseReader.next();
                 if (first.hasRejected())
-                    return new SyncResult(Status.of(first.getRejected()), 0);
+                    return new SyncResult(rejection(first), 0);
                 if (!first.hasStart())
                     throw new InvalidDataException("The start is missing");
-                available = clocks(first);
+                readState(first.getStart());
+                switch (peerStatus()) {
+                    case REMOVED, CONFLICT -> {
+                        // joins again when it is rejected by this node
+                        return new SyncResult(Status.PEER_REMOVED, 0);
+                    }
+                    case ACCEPTED -> {
+                        // continue below
+                    }
+                }
                 SyncResponseProto response;
                 while ((response = next()).hasChunk())
                     add(response.getChunk());
@@ -441,9 +518,47 @@ public final class SyncService {
             }
         }
 
-        private static Map<AuthorId, Long> clocks(SyncResponseProto response) throws InvalidDataException {
+        private Status rejection(SyncResponseProto response) throws InvalidDataException {
+            Status status = Status.of(response.getRejected());
+            if (status != Status.NODE_REMOVED)
+                return status;
+            readState(response.getRejectedBy());
+            OperationBasedSyncUnit<?> base = unit;
+            return read(() -> base.hasToRejoin(peer, available, removals, response.getRemovalCompleted()))
+                    ? Status.NODE_REMOVED
+                    : Status.PEER_REMOVED;
+        }
+
+        private void readState(SyncStartProto state) throws InvalidDataException {
+            available = clocks(state);
+            peer = author(state);
             try {
-                return AuthorClocksHelper.fromProto(response.getStart().getClocksList());
+                removals = ActiveNodeStore.fromProto(state.getRemovalsList());
+            } catch (IllegalArgumentException e) {
+                throw new InvalidDataException("Malformed removal");
+            }
+        }
+
+        /** {@code null} if the other node did not send it. */
+        private static AuthorId author(SyncStartProto state) throws InvalidDataException {
+            var id = state.getAuthorId();
+            try {
+                return id.isEmpty() ? null : AuthorId.fromBytes(id.toByteArray());
+            } catch (IllegalArgumentException e) {
+                throw new InvalidDataException("Malformed author id");
+            }
+        }
+
+        /** While joining, the nodes of the unit are not known yet. */
+        private OperationBasedSyncUnit.PeerStatus peerStatus() {
+            OperationBasedSyncUnit<?> base = unit;
+            return read(() -> unit.isJoining() ? OperationBasedSyncUnit.PeerStatus.ACCEPTED
+                    : base.peerStatus(peer, available, removals));
+        }
+
+        private static Map<AuthorId, Long> clocks(SyncStartProto state) throws InvalidDataException {
+            try {
+                return AuthorClocksHelper.fromProto(state.getClocksList());
             } catch (IllegalArgumentException e) {
                 throw new InvalidDataException("Malformed author id");
             }
@@ -600,6 +715,9 @@ public final class SyncService {
                 return;
             node.modifySilently(() -> {
                 checkAvailable();
+                // could have been removed in the meantime
+                if (peerStatus() != OperationBasedSyncUnit.PeerStatus.ACCEPTED)
+                    throw new IllegalStateException("The other node has been removed from the sync unit");
                 // Has been checked when the data arrived. In the meantime, this node could only
                 // have authored an operation itself, which matters if it has forgotten
                 // operations of its own, or have advanced the base snapshot by merging.

@@ -22,6 +22,7 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.google.protobuf.ByteString;
 
 /**
  * Supplies other nodes with the operations they are missing, see
@@ -83,12 +84,11 @@ public final class SyncResponseService {
         if (unit == null)
             return;
         var sender = new ResponseSender(unit, request, responseSender);
-        if (!sender.start()) {
-            responseSender.accept(
-                    SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_TRUNCATED).build());
-            return;
-        }
-        sender.send();
+        SyncResponseProto rejection = sender.start();
+        if (rejection != null)
+            responseSender.accept(rejection);
+        else
+            sender.send();
     }
 
     /** Sends the missing operations. */
@@ -103,10 +103,17 @@ public final class SyncResponseService {
          * author would leave a gap.
          */
         private Map<AuthorId, Long> clocks;
+        /** {@code null} if the requesting node did not send it. */
+        private final AuthorId requester;
+        private final Map<AuthorId, TimestampP2P> requesterRemovals;
+        private SyncStartProto start;
 
         ResponseSender(UserSyncUnit unit, SyncRequestProto request, Consumer<SyncResponseProto> responseSender) {
             this.unit = unit;
             this.responseSender = responseSender;
+            requester = request.getAuthorId().isEmpty() ? null
+                    : AuthorId.fromBytes(request.getAuthorId().toByteArray());
+            requesterRemovals = ActiveNodeStore.fromProto(request.getRemovalsList());
             for (var progress : request.getAuthorsList()) {
                 var author = AuthorId.fromBytes(progress.getAuthorId().toByteArray());
                 requesterClocks.put(author, progress.getClock());
@@ -120,25 +127,47 @@ public final class SyncResponseService {
          * Has to be called first. Operations missing on the other node are not removed
          * while sending: either this node waits for its acknowledgment, or it does not
          * know the other one yet, which then got all removable operations while
-         * joining,
-         * see {@link OperationBasedSyncUnit#joinSupplier()}.
+         * joining, see {@link OperationBasedSyncUnit#joinSupplier()}.
          *
-         * @return false if some of the missing operations have been removed. Sending
-         *         the
-         *         others would leave a gap.
+         * @return the reason for rejecting the request, or {@code null}. If some of the
+         *         missing operations have been removed, sending the others would leave
+         *         a
+         *         gap.
          */
-        boolean start() {
+        SyncResponseProto start() {
+            // the methods are only accessible in the base class
+            OperationBasedSyncUnit<?> base = unit;
             return read(() -> {
+                switch (base.peerStatus(requester, requesterClocks, requesterRemovals)) {
+                    case REMOVED, CONFLICT -> {
+                        return rejection(SyncRejectionProto.SYNC_NODE_REMOVED).setRejectedBy(state())
+                                .setRemovalCompleted(base.isRemovalCompleted(requester, requesterClocks)).build();
+                    }
+                    case ACCEPTED -> {
+                        // continue below
+                    }
+                }
                 if (unit.isTruncatedAfter(requesterClocks))
-                    return false;
-                clocks = unit.receivedClocks();
-                return true;
+                    return rejection(SyncRejectionProto.SYNC_TRUNCATED).build();
+                start = state();
+                clocks = AuthorClocksHelper.fromProto(start.getClocksList());
+                return null;
             });
         }
 
+        private static SyncResponseProto.Builder rejection(SyncRejectionProto reason) {
+            return SyncResponseProto.newBuilder().setRejected(reason);
+        }
+
+        /** The caller holds the node lock. */
+        private SyncStartProto state() {
+            return SyncStartProto.newBuilder().addAllClocks(AuthorClocksHelper.toProto(unit.receivedClocks()))
+                    .setAuthorId(ByteString.copyFrom(unit.authorId.bytes()))
+                    .addAllRemovals(ActiveNodeStore.toProto(unit.activeNodes.removals())).build();
+        }
+
         void send() {
-            responseSender.accept(SyncResponseProto.newBuilder()
-                    .setStart(SyncStartProto.newBuilder().addAllClocks(AuthorClocksHelper.toProto(clocks))).build());
+            responseSender.accept(SyncResponseProto.newBuilder().setStart(start).build());
             TimestampP2P next = firstMissing();
             while (next != null) {
                 TimestampP2P start = next;

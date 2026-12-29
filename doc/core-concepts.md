@@ -127,45 +127,11 @@ When authoring an operation locally, the node increments the SyncUnit clock, bui
 
 ## Active Nodes
 
-Note: the active nodes of a unit are part of its replicated state, see [Nodes of a Unit](#nodes-of-a-unit). The remainder of this section describes an earlier design, which is not implemented. It will be replaced once nodes can be removed.
+An **active node** of a unit can author operations, and has to receive those of all others. This does not mean that it is currently operating or reachable: a node can be offline for weeks and still be active. A node is identified by its `AuthorId` and not by its `NodeId`, as it gets a new `AuthorId` each time it joins.
 
-For various purposes, the system keeps track of the set of active nodes. They are tracked per sync unit. This set includes all nodes that are currently participating in the network and are expected to contribute to the synchronization process. Note that this does not mean the nodes are currently operating or reachable. A node can go offline for days or weeks and still be considered active.
+The nodes are part of the replicated state and are changed by operations, see [Nodes of a Unit](#nodes-of-a-unit). As operations are applied in the same order everywhere, all nodes arrive at the same set.
 
-Each sync unit stores the set of active nodes. For each node, some additional data is maintained (see below). The active node sets are exchanged and merged between nodes to maintain a consistent view of the network.
-
-```ts
-type ActiveNodeSet = {
-    version: FullGuid
-    // when not present, the phase is `I`
-    leavingProcess?: {
-        phase: 'A' | 'B'; // current phase of the leaving process
-        processId: FullGuid // unique identifier for the leaving process
-        leavingNodeId: NodeId // SHA256 of the leaving node's public key
-        lastOperationClock: number; // clock value of the latest known operation from the leaving node
-        confirmedBy: Set<NodeId>; // nodes that have confirmed the leaving status of this node
-    },
-    nodes: Record<string, // NodeId
-    {
-        lastSeen: Instant; // instant when the node has last been seen
-    }
-}
-```
-
-The last seen timestamps are stored in the `ActiveNodeInfo`. It contains local information for the active nodes. The last seen timestamps are copied into the `ActiveNodeSet` when the `lastSeen` there is one day older than the local last seen timestamp;
-
-```ts
-type ActiveNodeInfo = {
-  [key: string]: {
-    // SHA256 of node public key
-    lastSeen: Instant; // timestamp when the node has last been seen
-    maximumOperation: Timestamp; // maximum operation time stamp for this node
-  };
-};
-```
-
-### Versioning
-
-The node sets to not change frequently. To avoid repeated transfer between nodes, whenever a set changed, the sync unit clock is incremented and included in the metadata of the set, together with the node identifier. If a node receives a superset of it's local set, it replaces it's own set with the received set, including clock and node identifier metadata. Before transferring the whole sets, the clock and node identifiers of the sets are compared. If they are equal, no transfer is necessary.
+The other nodes wait for the acknowledgments of an active node before they [remove operations](#log-truncation). A node which is not used anymore therefore has to leave, or has to be removed by another one. This only happens if the user decides it, so a node which was just not used for a long time is never removed by mistake.
 
 ### Joining
 
@@ -210,17 +176,38 @@ The classes involved are `JoinProtocol`, `JoinService` for the new node, and `Jo
 
 ### Leaving
 
-TODO: rework this section: allow a set of nodes to leave concurrently
+When a user is removed from a node, the node records `NODE_LEAVE` as its last operation. Whoever has applied it has all operations of the node, and does not wait for it anymore. Nothing else has to be agreed upon, so several nodes can leave concurrently.
 
-To track the leaving process of a node, a three phase approach is used. Initially, all nodes are in phase I (idle). When a node is marked leaving manually or automatic (for example due to prolonged inactivity), some other node marks the node as leaving in its active node set. This starts phase A. In this phase, all nodes confirm the reception of the leaving status for that node and make sure, they have received all operations from that node. Once a node has accumulated all confirmations, that node starts phase B. In phase B, all nodes remove the leaving node from their active node set and confirm the reception of phase B. Again, once a node has collected all confirmations, it starts phase I, in which any node can initiate a new phase A.
+Afterwards, the user is not available on the node anymore, but the data is kept until another node has received the operation. The [change notifications](#change-notifications) of the other nodes show this. This also works after a restart. If no other node can be reached, the user is asked whether to wait, or to remove the data immediately. In the latter case, the node has to be removed by another one.
 
-This protocol ensures that nodes are leaving in lockstep. When a node starts phase A, a random process ID is generated. When two phase A processes are initiated concurrently, the process with the higher process ID is aborted.
+### Removing Lost Nodes
 
-When merging an active node set, each node checks the last operation locally available for the leaving node. If it matches the value in the leaving entry, the node confirms the reception of the leaving status for that node. If the local clock for the node is below the clock in the leaving entry, confirmation is postponed until the corresponding operations have been retrieved. If the local value is above the clock in the leaving entry, the clock in the entry is updated and the existing confirmations are cleared.
+A node which is lost cannot leave. Another active node removes it by recording `NODE_REMOVE`. The remaining nodes can have received different operations of the lost one, and must all end up with the same ones:
 
-If the last operation clock source node is leaving, the confirmations are cleared as well and the local clock is used. This avoids stalling the leaving process, if an operation is only available on a node that became inaccessible.
+1. After applying the `NODE_REMOVE`, the lost node has the status _removing_. A node which knows this does not exchange operations with it anymore.
+2. Operations of the lost node which others have received before are still passed on and applied. The nodes also still wait for its acknowledgments.
+3. Each active node confirms the removal with its next acknowledgment. Everything it has received from the lost node was received before the confirmation. As operations are transferred in the order of their timestamps, whoever receives the confirmation has these operations too.
+4. Once all active nodes have confirmed, no further operations of the lost node can arrive. The status changes to _removed_, and nobody waits for the node anymore.
 
-Once all nodes have acknowledged the leaving status, the B phase is started, in which all nodes remove the leaving node from their active node set. Once a node has accumulated all phase B confirmations, the I phase is started, in which a new process can be initiated.
+If a second node is lost in the meantime, its confirmation is missing. The removal completes after removing this node too. Operations only the second node had received are lost.
+
+A `NODE_REMOVE` authored by a node which is being removed itself, according to the order of the operations, is ignored. Thus two nodes removing each other do not both disappear.
+
+#### Returning Nodes
+
+If a removed node returns, the others reject its requests with `SYNC_NODE_REMOVED`. It [joins](#joining) again with a new `AuthorId`, using the node which has rejected it as supplier. Its own operations are kept. After joining, and once no removal is in progress, it authors those again which no other node has received. Thus no changes are lost. See `OperationBasedSyncUnit.rejoin` and `publishNext`.
+
+A node can also have been added by a removed one, without the others knowing about it. It is recognized because it has operations of the removed node which the others are missing, and has to join again as well.
+
+#### Conflicting Removals
+
+Nodes which cannot reach each other can remove one another. Therefore, they exchange the removals they know with each request. If the nodes A and B have removed each other:
+
+- If B removed A after having been removed itself, the removal of A has no effect. A still accepts the operations of B as long as its own removal is not completed.
+- Otherwise, a rejected node only joins again if it has not completed the removal of the other one. Until then it was waiting for the acknowledgments of the other node, so it has not removed any operations the other one is missing, and nothing is lost.
+- If both removals are completed, each side continued without the other. The side with the earliest removal the other one does not know remains, and the nodes of the other side join again one after the other.
+
+After joining again, the previous `AuthorId` of a node can still be active in the unit it has joined. Nobody would ever acknowledge anything with it, so the node removes it.
 
 ## Operation Storage and Synchronization
 
@@ -263,11 +250,13 @@ Applying an operation has to be deterministic. Malformed operations are ignored 
 The nodes are part of the state of each unit, together with the state defined by the subclass. They are identified by their `AuthorId`, and changed by the following operations, which are common to all units. The operation message of each unit reserves field 1 for them, see `UnitOperationProto`.
 
 - `NODE_ADD`: adds an active node with its name, which is the host name. The first operation of a unit adds the node creating it. All others are added by an active node when they join, see [Joining](#joining).
+- `NODE_LEAVE`: the last operation of a node, see [Leaving](#leaving).
+- `NODE_REMOVE`: removes another node, see [Removing Lost Nodes](#removing-lost-nodes).
 - `ACKNOWLEDGE`: contains the clocks up to which the author has received the operations of the other nodes, and when it was authored. Only the clocks which changed since the last acknowledgment are included.
 
-Operations of authors which are not active are ignored when they are applied. This is the same on all nodes, as the `NODE_ADD` always has an earlier timestamp than the other operations of the node.
+Operations of authors which are neither active nor being removed are ignored when they are applied. This is the same on all nodes, as the `NODE_ADD` always has an earlier timestamp than the other operations of the node.
 
-For each node, the state contains its status, its name, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a node by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of nodes. This is implemented by `ActiveNodeStore`.
+For each node, the state contains its status (active, removing, removed or left), its name, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a node by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of nodes. This is implemented by `ActiveNodeStore`.
 
 Operations are acknowledged one minute after they have been merged, so many changes cause a single acknowledgment. `LogMaintenanceAppCtrl` decides when this happens. It also starts the [Log Truncation](#log-truncation).
 
@@ -277,7 +266,7 @@ A snapshot is created after every 100 operations applied, also while merging. Ol
 
 **Base snapshot.** This is the oldest snapshot. Initially, it is the empty one. Once all operations up to a later snapshot are stable, thus no earlier operation can arrive anymore, the later one becomes the base and those before it are removed. It is never necessary to revert further back.
 
-- The operations up to the minimum of the `ReceivedClocks` of all active nodes are stable. The local node is not considered, since its next operation is later than all known ones. This is determined after merging, as an operation which is not merged yet could add a node.
+- The operations up to the minimum of the `ReceivedClocks` of all active nodes and those being removed are stable. The local node is not considered, since its next operation is later than all known ones. This is determined after merging, as an operation which is not merged yet could add a node.
 - If all operations of the current state are stable, a snapshot of it is created first. Otherwise, the base of a unit which is rarely changed would remain far behind.
 - A snapshot is also created before each acknowledgment is applied. Once all nodes have acknowledged the last change, the base snapshot can advance to it. Otherwise it could remain far behind with three or more nodes: the last acknowledgment never becomes stable, as acknowledgments are not acknowledged themselves.
 - When a node is added which has not authored anything yet, no further operations are stable until its first acknowledgment. The base snapshot remains valid: a node can only advance beyond the `NODE_ADD` after having received it, and the new node only authors later operations.
@@ -322,7 +311,7 @@ sequenceDiagram
 
 1. **Proofs.** Both nodes prove that they host the user, see [User Proofs](#user-proofs). The operations contain private messages and contacts, so nothing is sent to a node which did not prove it. A proof made earlier on the same connection is sufficient. If the requesting node did not host the user when it was challenged before, it is always challenged again, as the user could have been imported since.
 2. **Request.** It contains the id of the unit, and the progress for each author: the value from the `ReceivedClocks`, and the position within the following operation if it is incomplete. There is at most one per author, as the operations of an author are retrieved in order.
-3. **Start.** The responding node answers with its own `ReceivedClocks`, or with a reason for rejection.
+3. **Start.** The responding node answers with its own `ReceivedClocks`, or with a reason for rejection. Both nodes also send their `AuthorId` and the removals they know, see [Removing Lost Nodes](#removing-lost-nodes).
 4. **Operations.** They are sent in the order of their timestamps, all parts in chunks of up to 64 KiB. Only complete, verified operations are sent, whether they are merged or not. Thus a node also forwards the operations of others.
 5. **End.** It allows distinguishing a complete transfer from an interrupted one.
 
@@ -393,7 +382,7 @@ The operations are merged after each transfer, also if it was interrupted, and e
 
 The operation log is used for two purposes: replaying operations when an earlier one is merged, and supplying other nodes with the operations they are missing. An operation can only be removed when it is not needed for either of them.
 
-**Replaying.** The operations of a node have increasing clock values and are retrieved in order. The stable timestamp is the minimum of the `maximumOperation` of all active nodes: no operation before it can arrive anymore. The history up to there is final, so a snapshot can be created for the stable timestamp, and it is never necessary to revert to an earlier state. Ready operations up to that timestamp have to be merged first.
+**Replaying.** The operations of a node have increasing clock values and are retrieved in order. The stable timestamp is the minimum of the `ReceivedClocks` of all active nodes: no operation before it can arrive anymore. The history up to there is final, so a snapshot can be created for the stable timestamp, and it is never necessary to revert to an earlier state. Ready operations up to that timestamp have to be merged first.
 
 **Supplying other nodes.** The stable timestamp only describes what the local node has received, not what the other nodes have. In the following example, the stable timestamp of node A is 5. If A removed its operations up to 5, B could not retrieve 4 and 5 anymore:
 
@@ -411,12 +400,12 @@ In addition, it answers whether a node can still author operations without knowi
 
 - A node only authors an acknowledgment if it received operations other than acknowledgments since the last one. Otherwise, the nodes would acknowledge each other's acknowledgments forever.
 - Acknowledgments also advance the stable timestamp if a node does not author any other operations.
-- A node which is offline blocks the truncation until it returns or leaves the set of active nodes.
+- A node which is offline blocks the truncation until it returns or [is removed](#removing-lost-nodes).
 - A joining node has to be added to the active nodes before it receives the snapshot, so no operations it needs are removed.
 
 For the acknowledgments see [Nodes of a Unit](#nodes-of-a-unit).
 
-**Removing operations.** One minute after a change, together with the acknowledgments, each node removes the operations which are not after the [base snapshot](#snapshots) and have been acknowledged by all active nodes, except by their author and the node itself. This is done in steps of 200 operations, so the node is not blocked for long. The content of a deleted message is freed with the operation which added it. If there is only a single node, all operations are removed.
+**Removing operations.** One minute after a change, together with the acknowledgments, each node removes the operations which are not after the [base snapshot](#snapshots) and have been acknowledged by all active nodes and those being removed, except by their author and the node itself. This is done in steps of 200 operations, so the node is not blocked for long. The content of a deleted message is freed with the operation which added it. If there is only a single node, all operations are removed.
 
 **Missing operations.** For each author, a node stores the clock of the last operation removed (`TruncatedClocks`). After joining, these are the clocks of the last operations contained in the snapshot, as the node never had the operations contained in it. If a node requests operations which are not available anymore, the request is rejected with `SYNC_TRUNCATED`. Sending only the later ones would leave a gap.
 

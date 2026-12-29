@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.sync;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +10,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
@@ -19,6 +21,7 @@ import com.github.ruediste.p2psync.proto.Sync.CommonOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.JoinStateProto;
 import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationReceiveStateProto;
+import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SnapshotIdProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitOperationProto;
@@ -37,6 +40,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock.IntSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.LongSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.SlotBlockType;
+import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
@@ -119,6 +123,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         private final BoolSlot joining;
         private final BytesSlot joinState;
         private final BytesSlot joinSupplier;
+        private final RefSlot unpublished;
+        private final RefSlot previousIds;
 
         public Slots(SlotBlock<?> block, StateType<?> stateType) {
             operations = block.refSlot(OperationList.OPERATIONS_CONFIG);
@@ -137,6 +143,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             joining = block.boolSlot();
             joinState = block.bytesSlot();
             joinSupplier = block.bytesSlot();
+            unpublished = block.refSlot(OperationList.OPERATIONS_CONFIG);
+            previousIds = block.refSlot(CLOCKS_CONFIG);
         }
     }
 
@@ -193,6 +201,16 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     private JoinStateProto joinState = JoinStateProto.getDefaultInstance();
     /** See {@link #joinSupplier()}. */
     private JoinSupplierProto joinSupplier = JoinSupplierProto.getDefaultInstance();
+    /**
+     * Operations this node has authored before it was removed. Those which no other
+     * node has received are authored again, see {@link #publishNext()}.
+     */
+    private final TypedBlobPartMap<TimestampP2P, SignedOperationProto> unpublished;
+    /**
+     * The author ids this node has used before joining again. The values are not
+     * used.
+     */
+    private final BTree<AuthorId, Long> previousIds;
     /** The number of {@link SnapshotReader}s which are open. */
     private final AtomicInteger snapshotReaders = new AtomicInteger();
 
@@ -247,6 +265,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         activeNodes = new ActiveNodeStore(storage);
         receivedClocks = new BTree<>(storage, CLOCKS_CONFIG, 0);
         truncatedClocks = new BTree<>(storage, CLOCKS_CONFIG, 0);
+        previousIds = new BTree<>(storage, CLOCKS_CONFIG, 0);
+        unpublished = new TypedBlobPartMap<>(storage, OperationList.OPERATIONS_CONFIG, SignedOperationProto.parser());
         snapshotTree = new BTree<>(storage, stateType.snapshotTreeConfig, 0);
     }
 
@@ -346,6 +366,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     protected final void load(Slots slots) {
         operations.log.setRootOffset(slots.operations.blockOffset);
         operations.receiveStates.rootOffset = slots.receiveStates.blockOffset;
+        unpublished.setRootOffset(slots.unpublished.blockOffset);
+        previousIds.rootOffset = slots.previousIds.blockOffset;
         receivedClocks.rootOffset = slots.receivedClocks.blockOffset;
         truncatedClocks.rootOffset = slots.truncatedClocks.blockOffset;
         snapshotTree.rootOffset = slots.snapshotTree.blockOffset;
@@ -372,6 +394,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     private void fillCommonSlots(Slots slots) {
         slots.operations.blockOffset = operations.log.rootOffset();
         slots.receiveStates.blockOffset = operations.receiveStates.rootOffset;
+        slots.unpublished.blockOffset = unpublished.rootOffset();
+        slots.previousIds.blockOffset = previousIds.rootOffset;
         slots.receivedClocks.blockOffset = receivedClocks.rootOffset;
         slots.truncatedClocks.blockOffset = truncatedClocks.rootOffset;
         slots.snapshotTree.blockOffset = snapshotTree.rootOffset;
@@ -653,6 +677,207 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     // ------------------------------------------------------------------
+    // Leaving and removing nodes
+    // ------------------------------------------------------------------
+
+    /** Whether there are active nodes besides this one. */
+    public final boolean hasOtherNodes() {
+        return activeNodes.activeNodes().stream().anyMatch(node -> !node.equals(authorId));
+    }
+
+    /**
+     * Records that this node does not take part in the unit anymore. Nothing can be
+     * recorded afterwards. The unit has to be kept until another node has received
+     * the operation.
+     */
+    public final void leave() {
+        recordCommon(ActiveNodeStore.nodeLeaveOperation());
+    }
+
+    /** See {@link #leave()}. */
+    public final boolean hasLeft() {
+        return !joining && activeNodes.hasLeft(authorId);
+    }
+
+    /**
+     * Removes another node which has been lost, so the others do not wait for its
+     * acknowledgments anymore. If it returns, it has to join again.
+     */
+    public final void removeNode(AuthorId author) {
+        if (author.equals(authorId) || !activeNodes.isActive(author))
+            throw new IllegalArgumentException("Not another active node: " + author);
+        recordCommon(ActiveNodeStore.nodeRemoveOperation(author));
+    }
+
+    /**
+     * Whether this node has received an operation removing it. It has to join again
+     * then.
+     */
+    final boolean isRemoved() {
+        return activeNodes.isRemoved(authorId);
+    }
+
+    /** Whether operations can be exchanged with another node. */
+    enum PeerStatus {
+        ACCEPTED,
+        /** The other node has been removed, or possibly added by a removed one. */
+        REMOVED,
+        /**
+         * The other node has removed the one which removed it before. But the removal
+         * has
+         * been completed on this node, so its operations cannot be merged anymore.
+         */
+        CONFLICT
+    }
+
+    /**
+     * Whether operations can be exchanged with another node. If a removed node
+     * could
+     * pass on further operations, not all nodes would receive them.
+     *
+     * @param author   {@code null} if not known
+     * @param clocks   what the other node has
+     * @param removals see {@link ActiveNodeStore#removals()}, of the other node
+     */
+    final PeerStatus peerStatus(AuthorId author, Map<AuthorId, Long> clocks,
+            Map<AuthorId, TimestampP2P> removals) {
+        if (author != null && activeNodes.contains(author)) {
+            if (activeNodes.isActive(author))
+                return PeerStatus.ACCEPTED;
+            TimestampP2P removal = activeNodes.removals().get(author);
+            TimestampP2P earlier = removal == null ? null : removals.get(removal.authorId());
+            if (earlier == null || earlier.compareTo(removal) > 0)
+                return PeerStatus.REMOVED;
+            // The author of the removal had been removed before, so the removal has no
+            // effect once the operations of the other node have been merged
+            return activeNodes.removingNodes().contains(author) ? PeerStatus.ACCEPTED : PeerStatus.CONFLICT;
+        }
+        // An unknown node is usually a new one. But it could also have been added by a
+        // removed node, and then has operations of this one nobody else has. If it was
+        // added before the removal, it joins again unnecessarily.
+        return hasMoreOperations(clocks, activeNodes::isRemoved) ? PeerStatus.REMOVED : PeerStatus.ACCEPTED;
+    }
+
+    private boolean hasMoreOperations(Map<AuthorId, Long> clocks, Predicate<AuthorId> authors) {
+        return clocks.entrySet().stream()
+                .anyMatch(entry -> entry.getValue() > receivedClock(entry.getKey()) && authors.test(entry.getKey()));
+    }
+
+    /**
+     * Whether another node has been removed and its operations cannot be merged
+     * anymore, see {@link #peerStatus}.
+     */
+    final boolean isRemovalCompleted(AuthorId author, Map<AuthorId, Long> clocks) {
+        if (author != null && activeNodes.contains(author))
+            return isRemovalCompleted(author);
+        return hasMoreOperations(clocks, this::isRemovalCompleted);
+    }
+
+    private boolean isRemovalCompleted(AuthorId author) {
+        return activeNodes.isRemoved(author) && !activeNodes.removingNodes().contains(author);
+    }
+
+    /**
+     * Whether this node has to join again after another one has refused it. Nothing
+     * is lost if this node has still been waiting for the other one: this node only
+     * removes operations from its log which the other one has acknowledged.
+     *
+     * <p>
+     * Otherwise, both have been removed by the nodes on the other side. Then the
+     * side with the first removal remains, so not all of them join again.
+     *
+     * @param author    the other node
+     * @param clocks    what the other node has
+     * @param removals  see {@link ActiveNodeStore#removals()}, of the other node
+     * @param completed {@link #isRemovalCompleted} for this node, as seen by the
+     *                  other one
+     */
+    final boolean hasToRejoin(AuthorId author, Map<AuthorId, Long> clocks, Map<AuthorId, TimestampP2P> removals,
+            boolean completed) {
+        if (!isRemovalCompleted(author, clocks))
+            return true;
+        if (!completed)
+            return false; // the other node will join again
+        var own = activeNodes.removals().values();
+        var others = removals.values();
+        var all = new ArrayList<>(own);
+        all.addAll(others);
+        return all.stream().filter(removal -> !own.contains(removal) || !others.contains(removal))
+                .min(Comparator.naturalOrder()).map(others::contains).orElse(true);
+    }
+
+    /**
+     * Prepares joining again after this node has been removed. Has to be called for
+     * a new unit.
+     *
+     * @param previous the unit used so far. Its operations are kept until it is
+     *                 known which of them the other nodes have received.
+     * @param supplier the node which has reported the removal. Others might not
+     *                 know
+     *                 it yet.
+     */
+    public final void rejoin(OperationBasedSyncUnit<?> previous, ByteString supplier) {
+        if (!joining)
+            throw new IllegalStateException("The unit is not being joined");
+        changed = true;
+        for (var key = previous.unpublished.higherKey(null); key != null; key = previous.unpublished.higherKey(key))
+            unpublished.copyFrom(previous.unpublished, key, key);
+        var log = previous.operations.log;
+        for (var key = log.higherKey(null); key != null; key = log.higherKey(key)) {
+            if (key.authorId().equals(previous.authorId)
+                    && commonOperation(previous.operations.get(key).getData()) == null)
+                unpublished.copyFrom(log, key, key);
+        }
+        previous.previousIds.forEach(previousIds::put);
+        previousIds.put(previous.authorId, 0L);
+        joinSupplier = JoinSupplierProto.newBuilder().setPeerId(supplier).build();
+    }
+
+    /**
+     * An author id this node does not use anymore, but which is still active. This
+     * happens if this node had to join again because it did not agree with the
+     * others about the removal of a third one. The others would wait for its
+     * acknowledgments forever, so it has to be removed using {@link #removeNode}.
+     */
+    final Optional<AuthorId> activePreviousId() {
+        if (joining || !activeNodes.isActive(authorId))
+            return Optional.empty();
+        for (var entry : previousIds) {
+            if (activeNodes.isActive(entry.key))
+                return Optional.of(entry.key);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Whether {@link #publishNext()} can be called. This has to wait until the
+     * removal is complete. Before, other nodes could still pass on operations.
+     */
+    final boolean canPublish() {
+        TimestampP2P next = unpublished.higherKey(null);
+        return next != null && !joining && activeNodes.isActive(authorId) && !activeNodes.isActive(next.authorId())
+                && activeNodes.removingNodes().isEmpty();
+    }
+
+    /**
+     * Authors the next operation again which this node has authored before it was
+     * removed, unless another node has received it. Has to be called while
+     * {@link #canPublish()} returns true.
+     */
+    final void publishNext() {
+        TimestampP2P next = unpublished.higherKey(null);
+        changed = true;
+        if (next.counter() > receivedClock(next.authorId())) {
+            ByteString data = unpublished.readObject(next).getData();
+            if (unpublished.parts(next).size() > 1)
+                record(data, unpublished, next, null);
+            else
+                record(data);
+        }
+        unpublished.remove(next);
+    }
+
+    // ------------------------------------------------------------------
     // Acknowledgments
     // ------------------------------------------------------------------
 
@@ -735,6 +960,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     private TimestampP2P nextTimestamp() {
         if (joining)
             throw new IllegalStateException("The node is still joining the sync unit");
+        if (hasLeft())
+            throw new IllegalStateException("The node has left the sync unit");
         changed = true;
         receivedClocks.put(authorId, ++clock);
         return new TimestampP2P(clock, authorId);
@@ -1181,7 +1408,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     private long stableClock() {
         // the next operation of this node is later than all known ones
         long result = clock;
-        for (AuthorId author : activeNodes.activeNodes()) {
+        for (AuthorId author : activeNodes.awaitedNodes()) {
             if (!author.equals(authorId))
                 result = Math.min(result, receivedClock(author));
         }

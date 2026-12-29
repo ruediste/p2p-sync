@@ -42,10 +42,21 @@ final class UnitAccessService {
             reject.accept(SyncRejectionProto.SYNC_NOT_PROVEN);
             return null;
         }
-        UserSyncUnit unit = node.read(() -> node.findUserSyncUnit(owner));
+        UserSyncUnit unit = node.read(() -> findUnit(owner));
         if (unit == null)
             reject.accept(SyncRejectionProto.SYNC_UNIT_UNAVAILABLE);
         return unit;
+    }
+
+    /**
+     * Also returns a unit which this node has left, as another one has to receive
+     * its last operations. A node which was removed must not supply anything.
+     */
+    private UserSyncUnit findUnit(UserId owner) {
+        UserSyncUnit unit = node.findAnyUserSyncUnit(owner);
+        // the method is only accessible in the base class
+        OperationBasedSyncUnit<?> base = unit;
+        return unit == null || unit.isJoining() || base.isRemoved() ? null : unit;
     }
 
     /** Reads from a unit, unless the user has been removed in the meantime. */
@@ -65,7 +76,7 @@ final class UnitAccessService {
     }
 
     private void checkAvailable(UserSyncUnit unit) {
-        if (node.findUserSyncUnit(unit.owner) != unit)
+        if (findUnit(unit.owner) != unit)
             throw new IllegalStateException("The user has been removed");
     }
 }

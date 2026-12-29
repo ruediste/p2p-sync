@@ -26,6 +26,7 @@ import com.github.ruediste.p2psync.sync.SaveArgs;
 import com.github.ruediste.p2psync.user.NodeUserConfigs;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.github.ruediste.p2psync.util.Event;
+import com.google.protobuf.ByteString;
 
 public class Node implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(Node.class);
@@ -210,6 +211,24 @@ public class Node implements AutoCloseable {
         return userId;
     }
 
+    /**
+     * Joins the sync unit of a user again after this node has been removed from it.
+     * Until this has been completed, the data of the user is not available. The
+     * changes of this node nobody has received are kept.
+     *
+     * @param unit     does nothing if this is not the current unit of the user
+     * @param supplier the peer id of the node which knows about the removal
+     */
+    public void rejoinUser(UserSyncUnit unit, ByteString supplier) {
+        modify(() -> {
+            if (findAnyUserSyncUnit(unit.owner) != unit)
+                return;
+            var joining = UserSyncUnit.create(storage, unit.owner, nodeState.userKey(unit.owner), true, name);
+            joining.rejoin(unit, supplier);
+            nodeState.syncUnits.put(UserSyncUnit.syncUnitId(unit.owner), joining);
+        });
+    }
+
     // ------------------------------------------------------------------
     // Locking
     // ------------------------------------------------------------------
@@ -328,14 +347,15 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * The USER sync units which are available on this node, thus not being joined.
+     * The USER sync units which are available on this node, thus neither being
+     * joined nor left.
      */
     public Stream<UserSyncUnit> userSyncUnits() {
-        return allUserSyncUnits().filter(unit -> !unit.isJoining());
+        return allUserSyncUnits().filter(Node::isAvailable);
     }
 
     /**
-     * Like {@link #userSyncUnits()}, including those being joined. Only used to
+     * Like {@link #userSyncUnits()}, including the others. Only used to
      * synchronize them.
      */
     public Stream<UserSyncUnit> allUserSyncUnits() {
@@ -350,12 +370,16 @@ public class Node implements AutoCloseable {
      */
     public UserSyncUnit findUserSyncUnit(UserId userId) {
         UserSyncUnit unit = findAnyUserSyncUnit(userId);
-        return unit == null || unit.isJoining() ? null : unit;
+        return unit == null || !isAvailable(unit) ? null : unit;
+    }
+
+    private static boolean isAvailable(UserSyncUnit unit) {
+        return !unit.isJoining() && !unit.hasLeft();
     }
 
     /**
      * Like {@link #findUserSyncUnit(UserId)}, but also returns a unit which is
-     * being joined. Only used to synchronize it.
+     * being joined, or which this node has left. Only used to synchronize it.
      */
     public UserSyncUnit findAnyUserSyncUnit(UserId userId) {
         return (UserSyncUnit) nodeState.syncUnits.get(UserSyncUnit.syncUnitId(userId));

@@ -21,6 +21,7 @@ import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.InvocationTargetException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,9 +42,11 @@ import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.contact.ContactsPage;
+import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.MessagesPage;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.OverviewPage;
+import com.github.ruediste.p2psync.user.NodeUserConfigs;
 import com.github.ruediste.p2psync.user.UserActions;
 import com.github.ruediste.p2psync.user.UsersPage;
 
@@ -68,6 +71,8 @@ public final class DesktopApp implements AutoCloseable {
     private final JButton currentUserButton = new JButton();
     private UserActions actions;
     private String currentPage;
+    /** The users at the time of the last {@link #usersChanged()}. */
+    private List<UserId> shownUsers = List.of();
 
     private volatile JFrame frame;
     private volatile TrayIcon trayIcon;
@@ -126,7 +131,12 @@ public final class DesktopApp implements AutoCloseable {
             if (refreshPending.compareAndSet(false, true))
                 SwingUtilities.invokeLater(() -> {
                     refreshPending.set(false);
-                    if (!closed.get()) {
+                    if (closed.get())
+                        return;
+                    // a user is removed in the background after leaving its unit
+                    if (!shownUsers.equals(users()))
+                        usersChanged();
+                    else {
                         messages.refresh();
                         contacts.refresh();
                     }
@@ -189,10 +199,15 @@ public final class DesktopApp implements AutoCloseable {
         pagePanel.add(page, page.getName());
     }
 
+    private List<UserId> users() {
+        return node.userConfigurations().stream().map(NodeUserConfigs::userId).toList();
+    }
+
     /** Refreshes all pages and leaves or enters the setup page as needed. */
     private void usersChanged() {
         if (node.blockedBy() != null)
             return;
+        shownUsers = users();
         pages.values().forEach(Page::refresh);
         var current = actions.currentUserConfiguration();
         currentUserButton.setText(current == null ? "No user" : UserActions.displayName(current));

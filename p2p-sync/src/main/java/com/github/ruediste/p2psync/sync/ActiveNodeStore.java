@@ -7,12 +7,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Predicate;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Sync.AcknowledgeOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.CommonOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.NodeLeaveOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.NodeRemovalProto;
+import com.github.ruediste.p2psync.proto.Sync.NodeRemoveOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitNodeProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitNodeStatusProto;
 import com.github.ruediste.p2psync.storage.BTree;
@@ -108,13 +112,77 @@ public final class ActiveNodeStore {
         return node != null && node.getStatus() == UnitNodeStatusProto.UNIT_NODE_ACTIVE;
     }
 
+    /** Whether operations of the node are still applied. */
+    private static boolean isApplied(UnitNodeProto node) {
+        return isActive(node) || isRemoving(node);
+    }
+
+    private static boolean isRemoving(UnitNodeProto node) {
+        return node != null && node.getStatus() == UnitNodeStatusProto.UNIT_NODE_REMOVING;
+    }
+
+    /** Whether another node has removed this one, even if not confirmed yet. */
+    boolean isRemoved(AuthorId author) {
+        UnitNodeProto node = nodes.get(author);
+        return node != null
+                && (isRemoving(node) || node.getStatus() == UnitNodeStatusProto.UNIT_NODE_REMOVED);
+    }
+
+    boolean hasLeft(AuthorId author) {
+        UnitNodeProto node = nodes.get(author);
+        return node != null && node.getStatus() == UnitNodeStatusProto.UNIT_NODE_LEFT;
+    }
+
     /** All active nodes, including the local one. */
     List<AuthorId> activeNodes() {
+        return nodes(ActiveNodeStore::isActive);
+    }
+
+    /** The nodes being removed, see {@link #completeRemovals()}. */
+    List<AuthorId> removingNodes() {
+        return nodes(ActiveNodeStore::isRemoving);
+    }
+
+    /**
+     * The nodes of which operations can still arrive, and which can have added
+     * nodes the local one does not know yet: the active ones and those being
+     * removed.
+     */
+    List<AuthorId> awaitedNodes() {
+        return nodes(ActiveNodeStore::isApplied);
+    }
+
+    private List<AuthorId> nodes(Predicate<UnitNodeProto> predicate) {
         var result = new ArrayList<AuthorId>();
         nodes.forEach((author, node) -> {
-            if (isActive(node))
+            if (predicate.test(node))
                 result.add(author);
         });
+        return result;
+    }
+
+    /** The nodes which have been removed, and the operation which removed them. */
+    Map<AuthorId, TimestampP2P> removals() {
+        var result = new HashMap<AuthorId, TimestampP2P>();
+        nodes.forEach((author, node) -> {
+            if (node.hasRemovedBy())
+                result.put(author, TimestampP2P.fromProto(node.getRemovedBy()));
+        });
+        return result;
+    }
+
+    static List<NodeRemovalProto> toProto(Map<AuthorId, TimestampP2P> removals) {
+        return removals.entrySet().stream().map(entry -> NodeRemovalProto.newBuilder()
+                .setAuthorId(ByteString.copyFrom(entry.getKey().bytes()))
+                .setRemovedBy(entry.getValue().toProto()).build()).toList();
+    }
+
+    /** @throws IllegalArgumentException if an entry is malformed */
+    static Map<AuthorId, TimestampP2P> fromProto(List<NodeRemovalProto> removals) {
+        var result = new HashMap<AuthorId, TimestampP2P>();
+        for (var removal : removals)
+            result.put(AuthorId.fromBytes(removal.getAuthorId().toByteArray()),
+                    TimestampP2P.fromProto(removal.getRemovedBy()));
         return result;
     }
 
@@ -154,8 +222,9 @@ public final class ActiveNodeStore {
             UnitNodeProto node = nodes.get(author);
             // all operations applied are contained in the snapshot
             return isValidName(node.getName()) && node.getLastClock() >= 0
-                    && node.getLastClock() <= clocks.getOrDefault(author, 0L) && switch (node.getStatus()) {
-                        case UNIT_NODE_ACTIVE, UNIT_NODE_REMOVED, UNIT_NODE_LEFT -> true;
+                    && node.getLastClock() <= clocks.getOrDefault(author, 0L)
+                    && isValidRemoval(node) && switch (node.getStatus()) {
+                        case UNIT_NODE_ACTIVE, UNIT_NODE_REMOVED, UNIT_NODE_LEFT, UNIT_NODE_REMOVING -> true;
                         default -> false;
                     };
         }));
@@ -163,13 +232,24 @@ public final class ActiveNodeStore {
                 key -> nodes.contains(key.node()) && nodes.contains(key.author())));
     }
 
+    private boolean isValidRemoval(UnitNodeProto node) {
+        if (!node.hasRemovedBy())
+            return !isRemoving(node);
+        try {
+            return nodes.contains(TimestampP2P.fromProto(node.getRemovedBy()).authorId());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     /**
-     * The clock value up to which all active nodes have acknowledged the operations
+     * The clock value up to which all awaited nodes have acknowledged the
+     * operations
      * of an author, not considering the author and the local node.
      * {@link Long#MAX_VALUE} if there are no other nodes.
      */
     long acknowledgedByOthers(AuthorId author, AuthorId self) {
-        return activeNodes().stream().filter(node -> !node.equals(author) && !node.equals(self))
+        return awaitedNodes().stream().filter(node -> !node.equals(author) && !node.equals(self))
                 .mapToLong(node -> acknowledged(node, author)).min().orElse(Long.MAX_VALUE);
     }
 
@@ -186,18 +266,32 @@ public final class ActiveNodeStore {
                 .setAuthorId(ByteString.copyFrom(author.bytes())).setNodeName(nodeName)).build();
     }
 
+    static CommonOperationProto nodeLeaveOperation() {
+        return CommonOperationProto.newBuilder().setNodeLeave(NodeLeaveOperationProto.getDefaultInstance()).build();
+    }
+
+    static CommonOperationProto nodeRemoveOperation(AuthorId author) {
+        return CommonOperationProto.newBuilder().setNodeRemove(NodeRemoveOperationProto.newBuilder()
+                .setAuthorId(ByteString.copyFrom(author.bytes()))).build();
+    }
+
     static boolean isValidName(String name) {
         return name.getBytes(StandardCharsets.UTF_8).length <= MAX_NAME_BYTES;
     }
 
     /**
      * Whether the state contains operations of other nodes which are not
-     * acknowledged by the given one. Acknowledgments are not considered. Otherwise,
+     * acknowledged by the given one, or it has not confirmed a removal.
+     * Acknowledgments are not considered. Otherwise,
      * the nodes would acknowledge each other's acknowledgments forever.
      */
     boolean needsAcknowledgment(AuthorId self) {
+        UnitNodeProto selfNode = nodes.get(self);
+        if (!isActive(selfNode))
+            return false;
         for (var entry : nodes) {
-            if (!entry.key.equals(self) && entry.value.getLastChangeClock() > acknowledged(self, entry.key))
+            if (!entry.key.equals(self) && entry.value.getLastChangeClock() > acknowledged(self, entry.key)
+                    || isRemoving(entry.value) && !hasConfirmed(self, selfNode, entry.value))
                 return true;
         }
         return false;
@@ -234,16 +328,60 @@ public final class ActiveNodeStore {
         if (operation != null && operation.hasNodeAdd())
             addNode(author, operation.getNodeAdd());
         UnitNodeProto node = nodes.get(author);
-        if (!isActive(node))
+        if (!isApplied(node))
             return false;
         var updated = node.toBuilder().setLastClock(timestamp.counter());
         if (operation != null && operation.hasAcknowledge()) {
-            updated.setAcknowledgedAtMillis(operation.getAcknowledge().getAcknowledgedAtMillis());
+            updated.setAcknowledgedAtMillis(operation.getAcknowledge().getAcknowledgedAtMillis())
+                    .setAcknowledgeClock(timestamp.counter());
             acknowledge(timestamp, operation.getAcknowledge());
         } else
             updated.setLastChangeClock(timestamp.counter());
+        if (operation != null && operation.hasNodeLeave())
+            updated.setStatus(UnitNodeStatusProto.UNIT_NODE_LEFT);
         nodes.put(author, updated.build());
+        // otherwise, two nodes removing each other would both be removed
+        if (operation != null && operation.hasNodeRemove() && isActive(node))
+            removeNode(timestamp, operation.getNodeRemove());
+        if (operation != null)
+            completeRemovals();
         return true;
+    }
+
+    private void removeNode(TimestampP2P timestamp, NodeRemoveOperationProto operation) {
+        AuthorId removed;
+        try {
+            removed = AuthorId.fromBytes(operation.getAuthorId().toByteArray());
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        UnitNodeProto node = nodes.get(removed);
+        if (isActive(node) && !removed.equals(timestamp.authorId()))
+            nodes.put(removed, node.toBuilder().setStatus(UnitNodeStatusProto.UNIT_NODE_REMOVING)
+                    .setRemovedBy(timestamp.toProto()).build());
+    }
+
+    /**
+     * Completes the removal of nodes once all active nodes have confirmed it by an
+     * acknowledgment. From then on, a node does not exchange operations with the
+     * removed one. So no further operations of the removed node can reach the
+     * active
+     * ones, and whoever has all confirmations also has all operations which did.
+     */
+    private void completeRemovals() {
+        for (AuthorId removing : removingNodes()) {
+            UnitNodeProto node = nodes.get(removing);
+            if (activeNodes().stream().allMatch(active -> hasConfirmed(active, nodes.get(active), node)))
+                nodes.put(removing, node.toBuilder().setStatus(UnitNodeStatusProto.UNIT_NODE_REMOVED).build());
+        }
+    }
+
+    /** Whether a node has authored an acknowledgment after applying the removal. */
+    private boolean hasConfirmed(AuthorId author, UnitNodeProto node, UnitNodeProto removing) {
+        TimestampP2P removal = TimestampP2P.fromProto(removing.getRemovedBy());
+        // nodes do not acknowledge their own operations
+        return author.equals(removal.authorId()) ? node.getAcknowledgeClock() > removal.counter()
+                : acknowledged(author, removal.authorId()) >= removal.counter();
     }
 
     private void addNode(AuthorId author, NodeAddOperationProto operation) {
@@ -257,7 +395,7 @@ public final class ActiveNodeStore {
         // one.
         // A node which was removed cannot return with the same id.
         boolean first = added.equals(author) && !nodes.iterator().hasNext();
-        if (!isValidName(operation.getNodeName()) || nodes.contains(added) || !first && !isActive(author))
+        if (!isValidName(operation.getNodeName()) || nodes.contains(added) || !first && !isApplied(nodes.get(author)))
             return;
         nodes.put(added, UnitNodeProto.newBuilder().setStatus(UnitNodeStatusProto.UNIT_NODE_ACTIVE)
                 .setName(operation.getNodeName()).build());

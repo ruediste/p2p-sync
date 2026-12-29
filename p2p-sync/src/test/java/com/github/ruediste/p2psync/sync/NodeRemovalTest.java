@@ -1,0 +1,465 @@
+package com.github.ruediste.p2psync.sync;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.message.MessageBox;
+import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.node.NetworkConfig;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.NodeState;
+import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
+import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
+
+/**
+ * Tests nodes leaving a sync unit, and removing lost ones, with nodes connected
+ * over loopback TCP.
+ */
+public class NodeRemovalTest {
+    @TempDir
+    Path tempDir;
+
+    private final Map<String, Node> nodes = new LinkedHashMap<>();
+    private UserId alice;
+    private byte[] aliceKeyPair;
+
+    @AfterEach
+    void tearDown() {
+        nodes.values().forEach(Node::close);
+        for (String name : nodes.keySet()) {
+            var storage = new DataStorage();
+            new NodeState(storage); // registers the root handles required by the check
+            var report = StorageCheck.check(storage, file(name));
+            assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
+        }
+    }
+
+    private String file(String name) {
+        return tempDir.resolve(name + ".db").toString();
+    }
+
+    /** Starts a node, or restarts it. */
+    private Node restart(String name) {
+        Node previous = nodes.get(name);
+        if (previous != null)
+            previous.close();
+        Node node = new Node();
+        nodes.put(name, node);
+        node.start(file(name));
+        node.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        return node;
+    }
+
+    /**
+     * Starts a node hosting alice, which joins using the source. The first one
+     * creates the user.
+     */
+    private Node start(String name, Node source) {
+        Node node = restart(name);
+        if (source == null) {
+            alice = node.createUser("Alice");
+            aliceKeyPair = node.exportUserKeyPair(alice);
+        } else {
+            node.importUserKeyPair(aliceKeyPair);
+            sync(node, source);
+            assertTrue(node.hasUserSyncUnit(alice));
+        }
+        return node;
+    }
+
+    private static Connection connect(Node node, Node peer) {
+        node.network().peerFound(peer.network().self());
+        return node.network().connect(peer.network().self().getPeerId());
+    }
+
+    private static void sync(Node target, Node source) {
+        assertTrue(target.network().sync.retrieveAll(connect(target, source), () -> false));
+        assertNull(target.blockedBy());
+    }
+
+    private static void acknowledge(Node node) {
+        node.network().sync.acknowledgeAll();
+    }
+
+    /**
+     * Exchanges operations and acknowledgments between all nodes until nothing
+     * changes anymore.
+     */
+    private void settle(Node... nodes) {
+        for (int i = 0; i < 20; i++) {
+            var before = clocks(nodes);
+            for (Node target : nodes) {
+                for (Node source : nodes) {
+                    if (source != target)
+                        sync(target, source);
+                }
+                acknowledge(target);
+            }
+            if (before.equals(clocks(nodes)))
+                return;
+        }
+        throw new AssertionError("The nodes still exchange operations");
+    }
+
+    private Map<AuthorId, Map<AuthorId, Long>> clocks(Node... nodes) {
+        var result = new HashMap<AuthorId, Map<AuthorId, Long>>();
+        for (Node node : nodes)
+            node.read(() -> result.put(author(node), unit(node).receivedClocks()));
+        return result;
+    }
+
+    private UserSyncUnit unit(Node node) {
+        return node.findAnyUserSyncUnit(alice);
+    }
+
+    private AuthorId author(Node node) {
+        return unit(node).authorId;
+    }
+
+    private void remove(Node node, AuthorId removed) {
+        node.modify(() -> unit(node).removeNode(removed));
+    }
+
+    private void createContact(Node node, String name) {
+        node.modify(() -> unit(node).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
+    }
+
+    private List<String> contacts(Node node) {
+        return node.read(() -> unit(node).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
+                .toList());
+    }
+
+    private List<AuthorId> activeNodes(Node node) {
+        return node.read(() -> unit(node).activeNodes.activeNodes());
+    }
+
+    private String describeNodes(Node node) {
+        return node.read(() -> TestSyncUnits.describeNodes(unit(node)));
+    }
+
+    private void assertSame(Node... nodes) {
+        for (Node node : nodes) {
+            assertEquals(contacts(nodes[0]), contacts(node));
+            assertEquals(describeNodes(nodes[0]), describeNodes(node));
+            assertEquals(nodes.length, activeNodes(node).size());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Leaving
+    // ------------------------------------------------------------------
+
+    /**
+     * A node leaves after creating a contact. Verifies that it cannot record
+     * anything anymore, that the user is only removed once a notification shows
+     * that
+     * another node has received everything, also after a restart, that the others
+     * do
+     * not wait for it anymore, and that it can join again.
+     */
+    @Test
+    void leavingNodePassesOnItsChanges() {
+        Node a = start("a", null);
+        Node b = start("b", a);
+        Node c = start("c", a);
+        createContact(c, "last");
+        c.modify(() -> unit(c).leave());
+        assertFalse(c.hasUserSyncUnit(alice));
+        assertThrows(IllegalStateException.class, () -> c.userSyncUnit(alice));
+        notifyClocks(c, a);
+        assertTrue(c.findAnyUserSyncUnit(alice) != null);
+
+        Node c2 = restart("c");
+        sync(a, c2);
+        notifyClocks(c2, a);
+        assertNull(c2.findAnyUserSyncUnit(alice));
+        assertTrue(c2.userConfigurations().isEmpty());
+        settle(a, b);
+        assertEquals(List.of("last"), contacts(b));
+        assertSame(a, b);
+        a.network().sync.truncateAll();
+        assertTrue(a.read(() -> TestSyncUnits.operations(unit(a)).size()) < 5);
+
+        c2.importUserKeyPair(aliceKeyPair);
+        sync(c2, b);
+        settle(a, b, c2);
+        assertSame(a, b, c2);
+    }
+
+    /** Tells a node what another one has received. */
+    private void notifyClocks(Node node, Node peer) {
+        var clocks = peer.read(() -> unit(peer).receivedClocks());
+        node.network().sync.removeUserAfterLeaving(UnitChangedProto.newBuilder()
+                .setUnitId(UserSyncUnit.syncUnitId(alice).toProto())
+                .addAllClocks(AuthorClocksHelper.toProto(clocks)).build());
+    }
+
+    // ------------------------------------------------------------------
+    // Removing
+    // ------------------------------------------------------------------
+
+    /**
+     * A lost node has sent an operation to one of the others only. Verifies that
+     * the
+     * removal is completed once both others have confirmed it, that both have the
+     * operation then, and that operations are removed from the log without waiting
+     * for the lost node.
+     */
+    @Test
+    void operationsOfRemovedNodeReachAllOthers() {
+        Node a = start("a", null);
+        Node b = start("b", a);
+        Node lost = start("lost", a);
+        settle(a, b, lost);
+        createContact(lost, "1");
+        sync(a, lost);
+        createContact(lost, "2");
+        sync(b, lost);
+        AuthorId removed = author(lost);
+        lost.close();
+        createContact(a, "a");
+
+        remove(a, removed);
+        assertEquals(List.of(removed), a.read(() -> unit(a).activeNodes.removingNodes()));
+        acknowledge(a);
+        sync(b, a);
+        sync(a, b);
+        // b has not confirmed yet
+        assertEquals(List.of(removed), a.read(() -> unit(a).activeNodes.removingNodes()));
+        settle(a, b);
+        assertEquals(List.of(), a.read(() -> unit(a).activeNodes.removingNodes()));
+        assertEquals(List.of("1", "2", "a"), contacts(a));
+        assertSame(a, b);
+        for (Node node : List.of(a, b)) {
+            node.network().sync.truncateAll();
+            assertTrue(node.read(() -> TestSyncUnits.operations(unit(node)).size()) < 5);
+        }
+    }
+
+    /**
+     * A removed node returns with changes nobody has received, among them a message
+     * with a file, and one which only one of the others has received. Verifies that
+     * it neither passes on operations to a node knowing the removal, nor receives
+     * any, but joins again with a new author id, also if it is restarted before
+     * this
+     * has been completed. In the end, all nodes have each change exactly once.
+     */
+    @Test
+    void removedNodeReturnsWithNewChanges() throws Exception {
+        Node a = start("a", null);
+        Node b = start("b", a);
+        Node c = start("c", a);
+        createContact(c, "received");
+        sync(b, c);
+        createContact(c, "new");
+        Path file = Files.write(tempDir.resolve("file"), new byte[100_000]);
+        var message = TestMessages.send(c, alice, alice, "text", List.of(file));
+        AuthorId previous = author(c);
+        remove(a, previous);
+        sync(a, c);
+        assertEquals(List.of(), contacts(a));
+
+        c.network().sync.retrieveAll(connect(c, a), () -> false);
+        assertNotEquals(previous, author(c));
+        assertFalse(contacts(c).contains("new")); // not known yet whether b has received it
+        Node c2 = restart("c");
+        settle(a, b, c2);
+        assertEquals(List.of("new", "received"), contacts(a));
+        assertSame(a, b, c2);
+        for (Node node : List.of(a, b, c2))
+            assertEquals(100_000, node.read(
+                    () -> unit(node).messages.contentLength(MessageBox.INBOX, message.key(), 2)));
+    }
+
+    /**
+     * Two nodes remove each other without being connected. Verifies that only the
+     * one whose removal is later joins again, and that no changes are lost.
+     */
+    @Test
+    void nodesRemoveEachOther() {
+        Node a = start("a", null);
+        Node b = start("b", a);
+        settle(a, b);
+        AuthorId authorA = author(a);
+        AuthorId authorB = author(b);
+        createContact(b, "b1");
+        remove(a, authorB);
+        remove(b, authorA);
+        createContact(a, "a");
+        createContact(b, "b2");
+        acknowledge(a);
+        acknowledge(b);
+        sync(a, b);
+        assertEquals(authorA, author(a));
+        sync(b, a);
+        assertNotEquals(authorB, author(b));
+        settle(a, b);
+        assertEquals(List.of("a", "b1", "b2"), contacts(a));
+        assertSame(a, b);
+    }
+
+    /**
+     * Two nodes remove each other, and a third one receives both operations.
+     * Verifies that only the first one takes effect.
+     */
+    @Test
+    void onlyFirstOfMutualRemovalsTakesEffect() {
+        Node a = start("a", null);
+        Node b = start("b", a);
+        Node c = start("c", a);
+        settle(a, b, c);
+        AuthorId authorA = author(a);
+        AuthorId authorB = author(b);
+        createContact(b, "b"); // so its removal is later
+        remove(a, authorB);
+        remove(b, authorA);
+        sync(c, b);
+        sync(c, a);
+        assertTrue(activeNodes(c).contains(author(c)));
+        settle(a, b, c);
+        assertEquals(authorA, author(a));
+        assertNotEquals(authorB, author(b));
+        assertEquals(List.of("b"), contacts(a));
+        assertSame(a, b, c);
+    }
+
+    /**
+     * While a node is being removed, a second one is lost, which has confirmed the
+     * removal and received an operation of the first one nobody else has. Verifies
+     * that the first removal is only completed after removing the second one too,
+     * and
+     * that the remaining nodes have the same state.
+     */
+    @Test
+    void secondNodeIsLostDuringRemoval() {
+        Node a = start("a", null);
+        Node b = start("b", a);
+        Node c = start("c", a);
+        Node d = start("d", a);
+        settle(a, b, c, d);
+        createContact(d, "only c");
+        sync(c, d);
+        AuthorId authorC = author(c);
+        AuthorId authorD = author(d);
+        d.close();
+        remove(a, authorD);
+        sync(c, a);
+        acknowledge(c);
+        c.close();
+        settle(a, b);
+        assertEquals(List.of(authorD), a.read(() -> unit(a).activeNodes.removingNodes()));
+        remove(b, authorC);
+        settle(a, b);
+        assertEquals(List.of(), a.read(() -> unit(a).activeNodes.removingNodes()));
+        assertEquals(List.of(), contacts(a));
+        assertSame(a, b);
+    }
+
+    /**
+     * A node which does not know about its removal adds another one. Verifies that
+     * both join again, and that the changes of the added node are not lost.
+     */
+    @Test
+    void nodeAddedByRemovedOneJoinsAgain() {
+        Node a = start("a", null);
+        Node b = start("b", a);
+        settle(a, b);
+        remove(a, author(b));
+        acknowledge(a);
+        Node c = start("c", b);
+        AuthorId previous = author(c);
+        createContact(c, "c");
+        sync(a, c);
+        assertEquals(List.of(), contacts(a));
+        sync(c, a);
+        assertNotEquals(previous, author(c));
+        settle(a, b, c);
+        assertEquals(List.of("c"), contacts(a));
+        assertSame(a, b, c);
+    }
+
+    /**
+     * Four nodes randomly create contacts, exchange operations, acknowledge them,
+     * remove each other and restart. Verifies that in the end all nodes are active
+     * and have the same state, and that no contact is missing. Nothing is removed
+     * from the logs: nodes which removed all others would not keep their changes.
+     */
+    @Tag("integration") // takes longer than a second
+    @ParameterizedTest
+    @ValueSource(longs = { 1, 2 })
+    void randomRemovalsLoseNoChanges(long seedOffset) {
+        long seed = Long.getLong("seed", 0) + seedOffset;
+        var random = new Random(seed);
+        var names = List.of("a", "b", "c", "d");
+        Node first = start("a", null);
+        for (String name : names.subList(1, names.size()))
+            start(name, first);
+        settle(nodes.values().toArray(Node[]::new));
+        var expected = new ArrayList<String>();
+        for (int i = 0; i < 120; i++) {
+            String name = names.get(random.nextInt(names.size()));
+            Node node = nodes.get(name);
+            switch (random.nextInt(12)) {
+                case 0, 1, 2, 3, 4 -> {
+                    Node source = nodes.get(names.get(random.nextInt(names.size())));
+                    if (source != node)
+                        sync(node, source);
+                }
+                case 5, 6 -> acknowledge(node);
+                case 7 -> {
+                    if (random.nextInt(4) == 0)
+                        restart(name);
+                }
+                case 8 -> {
+                    if (random.nextInt(3) > 0 || !node.hasUserSyncUnit(alice))
+                        continue;
+                    var others = activeNodes(node).stream().filter(author -> !author.equals(author(node))).toList();
+                    if (!others.isEmpty() && activeNodes(node).contains(author(node))) {
+                        remove(node, others.get(random.nextInt(others.size())));
+                    }
+                }
+                default -> {
+                    if (node.hasUserSyncUnit(alice)) {
+                        createContact(node, "" + i);
+                        expected.add("" + i);
+                    }
+                }
+            }
+        }
+        var all = nodes.values().toArray(Node[]::new);
+        settle(all);
+        assertEquals(expected.stream().sorted().toList(), contacts(all[0]));
+        // nodes which have joined again remain listed, but are not active
+        for (Node node : all) {
+            assertEquals(contacts(all[0]), contacts(node));
+            assertEquals(describeNodes(all[0]), describeNodes(node));
+            assertTrue(activeNodes(node).contains(author(node)));
+        }
+    }
+}
