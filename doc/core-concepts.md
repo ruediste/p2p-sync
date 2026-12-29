@@ -416,3 +416,17 @@ The space is not freed at the same time on all nodes. The base snapshot of a nod
 - A node which has just joined never misses a removed operation, see [Join Protocol](#join-protocol). But it does not have the operations contained in its snapshot, and rejects requests for them.
 
 **While sending.** Truncation does not have to wait until operations have been sent. The node lock is released in between, but the operations sent are those missing on the other node, which has therefore not acknowledged them.
+
+## Known Limitations
+
+- If two nodes of a user receive the same message before synchronizing, each issues a receipt with its own receive time. The earlier operation determines the time shown.
+- Everybody who has the user key can author any operation, also in the name of another node. This cannot be prevented by synchronization.
+- A slow peer delays retrieving from the others: a peer which cannot be reached for up to 10 seconds, one which stopped responding for up to 30 seconds, and a large transfer until it is complete.
+- If an author is new to a node, or authors an operation after a long time, the responding node examines a large part of the log to find the operations. Only the timestamps are read.
+- If all other nodes hosting a user are lost, joining never completes.
+- A node which has been added but never completes joining blocks truncation until it is removed.
+- If two groups of nodes have completely removed each other, one of them has to join the other. It has not kept the operations removed from its logs since, so these changes are lost. The same applies to a node which has removed all others by mistake.
+- If a removed node returns and has sent a draft with a file which the others have removed meanwhile, the message is lost.
+- A node which joins again after it was removed gets the host name as its name again.
+- Changes of a lost node which only another lost node has received are lost.
+- Restoring an old copy of `node.db` can lead to duplicate timestamps, as the node has forgotten its latest operations. After truncation, it can also be missing operations which no other node has anymore.
