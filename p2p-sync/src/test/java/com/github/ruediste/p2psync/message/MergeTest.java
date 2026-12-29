@@ -180,6 +180,9 @@ public class MergeTest {
                 lines.add("draft " + ids.toFull(key) + parts(store.drafts.drafts, key));
             for (var key : store.drafts.attachments)
                 lines.add("attachment " + ids.toFull(key) + parts(store.drafts.attachments, key));
+            store.drafts.removals.forEach((key, value) -> lines
+                    .add("removal " + ids.toFull(key.operation()) + " " + ids.toFull(key.id())));
+            store.drafts.deleted.forEach((key, value) -> lines.add("deleted " + ids.toFull(key) + " " + value));
             store.drafts.times.forEach((key, value) -> lines
                     .add("time " + key.sentAtMillis() + " " + ids.toFull(key.messageId())));
             store.outgoingIndex.forEach((key, value) -> lines.add("outgoing " + ids.toFull(key) + " " + value));
@@ -542,6 +545,87 @@ public class MergeTest {
                 a.sync(b);
             }
         }
+    }
+
+    private int storedAttachments(Replica replica) {
+        return replica.node.read(() -> {
+            int[] count = { 0 };
+            replica.messages().drafts.attachments.forEach(key -> count[0]++);
+            return count[0];
+        });
+    }
+
+    private void acknowledge(Replica replica) {
+        replica.node.modify(() -> replica.unit().acknowledge(0));
+    }
+
+    /**
+     * One of three nodes removes a file from a draft or deletes the draft, and
+     * another one acknowledges this. The third one does not know it yet, adds
+     * another file and sends the draft or not. Verifies that the content remains
+     * available for the message, and that it is removed from all nodes once the
+     * third one has acknowledged the removal too.
+     */
+    @Test
+    void removedFilesAreKeptUntilAcknowledged() throws Exception {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        var c = new Replica("c");
+        a.sync(b);
+        a.sync(c);
+        Path path = Files.write(tempDir.resolve("file"), new byte[5000]);
+        for (boolean send : new boolean[] { false, true }) {
+            for (boolean delete : new boolean[] { false, true }) {
+                FullGuid draft = a.node.drafts.create(alice, bob, "text");
+                FullGuid file = a.node.drafts.addFile(alice, draft, path);
+                b.sync(a);
+                c.sync(a);
+                a.node.modify(() -> {
+                    if (delete)
+                        a.messages().drafts.delete(draft);
+                    else
+                        a.messages().drafts.removeAttachment(draft, file);
+                });
+                b.sync(a);
+                acknowledge(b);
+                a.sync(b);
+                assertEquals(1, storedAttachments(a));
+
+                c.node.drafts.addFile(alice, draft, path);
+                if (send)
+                    TestMessages.send(c.node, alice, draft);
+                b.sync(c);
+                a.sync(b);
+                assertEquals(send ? 0 : 2, storedAttachments(a));
+                assertEquals(send ? 1 : 0, a.node.read(() -> a.messages().outbox(null, 10)).size());
+
+                c.sync(b);
+                acknowledge(c);
+                a.sync(c);
+                b.sync(c);
+                // the file added to the existing draft remains
+                assertEquals(send || delete ? 0 : 1, storedAttachments(a));
+                assertFalse(a.node.read(() -> a.messages().drafts.removals.iterator().hasNext()));
+                assertFalse(a.node.read(() -> a.messages().drafts.deleted.iterator().hasNext()));
+                assertEquals(a.state(), b.state());
+                assertEquals(a.state(), c.state());
+
+                a.node.modify(() -> {
+                    a.messages().drafts.delete(draft);
+                    a.messages().deleteOutgoingMessage(draft);
+                });
+                b.sync(a);
+                c.sync(a);
+                acknowledge(b);
+                acknowledge(c);
+                a.sync(b);
+                a.sync(c);
+                b.sync(c);
+                c.sync(b);
+                assertEquals(0, storedAttachments(a));
+            }
+        }
+        checkStorage();
     }
 
     /**

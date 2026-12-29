@@ -187,6 +187,11 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
         apply(timestamp, operation);
     }
 
+    @Override
+    protected void nodesChanged() {
+        messages.nodesChanged();
+    }
+
     /**
      * Applies an operation to the current state, using the conflict resolution
      * rules of {@code doc/contacts.md} and {@code doc/messages.md}. Malformed

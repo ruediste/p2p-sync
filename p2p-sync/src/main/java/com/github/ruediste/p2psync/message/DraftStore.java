@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.message;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -22,9 +23,11 @@ import com.github.ruediste.p2psync.proto.Sync.DraftRemoveAttachmentOperationProt
 import com.github.ruediste.p2psync.proto.Sync.DraftUpdateOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.GuidProto;
 import com.github.ruediste.p2psync.proto.Sync.MessageAttachmentProto;
+import com.github.ruediste.p2psync.proto.Sync.P2PTimestampProto;
 import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
+import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
@@ -53,16 +56,51 @@ final class DraftStore {
     static final BTreeConfig<OutgoingKey, Empty> TIMES_CONFIG = BTreeConfig.create(Area.META, OutgoingKey.KEY_TYPE,
             Empty.parser());
 
+    /**
+     * @param operation the timestamp of the operation which has removed the entry
+     * @param id        of the draft or attachment
+     */
+    record RemovalKey(ShortGuid operation, ShortGuid id) {
+        static final KeyType<RemovalKey> KEY_TYPE = new KeyType<>() {
+            @Override
+            public ByteBuffer serialize(RemovalKey value) {
+                var buffer = ByteBuffer.allocate(keySize());
+                value.operation.writeTo(buffer);
+                value.id.writeTo(buffer);
+                return buffer.flip();
+            }
+
+            @Override
+            public RemovalKey deserialize(ByteBuffer buffer) {
+                return new RemovalKey(ShortGuid.from(buffer), ShortGuid.from(buffer));
+            }
+
+            @Override
+            public int keySize() {
+                return 2 * ShortGuid.LENGTH;
+            }
+        };
+    }
+
+    static final BTreeConfig<ShortGuid, P2PTimestampProto> DELETED_CONFIG = BTreeConfig.create(Area.META,
+            ShortGuid.KEY_TYPE, P2PTimestampProto.parser());
+    static final BTreeConfig<RemovalKey, Empty> REMOVALS_CONFIG = BTreeConfig.create(Area.META, RemovalKey.KEY_TYPE,
+            Empty.parser());
+
     /** The slots of a block referencing the drafts. */
     static final class Slots {
         private final RefSlot drafts;
         private final RefSlot times;
         private final RefSlot attachments;
+        private final RefSlot deleted;
+        private final RefSlot removals;
 
         Slots(SlotBlock<?> block) {
             drafts = block.refSlot(BLOBS_CONFIG);
             times = block.refSlot(TIMES_CONFIG);
             attachments = block.refSlot(BLOBS_CONFIG);
+            deleted = block.refSlot(DELETED_CONFIG);
+            removals = block.refSlot(REMOVALS_CONFIG);
         }
     }
 
@@ -76,6 +114,17 @@ final class DraftStore {
      * node sending the draft with the file might arrive later.
      */
     final TypedBlobPartMap<ShortGuid, DraftAttachmentProto> attachments;
+    /**
+     * The drafts deleted, and the operation which deleted them. A file added to one
+     * of them concurrently has to be kept too.
+     */
+    final BTree<ShortGuid, P2PTimestampProto> deleted;
+    /**
+     * The entries of {@link #deleted} and the files removed from their draft. Not
+     * needed anymore once all nodes have acknowledged the operation, see
+     * {@link #removeAcknowledged()}.
+     */
+    final BTree<RemovalKey, Empty> removals;
 
     private final UserSyncUnit unit;
     private final PartialMessageStore partialMessages;
@@ -86,6 +135,8 @@ final class DraftStore {
         drafts = new TypedBlobPartMap<>(storage, BLOBS_CONFIG, DraftProto.parser());
         times = new BTree<>(storage, TIMES_CONFIG, 0);
         attachments = new TypedBlobPartMap<>(storage, BLOBS_CONFIG, DraftAttachmentProto.parser());
+        deleted = new BTree<>(storage, DELETED_CONFIG, 0);
+        removals = new BTree<>(storage, REMOVALS_CONFIG, 0);
         this.unit = unit;
         this.partialMessages = partialMessages;
         operationParts = unit.operations.log;
@@ -96,12 +147,16 @@ final class DraftStore {
         drafts.setRootOffset(slots.drafts.blockOffset);
         times.rootOffset = slots.times.blockOffset;
         attachments.setRootOffset(slots.attachments.blockOffset);
+        deleted.rootOffset = slots.deleted.blockOffset;
+        removals.rootOffset = slots.removals.blockOffset;
     }
 
     void save(Slots slots) {
         slots.drafts.blockOffset = drafts.rootOffset();
         slots.times.blockOffset = times.rootOffset;
         slots.attachments.blockOffset = attachments.rootOffset();
+        slots.deleted.blockOffset = deleted.rootOffset;
+        slots.removals.blockOffset = removals.rootOffset;
     }
 
     /** See {@link UserSyncUnit#addChecks}. */
@@ -112,6 +167,19 @@ final class DraftStore {
             return draft != null && draft.getChangedAtMillis() == key.sentAtMillis();
         }));
         checks.add(new StateCheck<>(attachments, this::isValidAttachment));
+        checks.add(new StateCheck<>(deleted,
+                id -> !drafts.containsObject(id) && isRemovalListed(deleted.get(id), id)));
+        checks.add(new StateCheck<>(removals, key -> {
+            var timestamp = timestamp(key.operation()).toProto();
+            DraftAttachmentProto attachment = attachment(key.id());
+            return timestamp.equals(deleted.get(key.id()))
+                    || attachment != null && attachment.hasRemovedBy() && timestamp.equals(attachment.getRemovedBy());
+        }));
+    }
+
+    private boolean isRemovalListed(P2PTimestampProto operation, ShortGuid id) {
+        ShortGuid shortOperation = shortAuthorIds.findShort(guid(TimestampP2P.fromProto(operation)));
+        return shortOperation != null && removals.contains(new RemovalKey(shortOperation, id));
     }
 
     private boolean isValidDraft(ShortGuid id) {
@@ -124,7 +192,7 @@ final class DraftStore {
             UserId.fromProto(draft.getRecipient()); // checks the format
         for (GuidProto attachmentId : draft.getAttachmentIdsList()) {
             DraftAttachmentProto attachment = attachment(shortAuthorIds.findShort(FullGuid.fromProto(attachmentId)));
-            if (attachment == null || attachment.getRemoved()
+            if (attachment == null || attachment.hasRemovedBy()
                     || !attachment.getDraftId().equals(fullId.toProto()))
                 return false;
         }
@@ -141,8 +209,8 @@ final class DraftStore {
                 || isFile && attachments.length(id, CONTENT_PART) != attachment.getAttachment().getFile().getSize())
             return false;
         ShortGuid draftId = shortAuthorIds.findShort(FullGuid.fromProto(attachment.getDraftId()));
-        if (attachment.getRemoved())
-            return isFile;
+        if (attachment.hasRemovedBy())
+            return isFile && isRemovalListed(attachment.getRemovedBy(), id);
         DraftProto draft = draftId == null ? null : drafts.readObject(draftId);
         return draft != null && draft.getAttachmentIdsList().contains(fullId);
     }
@@ -229,9 +297,14 @@ final class DraftStore {
     /**
      * Reads from an attached file, even if it was removed from the draft in the
      * meantime.
+     *
+     * @throws NoSuchElementException if all nodes know that it was removed
      */
     byte[] readFile(FullGuid attachmentId, long offset, int length) {
-        return attachments.read(existing(attachmentId), CONTENT_PART, offset, length);
+        ShortGuid id = existing(attachmentId);
+        if (!attachments.containsObject(id))
+            throw new NoSuchElementException("The attachment does not exist anymore");
+        return attachments.read(id, CONTENT_PART, offset, length);
     }
 
     private ShortGuid existing(FullGuid id) {
@@ -305,8 +378,8 @@ final class DraftStore {
             case DRAFTCREATE -> applyCreate(timestamp, operation.getDraftCreate());
             case DRAFTUPDATE -> applyUpdate(timestamp, operation.getDraftUpdate());
             case DRAFTADDATTACHMENT -> applyAddAttachment(timestamp, operation.getDraftAddAttachment());
-            case DRAFTREMOVEATTACHMENT -> applyRemoveAttachment(operation.getDraftRemoveAttachment());
-            case DRAFTDELETE -> applyDelete(FullGuid.fromProto(operation.getDraftDelete().getId()));
+            case DRAFTREMOVEATTACHMENT -> applyRemoveAttachment(timestamp, operation.getDraftRemoveAttachment());
+            case DRAFTDELETE -> applyDelete(timestamp, FullGuid.fromProto(operation.getDraftDelete().getId()));
             default -> {
                 return false;
             }
@@ -358,13 +431,18 @@ final class DraftStore {
         if (attachments.containsObject(id))
             return;
         DraftProto draft = drafts.readObject(draftId);
-        if (draft == null && !isFile)
+        // If the draft was deleted concurrently, the author might have sent it with
+        // this
+        // file. Not possible anymore if all nodes know that it was deleted
+        P2PTimestampProto deletedBy = draft == null && isFile ? deleted.get(draftId) : null;
+        if (draft == null && deletedBy == null)
             return;
-        attachments.writeObject(id, DraftAttachmentProto.newBuilder().setDraftId(add.getDraftId())
-                .setAttachment(add.getAttachment())
-                // The draft was deleted concurrently, but the author might have sent it with
-                // this file
-                .setRemoved(draft == null).build());
+        var added = DraftAttachmentProto.newBuilder().setDraftId(add.getDraftId())
+                .setAttachment(add.getAttachment()).build();
+        if (deletedBy == null)
+            attachments.writeObject(id, added);
+        else
+            hide(id, added, TimestampP2P.fromProto(deletedBy));
         if (isFile)
             attachments.copyFrom(operationParts, timestamp, CONTENT_PART, id, CONTENT_PART);
         if (draft != null)
@@ -372,11 +450,11 @@ final class DraftStore {
                     .setChangedAtMillis(add.getChangedAtMillis()).build());
     }
 
-    private void applyRemoveAttachment(DraftRemoveAttachmentOperationProto remove) {
+    private void applyRemoveAttachment(TimestampP2P timestamp, DraftRemoveAttachmentOperationProto remove) {
         FullGuid fullId = FullGuid.fromProto(remove.getId());
         ShortGuid id = shortAuthorIds.findShort(fullId);
         DraftAttachmentProto attachment = attachment(id);
-        if (attachment == null || attachment.getRemoved())
+        if (attachment == null || attachment.hasRemovedBy())
             return;
         // an attachment which is not removed belongs to an existing draft
         ShortGuid draftId = shortAuthorIds.findShort(FullGuid.fromProto(attachment.getDraftId()));
@@ -385,30 +463,68 @@ final class DraftStore {
         ids.remove(fullId.toProto());
         put(draftId, draft, draft.toBuilder().clearAttachmentIds().addAllAttachmentIds(ids)
                 .setChangedAtMillis(remove.getChangedAtMillis()).build());
-        hide(id, attachment);
+        hide(id, attachment, timestamp);
+        removeAcknowledged();
     }
 
-    private void applyDelete(FullGuid draftId) {
+    private void applyDelete(TimestampP2P timestamp, FullGuid draftId) {
         ShortGuid id = shortAuthorIds.findShort(draftId);
         DraftProto draft = id == null ? null : drafts.readObject(id);
         if (draft == null)
             return;
         for (GuidProto attachmentId : draft.getAttachmentIdsList()) {
             ShortGuid shortId = shortAuthorIds.findShort(FullGuid.fromProto(attachmentId));
-            hide(shortId, attachment(shortId));
+            hide(shortId, attachment(shortId), timestamp);
         }
         remove(id, draft);
+        deleted.put(id, timestamp.toProto());
+        removals.put(new RemovalKey(shortAuthorIds.toShort(guid(timestamp)), id), Empty.getDefaultInstance());
+        removeAcknowledged();
     }
 
     /**
      * Removes an attachment from the view, but keeps the content of a file. See
      * {@link #attachments}.
      */
-    private void hide(ShortGuid id, DraftAttachmentProto attachment) {
-        if (attachment.getAttachment().hasFile())
-            attachments.writeObject(id, attachment.toBuilder().setRemoved(true).build());
-        else
+    private void hide(ShortGuid id, DraftAttachmentProto attachment, TimestampP2P removedBy) {
+        if (attachment.getAttachment().hasFile()) {
+            attachments.writeObject(id, attachment.toBuilder().setRemovedBy(removedBy.toProto()).build());
+            removals.put(new RemovalKey(shortAuthorIds.toShort(guid(removedBy)), id), Empty.getDefaultInstance());
+        } else
             attachments.remove(id);
+    }
+
+    /**
+     * Removes the files which have been removed from their draft, once no operation
+     * sending the draft with them can arrive anymore. Has to be called whenever
+     * further operations have been acknowledged.
+     */
+    void removeAcknowledged() {
+        RemovalKey key = removals.higherKey(null);
+        while (key != null) {
+            // the operations of the same author are next to each other
+            int author = key.operation().shortAuthorId();
+            long acknowledged = unit.acknowledgedByAll(timestamp(key.operation()).authorId());
+            while (key != null && key.operation().shortAuthorId() == author
+                    && key.operation().counter() <= acknowledged) {
+                removals.remove(key);
+                // an id is only used by one of them
+                if (!deleted.remove(key.id()))
+                    attachments.remove(key.id());
+                key = removals.higherKey(key);
+            }
+            if (key != null && key.operation().shortAuthorId() == author)
+                key = removals.higherKey(new RemovalKey(new ShortGuid(author, Long.MAX_VALUE), key.id()));
+        }
+    }
+
+    private static FullGuid guid(TimestampP2P timestamp) {
+        return new FullGuid(timestamp.authorId(), timestamp.counter());
+    }
+
+    private TimestampP2P timestamp(ShortGuid operation) {
+        FullGuid guid = shortAuthorIds.toFull(operation);
+        return new TimestampP2P(guid.counter(), guid.authorId());
     }
 
     /**
@@ -452,7 +568,15 @@ final class DraftStore {
                 attachments.remove(shortAuthorIds.findShort(FullGuid.fromProto(attachmentId)));
             remove(draftId, draft);
         }
-        files.forEach(attachments::remove);
+        for (ShortGuid file : files) {
+            DraftAttachmentProto attachment = attachment(file);
+            if (attachment == null)
+                continue; // belonged to the draft
+            if (attachment.hasRemovedBy())
+                removals.remove(new RemovalKey(shortAuthorIds.findShort(
+                        guid(TimestampP2P.fromProto(attachment.getRemovedBy()))), file));
+            attachments.remove(file);
+        }
     }
 
     private void checkContent(TimestampP2P timestamp, boolean expected) {

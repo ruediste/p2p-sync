@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
 import com.github.ruediste.p2psync.storage.TestSlotBlocks;
@@ -123,6 +124,11 @@ public final class TestSyncUnits {
         if (unit.startMerge().next(Integer.MAX_VALUE))
             throw new IllegalStateException("The merge has not been completed");
         return result;
+    }
+
+    /** Adds another node, without any operations of it. */
+    public static void addNode(OperationBasedSyncUnit<?> unit, AuthorId author) {
+        unit.addNode(author, "test");
     }
 
     /** Describes the active nodes and their acknowledgments. */

@@ -200,7 +200,7 @@ public class DraftsTest {
             assertFalse(unit().messages.drafts.times.iterator().hasNext());
             return null;
         });
-        assertEquals(1, storedAttachments()); // the removed one
+        assertEquals(0, storedAttachments()); // also not the removed one
         checkStorage();
     }
 
@@ -337,6 +337,7 @@ public class DraftsTest {
      */
     @Test
     void draftDeletedConcurrentlyIsSent() throws Exception {
+        node.modify(() -> TestSyncUnits.addNode(unit(), otherNode));
         FullGuid id = node.drafts.create(alice, bob, "text");
         FullGuid first = node.drafts.addFile(alice, id, file("first", new byte[] { 1 }));
         var firstFile = draftFile(id);

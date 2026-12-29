@@ -303,6 +303,24 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     protected abstract void applyOperation(TimestampP2P timestamp, ByteString data);
 
     /**
+     * Called after applying an operation which can change the result of
+     * {@link #acknowledgedByAll}.
+     */
+    protected abstract void nodesChanged();
+
+    /**
+     * The clock value up to which the operations of an author are known to all
+     * other
+     * nodes of the unit, according to the current state. When this value has
+     * reached
+     * an operation, everything authored without knowing the operation has been
+     * applied. {@link Long#MAX_VALUE} if there are no other nodes.
+     */
+    public final long acknowledgedByAll(AuthorId author) {
+        return activeNodes.acknowledgedByOthers(author, author);
+    }
+
+    /**
      * Adds checks for the part of the state defined by the subclass, which has been
      * received as snapshot from another node. They have to ensure that the state
      * can be used, and further operations can be applied, without causing an
@@ -1300,6 +1318,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             createSnapshot(lastApplied());
         if (activeNodes.apply(timestamp, common) && common == null)
             applyOperation(timestamp, data);
+        if (common != null)
+            nodesChanged();
         lastApplied = timestamp;
         if (++operationsSinceSnapshot >= SNAPSHOT_INTERVAL)
             createSnapshot(timestamp);

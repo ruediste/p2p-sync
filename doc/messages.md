@@ -138,8 +138,10 @@ only reads the message objects and the beginning of the texts, not the file atta
 | Map or tree        | Key                               | Part 0 or value                                                                         | Part 1                                       |
 | ------------------ | --------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------- |
 | `drafts`           | draft id                          | `DraftProto`: recipient, time of the last change, list of attachment ids                | text                                         |
-| `draftAttachments` | attachment id                     | `DraftAttachmentProto`: draft id, description of the attachment, whether it was removed | the file; missing for structured attachments |
+| `draftAttachments` | attachment id                     | `DraftAttachmentProto`: draft id, description of the attachment, which operation removed it | the file; missing for structured attachments |
 | `draftTimes`       | time of the last change, draft id | empty; used to read the drafts in pages, latest first                                   |                                              |
+| `deletedDrafts`    | draft id                          | the operation which deleted the draft, see [Removing files](#drafts)                    |                                              |
+| `draftRemovals`    | operation, id                     | empty; the deleted drafts and removed files by the operation which removed them         |                                              |
 
 In contrast to a message, the attachments of a draft are not parts of the draft itself. They
 have their own entries in `draftAttachments`, as they are added and removed individually,
@@ -242,11 +244,21 @@ not referenced, as its text and attachments can be changed concurrently.
 
 **Removing files.** Because of the last rule, a removed file is only hidden. The same
 applies to the files of a deleted draft, and to a file added to a draft which has been
-deleted concurrently. The content can be removed once every active node has acknowledged
-the operation which removed the file (see
-[Log Truncation](core-concepts.md#log-truncation)), as no `MESSAGE_SEND` can refer to it
-anymore. This is not implemented yet. It costs little space, as the content is shared
-with the operation log. The files of a sent draft are removed from `draftAttachments` at
+deleted concurrently. The content is removed once every active node has acknowledged the
+operation which removed the file or deleted the draft (see
+[Log Truncation](core-concepts.md#log-truncation)): all `MESSAGE_SEND` operations which
+refer to it have been applied by then. This happens when an acknowledgment is applied, so
+all nodes do it at the same position in the order of the operations. Two trees are used:
+
+- `deletedDrafts` contains the ids of the deleted drafts and the timestamp of the operation
+  which deleted them. A file added to one of them is treated as if this operation had
+  removed it. Waiting for the acknowledgment of the added file would not be sufficient, as
+  another node could know the file but not the deletion.
+- `draftRemovals` contains the removed files and the deleted drafts, ordered by the
+  operation which removed them. Those acknowledged are found without examining the others.
+
+If a file is removed this way while the draft is being sent, sending is rejected, and the
+user has to check the draft. The files of a sent draft are removed from `draftAttachments` at
 once, as another `MESSAGE_SEND` of the same draft has no effect.
 
 Each time a draft is saved, the operation log grows by the whole text. The desktop
@@ -771,5 +783,5 @@ classDiagram
 | `MessageAttachmentProto`    | `MessageProto`, `DraftAttachmentProto` and the operation `DRAFT_ADD_ATTACHMENT`. Sending a draft takes it over unchanged                                                                      |
 | `SignedMessageReceiptProto` | the response of the node of the recipient, the operation `MESSAGE_DELIVERED`, and the `MessageProto` in `sent`. The receipt is embedded in serialized form, so the signed bytes do not change |
 | `DraftProto`                | `drafts`; calculated from the draft operations                                                                                                                                                |
-| `DraftAttachmentProto`      | `draftAttachments`; calculated from the draft operations. `removed` marks files kept for a `MESSAGE_SEND` of another node                                                                     |
+| `DraftAttachmentProto`      | `draftAttachments`; calculated from the draft operations. `removedBy` marks files kept for a `MESSAGE_SEND` of another node                                                                     |
 | `InboxIndexEntryProto`      | `inboxIndex`; kept for deleted messages to detect repeated deliveries                                                                                                                         |

@@ -129,8 +129,12 @@ public final class MessageService {
         for (DraftAttachment attachment : draft.attachments()) {
             if (attachment.content() instanceof FileAttachment file) {
                 fileIds.add(attachment.id());
-                hasher.addPart(file.size(), offset -> read(sender, store -> store.drafts
-                        .readFile(attachment.id(), offset, PartialMessageService.CHUNK_SIZE)));
+                try {
+                    hasher.addPart(file.size(), offset -> read(sender, store -> store.drafts
+                            .readFile(attachment.id(), offset, PartialMessageService.CHUNK_SIZE)));
+                } catch (NoSuchElementException e) {
+                    return new Rejected(Reason.ATTACHMENT_MISSING);
+                }
             }
         }
 

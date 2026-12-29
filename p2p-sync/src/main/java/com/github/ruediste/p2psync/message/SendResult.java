@@ -15,6 +15,8 @@ public sealed interface SendResult {
 
     enum Reason {
         DRAFT_MISSING("The draft does not exist anymore"),
+        /** Another node has removed it while the draft was being sent. */
+        ATTACHMENT_MISSING("An attachment has been removed on another node"),
         SENT_ALREADY("The draft has been sent already"),
         NO_RECIPIENT("The message has no recipient"),
         EMPTY("The message is empty"),

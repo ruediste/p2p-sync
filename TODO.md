@@ -73,8 +73,8 @@
 
 ### Step 6: Content of Removed Attachments
 
-- [ ] Remove hidden attachments of [drafts](doc/messages.md#drafts) once all active nodes have acknowledged the operation which removed them. Has to happen when applying an acknowledgment, so it is the same on all nodes. Requires storing the timestamp of the removal.
-- [ ] Test: a draft is sent on one node while its attachment is removed on another one, before and after the acknowledgments.
+- [x] Remove hidden attachments of [drafts](doc/messages.md#drafts) once all active nodes have acknowledged the operation which removed them. Has to happen when applying an acknowledgment, so it is the same on all nodes. Requires storing the timestamp of the removal.
+- [x] Test: a draft is sent on one node while its attachment is removed on another one, before and after the acknowledgments.
 
 ### Step 7: User Interface and Documentation
 
@@ -93,6 +93,7 @@
 - If all other nodes hosting a user are lost, joining never completes.
 - A node which has been added but never completes joining blocks truncation until it is removed.
 - If two groups of nodes have completely removed each other, one of them has to join the other. It has not kept the operations removed from its logs since, so these changes are lost. The same applies to a node which has removed all others by mistake.
+- If a removed node returns and has sent a draft with a file which the others have removed meanwhile, the message is lost.
 - Changes of a lost node which only another lost node has received are lost.
 - Restoring an old copy of `node.db` can lead to duplicate timestamps, as the node has forgotten its latest operations. After truncation, it can also be missing operations which no other node has anymore.
 

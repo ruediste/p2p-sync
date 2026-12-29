@@ -340,9 +340,9 @@ message DraftProto {
 message DraftAttachmentProto {
   GuidProto              draftId    = 1;
   MessageAttachmentProto attachment = 2;
-  // The file was removed or the draft deleted. A MessageSendOperationProto authored
-  // concurrently can still refer to the file.
-  bool removed = 3;
+  // The operation which removed the file or deleted the draft. A
+  // MessageSendOperationProto authored concurrently can still refer to the file.
+  optional P2PTimestampProto removedBy = 3;
 }
 
 // The text is data part 1 of the operation

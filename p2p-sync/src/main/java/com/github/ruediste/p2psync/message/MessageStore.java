@@ -246,9 +246,10 @@ public final class MessageStore {
         MessageSendOperationProto send = parse(operation).getMessageSend();
         Message message = Message.parse(send.getMessage()).orElse(null);
         if (message == null || !message.key().equals(new MessageKey(owner, id))
-                || !hasDataParts(partialMessages.messages, text, Message.TEXT_PART)
-                || drafts.findFiles(message, send.getAttachmentIdsList()) == null)
+                || !hasDataParts(partialMessages.messages, text, Message.TEXT_PART))
             return new SendResult.Rejected(SendResult.Reason.INVALID);
+        if (drafts.findFiles(message, send.getAttachmentIdsList()) == null)
+            return new SendResult.Rejected(SendResult.Reason.ATTACHMENT_MISSING);
 
         partialMessages.record(operation, text, contentHash);
         if (!outgoingIndex.contains(shortAuthorIds.toShort(id)))
@@ -548,6 +549,11 @@ public final class MessageStore {
             }
         }
         return true;
+    }
+
+    /** See {@link UserSyncUnit#nodesChanged}. */
+    public void nodesChanged() {
+        drafts.removeAcknowledged();
     }
 
     /**
