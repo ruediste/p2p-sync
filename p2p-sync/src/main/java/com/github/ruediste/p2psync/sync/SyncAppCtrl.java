@@ -1,8 +1,10 @@
 package com.github.ruediste.p2psync.sync;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Queue;
@@ -12,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.node.NodeNetwork;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
@@ -35,11 +38,20 @@ public final class SyncAppCtrl {
      *                reached or
      *                the transfer failed
      * @param until   in terms of {@link System#nanoTime()}
+     * @param error   shown to the user of the application
      */
-    private record Skip(int attempts, boolean invalid, long until) {
+    private record Skip(int attempts, boolean invalid, long until, String error) {
         boolean isActive() {
             return until - System.nanoTime() > 0;
         }
+    }
+
+    /** What is known about a peer which was asked for its operations. Only used by {@link #status}. */
+    private static final class PeerState {
+        /** The users of this node which are hosted by the peer as well. */
+        final Set<UserId> hosted = new HashSet<>();
+        /** Why the peer did not send the operations of a user. */
+        final Map<UserId, String> rejections = new HashMap<>();
     }
 
     private final NodeNetwork network;
@@ -55,6 +67,12 @@ public final class SyncAppCtrl {
     private boolean lastWasRequested;
     private long nextCycleAt = System.nanoTime();
     private final Map<PeerId, Skip> skips = new HashMap<>();
+    private final Map<PeerId, PeerState> peerStates = new HashMap<>();
+    /** When all operations of another node have last been retrieved. */
+    private final Map<UserId, Instant> lastCompleted = new HashMap<>();
+    /** The running transfer, {@code null} if nothing has been received yet. */
+    private SyncStatus.Transfer transfer;
+    private UserId transferUser;
     private boolean stopped;
 
     /** @param interval the pause between two cycles */
@@ -113,15 +131,116 @@ public final class SyncAppCtrl {
     }
 
     /** Retrieves the operations of an imported user from any peer without waiting for the next cycle. */
-    public synchronized void userImported() {
+    public synchronized void userImported(UserId user) {
+        // the user could have been removed before
+        lastCompleted.remove(user);
         requested.addAll(network.peers());
         notifyAll();
+    }
+
+    /**
+     * Retrieves the operations of all users from all known peers, also from those which
+     * have been skipped due to a failure or invalid data. Does not wait for it.
+     *
+     * @return the number of peers
+     */
+    public int syncNow() {
+        Set<PeerId> peers = network.peers();
+        peers.forEach(network.userProofs::forgetNotHosted);
+        synchronized (this) {
+            skips.clear();
+            requested.addAll(peers);
+            notifyAll();
+        }
+        return peers.size();
     }
 
     /** Processes the notification of another node that it has changes. */
     void unitChanged(PeerId peer, UnitChangedProto notification) {
         if (service.isMissingOperations(notification))
             peerAvailable(peer);
+    }
+
+    // ------------------------------------------------------------------
+    // Status
+    // ------------------------------------------------------------------
+
+    public synchronized SyncStatus status(UserId user) {
+        int nodes = 0;
+        String problem = null;
+        String otherProblem = null;
+        for (PeerId peer : network.peers()) {
+            PeerState state = peerStates.get(peer);
+            Skip skip = skips.get(peer);
+            String error = skip != null ? skip.error : state != null ? state.rejections.get(user) : null;
+            if (error != null)
+                error = "Node " + peer.toBase58() + ": " + error;
+            if (state != null && state.hosted.contains(user)) {
+                nodes++;
+                if (error != null)
+                    problem = error;
+            } else if (state == null && error != null)
+                otherProblem = error;
+        }
+        // the only node hosting the user could be one which cannot be reached
+        if (nodes == 0)
+            problem = otherProblem;
+        return new SyncStatus(nodes, user.equals(transferUser) ? transfer : null, lastCompleted.get(user), problem);
+    }
+
+    /** Keeps track of the state of a peer while retrieving its operations. */
+    private final class PeerObserver implements RetrievalObserver {
+        private final PeerId peer;
+
+        PeerObserver(PeerId peer) {
+            this.peer = peer;
+        }
+
+        @Override
+        public boolean isStopped() {
+            return SyncAppCtrl.this.isStopped();
+        }
+
+        @Override
+        public void hosted(Set<UserId> users) {
+            synchronized (SyncAppCtrl.this) {
+                var state = new PeerState();
+                state.hosted.addAll(users);
+                peerStates.put(peer, state);
+            }
+        }
+
+        @Override
+        public void received(UserId user, int operations, long bytes) {
+            synchronized (SyncAppCtrl.this) {
+                transferUser = user;
+                transfer = new SyncStatus.Transfer(operations, bytes);
+            }
+        }
+
+        @Override
+        public void finished(UserId user, SyncResult result) {
+            synchronized (SyncAppCtrl.this) {
+                endTransfer();
+                PeerState state = peerStates.get(peer);
+                switch (result.status()) {
+                    case COMPLETED -> lastCompleted.put(user, Instant.now());
+                    case NOT_HOSTED -> state.hosted.remove(user);
+                    case UNIT_UNAVAILABLE -> state.rejections.put(user,
+                            "The data of the user is not available there yet either");
+                    case NOT_PROVEN -> state.rejections.put(user,
+                            "It did not accept the proof that this node hosts the user");
+                    case INVALID, BUSY -> {
+                        // the peer is skipped, or the operations are retrieved by someone else
+                    }
+                }
+            }
+        }
+    }
+
+    private void endTransfer() {
+        transfer = null;
+        transferUser = null;
     }
 
     // ------------------------------------------------------------------
@@ -152,6 +271,7 @@ public final class SyncAppCtrl {
                 cycle.addAll(peers);
                 nextCycleAt = now + intervalNanos;
                 skips.entrySet().removeIf(entry -> !peers.contains(entry.getKey()) && !entry.getValue().isActive());
+                peerStates.keySet().retainAll(peers);
             }
             // alternates, so peers with many changes do not prevent using the others
             var queue = requested.isEmpty() || lastWasRequested && !cycle.isEmpty() ? cycle : requested;
@@ -179,26 +299,30 @@ public final class SyncAppCtrl {
 
     private void retrieve(PeerId peer) {
         try {
-            if (service.retrieveAll(network.connect(peer), this::isStopped))
+            if (service.retrieveAll(network.connect(peer), new PeerObserver(peer)))
                 succeeded(peer);
             else
-                skip(peer, true);
+                skip(peer, true, "It sent invalid data");
         } catch (RuntimeException e) {
             if (isStopped())
                 return;
             LOG.info("Synchronizing with peer {} failed: {}", peer, e.getMessage());
             LOG.debug("Synchronizing with peer {} failed", peer, e);
-            skip(peer, false);
+            skip(peer, false, e.getMessage() == null ? e.toString() : e.getMessage());
         }
     }
 
     private synchronized void succeeded(PeerId peer) {
         skips.remove(peer);
+        // not done yet if the user was removed during the transfer
+        endTransfer();
     }
 
-    private synchronized void skip(PeerId peer, boolean invalid) {
+    private synchronized void skip(PeerId peer, boolean invalid, String error) {
+        endTransfer();
         Skip previous = skips.get(peer);
         int attempts = previous == null ? 1 : previous.attempts + 1;
-        skips.put(peer, new Skip(attempts, invalid, System.nanoTime() + RetryDelayHelper.after(attempts).toNanos()));
+        skips.put(peer, new Skip(attempts, invalid, System.nanoTime() + RetryDelayHelper.after(attempts).toNanos(),
+                error));
     }
 }

@@ -171,7 +171,7 @@ When a user is imported, the node creates an empty unit with a new `AuthorId`, w
 
 While joining, the state of the unit is incomplete:
 
-- It is treated as not available everywhere else, for example by the user interface and when messages are received.
+- It is treated as not available everywhere else, for example when messages are received.
 - No operations can be recorded.
 - The node rejects requests for its operations with `SYNC_UNIT_UNAVAILABLE`. Thus nodes which are both joining do not complete each other's units.
 
@@ -212,8 +212,6 @@ This section describes how sync units which use operation based synchronization 
 - `CurrentState`: Snapshot containing the current state of the sync unit, after applying all operations of the `OperationList` without an entry in the `OperationReceiveStates`
 
 This is implemented by `OperationBasedSyncUnit`, independent of the content of the sync unit. The subclasses define the state and how an operation is applied to it.
-
-Note: operations can be retrieved from other nodes and merged, but this is not started automatically yet.
 
 In order to incorporate operations received from other nodes, the state of the sync unit has to be reversed to a state before the new operations are applied. This is achieved by periodically keeping snapshots of state.
 

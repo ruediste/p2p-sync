@@ -57,7 +57,7 @@ public final class DesktopApp implements AutoCloseable {
     private final Runnable shutdown;
     private final Node node;
     private final AtomicBoolean closed = new AtomicBoolean();
-    private final AtomicBoolean messagesRefreshPending = new AtomicBoolean();
+    private final AtomicBoolean refreshPending = new AtomicBoolean();
 
     private final JLabel blockedBanner = new JLabel();
     private final JLabel statusLabel = Theme.muted("Ready");
@@ -123,12 +123,12 @@ public final class DesktopApp implements AutoCloseable {
         addPage(messages);
         node.changed.addListener(ignored -> {
             // several changes in a row only cause a single refresh
-            if (messagesRefreshPending.compareAndSet(false, true))
+            if (refreshPending.compareAndSet(false, true))
                 SwingUtilities.invokeLater(() -> {
-                    messagesRefreshPending.set(false);
+                    refreshPending.set(false);
                     if (!closed.get()) {
                         messages.refresh();
-                        contacts.refreshIfUnavailable();
+                        contacts.refresh();
                     }
                 });
         });

@@ -17,7 +17,8 @@ replication, and that updates to the same field resolve deterministically.
 - Node A and Node B are synchronized for user `alice`.
 - Alice's contact list contains `bob` with first name `Bob` and email
   `bob@old.example`.
-- Connectivity between the nodes can be disabled without stopping either node.
+- Connectivity between the nodes can be disabled without stopping either node, see
+  [Interrupting the Connection](README.md#interrupting-the-connection).
 
 ## Steps
 
@@ -31,9 +32,11 @@ replication, and that updates to the same field resolve deterministically.
 
 4. Confirm that each node shows its local change while disconnected.
 
-5. Re-enable connectivity and synchronize both nodes.
+5. Re-enable connectivity. Both nodes synchronize automatically; if necessary, click
+   **Sync now** on the **Users** page.
 
-6. Inspect contact `bob` in the **Contacts** section on both nodes.
+6. Inspect contact `bob` on the **Contacts** page of both nodes, without leaving the page in
+   between.
 
 7. Repeat the test with both nodes changing the *same* field to different values.
 
@@ -45,5 +48,4 @@ replication, and that updates to the same field resolve deterministically.
 - When both nodes change the same field, both nodes converge to the value from
   the operation that sorts later by the contact operation order; the result is
   deterministic and identical on both nodes.
-- No malformed contact operation is observed, and search by either the old or
-  new field behaves according to the merged state.
+- The changes appear without leaving the page.

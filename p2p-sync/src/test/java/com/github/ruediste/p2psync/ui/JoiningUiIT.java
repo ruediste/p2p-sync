@@ -27,7 +27,8 @@ public class JoiningUiIT {
     /**
      * Shows the contacts of an imported user, before another node hosting the user is
      * known. Verifies that the page tells that they are not available, and that they appear
-     * once such a node is found, while the page remains open.
+     * once such a node is found, while the page remains open. Also verifies the
+     * synchronization status on the users page before and afterwards.
      */
     @Test
     void contactsAppearAfterJoining() throws Exception {
@@ -52,6 +53,11 @@ public class JoiningUiIT {
                     assertTrue(System.nanoTime() < deadline, "The window did not appear");
                     Thread.sleep(10);
                 }
+                ui.click("nav-users");
+                ui.waitForText("userSyncStatus-0", "not available on this node yet");
+                ui.waitForText("userSyncStatus-0", "No other node");
+                ui.click("syncNow");
+                ui.waitForText("status", "No other node has been found");
                 ui.click("nav-contacts");
                 ui.waitForText("contacts-unavailable", "not available on this node yet");
                 assertFalse(node.hasUserSyncUnit(alice));
@@ -59,6 +65,13 @@ public class JoiningUiIT {
                 node.network().peerFound(other.network().self());
                 ui.waitForText("contactList", "Bob");
                 assertEquals(1, ui.items("contactList").size());
+
+                ui.click("nav-users");
+                ui.waitForText("userSyncStatus-0", "Last synchronized");
+                ui.waitForText("userSyncStatus-0", "1 other node");
+                ui.waitForNoText("userSyncStatus-0", "not available");
+                ui.click("syncNow");
+                ui.waitForText("status", "Synchronizing with 1 node");
             } finally {
                 app.close();
                 assertTrue(closed.await(10, TimeUnit.SECONDS));

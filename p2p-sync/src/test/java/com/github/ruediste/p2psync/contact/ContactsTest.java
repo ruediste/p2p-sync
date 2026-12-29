@@ -223,6 +223,25 @@ public class ContactsTest {
     }
 
     /**
+     * Changes a contact while the user is editing it, starting with the previous values.
+     * Verifies that only the fields changed by the user are updated, and that the contact
+     * cannot be updated after it was deleted.
+     */
+    @Test
+    void onlyEditedFieldsAreUpdated() {
+        var bob = create(contact("Bob", "Old").toBuilder().setEmail("old").build());
+        var shown = contacts().get(0).data();
+        update(bob, shown.toBuilder().setLastName("New").setEmail("theirs").build());
+        node.modify(() -> node.userSyncUnit(alice).contacts.update(bob, shown,
+                shown.toBuilder().setFirstName(" Robert ").setEmail("mine").build()));
+        assertEquals(contact("Robert", "New").toBuilder().setEmail("mine").build(), contacts().get(0).data());
+
+        delete(bob);
+        assertThrows(IllegalArgumentException.class, () -> node.modify(
+                () -> node.userSyncUnit(alice).contacts.update(bob, shown, contact("Robert", ""))));
+    }
+
+    /**
      * Applies operations directly, as replay would. Verifies the conflict rules:
      * assigning a user id already used by another contact unlinks the other
      * contact; a contact left without fields by the unlinking is removed; updates

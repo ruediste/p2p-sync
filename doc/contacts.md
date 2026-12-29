@@ -111,8 +111,8 @@ Malformed contact operations are ignored during replay so that they cannot break
 processing of the rest of the user's history. A replayed contact that references
 the owner's own user ID is treated as unlinked.
 
-Operations of other nodes can be merged, but the protocol retrieving them is not implemented
-yet.
+The operations are exchanged between the nodes as described in
+[Operation Storage and Synchronization](core-concepts.md#operation-storage-and-synchronization).
 
 ## Desktop UI
 

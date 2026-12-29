@@ -51,7 +51,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     public final SyncService sync;
     private final UnitChangedProtocol unitChangedProtocol;
     /** {@code null} if operations are not retrieved automatically. */
-    private final SyncAppCtrl syncCtrl;
+    public final SyncAppCtrl syncCtrl;
     /** {@code null} if operations are not retrieved automatically. */
     private final SyncNotificationAppCtrl syncNotification;
     private final Node node;
@@ -136,7 +136,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     }
 
     private void userImported(UserId user) {
-        syncCtrl.userImported();
+        syncCtrl.userImported(user);
     }
 
     private void peerAvailable(PeerId peer) {

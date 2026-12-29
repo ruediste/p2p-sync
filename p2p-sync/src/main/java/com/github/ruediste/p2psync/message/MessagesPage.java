@@ -68,6 +68,18 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
  * listed on the left; the right shows the selected message or the form for
  * writing one. The form edits a draft, which is saved when leaving the form, and
  * regularly while there are changes.
+ *
+ * <p>
+ * Another node can change the draft in the form. The user is told in this case, and text
+ * which has not been saved yet is never replaced:
+ * <ul>
+ * <li>If the text was changed, the new one is shown, unless there is unsaved text. This
+ * replaces the other text when it is saved.</li>
+ * <li>If the draft was sent or deleted, the form is closed, unless there is unsaved text.
+ * This is kept as a new draft, without the attachments.</li>
+ * <li>A draft is not sent if such a change has not been shown yet, so the user can have a
+ * look at it first.</li>
+ * </ul>
  */
 public final class MessagesPage extends Page {
     public static final String NAME = "messages";
@@ -160,6 +172,8 @@ public final class MessagesPage extends Page {
     private final JPanel messageAttachments = Theme.column();
     private final JButton reply = Theme.primaryButton("Reply");
     private final JButton delete = Theme.dangerButton("Delete\u2026");
+    /** Tells what another node has done with the draft in the form. */
+    private final JLabel draftNotice = Theme.muted("");
     private final JComboBox<Recipient> recipient = new JComboBox<>();
     private final JTextArea composeText = Theme.textArea(10, 10);
     private final JPanel composeAttachments = Theme.column();
@@ -335,6 +349,10 @@ public final class MessagesPage extends Page {
         Theme.RoundedPanel compose = Theme.card();
         compose.setName("composeDetail");
         compose.add(Theme.subheading("Draft"));
+        draftNotice.setName("draftNotice");
+        draftNotice.setForeground(Theme.DANGER);
+        draftNotice.setVisible(false);
+        compose.add(draftNotice);
         compose.add(Box.createVerticalStrut(12));
         recipient.setName("messageRecipient");
         recipient.setEditable(true);
@@ -686,6 +704,14 @@ public final class MessagesPage extends Page {
         savedChangedAt = 0;
         composeText.setText("");
         recipient.setSelectedItem(null);
+        draftNotice.setVisible(false);
+    }
+
+    private void showDraftNotice(String text) {
+        draftNotice.setText("<html><div>" + Theme.escape(text) + "</div></html>");
+        draftNotice.setVisible(true);
+        // the form could be closed at the same time
+        actions.status(text);
     }
 
     @Override
@@ -724,8 +750,8 @@ public final class MessagesPage extends Page {
             // the resulting change event refreshes the page
             return true;
         } catch (NoSuchElementException e) {
-            // Sent or deleted by another node: keep what the user has written
-            draftId = null;
+            // keep what the user has written
+            draftRemoved();
             return storeDraft(to, text);
         } catch (RuntimeException error) {
             actions.reportError("Could not save the draft", error);
@@ -733,33 +759,68 @@ public final class MessagesPage extends Page {
         }
     }
 
-    /** Updates the form after the draft might have been changed, possibly by another node. */
-    private void refreshForm() {
+    /** Turns the content of the form into a new draft after another node has sent or deleted the draft. */
+    private void draftRemoved() {
+        showDraftNotice("This draft was " + removedReason() + " on another node. What you have written since is kept "
+                + "as a new draft, without the attachments.");
+        draftId = null;
+        savedText = "";
+        savedRecipient = null;
+        savedChangedAt = 0;
+        refreshFormAttachments(null);
+    }
+
+    private String removedReason() {
+        var key = new MessageKey(shownUser, draftId);
+        // the current user could have been changed already
+        return actions.node.read(() -> actions.node.userSyncUnit(shownUser).messages.contains(MessageBox.OUTGOING, key))
+                ? "sent"
+                : "deleted";
+    }
+
+    /**
+     * Updates the form after the draft might have been changed, possibly by another node.
+     *
+     * @return false if the user should have a look at the form before the draft is sent
+     */
+    private boolean refreshForm() {
         if (draftId == null || busy)
-            return;
+            return true;
         Draft draft = read(unit -> unit.messages.drafts.get(draftId));
         if (draft == null) {
-            // sent or deleted, unless there are changes to be kept
-            if (composeText.getText().equals(savedText)) {
+            String text = composeText.getText();
+            if (text.equals(savedText) || text.isBlank()) {
+                String reason = removedReason();
                 clearForm();
                 detailLayout.show(detail, CARD_EMPTY);
-            }
-            return;
+                actions.status("The draft was " + reason + " on another node");
+            } else
+                draftRemoved();
+            return false;
         }
         refreshFormAttachments(draft);
         if (draft.changedAtMillis() == savedChangedAt)
-            return;
+            return true;
+        boolean unchanged = true;
         savedChangedAt = draft.changedAtMillis();
         String text = actions.node.drafts.text(shownUser, draftId);
-        // changes in the form win, as they are saved later
-        if (!text.equals(savedText) && composeText.getText().equals(savedText))
-            composeText.setText(text);
+        if (!text.equals(savedText) && !text.equals(composeText.getText())) {
+            unchanged = false;
+            if (composeText.getText().equals(savedText)) {
+                composeText.setText(text);
+                showDraftNotice("The text was changed on another node.");
+            } else
+                // changes in the form win, as they are saved later
+                showDraftNotice("The text was also changed on another node. Yours replaces it when the draft is saved.");
+        }
         savedText = text;
         if (!Objects.equals(draft.recipient(), savedRecipient)) {
             if (Objects.equals(validRecipient(), savedRecipient))
                 setRecipient(draft.recipient());
             savedRecipient = draft.recipient();
+            unchanged = false;
         }
+        return unchanged;
     }
 
     private void setRecipient(UserId to) {
@@ -785,12 +846,12 @@ public final class MessagesPage extends Page {
         }
         shownContent = message.key();
         if (length > MAX_SHOWN_TEXT_BYTES)
-            addAttachment(messageAttachments, "Text shortened (" + size(length) + ")",
+            addAttachment(messageAttachments, "Text shortened (" + Theme.size(length) + ")",
                     saveButton("saveText", message, Message.TEXT_PART, "message.txt"));
         for (Attachment attachment : message.attachments()) {
             switch (attachment) {
                 case FileAttachment file -> addAttachment(messageAttachments,
-                        file.safeName() + " (" + size(file.size()) + ")",
+                        file.safeName() + " (" + Theme.size(file.size()) + ")",
                         saveButton("saveAttachment", message, file.part(), file.safeName()));
                 case SampleInvite invite -> {
                     // there is no other way to see the text, so wrap it
@@ -926,7 +987,7 @@ public final class MessagesPage extends Page {
         if (draft != null) {
             for (DraftAttachment attachment : draft.attachments())
                 addAttachment(composeAttachments, switch (attachment.content()) {
-                    case FileAttachment file -> file.name() + " (" + size(file.size()) + ")";
+                    case FileAttachment file -> file.name() + " (" + Theme.size(file.size()) + ")";
                     case SampleInvite invite -> "Sample invite: " + invite.text();
                 }, removeButton(draft.id(), attachment.id()));
         }
@@ -975,7 +1036,8 @@ public final class MessagesPage extends Page {
     }
 
     private void send() {
-        if (!composing || busy)
+        // another node could have changed or sent the draft right before
+        if (!composing || busy || !refreshForm())
             return;
         UserId to;
         try {
@@ -1113,19 +1175,6 @@ public final class MessagesPage extends Page {
             case SampleInvite invite -> "Sample invite";
         } + (attachments.size() > 1 ? ", \u2026" : "") + "]";
         return (textPreview.strip().lines().findFirst().orElse("") + " " + first).strip();
-    }
-
-    private static String size(long bytes) {
-        if (bytes < 1024)
-            return bytes + " bytes";
-        String[] units = { "KiB", "MiB", "GiB", "TiB" };
-        double value = bytes / 1024.0;
-        int unit = 0;
-        while (value >= 1024 && unit < units.length - 1) {
-            value /= 1024;
-            unit++;
-        }
-        return String.format("%.1f %s", value, units[unit]);
     }
 
     private static String shorten(String text, int length) {

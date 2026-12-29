@@ -30,11 +30,7 @@ Done, see [Joining](doc/core-concepts.md#joining). `Node.importUserKeyPair` crea
 
 ### Step 5: User Interface and Documentation
 
-- [ ] Users page: show the state per user (joining with progress, last synchronization, number of nodes found, last error) and a "Sync now" button.
-- [ ] Contacts page: refresh it when operations have been merged. Currently, changes of other nodes only appear after showing the page again.
-- [ ] Check what happens if a merge changes or removes what is being edited: an open draft which was changed or sent on another node, or a contact which was deleted. Entered text must not be lost silently.
-- [ ] Update `core-concepts.md` (joining, retrieval, author id, protocol), `contacts.md`, `messages.md`, the relevant comments in the code, and the setup in `doc/tests/README.md`, which describes a UI that does not exist anymore.
-- [ ] Execute the manual test [CONFLICT-02](doc/tests/conflict-02-concurrent-contact-field-updates.md), and [FAILURE-01](doc/tests/failure-01-sync-recovery-after-network-interruption.md) with a large attachment.
+Done. The Users page shows the `SyncStatus` provided by `SyncAppCtrl`. For what happens to unsaved input, see [Contacts](doc/contacts.md#changes-of-other-nodes) and the Javadoc of `MessagesPage`. The tests are in `SyncAppCtrlTest`, `ContactsUiIT`, `DraftsUiIT` and `JoiningUiIT`. The manual tests [CONFLICT-02](doc/tests/conflict-02-concurrent-contact-field-updates.md) and [FAILURE-01](doc/tests/failure-01-sync-recovery-after-network-interruption.md) passed with two application windows and an attachment of 60 MiB.
 
 ### Known Limitations
 

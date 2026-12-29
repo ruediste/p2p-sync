@@ -6,6 +6,8 @@ import java.awt.Dimension;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -28,6 +30,7 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
+import javax.swing.text.JTextComponent;
 
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
@@ -40,7 +43,8 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
  * The contact list of the current user as a master-detail view: the contacts
  * are listed on the left, the selected contact is edited on the right. "New
  * contact" switches the detail to an empty form for adding a contact. Each
- * change is recorded as an operation signed by the current user.
+ * change is recorded as an operation signed by the current user. Changes of other nodes
+ * are shown immediately, but do not replace what has been entered and not saved yet.
  */
 public final class ContactsPage extends Page {
     public static final String NAME = "contacts";
@@ -60,6 +64,9 @@ public final class ContactsPage extends Page {
 
     private final JLabel detailHeading = Theme.subheading("");
     private final JLabel detailId = Theme.mono("");
+    /** Tells that the contact was deleted while it was edited. */
+    private final JLabel deletedNotice = Theme.muted("<html><div>This contact was deleted, probably on another "
+            + "node. Add it again to keep what you have entered.</div></html>");
     private final ContactForm form = new ContactForm("contact");
     private final JButton save = Theme.primaryButton("Save");
     private final JButton sendMessage = Theme.secondaryButton("Send message");
@@ -156,6 +163,10 @@ public final class ContactsPage extends Page {
         detailId.setName("contactId");
         card.add(detailId);
         card.add(Box.createVerticalStrut(12));
+        deletedNotice.setName("contactDeletedNotice");
+        deletedNotice.setForeground(Theme.DANGER);
+        deletedNotice.setVisible(false);
+        card.add(deletedNotice);
         card.add(form.panel);
         card.add(Box.createVerticalStrut(12));
 
@@ -167,14 +178,10 @@ public final class ContactsPage extends Page {
         return card;
     }
 
-    /** Shows the contacts once they have been downloaded after importing the user. */
-    public void refreshIfUnavailable() {
-        if (unavailable.isVisible() && actions.node.blockedBy() == null)
-            refresh();
-    }
-
     @Override
     public void refresh() {
+        if (actions.node.blockedBy() != null)
+            return; // keep the content of the form visible
         var config = actions.currentUserConfiguration();
         owner.setText(config == null ? "No current user"
                 : "<html>Contacts of " + Theme.escape(UserActions.displayName(config)) + "</html>");
@@ -190,12 +197,14 @@ public final class ContactsPage extends Page {
         }
         List<Contact> contacts = read(unit -> unit.contacts.list());
 
-        refreshing = true;
-        try {
-            listModel.clear();
-            listModel.addAll(contacts);
-        } finally {
-            refreshing = false;
+        if (!contacts.equals(Collections.list(listModel.elements()))) {
+            refreshing = true;
+            try {
+                listModel.clear();
+                listModel.addAll(contacts);
+            } finally {
+                refreshing = false;
+            }
         }
         emptyList.setVisible(contacts.isEmpty());
 
@@ -206,31 +215,53 @@ public final class ContactsPage extends Page {
             // adding a new contact: keep the entered values
             return;
         }
-        // keep the selected contact (with its current values) if it still exists, otherwise show the first one
-        Contact toShow = userChanged || selected == null ? null
-                : contacts.stream().filter(c -> c.id().equals(selected.id())).findFirst().orElse(null);
-        if (toShow == null && !contacts.isEmpty())
-            toShow = contacts.get(0);
-        if (toShow != null)
-            showContact(toShow);
-        else
+        if (!userChanged && selected != null) {
+            Contact current = contacts.stream().filter(c -> c.id().equals(selected.id())).findFirst().orElse(null);
+            if (current != null) {
+                form.merge(current.data());
+                showHeader(current);
+                return;
+            }
+            if (form.isChanged()) {
+                showDeleted();
+                return;
+            }
+        }
+        if (contacts.isEmpty())
             showNewContact();
+        else
+            showContact(contacts.get(0));
+    }
+
+    /** Offers to add the contact in the form again, after it was deleted by another node. */
+    private void showDeleted() {
+        selected = null;
+        showNewHeader();
+        deletedNotice.setVisible(true);
     }
 
     /** Shows the given contact in the detail and selects it in the list. */
     private void showContact(Contact contact) {
+        form.fill(contact.data());
+        showHeader(contact);
+        list.ensureIndexIsVisible(list.getSelectedIndex());
+    }
+
+    /** Shows everything but the values in the form. */
+    private void showHeader(Contact contact) {
         selected = contact;
         refreshing = true;
         try {
-            list.setSelectedValue(contact, true);
+            // a refresh must not scroll
+            list.setSelectedValue(contact, false);
         } finally {
             refreshing = false;
         }
+        deletedNotice.setVisible(false);
         detailHeading.setText(contact.displayName());
         detailId.setText("Contact ID " + contact.id().hex());
         detailId.setToolTipText(contact.id().hex());
         detailId.setVisible(true);
-        form.fill(contact.data());
         save.setText("Save");
         sendMessage.setVisible(contact.userId() != null);
         delete.setVisible(true);
@@ -241,17 +272,22 @@ public final class ContactsPage extends Page {
     /** Clears the detail for entering a new contact. */
     private void showNewContact() {
         selected = null;
+        form.fill(ContactProto.getDefaultInstance());
+        deletedNotice.setVisible(false);
+        showNewHeader();
+        SwingUtilities.invokeLater(form.firstName::requestFocusInWindow);
+    }
+
+    private void showNewHeader() {
         list.clearSelection();
         detailHeading.setText(NEW_HEADING);
         detailId.setVisible(false);
-        form.fill(ContactProto.getDefaultInstance());
         save.setText("Add contact");
         save.setEnabled(actions.currentUser() != null);
         sendMessage.setVisible(false);
         delete.setVisible(false);
         revalidate();
         repaint();
-        SwingUtilities.invokeLater(form.firstName::requestFocusInWindow);
     }
 
     private void save() {
@@ -267,9 +303,9 @@ public final class ContactsPage extends Page {
             return;
         try {
             ContactProto values = form.read();
-            selected = modify(unit -> unit.contacts.get(unit.contacts.create(values)));
-            actions.changed();
-            actions.status("Added contact " + (selected == null ? "" : selected.displayName()));
+            Contact created = modify(unit -> unit.contacts.get(unit.contacts.create(values)));
+            saved(created);
+            actions.status("Added contact " + created.displayName());
         } catch (RuntimeException error) {
             actions.reportError("Could not add the contact", error);
         }
@@ -278,15 +314,23 @@ public final class ContactsPage extends Page {
     private void updateContact(Contact contact) {
         try {
             ContactProto values = form.read();
-            modify(unit -> {
-                unit.contacts.update(contact.id(), values);
-                return null;
+            Contact updated = modify(unit -> {
+                unit.contacts.update(contact.id(), form.shown(), values);
+                return unit.contacts.get(contact.id());
             });
-            actions.changed();
-            actions.status("Saved contact " + (selected == null ? contact.displayName() : selected.displayName()));
+            saved(updated);
+            actions.status("Saved contact " + updated.displayName());
         } catch (RuntimeException error) {
             actions.reportError("Could not save the contact", error);
         }
+    }
+
+    /** Shows the values as they have been stored. */
+    private void saved(Contact contact) {
+        form.fill(contact.data());
+        selected = contact;
+        actions.changed();
+        list.ensureIndexIsVisible(list.getSelectedIndex());
     }
 
     private void deleteSelected() {
@@ -300,9 +344,14 @@ public final class ContactsPage extends Page {
             return;
         try {
             modify(unit -> {
-                unit.contacts.delete(contact.id());
+                // it could have been deleted by another node while the question was shown
+                if (unit.contacts.get(contact.id()) != null)
+                    unit.contacts.delete(contact.id());
                 return null;
             });
+            // the user does not want to keep unsaved changes either
+            if (selected != null && selected.id().equals(contact.id()))
+                form.fill(contact.data());
             actions.changed();
             actions.status("Deleted contact " + contact.displayName());
         } catch (RuntimeException error) {
@@ -334,6 +383,11 @@ public final class ContactsPage extends Page {
         final JTextField userId = Theme.textField(10);
         final JTextArea notes = Theme.textArea(4, 10);
         final JPanel panel = new JPanel(new GridBagLayout());
+        private final List<JTextComponent> fields = List.of(firstName, lastName, email, phone, userId, notes);
+        /** The stored values the user has seen, to find out what has been entered since. */
+        private ContactProto shown = ContactProto.getDefaultInstance();
+        /** The text of each field for {@link #shown}. */
+        private List<String> shownTexts = texts(shown);
 
         ContactForm(String prefix) {
             firstName.setName(prefix + "FirstName");
@@ -368,15 +422,48 @@ public final class ContactsPage extends Page {
             return Theme.formField(label, component);
         }
 
+        /** The texts of the {@link #fields} for the given values. */
+        private static List<String> texts(ContactProto contact) {
+            return List.of(contact.getFirstName(), contact.getLastName(), contact.getEmail(), contact.getPhone(),
+                    contact.hasUserId() ? HexFormat.of().formatHex(contact.getUserId().getData().toByteArray()) : "",
+                    contact.getNotes());
+        }
+
+        private List<String> entered() {
+            var result = new ArrayList<String>();
+            for (var field : fields)
+                result.add(field.getText());
+            return result;
+        }
+
         void fill(ContactProto contact) {
-            firstName.setText(contact.getFirstName());
-            lastName.setText(contact.getLastName());
-            email.setText(contact.getEmail());
-            phone.setText(contact.getPhone());
-            userId.setText(contact.hasUserId() ? HexFormat.of().formatHex(contact.getUserId().getData().toByteArray())
-                    : "");
+            shown = contact;
+            shownTexts = texts(contact);
+            for (int i = 0; i < fields.size(); i++)
+                fields.get(i).setText(shownTexts.get(i));
             userId.setCaretPosition(0);
-            notes.setText(contact.getNotes());
+        }
+
+        /** Shows the new values, except for the fields changed by the user. */
+        void merge(ContactProto contact) {
+            List<String> texts = texts(contact);
+            for (int i = 0; i < fields.size(); i++) {
+                var field = fields.get(i);
+                // setting the same text would move the cursor
+                if (field.getText().equals(shownTexts.get(i)) && !field.getText().equals(texts.get(i)))
+                    field.setText(texts.get(i));
+            }
+            shown = contact;
+            shownTexts = texts;
+        }
+
+        ContactProto shown() {
+            return shown;
+        }
+
+        /** Whether the user has entered something which is not saved yet. */
+        boolean isChanged() {
+            return !entered().equals(shownTexts);
         }
 
         /**

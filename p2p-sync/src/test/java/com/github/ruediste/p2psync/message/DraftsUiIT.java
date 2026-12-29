@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.message;
 
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -18,6 +19,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.message.Message.SampleInvite;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
@@ -288,5 +292,74 @@ public class DraftsUiIT {
         ui.clickText("OK");
         assertEquals(List.of(), ui.items("messageList"));
         ui.waitForText("status", "Deleted the draft");
+    }
+
+    // ------------------------------------------------------------------
+    // Changes of other nodes
+    // ------------------------------------------------------------------
+
+    private UserId alice() {
+        return NodeUserConfigs.userId(node.userConfigurations().get(0));
+    }
+
+    /** Shows a draft to oneself in the form, and returns its id. */
+    private FullGuid openDraft(String text) throws Exception {
+        start();
+        FullGuid id = node.drafts.create(alice(), alice(), text);
+        ui.waitForText("messageList", text);
+        ui.select("messageList", text);
+        assertEquals(List.of(text), ui.texts("composeText"));
+        return id;
+    }
+
+    /**
+     * Changes the draft in the form like another node would do, first while nothing has
+     * been entered and then while there is an unsaved change. Verifies that the new text is
+     * shown in the first case, that the entered text is kept and saved in the second case,
+     * and that the user is told in both cases.
+     */
+    @Test
+    void draftIsChangedByAnotherNode() throws Exception {
+        FullGuid id = openDraft("first");
+        node.drafts.update(alice(), id, alice(), "theirs");
+        ui.waitForText("draftNotice", "The text was changed");
+        assertEquals(List.of("theirs"), ui.texts("composeText"));
+
+        ui.type("composeText", "mine");
+        node.drafts.update(alice(), id, alice(), "theirs 2");
+        ui.waitForText("draftNotice", "The text was also changed");
+        assertEquals(List.of("mine"), ui.texts("composeText"));
+        ui.save();
+        assertEquals("mine", node.drafts.text(alice(), id));
+        ui.click("messages-drafts");
+        ui.click("newMessage");
+        assertEquals(List.of(), ui.texts("draftNotice"));
+    }
+
+    /**
+     * Sends the draft in the form like another node would do, while there is an unsaved
+     * change. Verifies that the entered text is kept in a new draft without the
+     * attachment, which is not shown anymore. Then deletes this draft while nothing has
+     * been entered. Verifies that the form is closed. The user has to be told both times.
+     */
+    @Test
+    void draftIsRemovedByAnotherNode() throws Exception {
+        FullGuid id = openDraft("first");
+        node.modify(() -> node.userSyncUnit(alice()).messages.drafts.addAttachment(id, new SampleInvite("join us")));
+        ui.waitForText("attachment", "join us");
+        ui.type("composeText", "mine");
+        node.messages.sendDraft(alice(), id);
+        ui.waitForText("draftNotice", "sent on another node");
+        assertEquals(List.of("mine"), ui.texts("composeText"));
+        assertEquals(List.of(), ui.texts("attachment"));
+        ui.save();
+        var drafts = node.read(() -> node.userSyncUnit(alice()).messages.drafts.list(null, 10));
+        assertEquals(List.of("mine"), drafts.stream().map(Draft::textPreview).toList());
+        assertNotEquals(id, drafts.get(0).id());
+
+        node.modify(() -> node.userSyncUnit(alice()).messages.drafts.delete(drafts.get(0).id()));
+        ui.waitForText("status", "The draft was deleted on another node");
+        assertEquals(List.of(), ui.texts("composeText"));
+        assertEquals(List.of(), ui.items("messageList"));
     }
 }

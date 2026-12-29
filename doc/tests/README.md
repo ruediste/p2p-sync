@@ -6,6 +6,13 @@ separate Markdown file and uses the same fields: **Test ID**, **Feature**,
 Notes are added only where the implementation detail matters for
 interpreting a result.
 
+## Current State
+
+Files and shared folders are not implemented yet. The tests SYNC, SHARE, STORAGE and CONFLICT-01
+describe their intended behavior, as do parts of PERSIST-01 and FAILURE-02. They refer to a
+file API (`/fs/...`) and a FUSE mount which do not exist at the moment, and cannot be
+executed. CONFLICT-02 and FAILURE-01 can be executed.
+
 ## Common Prerequisites
 
 - Run Maven commands in these test cases from the `p2p-sync` module directory.
@@ -13,33 +20,12 @@ interpreting a result.
 - Two application instances are available, referred to below as **Node A** and
   **Node B**. Each instance must own its own `node.db` file; never open the same
   database file from two processes.
-- For scripted checks, start each node without FUSE and with SwingDrive on a
-  distinct port. Example for Node A:
-
-  ```bash
-  mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
-    -Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
-    -Dexec.args="--no-mount --drive 9222 /absolute/path/node-a.db"
-  ```
-
-  Start Node B with a different database path and a different `--drive` port,
-  for example `9223`.
-- For interactive checks, use the desktop UI and the FUSE mount. On Linux,
-  install the FUSE 2 compatibility library (`libfuse2` or `libfuse2t64`),
-  mount tools, and make `/dev/fuse` available to the test user.
-- Nodes must be able to reach each other over the configured TCP multiaddress.
-  mDNS discovery works only on the local network; when discovery is unavailable,
-  use an explicit peer ID and, if needed, the peer's listen multiaddress.
-- The examples use `http://127.0.0.1:9222` for Node A and
-  `http://127.0.0.1:9223` for Node B. Adjust ports to the actual `--drive`
-  ports.
-- The combined file view is exposed as `/<local-user-name>/<root>/<path>`, where
-  roots are `home` and accepted shared folders by their per-user label. The same
-  view is served by `/fs/...` and by an active FUSE mount.
-- Exported user credentials are password-protected with AES-GCM. The passphrase
-  may be empty.
-- Node storage is not encrypted at rest. Use disposable test users, test data,
-  and properly protected database files.
+- The examples use SwingDrive on `http://127.0.0.1:9222` for Node A and
+  `http://127.0.0.1:9223` for Node B, see [Swing Drive](../swingdrive.md).
+- The nodes find each other using mDNS, so they have to be on the same local network. There is
+  no way to enter the address of a node. mDNS is only used on physical network interfaces.
+- Neither the node storage nor exported key pairs are encrypted. Use disposable test users
+  and test data.
 
 ## General Instructions for Scripted Execution
 - Take one screenshot of each screen encountered
@@ -48,117 +34,95 @@ interpreting a result.
 - Write findings into `TODO.md`
 - After updating `TODO.md`, inspect the screenshots and report findings in `TODO.md` as well
 
-## Scripted Two-Node Setup With SwingDrive
+## Two-Node Setup
 
-Most synchronization tests need two nodes that already share a user. The
-following setup is the shortest reliable path; run each node in its own terminal
-and keep the two databases separate.
+Most synchronization tests need two nodes hosting the same user. The setup can be done in the
+UI, or scripted using SwingDrive as shown here.
 
-1. Compile once and use a disposable directory for the databases:
+1. Compile once and create a new directory for the databases:
 
    ```bash
    mvn -q compile
-   mkdir -p /tmp/p2p-sync-test
-   rm -f /tmp/p2p-sync-test/node-a.db /tmp/p2p-sync-test/node-b.db
+   T=$(mktemp -d)
    ```
 
-2. Start Node A on SwingDrive port 9222 and Node B on port 9223:
+2. Start Node A on SwingDrive port 9222, and Node B in another terminal with `node-b.db` and
+   port 9223:
 
    ```bash
    mvn -q org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
      -Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
-     -Dexec.args="--no-mount --drive 9222 /tmp/p2p-sync-test/node-a.db"
+     -Dexec.args="--drive 9222 $T/node-a.db"
    ```
+
+3. Create the user on Node A, and export its key pair on the **Users** page:
 
    ```bash
-   mvn -q org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
-     -Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
-     -Dexec.args="--no-mount --drive 9223 /tmp/p2p-sync-test/node-b.db"
+   A=http://127.0.0.1:9222; B=http://127.0.0.1:9223
+   curl -s $A/ui/type -d '{"selector":{"name":"setup-newUserLabel"},"value":"alice"}'
+   curl -s $A/ui/click -d '{"selector":{"name":"setup-createUser"}}'
+   curl -s $A/ui/click -d '{"selector":{"name":"nav-users"}}'
+   curl -s $A/ui/click -d '{"selector":{"name":"exportKeyPair-0"}}'
+   curl -s $A/ui/choose-file -d "{\"path\":\"$T/alice.p2pkey\"}"
    ```
 
-3. Read Node A's peer ID and listen port from `/peer`:
+4. Import the key pair on Node B:
 
    ```bash
-   curl -s http://127.0.0.1:9222/peer
-   curl -s http://127.0.0.1:9223/peer
+   curl -s $B/ui/click -d '{"selector":{"name":"setup-importKeyPair"}}'
+   curl -s $B/ui/choose-file -d "{\"path\":\"$T/alice.p2pkey\"}"
+   curl -s $B/ui/click -d '{"selector":{"name":"nav-users"}}'
    ```
 
-   The desktop listens on `/ip4/0.0.0.0/tcp/0`, so the reported address is a
-   wildcard address. When both nodes run on the same machine, use
-   `/ip4/127.0.0.1/tcp/<port>` with the reported port for the explicit join in
-   step 6.
-
-4. Create the test user on Node A:
+5. Wait until Node B has downloaded the data of the user. The **Users** page then shows that one
+   other node has been found, and when it was last synchronized:
 
    ```bash
-   curl -s -X POST http://127.0.0.1:9222/ui/click \
-     -H 'Content-Type: application/json' \
-     -d '{"selector":{"role":"button","text":"Add user"}}'
-   curl -s -X POST http://127.0.0.1:9222/ui/type \
-     -H 'Content-Type: application/json' \
-     -d '{"selector":{"role":"textbox"},"value":"alice","clear":true}'
-   curl -s -X POST http://127.0.0.1:9222/ui/click \
-     -H 'Content-Type: application/json' \
-     -d '{"selector":{"role":"button","text":"Create user"}}'
+   curl -s $B/ui/wait -d '{"selector":{"name":"userSyncStatus-0"},"containsText":"Last synchronized","timeoutMillis":30000}'
    ```
 
-   Confirm that `/state` reports the user and that
-   `GET /fs/list?path=/alice/home` succeeds.
+Changes normally arrive at the other node within a second. After a connection problem, it can take
+longer until the node is used again. "Sync now" on the **Users** page does this immediately,
+and the page shows the last problem.
 
-5. Export Node A's credential. Select the **Account** workspace section, then
-   either accept the prefilled `$HOME/alice.userkey` path or set the **Save to**
-   field to a test path. Leave the passphrase empty and click **Export file**:
+Use new database files for each scenario, and stop both processes before removing the test
+directory.
 
-   ```bash
-   curl -s -X POST http://127.0.0.1:9222/ui/select \
-     -H 'Content-Type: application/json' \
-     -d '{"selector":{"name":"workspace-sections"},"value":"Account"}'
-   curl -s -X POST http://127.0.0.1:9222/ui/click \
-     -H 'Content-Type: application/json' \
-     -d '{"selector":{"role":"button","text":"Export file"}}'
-   ```
+### Interrupting the Connection
 
-   The status bar must report `Protected credential exported`.
+If the nodes run on two computers, disconnect one of them from the network.
 
-6. Join the same user on Node B. Open **Join user**, then set the credential
-   file path, Node A's peer ID, Node A's loopback listen multiaddress, and the
-   local name:
+On a single computer running Linux, each node can run in its own network namespace. This does not
+affect the network of the computer and does not require root permissions, if user namespaces are
+enabled. Do the following in a shell started with `unshare -Urnm`:
 
-   ```bash
-   curl -s -X POST http://127.0.0.1:9223/ui/click \
-     -H 'Content-Type: application/json' \
-     -d '{"selector":{"role":"button","text":"Join user"}}'
-   ```
+```bash
+mount -t tmpfs tmpfs /run; mkdir -p /run/netns
+ip netns add a; ip netns add b
+ip link add eth0 netns a type veth peer name eth0 netns b
+i=1; for n in a b; do
+  ip -n $n link set lo up; ip -n $n addr add 10.9.0.$i/24 dev eth0; ip -n $n link set eth0 up
+  ip -n $n route add default dev eth0
+  # limits the bandwidth, so transfers take long enough to be interrupted
+  ip netns exec $n tc qdisc add dev eth0 root tbf rate 30mbit burst 64k latency 200ms
+  i=$((i+1))
+done
+```
 
-   Several join fields have no component name. Inspect
-   `/ui/query?role=textbox` and use the `id` of each `"showing":true` entry with
-   `/ui/type` (the account export path can be handled the same way when a
-   non-default path is needed):
+Start each node using `ip netns exec a sh -c '...'`. Execute the following first in the same
+`sh`, so the interface is considered to be a physical one:
 
-   ```bash
-   curl -s 'http://127.0.0.1:9223/ui/query?role=textbox'
-   ```
+```bash
+mount -t tmpfs tmpfs /sys/class/net; mkdir -p /sys/class/net/eth0/device
+```
 
-   Then submit and wait for the status bar to report `User joined`:
+The SwingDrive of a node can only be reached using `ip netns exec a curl ...`. Both nodes can
+use the same port. To interrupt and restore the connection:
 
-   ```bash
-   curl -s -X POST http://127.0.0.1:9223/ui/click \
-     -H 'Content-Type: application/json' \
-     -d '{"selector":{"role":"button","text":"Import and join"}}'
-   curl -s http://127.0.0.1:9223/state
-   ```
-
-   A successful join shows the user with two active nodes once Node B has
-   synchronized with Node A.
-
-7. Before asserting a synchronization result, wait for background work to
-   settle. The dashboard synchronizes every four seconds; `Sync now` triggers an
-   immediate round, and `/state` reports `syncEnabled:false` only while a round
-   is in progress. Poll `/state` until it returns to `true` and the `pending`
-   text reports `0 pending`.
-
-Use fresh database files for each new scenario. Never run two nodes against the
-same database file, and stop both processes before removing the test directory.
+```bash
+ip -n a link set eth0 down
+ip -n a link set eth0 up; ip -n a route replace default dev eth0
+```
 
 ## Index
 

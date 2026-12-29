@@ -778,7 +778,9 @@ public final class SwingDriveServer implements AutoCloseable {
         if (body.length == 0)
             return Map.of();
         String text = new String(body, StandardCharsets.UTF_8).trim();
-        if (contentType != null && contentType.startsWith("application/x-www-form-urlencoded")) {
+        // curl uses this content type by default, also for JSON
+        if (contentType != null && contentType.startsWith("application/x-www-form-urlencoded")
+                && !text.startsWith("{")) {
             Map<String, Object> form = new LinkedHashMap<>();
             parseQuery(text).forEach(form::put);
             return form;

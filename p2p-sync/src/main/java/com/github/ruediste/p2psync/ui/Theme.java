@@ -253,6 +253,20 @@ public final class Theme {
                 .replace("\"", "&quot;");
     }
 
+    /** Describes an amount of data using a suitable unit. */
+    public static String size(long bytes) {
+        if (bytes < 1024)
+            return bytes + " bytes";
+        String[] units = { "KiB", "MiB", "GiB", "TiB" };
+        double value = bytes / 1024.0;
+        int unit = 0;
+        while (value >= 1024 && unit < units.length - 1) {
+            value /= 1024;
+            unit++;
+        }
+        return String.format("%.1f %s", value, units[unit]);
+    }
+
     /** A flat panel with rounded corners and a subtle border. */
     public static class RoundedPanel extends JPanel {
         private final Color fill;

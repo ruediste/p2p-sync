@@ -2,27 +2,45 @@ package com.github.ruediste.p2psync.user;
 
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.Timer;
 
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
+import com.github.ruediste.p2psync.sync.SyncStatus;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
  * User management: lists the users of the node, lets the user set their labels
- * and export their key pairs, and create or import further users.
+ * and export their key pairs, and create or import further users. Also shows how the
+ * synchronization of each user with other nodes is going.
  */
 public final class UsersPage extends Page {
     public static final String NAME = "users";
 
+    private static final int STATUS_INTERVAL_MILLIS = 500;
+    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM);
+
     private final UserActions actions;
+    private final JButton syncNow = Theme.secondaryButton("Sync now");
+    /** Shows the synchronization status of each user. */
+    private final Map<UserId, JLabel> statusLabels = new HashMap<>();
+    private final Timer statusTimer = new Timer(STATUS_INTERVAL_MILLIS, event -> {
+        if (isShowing())
+            refreshStatus();
+    });
     private final JPanel usersPanel = Theme.column();
 
     public UsersPage(UserActions actions) {
@@ -30,6 +48,11 @@ public final class UsersPage extends Page {
                 + "as the contacts, is shown. Export a key pair to use the same user on another node. The "
                 + "exported file contains the unencrypted private key: keep it secret.");
         this.actions = actions;
+        syncNow.setName("syncNow");
+        syncNow.setToolTipText("Retrieves the changes of all known nodes now, instead of within a minute");
+        syncNow.addActionListener(event -> syncNow());
+        content.add(left(UserActions.row(syncNow)));
+        content.add(Box.createVerticalStrut(12));
         content.add(left(usersPanel));
         content.add(Box.createVerticalStrut(28));
         content.add(section("Add a user"));
@@ -38,14 +61,75 @@ public final class UsersPage extends Page {
     }
 
     @Override
+    public void addNotify() {
+        super.addNotify();
+        statusTimer.start();
+    }
+
+    /** Called when the window is disposed. */
+    @Override
+    public void removeNotify() {
+        statusTimer.stop();
+        super.removeNotify();
+    }
+
+    private void syncNow() {
+        var network = actions.node.network();
+        if (network == null || network.syncCtrl == null) {
+            actions.status("This node is not connected to the network");
+            return;
+        }
+        int peers = network.syncCtrl.syncNow();
+        actions.status(peers == 0 ? "No other node has been found"
+                : "Synchronizing with " + peers + (peers == 1 ? " node" : " nodes"));
+    }
+
+    private void refreshStatus() {
+        if (actions.node.blockedBy() == null)
+            statusLabels.forEach((user, label) -> label.setText(statusText(user)));
+    }
+
+    private String statusText(UserId user) {
+        boolean joining = actions.node.read(() -> {
+            var unit = actions.node.findAnyUserSyncUnit(user);
+            return unit != null && unit.isJoining();
+        });
+        var lines = new StringBuilder("<html><div>");
+        if (joining)
+            lines.append("The data of this user is not available on this node yet. It is downloaded from "
+                    + "another node hosting the user.<br>");
+        var network = actions.node.network();
+        if (network == null || network.syncCtrl == null)
+            return lines.append("Not connected to the network.</div></html>").toString();
+        SyncStatus status = network.syncCtrl.status(user);
+        lines.append(switch (status.nodes()) {
+            case 0 -> "No other node hosting this user has been found.";
+            case 1 -> "1 other node hosting this user has been found.";
+            default -> status.nodes() + " other nodes hosting this user have been found.";
+        });
+        if (status.transfer() != null)
+            lines.append("<br>Receiving changes: ").append(status.transfer().operations())
+                    .append(status.transfer().operations() == 1 ? " change, " : " changes, ")
+                    .append(Theme.size(status.transfer().bytes()));
+        if (status.lastCompleted() != null)
+            lines.append("<br>Last synchronized: ")
+                    .append(DATE_TIME.format(status.lastCompleted().atZone(ZoneId.systemDefault())));
+        if (status.problem() != null)
+            lines.append("<br>").append(Theme.escape(status.problem()));
+        return lines.append("</div></html>").toString();
+    }
+
+    @Override
     public void refresh() {
         usersPanel.removeAll();
+        statusLabels.clear();
         List<NodeUserConfigurationProto> configs = actions.node.userConfigurations();
         for (int index = 0; index < configs.size(); index++) {
             if (index > 0)
                 usersPanel.add(Box.createVerticalStrut(12));
             usersPanel.add(left(buildUserCard(index, configs.get(index))));
         }
+        refreshStatus();
         usersPanel.revalidate();
         usersPanel.repaint();
     }
@@ -71,6 +155,11 @@ public final class UsersPage extends Page {
         card.add(id);
         card.add(Box.createVerticalStrut(6));
         card.add(UserActions.row(copyUserIdButton(index, userId)));
+        card.add(Box.createVerticalStrut(8));
+        JLabel status = Theme.muted("");
+        status.setName("userSyncStatus-" + index);
+        statusLabels.put(userId, status);
+        card.add(status);
         card.add(Box.createVerticalStrut(12));
 
         JTextField labelField = Theme.textField(24);

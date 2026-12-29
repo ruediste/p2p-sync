@@ -17,6 +17,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -25,6 +27,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Host;
@@ -555,5 +559,104 @@ public class SyncAppCtrlTest {
         waitForContacts(b, "1");
         createContact(b, "2");
         waitForContacts(a, "1", "2");
+    }
+
+    // ------------------------------------------------------------------
+    // Status
+    // ------------------------------------------------------------------
+
+    /**
+     * A node knows a peer which sends invalid data, one which rejects the request and
+     * another node. Verifies the number of nodes and the problem reported for each of them,
+     * that a peer known to not host the user is not counted, and that synchronizing on
+     * request also uses the invalid peer again, which works this time.
+     */
+    @Test
+    void statusIsReported() throws Exception {
+        Node a = start("a");
+        var status = a.network().syncCtrl.status(alice);
+        assertEquals(new SyncStatus(0, null, null, null), status);
+
+        var valid = new AtomicBoolean();
+        Host invalid = startPeer(stream -> {
+            if (valid.get())
+                respondEmpty(stream);
+            else
+                MessageFraming.write(stream.getOut(),
+                        SyncResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
+        }, notification -> {
+        });
+        a.network().peerFound(SimulatedPeer.info(invalid));
+        waitFor("the problem is reported", () -> problem(a).endsWith("It sent invalid data"));
+        assertTrue(problem(a).contains(invalid.peerId().toBase58()));
+        assertEquals(1, a.network().syncCtrl.status(alice).nodes());
+        assertNull(a.network().syncCtrl.status(alice).lastCompleted());
+
+        valid.set(true);
+        assertEquals(1, a.network().syncCtrl.syncNow());
+        waitFor("the retry succeeded", () -> a.network().syncCtrl.status(alice).lastCompleted() != null);
+        waitFor("the problem is gone", () -> problem(a).isEmpty());
+
+        Host joining = startPeer(stream -> MessageFraming.write(stream.getOut(), SyncResponseProto.newBuilder()
+                .setRejected(SyncRejectionProto.SYNC_UNIT_UNAVAILABLE).build()), notification -> {
+                });
+        a.network().peerFound(SimulatedPeer.info(joining));
+        waitFor("the rejection is reported", () -> problem(a).contains("not available there"));
+        assertEquals(2, a.network().syncCtrl.status(alice).nodes());
+
+        Node other = new Node();
+        nodes.add(other);
+        other.start(tempDir.resolve("other.db").toString());
+        other.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
+        introduce(a, other);
+        waitFor("the node is connected", () -> !other.network().connections().isEmpty());
+        assertEquals(2, a.network().syncCtrl.status(alice).nodes());
+    }
+
+    private String problem(Node node) {
+        String problem = node.network().syncCtrl.status(alice).problem();
+        return problem == null ? "" : problem;
+    }
+
+    /**
+     * The only known peer cannot be reached. Verifies that this is reported, although it is
+     * not known whether it hosts the user.
+     */
+    @Test
+    void unreachablePeerIsReported() throws Exception {
+        Node a = start("a");
+        Host stopped = startPeer(SyncAppCtrlTest::respondEmpty, notification -> {
+        });
+        var info = SimulatedPeer.info(stopped);
+        hosts.remove(stopped);
+        stopped.stop().get(10, TimeUnit.SECONDS);
+        a.network().peerFound(info);
+        waitFor("the problem is reported", () -> problem(a).contains(info.getPeerId().toBase58()));
+        assertEquals(0, a.network().syncCtrl.status(alice).nodes());
+    }
+
+    /**
+     * Retrieves several MiB from a node whose connection is closed when the first data has
+     * been written. Verifies that the progress of the transfer is reported until then, and
+     * not anymore after it has failed.
+     */
+    @Test
+    void progressIsReported() throws Exception {
+        Node a = start("a", null);
+        Node b = start("b");
+        a.drafts.create(alice, null, "x".repeat(5_000_000));
+        var reported = new AtomicReference<SyncStatus.Transfer>();
+        TestNodes.failCommits(b, () -> {
+            var transfer = b.network().syncCtrl.status(alice).transfer();
+            if (transfer != null && reported.compareAndSet(null, transfer))
+                b.network().connections().forEach(Connection::close);
+            return false;
+        });
+        introduce(b, a);
+        waitFor("the progress is reported", () -> reported.get() != null);
+        assertEquals(0, reported.get().operations());
+        assertTrue(reported.get().bytes() >= 1024 * 1024);
+        waitFor("the failure is reported", () -> !problem(b).isEmpty());
+        assertNull(b.network().syncCtrl.status(alice).transfer());
     }
 }

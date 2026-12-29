@@ -123,6 +123,19 @@ public final class ContactStore {
     }
 
     /**
+     * Like {@link #update(FullGuid, ContactProto)}, but only changes the fields in which
+     * the values differ from those shown when the user started editing. The others could
+     * have been changed by another node in the meantime.
+     */
+    public void update(FullGuid id, ContactProto shown, ContactProto values) {
+        Contact existing = get(id);
+        if (existing == null)
+            throw new IllegalArgumentException("The contact does not exist anymore");
+        ContactProtoUpdate changes = diff(Contact.normalize(shown), Contact.normalize(values));
+        update(id, Contact.apply(existing.data(), changes));
+    }
+
+    /**
      * Deletes a contact by authoring a {@code CONTACT_DELETE} operation.
      *
      * @throws IllegalArgumentException if the contact does not exist
