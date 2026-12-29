@@ -17,10 +17,10 @@ import com.github.ruediste.p2psync.node.NodeNetwork;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
- * Notifies the other nodes hosting a user when its sync unit has changed, so they
- * retrieve the changes at once instead of in their next cycle. Applies to local
- * changes and to those merged from other nodes. Independent of {@link SyncAppCtrl},
- * so a running transfer does not delay the notifications.
+ * Notifies the other nodes hosting a user when its sync unit has changed, so
+ * they retrieve the changes at once instead of in their next cycle. Applies to
+ * local changes and to those merged from other nodes. Independent of
+ * {@link SyncAppCtrl}, so a running transfer does not delay the notifications.
  */
 public final class SyncNotificationAppCtrl {
     private static final Logger LOG = LoggerFactory.getLogger(SyncNotificationAppCtrl.class);
@@ -34,15 +34,18 @@ public final class SyncNotificationAppCtrl {
     private final UnitChangedProtocol protocol;
     private final Consumer<Node> changedListener = ignored -> changed();
     private final Thread thread;
-    /** The clocks of all sync units when the other nodes were notified. Only used by the thread. */
+    /**
+     * The clocks of all sync units when the other nodes were notified. Only used by
+     * the thread.
+     */
     private Map<UserId, Map<AuthorId, Long>> notified;
 
     // guarded by this
     private boolean changed;
     private boolean stopped;
     /**
-     * The users for which a peer has to be notified, with the connection to be used.
-     * Contains a peer as long as a thread is sending notifications to it.
+     * The users for which a peer has to be notified, with the connection to be
+     * used. Contains a peer as long as a thread is sending notifications to it.
      */
     private final Map<PeerId, Map<UserId, Connection>> pending = new HashMap<>();
 
@@ -68,7 +71,10 @@ public final class SyncNotificationAppCtrl {
         notifyAll();
     }
 
-    /** Waits a moment for the thread to end. It does not access the node after the node was closed. */
+    /**
+     * Waits a moment for the thread to end. It does not access the node after the
+     * node was closed.
+     */
     public void awaitStopped() {
         try {
             thread.join(2000);
@@ -97,7 +103,10 @@ public final class SyncNotificationAppCtrl {
         }
     }
 
-    /** Waits for a change and then for a moment, to combine it with others. Returns false if stopped. */
+    /**
+     * Waits for a change and then for a moment, to combine it with others. Returns
+     * false if stopped.
+     */
     private synchronized boolean awaitChange() {
         try {
             while (!changed && !stopped)
@@ -138,7 +147,10 @@ public final class SyncNotificationAppCtrl {
         users.put(user, connection);
     }
 
-    /** Sends one notification after the other. Changes in the meantime lead to another one. */
+    /**
+     * Sends one notification after the other. Changes in the meantime lead to
+     * another one.
+     */
     private void sendPending(PeerId peer) {
         while (true) {
             Map.Entry<UserId, Connection> next;

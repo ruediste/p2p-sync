@@ -11,26 +11,26 @@ import com.github.ruediste.p2psync.sync.PartsHasher;
 import com.google.protobuf.ByteString;
 
 /**
- * Supports authoring and sending drafts, and receiving messages. In all cases, the
- * data is first put into a partial message, and then taken over by an operation, see
- * {@code doc/messages.md}:
+ * Supports authoring and sending drafts, and receiving messages. In all cases,
+ * the data is first put into a partial message, and then taken over by an
+ * operation, see {@code doc/messages.md}:
  * <ul>
- * <li><b>Authoring a draft:</b> {@link DraftService} copies the text or a file into
- * a partial message and records the operation changing the draft.</li>
- * <li><b>Sending a draft:</b> {@link MessageService} keeps a copy of the text in a
- * partial message, so the draft can be changed while the message is being signed.
- * The operation sending the message takes over this copy.</li>
- * <li><b>Receiving a message:</b> {@link MessageReceptionService} adds the data to a
- * partial message as it arrives. Once it is complete and the signature is verified,
- * the operation adding the message to the inbox is recorded.</li>
+ * <li><b>Authoring a draft:</b> {@link DraftService} copies the text or a file
+ * into a partial message and records the operation changing the draft.</li>
+ * <li><b>Sending a draft:</b> {@link MessageService} keeps a copy of the text
+ * in a partial message, so the draft can be changed while the message is being
+ * signed. The operation sending the message takes over this copy.</li>
+ * <li><b>Receiving a message:</b> {@link MessageReceptionService} adds the data
+ * to a partial message as it arrives. Once it is complete and the signature is
+ * verified, the operation adding the message to the inbox is recorded.</li>
  * </ul>
  * This class provides the steps they share: copying and hashing the data, and
  * removing partial messages which are not going to be completed.
  *
  * <p>
- * The node lock is only held for one chunk of data at a time, so the node remains
- * usable while large files are processed. The methods must therefore not be called
- * while holding the node lock.
+ * The node lock is only held for one chunk of data at a time, so the node
+ * remains usable while large files are processed. The methods must therefore
+ * not be called while holding the node lock.
  */
 public final class PartialMessageService {
     /** The amount of data read or written while holding the node lock. */

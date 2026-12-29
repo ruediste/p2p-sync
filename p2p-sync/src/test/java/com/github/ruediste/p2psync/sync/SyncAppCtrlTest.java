@@ -16,9 +16,9 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -27,10 +27,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
-import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -42,6 +41,7 @@ import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
@@ -51,10 +51,10 @@ import com.github.ruediste.p2psync.sync.SimulatedPeer.RawProtocol;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
- * Tests when operations are retrieved from other nodes, and that these are notified of
- * changes, over loopback TCP connections. Unless stated otherwise, the pause between two
- * cycles is so long that changes only arrive due to a notification. The transfer itself is
- * tested by {@link SyncServiceTest}.
+ * Tests when operations are retrieved from other nodes, and that these are
+ * notified of changes, over loopback TCP connections. Unless stated otherwise,
+ * the pause between two cycles is so long that changes only arrive due to a
+ * notification. The transfer itself is tested by {@link SyncServiceTest}.
  */
 public class SyncAppCtrlTest {
     private static final long TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(15);
@@ -169,11 +169,11 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Three nodes in a chain, of which the first and the last one do not know each other.
-     * Verifies that contacts created before connecting, and at both ends afterwards,
-     * arrive at all nodes. Then sends a message to a user hosted by the last node only,
-     * which has to be delivered by the node in the middle. Verifies that the sending node
-     * learns that it was delivered.
+     * Three nodes in a chain, of which the first and the last one do not know each
+     * other. Verifies that contacts created before connecting, and at both ends
+     * afterwards, arrive at all nodes. Then sends a message to a user hosted by the
+     * last node only, which has to be delivered by the node in the middle. Verifies
+     * that the sending node learns that it was delivered.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -200,8 +200,9 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Node a retrieves from a peer which never sends the end. Verifies that a change of a
-     * arrives at b meanwhile, and that the running transfer does not delay closing a.
+     * Node a retrieves from a peer which never sends the end. Verifies that a
+     * change of a arrives at b meanwhile, and that the running transfer does not
+     * delay closing a.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -234,9 +235,10 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Creates many contacts on a node which is connected to another node and to a peer
-     * counting the notifications. Verifies that these are combined, that the last one
-     * contains the latest clock, and that they end once the nodes are up to date.
+     * Creates many contacts on a node which is connected to another node and to a
+     * peer counting the notifications. Verifies that these are combined, that the
+     * last one contains the latest clock, and that they end once the nodes are up
+     * to date.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -284,10 +286,11 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * A node knows a peer which cannot be reached and one which sends invalid data, in
-     * addition to a working one. Verifies that changes of the latter arrive, and that the
-     * invalid one is not asked again, neither in the following cycles nor after a
-     * notification, whereas a notification of a working peer has this effect.
+     * A node knows a peer which cannot be reached and one which sends invalid data,
+     * in addition to a working one. Verifies that changes of the latter arrive, and
+     * that the invalid one is not asked again, neither in the following cycles nor
+     * after a notification, whereas a notification of a working peer has this
+     * effect.
      */
     @Test
     void failingPeersDoNotPreventSynchronization() throws Exception {
@@ -319,9 +322,9 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Sends notifications to a node. Verifies that it only retrieves operations if the
-     * notification contains a clock which is higher than its own, and not for unknown
-     * users.
+     * Sends notifications to a node. Verifies that it only retrieves operations if
+     * the notification contains a clock which is higher than its own, and not for
+     * unknown users.
      */
     @Test
     void onlyUsefulNotificationsCauseARequest() throws Exception {
@@ -347,8 +350,9 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Removes the user while its operations are being retrieved. Verifies that this is not
-     * considered to be a failure of the peer, and that the node keeps working.
+     * Removes the user while its operations are being retrieved. Verifies that this
+     * is not considered to be a failure of the peer, and that the node keeps
+     * working.
      */
     @Test
     void userCanBeRemovedDuringTransfer() throws Exception {
@@ -367,8 +371,9 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Receives an operation without merging it, as if the application had been closed in
-     * between. Verifies that it is merged when the network is started, without any peer.
+     * Receives an operation without merging it, as if the application had been
+     * closed in between. Verifies that it is merged when the network is started,
+     * without any peer.
      */
     @Test
     void receivedOperationsAreMergedAtStart() throws Exception {
@@ -400,11 +405,11 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Imports a user on a running node which is connected already. Verifies that its unit
-     * only becomes available with all contacts, and that both nodes receive the changes of
-     * the other one afterwards. Then removes the user from the second node and imports it
-     * again. Verifies that it is joined again with a new author id, and that new contacts
-     * of both nodes still arrive.
+     * Imports a user on a running node which is connected already. Verifies that
+     * its unit only becomes available with all contacts, and that both nodes
+     * receive the changes of the other one afterwards. Then removes the user from
+     * the second node and imports it again. Verifies that it is joined again with a
+     * new author id, and that new contacts of both nodes still arrive.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -434,9 +439,9 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Imports a user without any operations on a node which is connected to another one and
-     * idle. Verifies that its unit becomes available. As there are no changes and no
-     * further cycles, only the import can have started this.
+     * Imports a user without any operations on a node which is connected to another
+     * one and idle. Verifies that its unit becomes available. As there are no
+     * changes and no further cycles, only the import can have started this.
      */
     @Test
     void importStartsJoining() throws Exception {
@@ -450,11 +455,11 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Closes the connection while a node is joining, after some of the operations have
-     * been merged, and restarts the node. Verifies that the unit is not available, neither
-     * locally nor for other nodes, that a node which is joining itself cannot supply it,
-     * and that joining continues with another node. This node also has a message which is
-     * delivered by the joined node.
+     * Closes the connection while a node is joining, after some of the operations
+     * have been merged, and restarts the node. Verifies that the unit is not
+     * available, neither locally nor for other nodes, that a node which is joining
+     * itself cannot supply it, and that joining continues with another node. This
+     * node also has a message which is delivered by the joined node.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -511,8 +516,8 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * A peer sends invalid data while the node is joining. Verifies that the unit does not
-     * become available, and that it is joined using another peer.
+     * A peer sends invalid data while the node is joining. Verifies that the unit
+     * does not become available, and that it is joined using another peer.
      */
     @Test
     void invalidPeerDoesNotCompleteJoining() throws Exception {
@@ -542,9 +547,9 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * The whole synchronization including discovery: two nodes find each other using
-     * mDNS on the loopback interface. Verifies that contacts created before and
-     * afterwards arrive.
+     * The whole synchronization including discovery: two nodes find each other
+     * using mDNS on the loopback interface. Verifies that contacts created before
+     * and afterwards arrive.
      */
     @Test
     @Tag("integration")
@@ -566,10 +571,11 @@ public class SyncAppCtrlTest {
     // ------------------------------------------------------------------
 
     /**
-     * A node knows a peer which sends invalid data, one which rejects the request and
-     * another node. Verifies the number of nodes and the problem reported for each of them,
-     * that a peer known to not host the user is not counted, and that synchronizing on
-     * request also uses the invalid peer again, which works this time.
+     * A node knows a peer which sends invalid data, one which rejects the request
+     * and another node. Verifies the number of nodes and the problem reported for
+     * each of them, that a peer known to not host the user is not counted, and that
+     * synchronizing on request also uses the invalid peer again, which works this
+     * time.
      */
     @Test
     void statusIsReported() throws Exception {
@@ -619,8 +625,8 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * The only known peer cannot be reached. Verifies that this is reported, although it is
-     * not known whether it hosts the user.
+     * The only known peer cannot be reached. Verifies that this is reported,
+     * although it is not known whether it hosts the user.
      */
     @Test
     void unreachablePeerIsReported() throws Exception {
@@ -636,9 +642,9 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Retrieves several MiB from a node whose connection is closed when the first data has
-     * been written. Verifies that the progress of the transfer is reported until then, and
-     * not anymore after it has failed.
+     * Retrieves several MiB from a node whose connection is closed when the first
+     * data has been written. Verifies that the progress of the transfer is reported
+     * until then, and not anymore after it has failed.
      */
     @Test
     void progressIsReported() throws Exception {

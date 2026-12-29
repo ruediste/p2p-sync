@@ -71,7 +71,9 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
         return new FullGuid(AuthorId.fromBytes(userId.bytes()), 0);
     }
 
-    /** The owner of a USER sync unit, the inverse of {@link #syncUnitId(UserId)}. */
+    /**
+     * The owner of a USER sync unit, the inverse of {@link #syncUnitId(UserId)}.
+     */
     public static UserId owner(FullGuid syncUnitId) {
         return UserId.fromBytes(syncUnitId.authorId().bytes());
     }
@@ -128,7 +130,10 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     // Operations
     // ------------------------------------------------------------------
 
-    /** Records a new local operation, see {@link OperationBasedSyncUnit#record(ByteString)}. */
+    /**
+     * Records a new local operation, see
+     * {@link OperationBasedSyncUnit#record(ByteString)}.
+     */
     public void record(UserSyncUnitOperationProto operation) {
         record(operation.toByteString());
     }
@@ -180,7 +185,8 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
             if (!contacts.apply(operation))
                 messages.apply(timestamp, operation);
         } catch (IllegalArgumentException e) {
-            // malformed (e.g. ids of the wrong length): ignore. Thrown before changing the state.
+            // malformed (e.g. ids of the wrong length): ignore. Thrown before changing the
+            // state.
         }
     }
 

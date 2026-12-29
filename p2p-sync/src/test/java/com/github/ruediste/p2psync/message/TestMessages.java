@@ -10,7 +10,10 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.SampleInvite;
 import com.github.ruediste.p2psync.node.Node;
 
-/** Sends messages in tests the same way as the UI does: by creating and sending a draft. */
+/**
+ * Sends messages in tests the same way as the UI does: by creating and sending
+ * a draft.
+ */
 public final class TestMessages {
     private TestMessages() {
     }

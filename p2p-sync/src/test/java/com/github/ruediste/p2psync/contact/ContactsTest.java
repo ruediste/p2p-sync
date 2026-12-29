@@ -15,16 +15,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeState;
 import com.github.ruediste.p2psync.proto.Sync.ContactCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
-import com.github.ruediste.p2psync.proto.Sync.ContactUpdateProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactUpdateOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.ContactUpdateProto;
 import com.github.ruediste.p2psync.proto.Sync.GuidProto;
 import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
@@ -38,15 +38,17 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
- * Verifies the contact list of a user: local mutations through {@link UserSyncUnit} within {@link Node#modify},
- * the signed operations they record, persistence, and the replay semantics of
- * {@link TestSyncUnits#apply}.
+ * Verifies the contact list of a user: local mutations through
+ * {@link UserSyncUnit} within {@link Node#modify}, the signed operations they
+ * record, persistence, and the replay semantics of {@link TestSyncUnits#apply}.
  */
 public class ContactsTest {
-    /** Only used to locate the data parts of an operation, which contacts do not have. */
+    /**
+     * Only used to locate the data parts of an operation, which contacts do not
+     * have.
+     */
     private static final TimestampP2P OPERATION_TIME = new TimestampP2P(1,
             AuthorId.generate());
-
 
     @TempDir
     Path tempDir;
@@ -156,11 +158,10 @@ public class ContactsTest {
     }
 
     /**
-     * Records a create, an update and a delete. Verifies that each change is
-     * stored as an operation with increasing timestamps of the author id of the unit,
-     * that the signature verifies with the user's public key but not with
-     * another key or another timestamp, and that the update only contains the
-     * changed field.
+     * Records a create, an update and a delete. Verifies that each change is stored
+     * as an operation with increasing timestamps of the author id of the unit, that
+     * the signature verifies with the user's public key but not with another key or
+     * another timestamp, and that the update only contains the changed field.
      */
     @Test
     void operationsAreSignedAndMinimal() throws Exception {
@@ -221,9 +222,9 @@ public class ContactsTest {
     }
 
     /**
-     * Changes a contact while the user is editing it, starting with the previous values.
-     * Verifies that only the fields changed by the user are updated, and that the contact
-     * cannot be updated after it was deleted.
+     * Changes a contact while the user is editing it, starting with the previous
+     * values. Verifies that only the fields changed by the user are updated, and
+     * that the contact cannot be updated after it was deleted.
      */
     @Test
     void onlyEditedFieldsAreUpdated() {
@@ -255,8 +256,10 @@ public class ContactsTest {
         var onlyLink = new FullGuid(authorId, 102);
         var carol = new FullGuid(authorId, 103);
 
-        TestSyncUnits.apply(unit, OPERATION_TIME, createOp(bob, contact("Bob", "").toBuilder().setUserId(dave.toProto()).build()));
-        TestSyncUnits.apply(unit, OPERATION_TIME, createOp(onlyLink, ContactProto.newBuilder().setUserId(randomUser().toProto()).build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME,
+                createOp(bob, contact("Bob", "").toBuilder().setUserId(dave.toProto()).build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME,
+                createOp(onlyLink, ContactProto.newBuilder().setUserId(randomUser().toProto()).build()));
         TestSyncUnits.apply(unit, OPERATION_TIME, createOp(carol, contact("Carol", "")));
         assertEquals(3, unit.contacts.list().size());
 
@@ -274,18 +277,21 @@ public class ContactsTest {
         assertEquals(onlyLinkUser, unit.contacts.get(bob).userId());
 
         // updates to a deleted contact are ignored
-        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(onlyLink, ContactUpdateProto.newBuilder().setFirstName("Ghost").build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME,
+                updateOp(onlyLink, ContactUpdateProto.newBuilder().setFirstName("Ghost").build()));
         assertNull(unit.contacts.get(onlyLink));
 
         // malformed operations are ignored
-        TestSyncUnits.apply(unit, OPERATION_TIME, UserSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
-                .setId(GuidProto.newBuilder().setData(ByteString.copyFrom(new byte[3])))
-                .setContact(contact("Bad", ""))).build());
+        TestSyncUnits.apply(unit, OPERATION_TIME,
+                UserSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
+                        .setId(GuidProto.newBuilder().setData(ByteString.copyFrom(new byte[3])))
+                        .setContact(contact("Bad", ""))).build());
         TestSyncUnits.apply(unit, OPERATION_TIME, UserSyncUnitOperationProto.getDefaultInstance());
         assertEquals(2, unit.contacts.list().size());
 
         // clearing the last field removes the contact
-        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, ContactUpdateProto.newBuilder().setFirstName("").setHasUserId(true).build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME,
+                updateOp(carol, ContactUpdateProto.newBuilder().setFirstName("").setHasUserId(true).build()));
         assertNull(unit.contacts.get(carol));
         assertEquals(1, unit.contacts.list().size());
     }
@@ -300,14 +306,20 @@ public class ContactsTest {
                 .setId(id.toProto()).setUpdate(update)).build();
     }
 
-    /** A contact with all text fields at their maximum size, using a character of two bytes. */
+    /**
+     * A contact with all text fields at their maximum size, using a character of
+     * two bytes.
+     */
     private static ContactProto largestContact() {
         String text = "\u00e4".repeat(Contact.MAX_FIELD_BYTES / 2);
         return ContactProto.newBuilder().setFirstName(text).setLastName(text).setEmail(text).setPhone(text)
                 .setNotes("\u00e4".repeat(Contact.MAX_NOTES_BYTES / 2)).build();
     }
 
-    /** For each text field, an update setting only this field to one byte more than possible. */
+    /**
+     * For each text field, an update setting only this field to one byte more than
+     * possible.
+     */
     private static List<ContactUpdateProto> tooLongUpdates() {
         String text = "n".repeat(Contact.MAX_FIELD_BYTES + 1);
         return List.of(
@@ -319,10 +331,11 @@ public class ContactsTest {
     }
 
     /**
-     * Creates several contacts with all fields at the maximum size and linked to a user, so
-     * the blocks of the tree have to be split. Then creates and updates contacts with a
-     * single field which is one byte longer. Verifies that only the latter are rejected,
-     * without recording an operation, and that the storage is consistent.
+     * Creates several contacts with all fields at the maximum size and linked to a
+     * user, so the blocks of the tree have to be split. Then creates and updates
+     * contacts with a single field which is one byte longer. Verifies that only the
+     * latter are rejected, without recording an operation, and that the storage is
+     * consistent.
      */
     @Test
     void sizeOfFieldsIsLimited() {
@@ -343,10 +356,11 @@ public class ContactsTest {
     }
 
     /**
-     * Applies updates which set each field of a contact to its maximum size, as if they were
-     * authored concurrently by several nodes, once in the reverse order. Verifies that all
-     * of them survive. Then applies creates and updates with a field which is too long, and
-     * verifies that they are ignored, including the other changes they contain.
+     * Applies updates which set each field of a contact to its maximum size, as if
+     * they were authored concurrently by several nodes, once in the reverse order.
+     * Verifies that all of them survive. Then applies creates and updates with a
+     * field which is too long, and verifies that they are ignored, including the
+     * other changes they contain.
      */
     @Test
     void replayedFieldsAreLimitedIndividually() {

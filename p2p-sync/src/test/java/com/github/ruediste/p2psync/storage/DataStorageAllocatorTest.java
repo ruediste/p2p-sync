@@ -65,10 +65,13 @@ class DataStorageAllocatorTest {
                     tree(blockSize, Map.of(firstStart, 2L * blockSize, secondStart, 3L * blockSize)));
 
             assertEquals(firstStart, storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
-            assertEquals(firstStart + blockSize, storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
+            assertEquals(firstStart + blockSize,
+                    storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
             assertEquals(secondStart, storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
-            assertEquals(secondStart + blockSize, storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
-            assertEquals(secondStart + 2L * blockSize, storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
+            assertEquals(secondStart + blockSize,
+                    storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
+            assertEquals(secondStart + 2L * blockSize,
+                    storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
         }
     }
 
@@ -101,7 +104,8 @@ class DataStorageAllocatorTest {
             storage.freeSpaceTrees.put(DataStorage.Area.DATA,
                     tree(4096, Map.of(8192L, 4097L)));
 
-            assertThrows(IllegalStateException.class, () -> storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
+            assertThrows(IllegalStateException.class,
+                    () -> storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.DATA)));
         }
     }
 
@@ -150,7 +154,8 @@ class DataStorageAllocatorTest {
             long dataStart = storage.rootBlock.fileLength.value - 8L * 1024 * 1024;
             for (int index = 0; index < 1200; index++)
                 storage.incrementRefCount(new BlockType.BlockRef(
-                        dataStart + index * (long) storage.blockSize(DataStorage.Area.DATA), DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+                        dataStart + index * (long) storage.blockSize(DataStorage.Area.DATA),
+                        DataStorage.BYTE_ARRAY_BLOCK_TYPE));
             storage.commit();
 
             var committedRoot = storage.readBlock(storage.superBlock.rootBlock, RootBlock.getBlockType(storage));
@@ -225,9 +230,11 @@ class DataStorageAllocatorTest {
             storage.pendingFreeTreeRemovals.get(DataStorage.Area.META).add(reserved);
 
             assertEquals(start, storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META)));
-            assertEquals(start + blockSize, storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+            assertEquals(start + blockSize,
+                    storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META)));
             // Skip the reserved block
-            assertEquals(start + 3L * blockSize, storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+            assertEquals(start + 3L * blockSize,
+                    storage.takeFreeBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META)));
 
             assertFalse(storage.freeBlocks.get(DataStorage.Area.META).contains(reserved));
         }
@@ -245,9 +252,11 @@ class DataStorageAllocatorTest {
             storage.modifiedBlocks.put(blockOffset,
                     new DataStorage.ModifiedBlock(new byte[16384], java.util.List.of()));
             storage.blocksBeingRemovedFromFreeTree.get(DataStorage.Area.META).add(blockOffset);
-            storage.refCountUpdates.create(blockOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META), 0).count = 1;
+            storage.refCountUpdates.create(blockOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META),
+                    0).count = 1;
 
-            storage.decrementRefCount(new BlockType.BlockRef(blockOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+            storage.decrementRefCount(
+                    new BlockType.BlockRef(blockOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
 
             assertTrue(storage.putBackBlocksToFreeTree.get(DataStorage.Area.META).contains(blockOffset));
             assertFalse(storage.freeBlocks.get(DataStorage.Area.META).contains(blockOffset));
@@ -307,12 +316,16 @@ class DataStorageAllocatorTest {
         Path path = tempDir.resolve("deferred-ref-count-action.db");
         long blockOffset;
         try (var storage = newPersistentStorage(path)) {
-            blockOffset = storage.writeNewBlock(new DataStorage.ByteArrayBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META), new byte[storage.blockSize(DataStorage.Area.META)]));
-            storage.incrementRefCount(new BlockType.BlockRef(blockOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+            blockOffset = storage
+                    .writeNewBlock(new DataStorage.ByteArrayBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META),
+                            new byte[storage.blockSize(DataStorage.Area.META)]));
+            storage.incrementRefCount(
+                    new BlockType.BlockRef(blockOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
             storage.commit();
             assertEquals(1, storage.getRefPersistedCount(blockOffset));
 
-            storage.decrementRefCount(new BlockType.BlockRef(blockOffset, BTreeConfig.blockType(BTreeConfig.KeyType.bytes(Long.BYTES), DataStorage.Area.META,
+            storage.decrementRefCount(new BlockType.BlockRef(blockOffset,
+                    BTreeConfig.blockType(BTreeConfig.KeyType.bytes(Long.BYTES), DataStorage.Area.META,
                             BTreeConfig.BYTE_ARRAY_VALUE_TYPE)));
             storage.commit();
 
@@ -345,7 +358,8 @@ class DataStorageAllocatorTest {
 
             for (int index = 0; index < updateCount; index++)
                 storage.incrementRefCount(new BlockType.BlockRef(
-                        dataStart + index * (long) storage.blockSize(DataStorage.Area.DATA), DataStorage.BYTE_ARRAY_BLOCK_TYPE));
+                        dataStart + index * (long) storage.blockSize(DataStorage.Area.DATA),
+                        DataStorage.BYTE_ARRAY_BLOCK_TYPE));
 
             storage.commit();
 
@@ -428,8 +442,11 @@ class DataStorageAllocatorTest {
         Path path = tempDir.resolve("deferred-free-cycle.db");
         long listBlock;
         try (var storage = newPersistentStorage(path)) {
-            listBlock = storage.writeNewBlock(new DataStorage.ByteArrayBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META), new byte[storage.blockSize(DataStorage.Area.META)]));
-            storage.incrementRefCount(new BlockType.BlockRef(listBlock, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+            listBlock = storage
+                    .writeNewBlock(new DataStorage.ByteArrayBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META),
+                            new byte[storage.blockSize(DataStorage.Area.META)]));
+            storage.incrementRefCount(
+                    new BlockType.BlockRef(listBlock, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
             storage.commit();
 
             long rootOffset = storage.superBlock.rootBlock;
@@ -466,7 +483,8 @@ class DataStorageAllocatorTest {
         long[] offsets = new long[blockCount];
         try (var storage = newPersistentStorage(path, 256)) {
             for (int i = 0; i < blockCount; i++) {
-                offsets[i] = storage.writeNewBlock(new DataStorage.ByteArrayBlock(new byte[storage.blockSize(DataStorage.Area.DATA)]));
+                offsets[i] = storage.writeNewBlock(
+                        new DataStorage.ByteArrayBlock(new byte[storage.blockSize(DataStorage.Area.DATA)]));
                 storage.incrementRefCount(new BlockType.BlockRef(offsets[i], DataStorage.BYTE_ARRAY_BLOCK_TYPE));
             }
             storage.commit();

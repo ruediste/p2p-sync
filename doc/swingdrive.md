@@ -58,13 +58,13 @@ bound to the loopback interface and should only be enabled during development.
 
 Many components have a name for convenient selectors, for example:
 
-| Name | Component |
-| --- | --- |
-| `nav-messages`, `nav-contacts`, ... | navigation buttons |
-| `status` | status bar label |
-| `messages-inbox`, `messages-drafts`, ... | folder buttons on the messages page |
-| `messageList` | list of messages or drafts |
-| `composeText`, `messageRecipient`, `sendMessage` | form for writing a message |
+| Name                                             | Component                           |
+| ------------------------------------------------ | ----------------------------------- |
+| `nav-messages`, `nav-contacts`, ...              | navigation buttons                  |
+| `status`                                         | status bar label                    |
+| `messages-inbox`, `messages-drafts`, ...         | folder buttons on the messages page |
+| `messageList`                                    | list of messages or drafts          |
+| `composeText`, `messageRecipient`, `sendMessage` | form for writing a message          |
 
 `GET /state` is a compact summary: title and size of the application window, the
 text of the status bar, and the open dialogs.
@@ -74,7 +74,14 @@ text of the status bar, and the open dialogs.
 Each entry of `dialogs` in `GET /state` describes how the dialog can be answered:
 
 ```json
-{"id":"1","title":"Delete draft","modal":true,"type":"message","message":"Delete this draft?","buttons":["OK","Cancel"]}
+{
+  "id": "1",
+  "title": "Delete draft",
+  "modal": true,
+  "type": "message",
+  "message": "Delete this draft?",
+  "buttons": ["OK", "Cancel"]
+}
 ```
 
 The `type` is `message`, `input` (with a text field), `openFile`, `saveFile` or `other`.
@@ -105,14 +112,14 @@ curl -s -X POST http://127.0.0.1:9222/ui/choose-file -d '{"paths":["/tmp/a.txt",
 
 Selectors are JSON objects (or query parameters) with these optional fields:
 
-| Field | Meaning |
-| --- | --- |
-| `id` | exact component path from `/ui`, for example `0/0/1` |
-| `role` | normalized role name; class names such as `JButton` also work |
-| `name` | exact `Component.getName()` |
-| `text` | case-insensitive substring of the component text |
-| `exactText` | case-sensitive exact component text |
-| `showing` | `true` to only match components which are shown on the screen, `false` for the others |
+| Field        | Meaning                                                                                   |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| `id`         | exact component path from `/ui`, for example `0/0/1`                                      |
+| `role`       | normalized role name; class names such as `JButton` also work                             |
+| `name`       | exact `Component.getName()`                                                               |
+| `text`       | case-insensitive substring of the component text                                          |
+| `exactText`  | case-sensitive exact component text                                                       |
+| `showing`    | `true` to only match components which are shown on the screen, `false` for the others     |
 | `matchIndex` | 0-based match when several components match (inside a JSON `selector` object use `index`) |
 
 Selectors are evaluated against the whole tree. Actions require a unique,
@@ -203,7 +210,14 @@ curl -s -X POST http://127.0.0.1:9222/ui/key \
 Every interaction returns a small JSON result such as:
 
 ```json
-{"ok":true,"id":"0/1/2","role":"button","class":"javax.swing.JButton","text":"Sync now","matched":1}
+{
+  "ok": true,
+  "id": "0/1/2",
+  "role": "button",
+  "class": "javax.swing.JButton",
+  "text": "Sync now",
+  "matched": 1
+}
 ```
 
 Query parameters work as a fallback for selector-only requests, for example
@@ -265,4 +279,5 @@ xvfb-run -a mvn test -Pit
 ```
 
 # Missing Features
-If you find any missing features, feel free to improve and extend the server. 
+
+If you find any missing features, feel free to improve and extend the server.

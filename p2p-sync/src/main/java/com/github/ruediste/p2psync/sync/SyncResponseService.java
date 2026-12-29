@@ -27,14 +27,12 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 /**
  * Supplies other nodes with the operations they are missing, see
  * {@code doc/core-concepts.md}. Called by the {@link SyncProtocol}, which
- * passes
- * callbacks to exchange data with the other node. The counterpart is the
+ * passes callbacks to exchange data with the other node. The counterpart is the
  * {@link SyncService} of the other node.
  *
  * <p>
  * The node lock is only held to read a limited amount of data. It must not be
- * held when
- * calling this service.
+ * held when calling this service.
  */
 public final class SyncResponseService {
     /** The number of operations examined at once while holding the node lock. */
@@ -53,16 +51,16 @@ public final class SyncResponseService {
      * lock is released while sending the page, as this can take any amount of time.
      *
      * <p>
-     * A page ends after examining {@link #PAGE_SIZE} operations, or once it contains
-     * {@link PartTransfer#READ_BYTES} of data. This limits how long the lock is held,
-     * and the memory required. The data of an operation which does not fit is read
-     * while sending it.
+     * A page ends after examining {@link #PAGE_SIZE} operations, or once it
+     * contains {@link PartTransfer#READ_BYTES} of data. This limits how long the
+     * lock is held, and the memory required. The data of an operation which does
+     * not fit is read while sending it.
      *
      * @param operations those the requesting node is missing, can be empty
      * @param next       the start of the next page, {@code null} at the end of the
-     *                   log. If this operation is removed in the meantime, because it
-     *                   was incomplete and not valid, the page starts at the following
-     *                   one.
+     *                   log. If this operation is removed in the meantime, because
+     *                   it was incomplete and not valid, the page starts at the
+     *                   following one.
      */
     private record Page(List<Operation> operations, TimestampP2P next) {
     }
@@ -112,10 +110,8 @@ public final class SyncResponseService {
         private final Map<TimestampP2P, IncompleteOperationProto> positions = new HashMap<>();
         /**
          * What is sent. Not extended while sending: operations retrieved in the
-         * meantime can
-         * be before those already sent, so sending a later one of the same author would
-         * leave
-         * a gap.
+         * meantime can be before those already sent, so sending a later one of the same
+         * author would leave a gap.
          */
         private final Map<AuthorId, Long> clocks;
 
@@ -151,11 +147,9 @@ public final class SyncResponseService {
 
         /**
          * A timestamp before which nothing is missing. Only considers authors with
-         * missing
-         * operations. Otherwise, a node which has not authored anything for a long time
-         * would
-         * cause the whole log to be examined. Returns {@code null} if nothing is
-         * missing.
+         * missing operations. Otherwise, a node which has not authored anything for a
+         * long time would cause the whole log to be examined. Returns {@code null} if
+         * nothing is missing.
          */
         private TimestampP2P firstMissing() {
             var first = clocks.entrySet().stream()

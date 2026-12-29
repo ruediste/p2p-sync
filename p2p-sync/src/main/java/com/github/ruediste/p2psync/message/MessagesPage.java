@@ -63,22 +63,22 @@ import com.github.ruediste.p2psync.user.UserActions;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
- * The direct messages of the current user: the inbox, the drafts, the outbox with
- * the messages waiting for delivery, and the sent messages. The messages are
- * listed on the left; the right shows the selected message or the form for
- * writing one. The form edits a draft, which is saved when leaving the form, and
- * regularly while there are changes.
+ * The direct messages of the current user: the inbox, the drafts, the outbox
+ * with the messages waiting for delivery, and the sent messages. The messages
+ * are listed on the left; the right shows the selected message or the form for
+ * writing one. The form edits a draft, which is saved when leaving the form,
+ * and regularly while there are changes.
  *
  * <p>
- * Another node can change the draft in the form. The user is told in this case, and text
- * which has not been saved yet is never replaced:
+ * Another node can change the draft in the form. The user is told in this case,
+ * and text which has not been saved yet is never replaced:
  * <ul>
- * <li>If the text was changed, the new one is shown, unless there is unsaved text. This
- * replaces the other text when it is saved.</li>
- * <li>If the draft was sent or deleted, the form is closed, unless there is unsaved text.
- * This is kept as a new draft, without the attachments.</li>
- * <li>A draft is not sent if such a change has not been shown yet, so the user can have a
- * look at it first.</li>
+ * <li>If the text was changed, the new one is shown, unless there is unsaved
+ * text. This replaces the other text when it is saved.</li>
+ * <li>If the draft was sent or deleted, the form is closed, unless there is
+ * unsaved text. This is kept as a new draft, without the attachments.</li>
+ * <li>A draft is not sent if such a change has not been shown yet, so the user
+ * can have a look at it first.</li>
  * </ul>
  */
 public final class MessagesPage extends Page {
@@ -135,10 +135,11 @@ public final class MessagesPage extends Page {
     }
 
     /**
-     * The content of a form which could not be saved when another user was selected.
+     * The content of a form which could not be saved when another user was
+     * selected.
      *
-     * @param to          as entered
-     * @param savedText   see {@link MessagesPage#savedText}, also for the following
+     * @param to        as entered
+     * @param savedText see {@link MessagesPage#savedText}, also for the following
      */
     private record UnsavedForm(FullGuid draftId, Object to, String text, String savedText, UserId savedRecipient,
             long savedChangedAt) {
@@ -186,13 +187,19 @@ public final class MessagesPage extends Page {
     private boolean composing;
     /** The draft in the form, {@code null} if it has not been stored yet. */
     private FullGuid draftId;
-    /** The state of the draft when it was last read or saved, to find out what changed since. */
+    /**
+     * The state of the draft when it was last read or saved, to find out what
+     * changed since.
+     */
     private String savedText = "";
     private UserId savedRecipient;
     private long savedChangedAt;
     /** Shown again when the user is selected again. */
     private final Map<UserId, UnsavedForm> unsavedForms = new HashMap<>();
-    /** Set while files are copied or the draft is sent. The form cannot be changed in the meantime. */
+    /**
+     * Set while files are copied or the draft is sent. The form cannot be changed
+     * in the meantime.
+     */
     private boolean busy;
     private final Timer saveTimer = new Timer(Integer.getInteger(SAVE_INTERVAL_PROPERTY, SAVE_INTERVAL_MILLIS),
             event -> saveDraft());
@@ -205,7 +212,10 @@ public final class MessagesPage extends Page {
      * first. Empty while the first page is shown.
      */
     private final Deque<MessageCursor> pageStarts = new ArrayDeque<>();
-    /** The message shown in the detail, {@code null} if there is none. It can be on another page. */
+    /**
+     * The message shown in the detail, {@code null} if there is none. It can be on
+     * another page.
+     */
     private Row selected;
     private UserId shownUser;
     /** Display names of the linked contacts of the shown user. */
@@ -466,7 +476,10 @@ public final class MessagesPage extends Page {
         repaint();
     }
 
-    /** Updates the display names and the recipients offered, keeping the entered recipient. */
+    /**
+     * Updates the display names and the recipients offered, keeping the entered
+     * recipient.
+     */
     private void refreshNames() {
         var recipients = new ArrayList<Recipient>();
         var newNames = new HashMap<UserId, String>();
@@ -497,9 +510,11 @@ public final class MessagesPage extends Page {
                     new MessageKey(shownUser, draft.id()), draft.recipient(),
                     snippet(draft.textPreview(), draft.attachments().stream().map(DraftAttachment::content).toList()),
                     draft.changedAtMillis(), false, "", null)).toList();
-            case OUTBOX -> unit.messages.outbox(before, limit).stream().map(message -> new Row(message, message.recipient(),
-                    message.sentAtMillis(), false,
-                    "Written " + dateTime(message.sentAtMillis()) + ". " + pendingStatus(message))).toList();
+            case OUTBOX -> unit.messages.outbox(before, limit).stream()
+                    .map(message -> new Row(message, message.recipient(),
+                            message.sentAtMillis(), false,
+                            "Written " + dateTime(message.sentAtMillis()) + ". " + pendingStatus(message)))
+                    .toList();
             case SENT -> unit.messages.sent(before, limit).stream().map(message -> new Row(message.message(),
                     message.message().recipient(), message.message().sentAtMillis(), false,
                     "Sent " + dateTime(message.message().sentAtMillis()) + ", delivered "
@@ -555,7 +570,9 @@ public final class MessagesPage extends Page {
         refresh();
     }
 
-    /** Shows a message selected by the user and marks it as read, or edits a draft. */
+    /**
+     * Shows a message selected by the user and marks it as read, or edits a draft.
+     */
     private void open(Row row) {
         if (row.message() == null) {
             openDraft(row.key().messageId());
@@ -665,8 +682,8 @@ public final class MessagesPage extends Page {
      * Saves the draft and clears the form. A draft without text and attachments is
      * deleted.
      *
-     * @return false if the draft could not be saved. The form is still shown in this
-     *         case, so the user does not lose the content.
+     * @return false if the draft could not be saved. The form is still shown in
+     *         this case, so the user does not lose the content.
      */
     private boolean leaveForm() {
         if (!composing)
@@ -759,7 +776,10 @@ public final class MessagesPage extends Page {
         }
     }
 
-    /** Turns the content of the form into a new draft after another node has sent or deleted the draft. */
+    /**
+     * Turns the content of the form into a new draft after another node has sent or
+     * deleted the draft.
+     */
     private void draftRemoved() {
         showDraftNotice("This draft was " + removedReason() + " on another node. What you have written since is kept "
                 + "as a new draft, without the attachments.");
@@ -779,9 +799,11 @@ public final class MessagesPage extends Page {
     }
 
     /**
-     * Updates the form after the draft might have been changed, possibly by another node.
+     * Updates the form after the draft might have been changed, possibly by another
+     * node.
      *
-     * @return false if the user should have a look at the form before the draft is sent
+     * @return false if the user should have a look at the form before the draft is
+     *         sent
      */
     private boolean refreshForm() {
         if (draftId == null || busy)
@@ -811,7 +833,8 @@ public final class MessagesPage extends Page {
                 showDraftNotice("The text was changed on another node.");
             } else
                 // changes in the form win, as they are saved later
-                showDraftNotice("The text was also changed on another node. Yours replaces it when the draft is saved.");
+                showDraftNotice(
+                        "The text was also changed on another node. Yours replaces it when the draft is saved.");
         }
         savedText = text;
         if (!Objects.equals(draft.recipient(), savedRecipient)) {
@@ -971,7 +994,9 @@ public final class MessagesPage extends Page {
         }
     }
 
-    /** Makes sure that the draft is stored. Returns false if this is not possible. */
+    /**
+     * Makes sure that the draft is stored. Returns false if this is not possible.
+     */
     private boolean prepareAttaching() {
         // the form might have been closed while the dialog was open
         if (!composing || busy || !saveDraft())
@@ -1013,7 +1038,10 @@ public final class MessagesPage extends Page {
         return button;
     }
 
-    /** Runs a task using the draft in the background, and prevents changes in the form in the meantime. */
+    /**
+     * Runs a task using the draft in the background, and prevents changes in the
+     * form in the meantime.
+     */
     private <T> void runBusy(String label, Callable<T> task, Consumer<T> onSuccess, Consumer<Exception> onError) {
         setBusy(true, label);
         runInBackground(task, result -> {
@@ -1191,7 +1219,10 @@ public final class MessagesPage extends Page {
         return DATE_TIME.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()));
     }
 
-    /** Reads from the USER sync unit of the current user while holding the node lock. */
+    /**
+     * Reads from the USER sync unit of the current user while holding the node
+     * lock.
+     */
     private <T> T read(Function<UserSyncUnit, T> reader) {
         UserId user = actions.currentUser();
         return actions.node.read(() -> reader.apply(actions.node.userSyncUnit(user)));

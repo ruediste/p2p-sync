@@ -9,10 +9,11 @@ import com.github.ruediste.p2psync.libp2p.core.P2POutputStream;
  * one or more length-prefixed Noise transport frames.
  *
  * <p>
- * Frame format (per the libp2p noise spec wire format): {@code noise_message_len}
- * (2 bytes, big-endian) followed by the AEAD ciphertext (length-prefix +
- * plaintext + 16-byte tag). A single {@link #write(byte[], int, int)} of more
- * than {@link NoiseXXHandshake#SPLIT_MAX} plaintext bytes is split into multiple
+ * Frame format (per the libp2p noise spec wire format):
+ * {@code noise_message_len} (2 bytes, big-endian) followed by the AEAD
+ * ciphertext (length-prefix + plaintext + 16-byte tag). A single
+ * {@link #write(byte[], int, int)} of more than
+ * {@link NoiseXXHandshake#SPLIT_MAX} plaintext bytes is split into multiple
  * frames so each stays within the 65535-byte Noise message limit (this mirrors
  * upstream's {@code SplitEncoder}).
  *

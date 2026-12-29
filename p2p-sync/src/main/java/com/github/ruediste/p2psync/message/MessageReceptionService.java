@@ -36,19 +36,20 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * <p>
  * Used by:
  * <ul>
- * <li>{@link MessageProtocol}, when another node delivers a message. The protocol is
- * not known here, it passes callbacks to exchange data with the other node.</li>
- * <li>{@link MessageService}, after sending a draft, and {@link MessageDeliveryService},
- * for messages which are still pending: both hand over the messages to users of this
- * node.</li>
+ * <li>{@link MessageProtocol}, when another node delivers a message. The
+ * protocol is not known here, it passes callbacks to exchange data with the
+ * other node.</li>
+ * <li>{@link MessageService}, after sending a draft, and
+ * {@link MessageDeliveryService}, for messages which are still pending: both
+ * hand over the messages to users of this node.</li>
  * </ul>
  * Uses:
  * <ul>
  * <li>{@link PartialMessageService} to hash the data and to discard it after a
  * failure</li>
- * <li>{@link MessageStore} of the recipient to store the partial message and to add the
- * message to the inbox, and that of a sender on this node to read the message and mark
- * it as delivered</li>
+ * <li>{@link MessageStore} of the recipient to store the partial message and to
+ * add the message to the inbox, and that of a sender on this node to read the
+ * message and mark it as delivered</li>
  * <li>{@link MessageSignatures} to verify messages of other nodes</li>
  * <li>{@link Node} for the node lock and to find the users</li>
  * </ul>
@@ -76,9 +77,10 @@ public final class MessageReceptionService {
 
     /**
      * Receives a pending message sent by another user of this node, and marks it as
-     * delivered. Does nothing if the recipient is not a user of this node. The content
-     * is shared between the two users, not copied. If the reception fails, the message
-     * remains pending and is tried again by {@link MessageDeliveryService}.
+     * delivered. Does nothing if the recipient is not a user of this node. The
+     * content is shared between the two users, not copied. If the reception fails,
+     * the message remains pending and is tried again by
+     * {@link MessageDeliveryService}.
      */
     void receiveLocally(Message message) {
         MessageKey key = message.key();
@@ -143,11 +145,12 @@ public final class MessageReceptionService {
      * Receives a message from another node. The receipt is only sent after the
      * message has been saved.
      *
-     * @param chunks    waits for the next chunk sent by the other node. If it throws
-     *                  an exception, the data received so far is kept.
+     * @param chunks    waits for the next chunk sent by the other node. If it
+     *                  throws an exception, the data received so far is kept.
      * @param responses sends a response to the other node
      */
-    void receive(MessageOfferProto offer, Supplier<MessageChunkProto> chunks, Consumer<DeliveryResponseProto> responses) {
+    void receive(MessageOfferProto offer, Supplier<MessageChunkProto> chunks,
+            Consumer<DeliveryResponseProto> responses) {
         var response = DeliveryResponseProto.newBuilder();
         switch (receiveMessage(offer, chunks, responses)) {
             case Received(MessageReceipt receipt) -> response.setReceipt(receipt.signed());
@@ -199,8 +202,8 @@ public final class MessageReceptionService {
     }
 
     /**
-     * Appends the received chunks to the partial message. The methods return the reason
-     * if the message is rejected, {@code null} otherwise.
+     * Appends the received chunks to the partial message. The methods return the
+     * reason if the message is rejected, {@code null} otherwise.
      */
     private final class PartReceiver {
         private final UserId recipient;
@@ -283,7 +286,9 @@ public final class MessageReceptionService {
             buffer.reset();
         }
 
-        /** Returns false if the message object is malformed or does not match the offer. */
+        /**
+         * Returns false if the message object is malformed or does not match the offer.
+         */
         private boolean readObject() {
             byte[] data = read(recipient, store -> store.partialMessages.read(key, 0, 0, Message.MAX_OBJECT_BYTES));
             MessageProto object;

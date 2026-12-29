@@ -2,7 +2,7 @@
 
 This directory contains manual test cases for p2p-sync. Each test case is a
 separate Markdown file and uses the same fields: **Test ID**, **Feature**,
-**Test Case Description**, **Prerequisites**, **Steps**, and **Expected Result**. 
+**Test Case Description**, **Prerequisites**, **Steps**, and **Expected Result**.
 Notes are added only where the implementation detail matters for
 interpreting a result.
 
@@ -28,6 +28,7 @@ executed. CONFLICT-02 and FAILURE-01 can be executed.
   and test data.
 
 ## General Instructions for Scripted Execution
+
 - Take one screenshot of each screen encountered
 - Avoid repeatedly taking screenshots of the same screen, when no significant changes are present
 - If a screen shows new data (such a an empty table now containing rows), take a separate screenshot of the changed state
@@ -126,17 +127,17 @@ ip -n a link set eth0 up; ip -n a route replace default dev eth0
 
 ## Index
 
-| Test ID | Area | File |
-| --- | --- | --- |
-| SYNC-01 | Synchronization | [sync-01-basic-user-file-synchronization.md](sync-01-basic-user-file-synchronization.md) |
-| SYNC-02 | Synchronization | [sync-02-file-modification-and-deletion-propagation.md](sync-02-file-modification-and-deletion-propagation.md) |
-| PERSIST-01 | Persistence | [persist-01-node-state-recovery-after-restart.md](persist-01-node-state-recovery-after-restart.md) |
-| PERSIST-02 | Persistence | [persist-02-storage-consistency-check.md](persist-02-storage-consistency-check.md) |
-| CONFLICT-01 | Consistency | [conflict-01-concurrent-file-modification.md](conflict-01-concurrent-file-modification.md) |
-| CONFLICT-02 | Consistency | [conflict-02-concurrent-contact-field-updates.md](conflict-02-concurrent-contact-field-updates.md) |
-| STORAGE-01 | Storage | [storage-01-large-file-handling-inline-vs-extent.md](storage-01-large-file-handling-inline-vs-extent.md) |
-| STORAGE-02 | Storage | [storage-02-concurrent-fuse-and-node-lock-access.md](storage-02-concurrent-fuse-and-node-lock-access.md) |
-| SHARE-01 | Collaboration | [share-01-shared-folder-role-enforcement.md](share-01-shared-folder-role-enforcement.md) |
-| SHARE-02 | Collaboration | [share-02-shared-folder-label-collision.md](share-02-shared-folder-label-collision.md) |
-| FAILURE-01 | Resilience | [failure-01-sync-recovery-after-network-interruption.md](failure-01-sync-recovery-after-network-interruption.md) |
-| FAILURE-02 | Resilience | [failure-02-abrupt-process-termination.md](failure-02-abrupt-process-termination.md) |
+| Test ID     | Area            | File                                                                                                             |
+| ----------- | --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| SYNC-01     | Synchronization | [sync-01-basic-user-file-synchronization.md](sync-01-basic-user-file-synchronization.md)                         |
+| SYNC-02     | Synchronization | [sync-02-file-modification-and-deletion-propagation.md](sync-02-file-modification-and-deletion-propagation.md)   |
+| PERSIST-01  | Persistence     | [persist-01-node-state-recovery-after-restart.md](persist-01-node-state-recovery-after-restart.md)               |
+| PERSIST-02  | Persistence     | [persist-02-storage-consistency-check.md](persist-02-storage-consistency-check.md)                               |
+| CONFLICT-01 | Consistency     | [conflict-01-concurrent-file-modification.md](conflict-01-concurrent-file-modification.md)                       |
+| CONFLICT-02 | Consistency     | [conflict-02-concurrent-contact-field-updates.md](conflict-02-concurrent-contact-field-updates.md)               |
+| STORAGE-01  | Storage         | [storage-01-large-file-handling-inline-vs-extent.md](storage-01-large-file-handling-inline-vs-extent.md)         |
+| STORAGE-02  | Storage         | [storage-02-concurrent-fuse-and-node-lock-access.md](storage-02-concurrent-fuse-and-node-lock-access.md)         |
+| SHARE-01    | Collaboration   | [share-01-shared-folder-role-enforcement.md](share-01-shared-folder-role-enforcement.md)                         |
+| SHARE-02    | Collaboration   | [share-02-shared-folder-label-collision.md](share-02-shared-folder-label-collision.md)                           |
+| FAILURE-01  | Resilience      | [failure-01-sync-recovery-after-network-interruption.md](failure-01-sync-recovery-after-network-interruption.md) |
+| FAILURE-02  | Resilience      | [failure-02-abrupt-process-termination.md](failure-02-abrupt-process-termination.md)                             |

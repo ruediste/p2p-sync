@@ -1,18 +1,20 @@
 package com.github.ruediste.p2psync.libp2p.core.multiaddr;
 
-import com.github.ruediste.p2psync.libp2p.core.PeerId;
-
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
+import com.github.ruediste.p2psync.libp2p.core.PeerId;
+
 /**
- * Minimal implementation of the multihash spec (https://github.com/multiformats/multihash),
- * trimmed to the two digest functions actually needed by this port: {@code identity} (used
- * for embedding small public keys directly, per the "inline" convention) and
- * {@code sha2-256} (used for larger public keys). See {@link PeerId#fromPubKey}.
+ * Minimal implementation of the multihash spec
+ * (https://github.com/multiformats/multihash), trimmed to the two digest
+ * functions actually needed by this port: {@code identity} (used for embedding
+ * small public keys directly, per the "inline" convention) and {@code sha2-256}
+ * (used for larger public keys). See {@link PeerId#fromPubKey}.
  *
  * <p>
- * Ported (in simplified form) from {@code io.libp2p.core.multiformats.Multihash} (jvm-libp2p).
+ * Ported (in simplified form) from
+ * {@code io.libp2p.core.multiformats.Multihash} (jvm-libp2p).
  */
 public final class Multihash {
 
@@ -28,8 +30,8 @@ public final class Multihash {
     }
 
     /**
-     * Computes the given digest over {@code content} and wraps it in the multihash binary
-     * format: {@code uvarint(code) + uvarint(length) + digest bytes}.
+     * Computes the given digest over {@code content} and wraps it in the multihash
+     * binary format: {@code uvarint(code) + uvarint(length) + digest bytes}.
      */
     public static byte[] sum(Digest digest, byte[] content) {
         byte[] value;
@@ -56,7 +58,8 @@ public final class Multihash {
     }
 
     /**
-     * Parses a multihash-encoded byte array back into its digest kind and raw value.
+     * Parses a multihash-encoded byte array back into its digest kind and raw
+     * value.
      */
     public static Decoded decode(byte[] bytes) {
         ByteBuf buf = ByteBuf.wrappedBuffer(bytes);

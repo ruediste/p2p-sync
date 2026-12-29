@@ -45,7 +45,8 @@ public class MessageDeliveryIT {
                 Thread.sleep(50);
             assertEquals(1, a.read(() -> a.userSyncUnit(alice).messages.sent(null, 1000).size()));
             assertEquals(List.of("hello"),
-                    b.read(() -> b.userSyncUnit(bob).messages.inbox(null, 1000).stream().map(m -> m.message().textPreview()).toList()));
+                    b.read(() -> b.userSyncUnit(bob).messages.inbox(null, 1000).stream()
+                            .map(m -> m.message().textPreview()).toList()));
         }
     }
 }

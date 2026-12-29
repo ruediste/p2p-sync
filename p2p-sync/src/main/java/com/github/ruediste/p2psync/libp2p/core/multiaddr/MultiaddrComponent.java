@@ -7,7 +7,8 @@ import java.util.Objects;
  * Parsed component of a {@link Multiaddr}.
  *
  * <p>
- * Ported from {@code io.libp2p.core.multiformats.MultiaddrComponent} (jvm-libp2p).
+ * Ported from {@code io.libp2p.core.multiformats.MultiaddrComponent}
+ * (jvm-libp2p).
  */
 public final class MultiaddrComponent {
 
@@ -39,8 +40,8 @@ public final class MultiaddrComponent {
     }
 
     /**
-     * Returns the value as an integer (e.g. for port numbers). Equivalent to parsing
-     * {@link #getStringValue()} as an integer.
+     * Returns the value as an integer (e.g. for port numbers). Equivalent to
+     * parsing {@link #getStringValue()} as an integer.
      */
     public int getIntValue() {
         return Integer.parseInt(getStringValue());

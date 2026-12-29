@@ -1,10 +1,10 @@
 # FAILURE-02 — Abrupt Process Termination
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | FAILURE-02 |
-| **Feature** | Persistence / crash resilience |
-| **Priority** | High |
+| Field        | Value                          |
+| ------------ | ------------------------------ |
+| **Test ID**  | FAILURE-02                     |
+| **Feature**  | Persistence / crash resilience |
+| **Priority** | High                           |
 
 ## Test Case Description
 

@@ -11,11 +11,12 @@ import com.github.ruediste.p2psync.libp2p.security.CantDecryptInboundException;
  * length-prefixed Noise transport frames (from the post-handshake direction).
  *
  * <p>
- * Frame format (per the libp2p noise spec wire format): {@code noise_message_len}
- * (2 bytes, big-endian) followed by the AEAD ciphertext, which decrypts to the
- * plaintext chunk. A single {@link #read(byte[], int, int)} serves at most one
- * frame's worth of plaintext from an internal buffer, pulling the next frame
- * from the wire only when the previous one is exhausted.
+ * Frame format (per the libp2p noise spec wire format):
+ * {@code noise_message_len} (2 bytes, big-endian) followed by the AEAD
+ * ciphertext, which decrypts to the plaintext chunk. A single
+ * {@link #read(byte[], int, int)} serves at most one frame's worth of plaintext
+ * from an internal buffer, pulling the next frame from the wire only when the
+ * previous one is exhausted.
  *
  * <p>
  * From the muxer's point of view this is just another

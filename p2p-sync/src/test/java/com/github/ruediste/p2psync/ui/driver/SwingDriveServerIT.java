@@ -96,9 +96,10 @@ public class SwingDriveServerIT {
     }
 
     /**
-     * Clicks a button whose handler opens two dialogs in a row and blocks until they
-     * are closed. Verifies that each action returns the dialog it opened, that the
-     * blocked window cannot be used in the meantime, and that the answers arrive.
+     * Clicks a button whose handler opens two dialogs in a row and blocks until
+     * they are closed. Verifies that each action returns the dialog it opened, that
+     * the blocked window cannot be used in the meantime, and that the answers
+     * arrive.
      */
     @Test
     void dialogsAreAnswered() {
@@ -123,7 +124,10 @@ public class SwingDriveServerIT {
         assertEquals(List.of(), ui.dialogs());
     }
 
-    /** Chooses two files. Verifies that the application receives them, and the error without a dialog. */
+    /**
+     * Chooses two files. Verifies that the application receives them, and the error
+     * without a dialog.
+     */
     @Test
     void filesAreChosen() {
         assertEquals(409, ui.send("POST", "/ui/choose-file", Map.of("path", "a")).status());
@@ -148,8 +152,8 @@ public class SwingDriveServerIT {
 
     /**
      * Types into an editable combo box, triggers an exception, and queries a hidden
-     * component. Verifies the entered text, that the exception is reported, and that
-     * the filter excludes the component.
+     * component. Verifies the entered text, that the exception is reported, and
+     * that the filter excludes the component.
      */
     @Test
     void otherActions() {

@@ -9,8 +9,8 @@ import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 
 /**
- * Runs a read-only {@link StorageCheck} on a node database and prints the result
- * and block statistics. Do not run it while the node is running.
+ * Runs a read-only {@link StorageCheck} on a node database and prints the
+ * result and block statistics. Do not run it while the node is running.
  */
 public class StorageCheckMain {
 
@@ -34,7 +34,8 @@ public class StorageCheckMain {
             return 2;
         }
         var storage = new DataStorage();
-        // registers the root handles, without them the blocks of the node cannot be found
+        // registers the root handles, without them the blocks of the node cannot be
+        // found
         new NodeState(storage);
         var report = StorageCheck.check(storage, nodeDb.toString());
         report.print(out);

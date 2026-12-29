@@ -30,7 +30,8 @@ public final class MessageSignatures {
     public static MessageProto sign(MessageProto object, byte[] contentHash, PrivKey senderKey) {
         return object.toBuilder()
                 .setSenderPublicKey(UserSignatures.toProto(senderKey.publicKey()))
-                .setSignature(DomainSignatures.sign(SignatureDomain.MESSAGE, ByteString.copyFrom(contentHash), senderKey))
+                .setSignature(
+                        DomainSignatures.sign(SignatureDomain.MESSAGE, ByteString.copyFrom(contentHash), senderKey))
                 .build();
     }
 

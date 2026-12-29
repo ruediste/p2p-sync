@@ -5,16 +5,14 @@ import java.util.List;
 
 /**
  * Describes which protocol ids are accepted on inbound (responder) negotiation,
- * and which
- * protocol ids are announced (in preference order) on outbound (initiator)
- * negotiation.
+ * and which protocol ids are announced (in preference order) on outbound
+ * (initiator) negotiation.
  *
  * <p>
  * A descriptor may relate to a single protocol, in which case
- * {@link #getAnnounceProtocols()}
- * would normally contain protocol versions starting from the newest (most
- * preferable) and
- * ending with the oldest supported version.
+ * {@link #getAnnounceProtocols()} would normally contain protocol versions
+ * starting from the newest (most preferable) and ending with the oldest
+ * supported version.
  *
  * <p>
  * Ported from {@code io.libp2p.core.multistream.ProtocolDescriptor}

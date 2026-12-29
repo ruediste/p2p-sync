@@ -12,8 +12,9 @@ import com.google.protobuf.MessageLite;
 import com.google.protobuf.Parser;
 
 /**
- * A {@link BlobMap} with several numbered parts per key. Each part is a separate
- * blob. See {@link TypedBlobPartMap} for maps with a protobuf object in part 0.
+ * A {@link BlobMap} with several numbered parts per key. Each part is a
+ * separate blob. See {@link TypedBlobPartMap} for maps with a protobuf object
+ * in part 0.
  */
 public sealed class BlobPartMap<K> implements Iterable<K> permits TypedBlobPartMap {
     public static final int MAX_PART_NUMBER = 0xFFFF;
@@ -102,7 +103,10 @@ public sealed class BlobPartMap<K> implements Iterable<K> permits TypedBlobPartM
         blobs.write(new PartKey<>(key, part), object);
     }
 
-    /** The numbers of the existing parts of a key in ascending order, empty if there are none. */
+    /**
+     * The numbers of the existing parts of a key in ascending order, empty if there
+     * are none.
+     */
     public List<Integer> parts(K key) {
         var result = new ArrayList<Integer>();
         var iterator = blobs.iterator(new PartKey<>(key, 0));
@@ -127,7 +131,9 @@ public sealed class BlobPartMap<K> implements Iterable<K> permits TypedBlobPartM
         return !parts.isEmpty();
     }
 
-    /** Copies a single part, see {@link BlobMap#copyFrom(BlobMap, Object, Object)}. */
+    /**
+     * Copies a single part, see {@link BlobMap#copyFrom(BlobMap, Object, Object)}.
+     */
     public <S> void copyFrom(BlobPartMap<S> source, S sourceKey, int sourcePart, K targetKey, int targetPart) {
         blobs.copyFrom(source.blobs, new PartKey<>(sourceKey, sourcePart), new PartKey<>(targetKey, targetPart));
     }
@@ -151,8 +157,8 @@ public sealed class BlobPartMap<K> implements Iterable<K> permits TypedBlobPartM
 
     /**
      * The greatest key less than the given one, or the last key if {@code key} is
-     * {@code null}. Returns {@code null} if there is none. Allows processing the keys
-     * in descending order, and modifying the map in between.
+     * {@code null}. Returns {@code null} if there is none. Allows processing the
+     * keys in descending order, and modifying the map in between.
      */
     public K lowerKey(K key) {
         PartKey<K> result = blobs.lowerKey(key == null ? null : new PartKey<>(key, 0));
@@ -174,7 +180,10 @@ public sealed class BlobPartMap<K> implements Iterable<K> permits TypedBlobPartM
         return null;
     }
 
-    /** The keys with at least one part in ascending order. The map must not be modified while iterating. */
+    /**
+     * The keys with at least one part in ascending order. The map must not be
+     * modified while iterating.
+     */
     @Override
     public Iterator<K> iterator() {
         var partKeys = blobs.iterator();

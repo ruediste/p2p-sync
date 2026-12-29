@@ -51,7 +51,10 @@ public abstract class Page extends JPanel {
     /** Rebuilds the page from the current node state. Called on the EDT. */
     public abstract void refresh();
 
-    /** Called when another page is shown or the application is closed, to save unsaved input. */
+    /**
+     * Called when another page is shown or the application is closed, to save
+     * unsaved input.
+     */
     protected void saveInput() {
     }
 

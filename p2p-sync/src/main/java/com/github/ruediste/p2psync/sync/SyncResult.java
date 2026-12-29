@@ -3,8 +3,8 @@ package com.github.ruediste.p2psync.sync;
 /**
  * The outcome of retrieving operations from another node.
  *
- * @param operations the number of operations received completely. They are kept in any
- *                   case.
+ * @param operations the number of operations received completely. They are kept
+ *                   in any case.
  */
 public record SyncResult(Status status, int operations) {
 
@@ -17,7 +17,9 @@ public record SyncResult(Status status, int operations) {
         UNIT_UNAVAILABLE,
         /** The other node did not accept the proof that this node hosts the user. */
         NOT_PROVEN,
-        /** The other node sent invalid data. It should not be used again for some time. */
+        /**
+         * The other node sent invalid data. It should not be used again for some time.
+         */
         INVALID,
         /** Operations are being retrieved from another node already. */
         BUSY

@@ -25,12 +25,10 @@ public final class PartTransferHelper {
 
     /**
      * Sends a part, starting at the given offset. At least one chunk is sent, which
-     * is
-     * empty if the offset is the end of the part.
+     * is empty if the offset is the end of the part.
      *
      * @param reader returns the data at an offset: {@link #READ_BYTES}, or less at
-     *               the
-     *               end of the part
+     *               the end of the part
      */
     public static void send(long offset, long length, LongFunction<byte[]> reader, ChunkWriter writer) {
         if (offset < 0 || offset > length)

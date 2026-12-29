@@ -11,8 +11,7 @@ import com.github.ruediste.p2psync.libp2p.transport.DiallingTransport;
 
 /**
  * TCP transport implementation. Dials remote addresses and checks whether a
- * multiaddr is
- * handleable (ip4/ip6 + tcp).
+ * multiaddr is handleable (ip4/ip6 + tcp).
  */
 public final class TcpDiallingTransport implements DiallingTransport {
 

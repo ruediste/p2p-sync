@@ -13,7 +13,6 @@ import org.slf4j.LoggerFactory;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
-import com.github.ruediste.p2psync.message.MessageDeliveryService;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeNetwork;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
@@ -119,8 +118,8 @@ public final class MessageDeliveryService {
     }
 
     /**
-     * Returns false if the message was not delivered. This does not affect the other
-     * messages.
+     * Returns false if the message was not delivered. This does not affect the
+     * other messages.
      *
      * @throws RuntimeException if the connection was closed
      */
@@ -155,9 +154,9 @@ public final class MessageDeliveryService {
 
     /**
      * Processes the messages which have to be delivered to other nodes, of all
-     * users. The oldest messages of each user come first. Those to users of this node
-     * are delivered at once instead. The node lock is not held while calling the
-     * action, so messages can be modified, and might have been deleted already.
+     * users. The oldest messages of each user come first. Those to users of this
+     * node are delivered at once instead. The node lock is not held while calling
+     * the action, so messages can be modified, and might have been deleted already.
      *
      * @param action returns false to stop
      */

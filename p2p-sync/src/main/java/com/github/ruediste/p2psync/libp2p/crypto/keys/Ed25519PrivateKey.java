@@ -19,8 +19,8 @@ import com.github.ruediste.p2psync.proto.Libp2P;
 
 /**
  * Ed25519 private key, backed by the JDK's built-in {@code "Ed25519"}
- * {@link KeyPairGenerator}/{@link Signature} providers (JEP 339, available since
- * JDK 15) — no external crypto library.
+ * {@link KeyPairGenerator}/{@link Signature} providers (JEP 339, available
+ * since JDK 15) — no external crypto library.
  *
  * <p>
  * Ported from {@code io.libp2p.crypto.keys.Ed25519PrivateKey} (jvm-libp2p),

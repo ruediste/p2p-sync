@@ -113,8 +113,7 @@ public final class PeerId {
 
     /**
      * Generates a random {@link PeerId}. Useful for testing purposes only since it
-     * doesn't
-     * generate any private keys.
+     * doesn't generate any private keys.
      */
     public static PeerId random() {
         byte[] data = new byte[32];
@@ -124,10 +123,9 @@ public final class PeerId {
 
     /**
      * Creates {@link PeerId} from the peer's public key: the multihash of the
-     * marshaled public
-     * key, using the {@code identity} digest if the marshaled bytes fit within 42
-     * bytes (as is
-     * the case for Ed25519 keys), else {@code sha2-256}.
+     * marshaled public key, using the {@code identity} digest if the marshaled
+     * bytes fit within 42 bytes (as is the case for Ed25519 keys), else
+     * {@code sha2-256}.
      */
     public static PeerId fromPubKey(PubKey pubKey) {
         byte[] marshaled = pubKey.toProto().toByteArray();

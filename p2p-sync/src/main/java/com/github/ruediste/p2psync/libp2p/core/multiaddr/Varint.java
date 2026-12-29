@@ -5,9 +5,9 @@ package com.github.ruediste.p2psync.libp2p.core.multiaddr;
  * https://github.com/multiformats/unsigned-varint.
  *
  * <p>
- * Ported from {@code io.libp2p.etc.types.ByteBufExt} (jvm-libp2p) {@code writeUvarint}/
- * {@code readUvarint} extension functions, operating on the project's own minimal {@link ByteBuf}
- * instead of Netty's.
+ * Ported from {@code io.libp2p.etc.types.ByteBufExt} (jvm-libp2p)
+ * {@code writeUvarint}/{@code readUvarint} extension functions, operating on
+ * the project's own minimal {@link ByteBuf} instead of Netty's.
  */
 public final class Varint {
 
@@ -35,8 +35,8 @@ public final class Varint {
      * Reads an unsigned varint from {@code buf}.
      *
      * <p>
-     * If the buffer doesn't contain enough bytes to read the varint then {@code -1} is
-     * returned and the buffer's reader index remains at the original position.
+     * If the buffer doesn't contain enough bytes to read the varint then {@code -1}
+     * is returned and the buffer's reader index remains at the original position.
      */
     public static long readUvarint(ByteBuf buf) {
         long x = 0;

@@ -1,6 +1,9 @@
 package com.github.ruediste.p2psync.message;
 
-/** The outcome of sending a draft. If it was rejected, the draft is kept unchanged. */
+/**
+ * The outcome of sending a draft. If it was rejected, the draft is kept
+ * unchanged.
+ */
 public sealed interface SendResult {
 
     /** @param message without the beginning of the text */

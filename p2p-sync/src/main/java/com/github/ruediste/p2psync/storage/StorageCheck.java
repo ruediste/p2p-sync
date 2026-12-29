@@ -278,7 +278,8 @@ public class StorageCheck {
             if (existing == null)
                 queue.add(ref);
             else if (existing.type().area != ref.type().area)
-                error("Block " + ref.blockOffset() + " is referenced as " + existing.type().area + " and " + ref.type().area);
+                error("Block " + ref.blockOffset() + " is referenced as " + existing.type().area + " and "
+                        + ref.type().area);
         };
 
         // B-tree node offset -> name of the tree group it belongs to; tree roots are
@@ -345,7 +346,8 @@ public class StorageCheck {
                 if (stored != expectedCount)
                     error("Ref count mismatch for " + ref.type().area + " block " + offset + ": stored=" + stored
                             + ", references=" + expectedCount);
-                claim(offset, ref.type().area, stored > 0 || ref.type().exclusive ? BlockKind.REFERENCED : BlockKind.PENDING_RELEASE,
+                claim(offset, ref.type().area,
+                        stored > 0 || ref.type().exclusive ? BlockKind.REFERENCED : BlockKind.PENDING_RELEASE,
                         "ref counted block");
             } else if (stored > 0) {
                 error("Unreferenced block " + offset + " (unknown area) with ref count " + stored);

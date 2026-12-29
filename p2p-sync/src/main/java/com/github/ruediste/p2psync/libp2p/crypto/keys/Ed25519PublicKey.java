@@ -17,14 +17,12 @@ import com.github.ruediste.p2psync.proto.Libp2P;
 
 /**
  * Ed25519 public key, backed by the JDK's built-in {@code "Ed25519"}
- * {@link java.security.KeyFactory}/
- * {@link Signature} providers (JEP 339, available since JDK 15) — no external
- * crypto library.
+ * {@link java.security.KeyFactory}/{@link Signature} providers (JEP 339,
+ * available since JDK 15) — no external crypto library.
  *
  * <p>
  * Ported from {@code io.libp2p.crypto.keys.Ed25519PublicKey} (jvm-libp2p),
- * which wraps
- * BouncyCastle's {@code Ed25519PublicKeyParameters} instead.
+ * which wraps BouncyCastle's {@code Ed25519PublicKeyParameters} instead.
  */
 public final class Ed25519PublicKey extends PubKey {
 
@@ -44,10 +42,8 @@ public final class Ed25519PublicKey extends PubKey {
      *
      * <p>
      * The JDK's X.509 ({@code SubjectPublicKeyInfo}) encoding of an Ed25519 public
-     * key is a
-     * fixed 12-byte DER header followed by the 32 raw key bytes — see RFC 8410 §4 —
-     * so the raw
-     * point is simply the encoding's last 32 bytes.
+     * key is a fixed 12-byte DER header followed by the 32 raw key bytes — see RFC
+     * 8410 §4 — so the raw point is simply the encoding's last 32 bytes.
      */
     @Override
     public byte[] raw() {
@@ -79,17 +75,14 @@ public final class Ed25519PublicKey extends PubKey {
 
     /**
      * Unmarshals a raw 32-byte Ed25519 public key point (as produced by
-     * {@link #raw()}) back
-     * into an {@link Ed25519PublicKey}.
+     * {@link #raw()}) back into an {@link Ed25519PublicKey}.
      *
      * <p>
      * Per RFC 8032 §5.1.2, the 32-byte encoding is the little-endian {@code y}
-     * coordinate with
-     * the sign of {@code x} folded into the most-significant bit of the last byte;
-     * this is
-     * exactly what {@link EdECPoint} represents, so decoding is a direct (standard
-     * JCA API)
-     * translation, no hand-rolled curve arithmetic needed.
+     * coordinate with the sign of {@code x} folded into the most-significant bit of
+     * the last byte; this is exactly what {@link EdECPoint} represents, so decoding
+     * is a direct (standard JCA API) translation, no hand-rolled curve arithmetic
+     * needed.
      */
     public static Ed25519PublicKey unmarshal(byte[] raw) {
         if (raw.length != 32) {

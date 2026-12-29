@@ -6,8 +6,8 @@ import java.util.Arrays;
  * Bitcoin-style Base58 encoding/decoding.
  *
  * <p>
- * Adapted from {@code io.libp2p.etc.encode.Base58} (jvm-libp2p), itself adapted from
- * https://github.com/bitcoinj/bitcoinj/.
+ * Adapted from {@code io.libp2p.etc.encode.Base58} (jvm-libp2p), itself adapted
+ * from https://github.com/bitcoinj/bitcoinj/.
  */
 public final class Base58 {
 
@@ -37,7 +37,8 @@ public final class Base58 {
             zeros++;
         }
 
-        // Convert base-256 digits to base-58 digits (plus conversion to ASCII characters)
+        // Convert base-256 digits to base-58 digits (plus conversion to ASCII
+        // characters)
         byte[] work = Arrays.copyOf(input, input.length); // since we modify it in-place
         char[] encoded = new char[work.length * 2]; // upper bound
         int outputStart = encoded.length;
@@ -48,7 +49,8 @@ public final class Base58 {
                 ++inputStart; // optimization - skip leading zeros
             }
         }
-        // Preserve exactly as many leading encoded zeros in output as there were leading zeros in input.
+        // Preserve exactly as many leading encoded zeros in output as there were
+        // leading zeros in input.
         while (outputStart < encoded.length && encoded[outputStart] == ENCODED_ZERO) {
             ++outputStart;
         }
@@ -64,7 +66,8 @@ public final class Base58 {
             return new byte[0];
         }
 
-        // Convert the base58-encoded ASCII chars to a base58 byte sequence (base58 digits).
+        // Convert the base58-encoded ASCII chars to a base58 byte sequence (base58
+        // digits).
         byte[] input58 = new byte[input.length()];
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);

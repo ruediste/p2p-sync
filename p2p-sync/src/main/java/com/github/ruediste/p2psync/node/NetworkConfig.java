@@ -7,14 +7,14 @@ import java.util.Objects;
 /**
  * How a node takes part in the network.
  *
- * @param listenAddress  multiaddress to listen on; port 0 selects a free port
- * @param discoverPeers  whether to discover other nodes in the local network
- *                       using mDNS
- * @param mdnsAddress    the only local address to use for mDNS, or {@code null}
- *                       for all suitable network interfaces
- * @param syncInterval   the pause between two cycles retrieving operations from the
- *                       other nodes, or {@code null} to neither retrieve them
- *                       automatically nor notify the others of changes
+ * @param listenAddress multiaddress to listen on; port 0 selects a free port
+ * @param discoverPeers whether to discover other nodes in the local network
+ *                      using mDNS
+ * @param mdnsAddress   the only local address to use for mDNS, or {@code null}
+ *                      for all suitable network interfaces
+ * @param syncInterval  the pause between two cycles retrieving operations from
+ *                      the other nodes, or {@code null} to neither retrieve
+ *                      them automatically nor notify the others of changes
  */
 public record NetworkConfig(String listenAddress, boolean discoverPeers, InetAddress mdnsAddress,
         Duration syncInterval) {

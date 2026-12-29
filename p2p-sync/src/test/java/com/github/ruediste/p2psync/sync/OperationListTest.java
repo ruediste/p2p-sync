@@ -24,8 +24,8 @@ import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
-import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.google.protobuf.ByteString;
 
@@ -76,9 +76,9 @@ public class OperationListTest {
     }
 
     /**
-     * Appends an operation with data parts. Verifies that part 0 of the source is not
-     * used, and that changing data, moving data between parts, and removing a part
-     * each invalidate the signature.
+     * Appends an operation with data parts. Verifies that part 0 of the source is
+     * not used, and that changing data, moving data between parts, and removing a
+     * part each invalidate the signature.
      */
     @Test
     void signatureCoversDataParts() {
@@ -107,8 +107,8 @@ public class OperationListTest {
     }
 
     /**
-     * Transfers an operation in chunks to another list. Verifies that it can only be
-     * continued at the current position, that it is not iterated even when it is
+     * Transfers an operation in chunks to another list. Verifies that it can only
+     * be continued at the current position, that it is not iterated even when it is
      * ready, and that an operation with modified data is removed again.
      */
     @Test
@@ -156,7 +156,10 @@ public class OperationListTest {
         assertNull(target.get(timestamp(9)));
     }
 
-    /** Commits an operation sharing its data parts with another map, and checks the file. */
+    /**
+     * Commits an operation sharing its data parts with another map, and checks the
+     * file.
+     */
     @Test
     void sharedPartsSurviveReopening() {
         storage.close();

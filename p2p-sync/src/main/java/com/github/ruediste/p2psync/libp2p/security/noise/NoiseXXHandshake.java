@@ -42,16 +42,14 @@ import com.google.protobuf.InvalidProtocolBufferException;
  *
  * <p>
  * This is the blocking-I/O deviation from the original Netty-based plan (see
- * {@code doc/transport-streams-threading.md}): upstream jvm-libp2p implements the same handshake
- * as
- * a Netty {@code channelRead} state machine wrapped in a
- * {@code UShortLengthCodec}. Here {@link #run(P2PInputStream, P2POutputStream,
- * PrivKey, boolean, PeerId)} is a single synchronous request/response loop —
- * the
- * XX pattern is inherently three blocking round-trips — that reads/writes
- * 2-byte-big-endian-length-prefixed (max 65535) Noise messages directly against
- * the connection's raw streams and returns the two post-split
- * {@link CipherState}s (one per direction).
+ * {@code doc/transport-streams-threading.md}): upstream jvm-libp2p implements
+ * the same handshake as a Netty {@code channelRead} state machine wrapped in a
+ * {@code UShortLengthCodec}. Here
+ * {@link #run(P2PInputStream, P2POutputStream, PrivKey, boolean, PeerId)} is a
+ * single synchronous request/response loop — the XX pattern is inherently three
+ * blocking round-trips — that reads/writes 2-byte-big-endian-length-prefixed
+ * (max 65535) Noise messages directly against the connection's raw streams and
+ * returns the two post-split {@link CipherState}s (one per direction).
  *
  * <p>
  * Wire format / crypto behavior follows the libp2p noise spec:
@@ -62,8 +60,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * little-endian counter;</li>
  * <li>handshake payload =
  * {@code com.github.ruediste.p2psync.proto.libp2p.noise.NoiseHandshakePayloadProto}
- * with the
- * libp2p identity public key and a signature of
+ * with the libp2p identity public key and a signature of
  * {@code "noise-libp2p-static-key:" || noiseStaticPubKey} made by the identity
  * private key;</li>
  * <li>the Noise static key is distinct from the identity key and is (like
@@ -75,9 +72,8 @@ import com.google.protobuf.InvalidProtocolBufferException;
  *
  * <p>
  * Protocol-level violations (bad signature, wrong peer id, failed AEAD
- * authentication) surface as plain {@link RuntimeException}s; real I/O
- * failures already surface as
- * {@link UncheckedIOException} from the underlying streams.
+ * authentication) surface as plain {@link RuntimeException}s; real I/O failures
+ * already surface as {@link UncheckedIOException} from the underlying streams.
  */
 public final class NoiseXXHandshake {
 

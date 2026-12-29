@@ -7,32 +7,27 @@ import java.io.UncheckedIOException;
 
 /**
  * Minimal blocking output stream abstraction used throughout the libp2p port
- * instead of a
- * Netty {@code Channel}/{@code ByteBuf}. See
+ * instead of a Netty {@code Channel}/{@code ByteBuf}. See
  * {@code doc/transport-streams-threading.md} for the full rationale.
  *
  * <p>
  * Every layer of the stack (raw TCP socket, Noise-encrypted connection, an
- * individual Yamux
- * stream) is exposed to the layer above it as a
- * {@link P2PInputStream}/{@link P2POutputStream}
- * pair. Implementations are expected to block the calling (virtual) thread
- * until the write has
- * fully completed, exactly like {@link OutputStream}.
+ * individual Yamux stream) is exposed to the layer above it as a
+ * {@link P2PInputStream}/{@link P2POutputStream} pair. Implementations are
+ * expected to block the calling (virtual) thread until the write has fully
+ * completed, exactly like {@link OutputStream}.
  *
  * <p>
  * Unlike {@link OutputStream}, none of these methods declare a checked
- * exception — see
- * {@link P2PInputStream} for the rationale: implementations must catch any
- * underlying
- * {@link IOException} and rethrow it wrapped in {@link UncheckedIOException}.
+ * exception — see {@link P2PInputStream} for the rationale: implementations
+ * must catch any underlying {@link IOException} and rethrow it wrapped in
+ * {@link UncheckedIOException}.
  */
 public abstract class P2POutputStream implements Closeable {
 
     /**
      * Same contract as {@link OutputStream#write(byte[], int, int)}: blocks until
-     * all
-     * {@code len} bytes have been written (or an error occurs).
+     * all {@code len} bytes have been written (or an error occurs).
      *
      * @throws UncheckedIOException if the underlying I/O fails.
      */
@@ -40,8 +35,7 @@ public abstract class P2POutputStream implements Closeable {
 
     /**
      * Same contract as {@link OutputStream#write(int)}: blocks until the single
-     * given byte
-     * (the low 8 bits of {@code b}) has been written.
+     * given byte (the low 8 bits of {@code b}) has been written.
      *
      * <p>
      * Defined in terms of {@link #write(byte[], int, int)}, same rationale as
@@ -79,10 +73,9 @@ public abstract class P2POutputStream implements Closeable {
 
     /**
      * Adapts a plain {@link OutputStream} (e.g. {@code Socket#getOutputStream()},
-     * or a
-     * {@code PipedOutputStream} used in tests) to a {@link P2POutputStream},
-     * wrapping any
-     * {@link IOException} it throws in an {@link UncheckedIOException}.
+     * or a {@code PipedOutputStream} used in tests) to a {@link P2POutputStream},
+     * wrapping any {@link IOException} it throws in an
+     * {@link UncheckedIOException}.
      */
     public static P2POutputStream wrap(OutputStream out) {
         return new P2POutputStream() {

@@ -2,8 +2,8 @@ package com.github.ruediste.p2psync.storage;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -213,18 +213,22 @@ public class BTreeTest {
         BTreeConfig.ValueType<Long, Long> references = referenceType();
         var nodeType = BTreeConfig.blockType(LONG_KEYS, DataStorage.Area.META, references);
         var tree = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, LONG_KEYS, references);
-        long firstBlock = storage.writeNewBlock(new DataStorage.ByteArrayBlock(new byte[storage.blockSize(DataStorage.Area.DATA)]));
+        long firstBlock = storage
+                .writeNewBlock(new DataStorage.ByteArrayBlock(new byte[storage.blockSize(DataStorage.Area.DATA)]));
         tree.put(1L, firstBlock);
         long snapshotRoot = tree.rootOffset;
-        storage.incrementRefCount(new BlockType.BlockRef(snapshotRoot, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+        storage.incrementRefCount(
+                new BlockType.BlockRef(snapshotRoot, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
         storage.commit();
         assertEquals(1, storage.getRefPersistedCount(firstBlock));
 
-        long secondBlock = storage.writeNewBlock(new DataStorage.ByteArrayBlock(new byte[storage.blockSize(DataStorage.Area.DATA)]));
+        long secondBlock = storage
+                .writeNewBlock(new DataStorage.ByteArrayBlock(new byte[storage.blockSize(DataStorage.Area.DATA)]));
         // the snapshot keeps its reference to the old root, so it has to be retained
         tree.put(1L, secondBlock, RefMode.RETAIN);
         long liveRoot = tree.rootOffset;
-        storage.incrementRefCount(new BlockType.BlockRef(liveRoot, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+        storage.incrementRefCount(
+                new BlockType.BlockRef(liveRoot, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
         storage.commit();
         var snapshot = new BTree<>(storage.new BTreeStorage(), DataStorage.Area.META, LONG_KEYS, references,
                 snapshotRoot);
@@ -264,7 +268,8 @@ public class BTreeTest {
             assertTrue(storage.isBlockModifiedInCurrentTransaction(blocks.get(index)));
             assertEquals((byte) index, storage.readBlock(blocks.get(index), DataStorage.Area.DATA)[0]);
         }
-        storage.incrementRefCount(new BlockType.BlockRef(tree.rootOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+        storage.incrementRefCount(
+                new BlockType.BlockRef(tree.rootOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
         storage.commit();
         for (long block : blocks)
             assertEquals(1, storage.getRefPersistedCount(block));
@@ -545,7 +550,8 @@ public class BTreeTest {
         BTree<byte[], byte[]> tree = newTree();
         for (int i = 0; i < 100; i++)
             tree.put(key(i), bytes("old-" + i));
-        storage.incrementRefCount(new BlockType.BlockRef(tree.rootOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+        storage.incrementRefCount(
+                new BlockType.BlockRef(tree.rootOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
         storage.commit();
 
         long oldRoot = tree.rootOffset;
@@ -567,7 +573,8 @@ public class BTreeTest {
         for (int i = 0; i < 1000; i++)
             tree.put(key(i), bytes("value-" + String.format("%04d", i)));
         assertEquals(1000, count(tree));
-        storage.incrementRefCount(new BlockType.BlockRef(tree.rootOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+        storage.incrementRefCount(
+                new BlockType.BlockRef(tree.rootOffset, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
         storage.commit();
         var blocks = new java.util.HashSet<Long>();
         tree.collectBlocks(blocks::add);

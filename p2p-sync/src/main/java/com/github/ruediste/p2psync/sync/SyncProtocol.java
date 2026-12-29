@@ -19,8 +19,7 @@ import com.github.ruediste.p2psync.user.UserProofProtocol;
 /**
  * The protocol retrieving the operations of a sync unit from another node, see
  * {@code doc/core-concepts.md}. The requesting node sends what it has, and the
- * other
- * one responds with everything which is missing.
+ * other one responds with everything which is missing.
  */
 public final class SyncProtocol implements ProtocolBinding<P2PStream, Void> {
     public static final String PROTOCOL = "/p2p-sync/unit-sync/1.0.0";
@@ -66,9 +65,8 @@ public final class SyncProtocol implements ProtocolBinding<P2PStream, Void> {
      * @param owner   of the requested sync unit
      * @param handler processes the responses. The transfer ends when it returns.
      * @throws IllegalStateException if the owner has not been proven on this
-     *                               connection
-     *                               using {@link UserProofProtocol#hostedUsers}.
-     *                               Nothing
+     *                               connection using
+     *                               {@link UserProofProtocol#hostedUsers}. Nothing
      *                               is sent in this case.
      */
     <T> T request(Connection connection, UserId owner, SyncRequestProto request, Function<ResponseReader, T> handler) {

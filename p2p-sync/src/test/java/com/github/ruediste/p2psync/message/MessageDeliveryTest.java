@@ -98,7 +98,8 @@ public class MessageDeliveryTest {
     }
 
     private static List<String> inbox(Node node, UserId user) {
-        return node.read(() -> node.userSyncUnit(user).messages.inbox(null, 1000).stream().map(m -> m.message().textPreview()).toList());
+        return node.read(() -> node.userSyncUnit(user).messages.inbox(null, 1000).stream()
+                .map(m -> m.message().textPreview()).toList());
     }
 
     private static int outboxSize(Node node, UserId user) {
@@ -201,9 +202,9 @@ public class MessageDeliveryTest {
 
     /**
      * Sends messages to two users of a node, which fails to receive the first one
-     * because the inbox of the recipient is damaged. Verifies that the second one is
-     * delivered nevertheless, and that the status of the first one shows that the
-     * transfer failed.
+     * because the inbox of the recipient is damaged. Verifies that the second one
+     * is delivered nevertheless, and that the status of the first one shows that
+     * the transfer failed.
      */
     @Test
     void failingMessageDoesNotAffectOthers() throws Exception {
@@ -442,7 +443,9 @@ public class MessageDeliveryTest {
         }
     }
 
-    /** Offers a message and sends it from the start, returning the last response. */
+    /**
+     * Offers a message and sends it from the start, returning the last response.
+     */
     private static DeliveryResponseProto deliver(Host client, Connection connection, MessageProto offer,
             SignedMessage message) {
         try (var transfer = new Transfer(client, connection, offer)) {
@@ -463,8 +466,8 @@ public class MessageDeliveryTest {
      * Sends messages which must not be accepted, without asking for a proof first.
      * Verifies that each is rejected with the matching reason, and that a valid
      * message is received afterwards, starting from the beginning even though its
-     * first transfer had an invalid signature. Offering it again results in the same
-     * receipt without a transfer.
+     * first transfer had an invalid signature. Offering it again results in the
+     * same receipt without a transfer.
      */
     @Test
     void invalidMessagesAreRejected() throws Exception {
@@ -476,7 +479,8 @@ public class MessageDeliveryTest {
         SignedMessage valid = message(bob, "valid", new byte[10]);
 
         var unknown = message(valid.message().sender(), "unknown recipient");
-        assertEquals(rejected(DeliveryRejectionProto.NOT_HOSTED), deliver(client, connection, unknown.object(), unknown));
+        assertEquals(rejected(DeliveryRejectionProto.NOT_HOSTED),
+                deliver(client, connection, unknown.object(), unknown));
         var unavailable = message(imported, "unavailable recipient");
         assertEquals(rejected(DeliveryRejectionProto.UNIT_UNAVAILABLE),
                 deliver(client, connection, unavailable.object(), unavailable));
@@ -551,10 +555,10 @@ public class MessageDeliveryTest {
     }
 
     /**
-     * Sends an oversized frame length, a frame which is not a valid request, a proof
-     * request with a short nonce, and a chunk which is too large.
-     * Verifies that the node ends each stream without a response, and still answers a
-     * valid request on the same connection.
+     * Sends an oversized frame length, a frame which is not a valid request, a
+     * proof request with a short nonce, and a chunk which is too large. Verifies
+     * that the node ends each stream without a response, and still answers a valid
+     * request on the same connection.
      */
     @Test
     void malformedRequestsDoNotAffectTheNode() throws Exception {

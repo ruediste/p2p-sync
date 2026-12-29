@@ -29,16 +29,14 @@ public abstract class PubKey {
 
     /**
      * Verifies that {@code signature} is a valid signature of {@code data} produced
-     * by the
-     * paired private key.
+     * by the paired private key.
      */
     public abstract boolean verify(byte[] data, byte[] signature);
 
     /**
      * The raw key material, in the format expected by {@code crypto.proto}'s
-     * {@code Data} field
-     * for this key's {@link #getKeyType()} (e.g. the 32-byte raw point for
-     * Ed25519).
+     * {@code Data} field for this key's {@link #getKeyType()} (e.g. the 32-byte raw
+     * point for Ed25519).
      */
     public abstract byte[] raw();
 

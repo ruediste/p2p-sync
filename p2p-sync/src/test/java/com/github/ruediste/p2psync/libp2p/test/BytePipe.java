@@ -12,8 +12,7 @@ import com.github.ruediste.p2psync.libp2p.core.P2POutputStream;
  *
  * <p>
  * One instance models a single direction: {@link #output()} writes chunks into
- * a
- * blocking queue, {@link #input()} reads them back as a byte stream. A reader
+ * a blocking queue, {@link #input()} reads them back as a byte stream. A reader
  * blocks until data (or the writer's EOF) is available, so it behaves like a
  * blocking socket stream with virtual threads. Chunks are strictly stream
  * bytes, not frames: arbitrary write boundaries are allowed and the reader

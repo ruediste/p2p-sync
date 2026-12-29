@@ -81,26 +81,26 @@ zero-padded (`%016x` for clocks, `%08x` for chunk/sequence numbers) so that a
 listing sorts chronologically and a reader can compute "what is new" by name
 comparison alone.
 
-| Name | Writer | Meaning |
-| --- | --- | --- |
-| `unit/<unitId>/log/<nodeId>/<clock>` | node | One signed operation (or a chunk manifest for an oversized operation). Append-only. |
-| `unit/<unitId>/log/<nodeId>/<clock>/<offset>` | node | Payload chunk of an oversized operation. |
-| `unit/<unitId>/log/<nodeId>/index` | node | Index of that node's log entries, used when the relay cannot list. |
-| `unit/<unitId>/snapshot/<nodeId>/<clock>` | node | Snapshot of the materialized unit state at a causally stable clock. Absent when the unit uses rendezvous-only snapshot transfer. |
-| `unit/<unitId>/checkpoint/<nodeId>/<kind>/<clock>` | node | Optional large-state checkpoint (contacts, messages), written only when truncation requires it. |
-| `unit/<unitId>/active/<nodeId>` | node | Versioned active-node set of the unit. |
-| `unit/<unitId>/pointer/<nodeId>` | node | Relay set and mailbox address of one active node. |
-| `unit/<unitId>/cursor/<nodeId>` | node | Per-source accepted clocks of one node. |
-| `user/<userId>/node/<nodeId>` | node | User-level pointer: relays, mailbox, hosted units, current home unit ID. |
-| `user/<userId>/join/<nodeId>` | joining node | Signed join request for bootstrapping a new node of this user. |
-| `user/<userId>/inbox/<senderNodeId>/<messageId>` | sender | Direct-message envelope for the recipient user. |
-| `user/<userId>/receipt/<senderNodeId>/<messageId>` | recipient node | Signed delivery receipt, encrypted to the sender user. |
-| `request/<originNodeId>/<requestId>` | origin | One mailbox request. |
-| `request/<originNodeId>/index` | origin | Outstanding request IDs and their targets. |
-| `reply/<responderNodeId>/<requestId>/manifest` | responder | Reply metadata, chunk list, sizes and total length. |
-| `reply/<responderNodeId>/<requestId>/<seq>` | responder | Reply chunk. |
-| `ack/<originNodeId>/<requestId>` | origin | Origin has received and verified the complete reply. |
-| `content/<unitId>/<nodeId>/<sha256>` | node | Content-addressed file/attachment bytes referenced by operations. |
+| Name                                               | Writer         | Meaning                                                                                                                          |
+| -------------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `unit/<unitId>/log/<nodeId>/<clock>`               | node           | One signed operation (or a chunk manifest for an oversized operation). Append-only.                                              |
+| `unit/<unitId>/log/<nodeId>/<clock>/<offset>`      | node           | Payload chunk of an oversized operation.                                                                                         |
+| `unit/<unitId>/log/<nodeId>/index`                 | node           | Index of that node's log entries, used when the relay cannot list.                                                               |
+| `unit/<unitId>/snapshot/<nodeId>/<clock>`          | node           | Snapshot of the materialized unit state at a causally stable clock. Absent when the unit uses rendezvous-only snapshot transfer. |
+| `unit/<unitId>/checkpoint/<nodeId>/<kind>/<clock>` | node           | Optional large-state checkpoint (contacts, messages), written only when truncation requires it.                                  |
+| `unit/<unitId>/active/<nodeId>`                    | node           | Versioned active-node set of the unit.                                                                                           |
+| `unit/<unitId>/pointer/<nodeId>`                   | node           | Relay set and mailbox address of one active node.                                                                                |
+| `unit/<unitId>/cursor/<nodeId>`                    | node           | Per-source accepted clocks of one node.                                                                                          |
+| `user/<userId>/node/<nodeId>`                      | node           | User-level pointer: relays, mailbox, hosted units, current home unit ID.                                                         |
+| `user/<userId>/join/<nodeId>`                      | joining node   | Signed join request for bootstrapping a new node of this user.                                                                   |
+| `user/<userId>/inbox/<senderNodeId>/<messageId>`   | sender         | Direct-message envelope for the recipient user.                                                                                  |
+| `user/<userId>/receipt/<senderNodeId>/<messageId>` | recipient node | Signed delivery receipt, encrypted to the sender user.                                                                           |
+| `request/<originNodeId>/<requestId>`               | origin         | One mailbox request.                                                                                                             |
+| `request/<originNodeId>/index`                     | origin         | Outstanding request IDs and their targets.                                                                                       |
+| `reply/<responderNodeId>/<requestId>/manifest`     | responder      | Reply metadata, chunk list, sizes and total length.                                                                              |
+| `reply/<responderNodeId>/<requestId>/<seq>`        | responder      | Reply chunk.                                                                                                                     |
+| `ack/<originNodeId>/<requestId>`                   | origin         | Origin has received and verified the complete reply.                                                                             |
+| `content/<unitId>/<nodeId>/<sha256>`               | node           | Content-addressed file/attachment bytes referenced by operations.                                                                |
 
 `log`, `inbox`, `receipt` and `reply` entries are immutable. `index`, `pointer`,
 `active` and `cursor` are small last-writer-wins snapshots rewritten atomically
@@ -124,7 +124,7 @@ use the same request/reply shape.
    signature by `A`'s node key. `A` updates `request/<A>/index`.
 2. **Discovery.** Target `B` polls the request indexes of the nodes it knows:
    the active-node set of each unit it hosts, the user-node pointers of each user
-  it hosts, and `user/<userId>/join/` while it is bootstrapping. If the relay
+   it hosts, and `user/<userId>/join/` while it is bootstrapping. If the relay
    supports global listing, `B` may instead list `request/` and filter on target.
 3. **Reply.** `B` verifies the request signature, processes it with the existing
    sync handler and writes a manifest plus ordered chunks under

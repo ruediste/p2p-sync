@@ -4,8 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Message.Attachment;
@@ -41,7 +41,10 @@ public record SignedMessage(MessageProto object, List<byte[]> parts) {
         return hasher.finish();
     }
 
-    /** The same content with the message object of another message, and thus an invalid signature. */
+    /**
+     * The same content with the message object of another message, and thus an
+     * invalid signature.
+     */
     public SignedMessage withObject(MessageProto other) {
         return new SignedMessage(other, parts);
     }

@@ -10,9 +10,9 @@ import com.google.protobuf.ByteString;
 
 /**
  * Signing and verification of operations. The signature covers a domain prefix,
- * the bytes of the operation timestamp and the hash of the serialized
- * operation and its data parts (see {@link PartsHasher}), so an operation cannot be moved to
- * another position in the history without invalidating the signature.
+ * the bytes of the operation timestamp and the hash of the serialized operation
+ * and its data parts (see {@link PartsHasher}), so an operation cannot be moved
+ * to another position in the history without invalidating the signature.
  */
 public final class SignedOperations {
     private SignedOperations() {
@@ -31,6 +31,7 @@ public final class SignedOperations {
     /** Whether the content was signed for the given timestamp by the given key. */
     public static boolean verify(TimestampP2P timestamp, byte[] contentHash, SignatureProto signature,
             PubKey authorKey) {
-        return DomainSignatures.verify(SignatureDomain.OPERATION, signedData(timestamp, contentHash), signature, authorKey);
+        return DomainSignatures.verify(SignatureDomain.OPERATION, signedData(timestamp, contentHash), signature,
+                authorKey);
     }
 }

@@ -9,13 +9,14 @@ import java.util.Objects;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 
 /**
- * Identifies a node within a sync unit, as author of operations and creator of objects. It
- * is part of the {@link TimestampP2P}s and {@link FullGuid}s.
+ * Identifies a node within a sync unit, as author of operations and creator of
+ * objects. It is part of the {@link TimestampP2P}s and {@link FullGuid}s.
  *
  * <p>
- * In contrast to the {@link NodeId}, it is random and generated each time a node creates or
- * joins a sync unit. The counters of the unit are lost when it is removed from a node. With
- * the same id, the node would use the same timestamps and guids again after joining again.
+ * In contrast to the {@link NodeId}, it is random and generated each time a
+ * node creates or joins a sync unit. The counters of the unit are lost when it
+ * is removed from a node. With the same id, the node would use the same
+ * timestamps and guids again after joining again.
  */
 public final class AuthorId implements Comparable<AuthorId> {
     public static final int LENGTH = 32;

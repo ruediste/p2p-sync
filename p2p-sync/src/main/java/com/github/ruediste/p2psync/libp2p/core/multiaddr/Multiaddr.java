@@ -1,24 +1,27 @@
 package com.github.ruediste.p2psync.libp2p.core.multiaddr;
 
-import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
+import com.github.ruediste.p2psync.libp2p.core.PeerId;
+
 /**
- * Implements the Multiaddress concept: https://github.com/multiformats/multiaddr
+ * Implements the Multiaddress concept:
+ * https://github.com/multiformats/multiaddr
  *
  * <p>
- * A multiaddress is the chain of components like {@code protocol: value} pairs (value is
- * optional). Its string representation is {@code /protocol/value/protocol/value/...}, e.g.
+ * A multiaddress is the chain of components like {@code protocol: value} pairs
+ * (value is optional). Its string representation is
+ * {@code /protocol/value/protocol/value/...}, e.g.
  * {@code /ip4/127.0.0.1/tcp/1234}.
  *
  * <p>
- * Ported from {@code io.libp2p.core.multiformats.Multiaddr} (jvm-libp2p), trimmed to the
- * {@code ip4}/{@code ip6}/{@code tcp}/{@code p2p} protocol subset (no {@code p2p-circuit}
- * splitting logic, no path-style components).
+ * Ported from {@code io.libp2p.core.multiformats.Multiaddr} (jvm-libp2p),
+ * trimmed to the {@code ip4}/{@code ip6}/{@code tcp}/{@code p2p} protocol
+ * subset (no {@code p2p-circuit} splitting logic, no path-style components).
  */
 public final class Multiaddr {
 
@@ -51,7 +54,8 @@ public final class Multiaddr {
     }
 
     /**
-     * Returns the first found component for {@code protocol}, or {@code null} if not present.
+     * Returns the first found component for {@code protocol}, or {@code null} if
+     * not present.
      */
     public MultiaddrComponent getFirstComponent(Protocol protocol) {
         List<MultiaddrComponent> matches = filterComponents(protocol);
@@ -72,8 +76,8 @@ public final class Multiaddr {
     }
 
     /**
-     * Returns the {@link PeerId} from the {@code /p2p/} component value, or {@code null} if
-     * this address has none.
+     * Returns the {@link PeerId} from the {@code /p2p/} component value, or
+     * {@code null} if this address has none.
      */
     public PeerId getPeerId() {
         for (MultiaddrComponent c : components) {
@@ -85,11 +89,11 @@ public final class Multiaddr {
     }
 
     /**
-     * Appends a {@code /p2p/} component if absent, or checks that the existing and supplied
-     * ids are equal.
+     * Appends a {@code /p2p/} component if absent, or checks that the existing and
+     * supplied ids are equal.
      *
-     * @throws IllegalArgumentException if an existing {@code /p2p/} identity doesn't match
-     *                                   {@code peerId}
+     * @throws IllegalArgumentException if an existing {@code /p2p/} identity
+     *                                  doesn't match {@code peerId}
      */
     public Multiaddr withP2P(PeerId peerId) {
         return withComponent(Protocol.P2P, peerId.getBytes());
@@ -123,8 +127,8 @@ public final class Multiaddr {
     }
 
     /**
-     * Returns a {@link Multiaddr} with the concatenated components of {@code this} and
-     * {@code other}. No cross-component checks or merge is performed.
+     * Returns a {@link Multiaddr} with the concatenated components of {@code this}
+     * and {@code other}. No cross-component checks or merge is performed.
      */
     public Multiaddr concatenated(Multiaddr other) {
         List<MultiaddrComponent> newComponents = new ArrayList<>(components);
@@ -133,11 +137,12 @@ public final class Multiaddr {
     }
 
     /**
-     * Merges the components of {@code other} into {@code this}, same effect as appending each
-     * of {@code other}'s components via {@link #withComponent}.
+     * Merges the components of {@code other} into {@code this}, same effect as
+     * appending each of {@code other}'s components via {@link #withComponent}.
      *
-     * @throws IllegalArgumentException if any of this address' component values don't match
-     *                                   the value for the same protocol in {@code other}
+     * @throws IllegalArgumentException if any of this address' component values
+     *                                  don't match the value for the same protocol
+     *                                  in {@code other}
      */
     public Multiaddr merged(Multiaddr other) {
         Multiaddr result = this;

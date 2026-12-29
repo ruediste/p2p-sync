@@ -104,7 +104,10 @@ public final class SwingDriveClient {
         return post("/save", Map.of());
     }
 
-    /** Waits until a component contains the text. For a list, an item has to contain it. */
+    /**
+     * Waits until a component contains the text. For a list, an item has to contain
+     * it.
+     */
     public void waitForText(String name, String text) {
         waitFor(Map.of("name", name), "showing", text);
     }

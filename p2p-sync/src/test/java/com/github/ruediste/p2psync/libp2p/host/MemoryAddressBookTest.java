@@ -10,9 +10,10 @@ import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
 
 /**
- * Verifies that {@link MemoryAddressBook} honors per-address TTLs: a short-lived
- * address disappears after expiry, while a non-positive TTL keeps it forever and
- * {@link MemoryAddressBook#removePeer} drops the peer immediately.
+ * Verifies that {@link MemoryAddressBook} honors per-address TTLs: a
+ * short-lived address disappears after expiry, while a non-positive TTL keeps
+ * it forever and {@link MemoryAddressBook#removePeer} drops the peer
+ * immediately.
  */
 public class MemoryAddressBookTest {
 

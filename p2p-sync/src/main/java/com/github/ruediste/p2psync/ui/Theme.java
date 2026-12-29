@@ -8,8 +8,8 @@ import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.Graphics2D;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -28,7 +28,9 @@ import javax.swing.JTextField;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.border.EmptyBorder;
 
-/** Shared colors, typography, and small component factories for the desktop UI. */
+/**
+ * Shared colors, typography, and small component factories for the desktop UI.
+ */
 public final class Theme {
     public static final Color INK = new Color(28, 38, 42);
     public static final Color SIDEBAR = new Color(23, 32, 36);
@@ -249,8 +251,9 @@ public final class Theme {
     }
 
     public static String escape(String text) {
-        return text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                .replace("\"", "&quot;");
+        return text == null ? ""
+                : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                        .replace("\"", "&quot;");
     }
 
     /** Describes an amount of data using a suitable unit. */

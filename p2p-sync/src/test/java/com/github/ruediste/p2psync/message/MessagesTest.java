@@ -1,9 +1,9 @@
 package com.github.ruediste.p2psync.message;
 
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,9 +26,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.proto.Sync.DeliveryRejectionProto;
-import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -37,6 +36,7 @@ import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.SampleInvite;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeState;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.InboxStateProto;
 import com.github.ruediste.p2psync.proto.Sync.MessageDeliveredOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.MessageProto;
@@ -108,7 +108,8 @@ public class MessagesTest {
     }
 
     private String text(MessageBox box, MessageKey key) {
-        return new String(node.read(() -> unit().messages.readContent(box, key, Message.TEXT_PART, 0, Integer.MAX_VALUE)),
+        return new String(
+                node.read(() -> unit().messages.readContent(box, key, Message.TEXT_PART, 0, Integer.MAX_VALUE)),
                 StandardCharsets.UTF_8);
     }
 
@@ -252,7 +253,10 @@ public class MessagesTest {
                     () -> new Message(key, alice, 7, "", List.copyOf(files)));
     }
 
-    /** Verifies that a message with the maximum number of attachments is valid, but not one with more. */
+    /**
+     * Verifies that a message with the maximum number of attachments is valid, but
+     * not one with more.
+     */
     @Test
     void numberOfAttachmentsIsLimited() {
         var key = fromBob(1, "", 1).key();
@@ -263,7 +267,9 @@ public class MessagesTest {
         assertThrows(IllegalArgumentException.class, () -> Message.fromProto(tooMany, ""));
     }
 
-    /** Verifies that names chosen by the sender are turned into plain file names. */
+    /**
+     * Verifies that names chosen by the sender are turned into plain file names.
+     */
     @Test
     void fileNamesAreSanitized() {
         var names = Map.of("../../etc/passwd", "passwd", "C:\\temp\\a.txt", "a.txt", "..", "attachment", ".bashrc",
@@ -344,10 +350,10 @@ public class MessagesTest {
     }
 
     /**
-     * Reads the inbox and the outbox in pages, with several messages received at the
-     * same time, and deletes the message at the end of a page before reading the next
-     * one. Verifies that the pages contain all messages exactly once in the right
-     * order, also when reading the outbox from the oldest message on.
+     * Reads the inbox and the outbox in pages, with several messages received at
+     * the same time, and deletes the message at the end of a page before reading
+     * the next one. Verifies that the pages contain all messages exactly once in
+     * the right order, also when reading the outbox from the oldest message on.
      */
     @Test
     void messagesAreReadInPages() {
@@ -419,9 +425,9 @@ public class MessagesTest {
 
     /**
      * Sends a message to another user of the node whose inbox cannot be read.
-     * Verifies that the message counts as sent and remains pending, that it does not
-     * prevent the delivery to others, and that it is delivered once the inbox can be
-     * read again.
+     * Verifies that the message counts as sent and remains pending, that it does
+     * not prevent the delivery to others, and that it is delivered once the inbox
+     * can be read again.
      */
     @Test
     void failedLocalDeliveryIsRetried() {
@@ -449,7 +455,10 @@ public class MessagesTest {
         checkStorage();
     }
 
-    /** Verifies that marking a message as read is persisted and lowers the unread count. */
+    /**
+     * Verifies that marking a message as read is persisted and lowers the unread
+     * count.
+     */
     @Test
     void readFlagIsPersisted() {
         SignedMessage first = fromBob(1, "first", 1);
@@ -459,7 +468,8 @@ public class MessagesTest {
         node.modify(() -> unit().messages.markRead(first.key()));
         restartNode();
         assertEquals(1, node.read(() -> unit().messages.unreadCount()));
-        assertEquals(List.of(false, true), node.read(() -> unit().messages.inbox(null, 1000).stream().map(InboxMessage::read).toList()));
+        assertEquals(List.of(false, true),
+                node.read(() -> unit().messages.inbox(null, 1000).stream().map(InboxMessage::read).toList()));
     }
 
     /**
@@ -534,8 +544,8 @@ public class MessagesTest {
 
     /**
      * Receives messages without text, for another recipient and with a file of the
-     * wrong size, and sends a message for a missing draft text. Verifies that each is
-     * rejected without an exception, and that no message was added.
+     * wrong size, and sends a message for a missing draft text. Verifies that each
+     * is rejected without an exception, and that no message was added.
      */
     @Test
     void invalidMessagesAreRejectedWithoutChanges() {

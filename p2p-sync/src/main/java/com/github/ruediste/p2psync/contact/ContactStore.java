@@ -11,15 +11,15 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync.ContactCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactDeleteOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
-import com.github.ruediste.p2psync.proto.Sync.ContactUpdateProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactUpdateOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.ContactUpdateProto;
 import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
-import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage;
-import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
+import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.UnknownFieldSet;
@@ -84,9 +84,9 @@ public final class ContactStore {
      * fields are trimmed.
      *
      * @return the id of the new contact
-     * @throws IllegalArgumentException if the contact is empty, has a field which is
-     *                                  too long, references the owner, or links a
-     *                                  user already linked by another contact
+     * @throws IllegalArgumentException if the contact is empty, has a field which
+     *                                  is too long, references the owner, or links
+     *                                  a user already linked by another contact
      */
     public FullGuid create(ContactProto contact) {
         contact = Contact.normalize(contact);
@@ -123,9 +123,9 @@ public final class ContactStore {
     }
 
     /**
-     * Like {@link #update(FullGuid, ContactProto)}, but only changes the fields in which
-     * the values differ from those shown when the user started editing. The others could
-     * have been changed by another node in the meantime.
+     * Like {@link #update(FullGuid, ContactProto)}, but only changes the fields in
+     * which the values differ from those shown when the user started editing. The
+     * others could have been changed by another node in the meantime.
      */
     public void update(FullGuid id, ContactProto shown, ContactProto values) {
         Contact existing = get(id);
@@ -164,7 +164,10 @@ public final class ContactStore {
         }
     }
 
-    /** The update changing {@code from} into {@code to}, containing only the changed fields. */
+    /**
+     * The update changing {@code from} into {@code to}, containing only the changed
+     * fields.
+     */
     static ContactUpdateProto diff(ContactProto from, ContactProto to) {
         var update = ContactUpdateProto.newBuilder();
         if (!Objects.equals(Contact.userId(from), Contact.userId(to))) {
@@ -265,8 +268,8 @@ public final class ContactStore {
     }
 
     /**
-     * Validates the user id of a contact and drops it if it references the owner. Also drops
-     * unknown fields, as their size is not limited.
+     * Validates the user id of a contact and drops it if it references the owner.
+     * Also drops unknown fields, as their size is not limited.
      */
     private ContactProto sanitize(ContactProto contact) {
         UserId userId = Contact.userId(contact);

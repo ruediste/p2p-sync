@@ -1,10 +1,10 @@
 # SYNC-02 — File Modification and Deletion Propagation
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | SYNC-02 |
-| **Feature** | File synchronization / USER SyncUnit |
-| **Priority** | High |
+| Field        | Value                                |
+| ------------ | ------------------------------------ |
+| **Test ID**  | SYNC-02                              |
+| **Feature**  | File synchronization / USER SyncUnit |
+| **Priority** | High                                 |
 
 ## Test Case Description
 

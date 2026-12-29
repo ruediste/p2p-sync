@@ -48,7 +48,10 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
     private static final class HostedUsers {
         final PeerId peer;
         final Set<UserId> proven = new HashSet<>();
-        /** Users which were not proven, with the time ({@link System#nanoTime()}) of the challenge. */
+        /**
+         * Users which were not proven, with the time ({@link System#nanoTime()}) of the
+         * challenge.
+         */
         final Map<UserId, Long> notHosted = new HashMap<>();
 
         HostedUsers(PeerId peer) {
@@ -81,9 +84,10 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
     }
 
     /**
-     * Challenges the node which opened a stream to prove that it hosts a user, unless
-     * this has been proven on the same connection before. The node is asked again even
-     * if it did not host the user a short time ago: it could have been imported since.
+     * Challenges the node which opened a stream to prove that it hosts a user,
+     * unless this has been proven on the same connection before. The node is asked
+     * again even if it did not host the user a short time ago: it could have been
+     * imported since.
      */
     public boolean proveInitiator(P2PStream stream, UserId userId) {
         var peer = stream.getRemotePeer()
@@ -151,7 +155,9 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
         return result;
     }
 
-    /** Whether the user has been proven on this connection. Does not send a request. */
+    /**
+     * Whether the user has been proven on this connection. Does not send a request.
+     */
     public boolean isProven(Connection connection, UserId userId) {
         HostedUsers hosted = knownUsers(connection);
         synchronized (hosted) {

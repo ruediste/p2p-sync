@@ -160,7 +160,10 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
             peerAvailable(connection.secureSession().getRemoteId());
     }
 
-    /** The peers which can be contacted: those discovered and those connected to this node. */
+    /**
+     * The peers which can be contacted: those discovered and those connected to
+     * this node.
+     */
     public Set<PeerId> peers() {
         var result = new LinkedHashSet<>(peers.keySet());
         connections().forEach(connection -> result.add(connection.secureSession().getRemoteId()));

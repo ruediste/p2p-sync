@@ -14,7 +14,10 @@ public final class TestNodes {
     private TestNodes() {
     }
 
-    /** Lets modifications fail while the condition is true, before anything is written to the storage. */
+    /**
+     * Lets modifications fail while the condition is true, before anything is
+     * written to the storage.
+     */
     public static void failCommits(Node node, BooleanSupplier condition) {
         node.storage.beforeCommit.addListener(ignored -> {
             if (condition.getAsBoolean())
@@ -23,8 +26,8 @@ public final class TestNodes {
     }
 
     /**
-     * Imports a user and makes its USER sync unit available at once without any operations,
-     * which are then transferred by the test.
+     * Imports a user and makes its USER sync unit available at once without any
+     * operations, which are then transferred by the test.
      */
     public static void importWithEmptySyncUnit(Node node, byte[] keyPair) {
         UserId user = node.importUserKeyPair(keyPair);

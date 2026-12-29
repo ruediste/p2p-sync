@@ -12,9 +12,8 @@ import com.github.ruediste.p2psync.libp2p.mux.MuxerSession;
  * <p>
  * On {@link #initInitiator}, constructs a {@link YamuxSession} around the given
  * stream and starts its background reader thread. The returned
- * {@link YamuxSession} implements {@link MuxerSession} so the
- * caller
- * can open new streams and handle inbound ones.
+ * {@link YamuxSession} implements {@link MuxerSession} so the caller can open
+ * new streams and handle inbound ones.
  */
 public final class YamuxProtocolBinding implements ProtocolBinding<MuxerSession, MuxerSession> {
 

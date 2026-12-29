@@ -21,8 +21,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -126,7 +126,10 @@ public class DraftsTest {
         return count;
     }
 
-    /** Applies an operation of another node. {@code content} is the data part, if any. */
+    /**
+     * Applies an operation of another node. {@code content} is the data part, if
+     * any.
+     */
     private void apply(ByteString operation, byte[] content) {
         node.modify(() -> {
             var timestamp = new TimestampP2P(++otherClock, otherNode);
@@ -259,8 +262,8 @@ public class DraftsTest {
     }
 
     /**
-     * Adds the maximum number of attachments to a draft. Verifies that neither a file
-     * nor an invite can be added afterwards, until one has been removed.
+     * Adds the maximum number of attachments to a draft. Verifies that neither a
+     * file nor an invite can be added afterwards, until one has been removed.
      */
     @Test
     void numberOfAttachmentsIsLimited() throws Exception {
@@ -409,14 +412,18 @@ public class DraftsTest {
         checkStorage();
     }
 
-    /** Verifies that a draft to oneself with a file arrives in the inbox and the sent messages. */
+    /**
+     * Verifies that a draft to oneself with a file arrives in the inbox and the
+     * sent messages.
+     */
     @Test
     void draftToOneself() throws Exception {
         FullGuid id = node.drafts.create(alice, alice, "note");
         node.drafts.addFile(alice, id, file("a", new byte[] { 7 }));
         Message message = TestMessages.send(node, alice, id);
         for (var box : MessageBox.values())
-            assertArrayEquals(new byte[] { 7 }, node.read(() -> unit().messages.readContent(box, message.key(), 2, 0, 10)));
+            assertArrayEquals(new byte[] { 7 },
+                    node.read(() -> unit().messages.readContent(box, message.key(), 2, 0, 10)));
         checkStorage();
     }
 }

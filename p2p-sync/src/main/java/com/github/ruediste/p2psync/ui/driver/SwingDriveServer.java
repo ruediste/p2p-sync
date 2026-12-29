@@ -205,7 +205,10 @@ public final class SwingDriveServer implements AutoCloseable {
         return root;
     }
 
-    /** The application window, followed by the other open windows. Must be called on the EDT. */
+    /**
+     * The application window, followed by the other open windows. Must be called on
+     * the EDT.
+     */
     private List<Component> windows() {
         var result = new ArrayList<Component>();
         result.add(root());
@@ -409,8 +412,8 @@ public final class SwingDriveServer implements AutoCloseable {
             } catch (TimeoutException error) {
                 // still running, or waiting for a dialog
             }
-            // After closing a dialog, the code which opened it continues before this is executed.
-            // Thus a dialog opened by that code is found, too.
+            // After closing a dialog, the code which opened it continues before this is
+            // executed. Thus a dialog opened by that code is found, too.
             Map<String, Object> dialog = onEdt(() -> {
                 List<Component> windows = windows();
                 Dialog active = SwingUiInspector.activeModal(windows);
@@ -433,7 +436,9 @@ public final class SwingDriveServer implements AutoCloseable {
         return windows().stream().filter(Dialog.class::isInstance).toList();
     }
 
-    /** The windows the user can interact with: those not blocked by a modal dialog. */
+    /**
+     * The windows the user can interact with: those not blocked by a modal dialog.
+     */
     private static Predicate<Component> notBlocked(List<Component> windows) {
         Dialog modal = SwingUiInspector.activeModal(windows);
         return window -> modal == null || window == modal || SwingUiInspector.isOwnedBy(window, modal);
@@ -850,7 +855,10 @@ public final class SwingDriveServer implements AutoCloseable {
         return URLDecoder.decode(value, StandardCharsets.UTF_8);
     }
 
-    /** Runs a task which does not open a dialog. While a dialog is open, the events are processed as usual. */
+    /**
+     * Runs a task which does not open a dialog. While a dialog is open, the events
+     * are processed as usual.
+     */
     private static <T> T onEdt(Callable<T> action) {
         FutureTask<T> task = new FutureTask<>(action);
         SwingUtilities.invokeLater(task);

@@ -175,7 +175,7 @@ be used by all kinds of classes.
 
 The following classes do not follow the blueprint yet:
 
-| Class                    | Difference                                                                                                                                                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Node`                   | Combines access to the domain model, the node lock, and starting and stopping the network.                                                                                                                          |
-| `ActiveNodeController`   | Is empty, and does not use the name `AppCtrl`.                                                                                                                                                                      |
+| Class                  | Difference                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `Node`                 | Combines access to the domain model, the node lock, and starting and stopping the network. |
+| `ActiveNodeController` | Is empty, and does not use the name `AppCtrl`.                                             |

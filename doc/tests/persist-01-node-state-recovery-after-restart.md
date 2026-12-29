@@ -1,10 +1,10 @@
 # PERSIST-01 — Node State Recovery after Restart
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | PERSIST-01 |
-| **Feature** | Data persistence |
-| **Priority** | High |
+| Field        | Value            |
+| ------------ | ---------------- |
+| **Test ID**  | PERSIST-01       |
+| **Feature**  | Data persistence |
+| **Priority** | High             |
 
 ## Test Case Description
 

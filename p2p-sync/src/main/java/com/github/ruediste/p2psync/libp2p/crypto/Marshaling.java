@@ -7,8 +7,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
  * Thin (un)marshaling helpers converting between {@link PubKey}/{@link PrivKey}
- * instances and
- * the generated
+ * instances and the generated
  * {@code com.github.ruediste.p2psync.proto.libp2p.Crypto.PublicKey}/{@code Crypto.PrivateKey}
  * protobuf messages.
  *

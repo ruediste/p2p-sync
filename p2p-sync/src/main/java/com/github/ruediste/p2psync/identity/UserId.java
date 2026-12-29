@@ -37,7 +37,9 @@ public final class UserId implements Comparable<UserId> {
                 .put(DOMAIN).put(key).array()));
     }
 
-    /** @throws IllegalArgumentException if the id is missing or has the wrong length */
+    /**
+     * @throws IllegalArgumentException if the id is missing or has the wrong length
+     */
     public static UserId fromProto(UserIdProto proto) {
         return fromBytes(proto.getData().toByteArray());
     }

@@ -10,14 +10,14 @@ import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 
 /**
  * Given a fixed list of {@link ProtocolBinding}s, runs multistream-select over
- * a {@link P2PStream}
- * (as either initiator or responder, according to
- * {@link P2PStream#isInitiator()}), then invokes the
- * winning binding's {@link ProtocolBinding#init}.
+ * a {@link P2PStream} (as either initiator or responder, according to
+ * {@link P2PStream#isInitiator()}), then invokes the winning binding's
+ * {@link ProtocolBinding#init}.
  *
  * <p>
  * This exact combination is reused three times: once per connection for
- * security negotiation (bindings = {@link com.github.ruediste.p2psync.libp2p.security.noise.NoiseXXProtocolBinding}),
+ * security negotiation (bindings =
+ * {@link com.github.ruediste.p2psync.libp2p.security.noise.NoiseXXProtocolBinding}),
  * once per connection for muxer negotiation (bindings =
  * {@link com.github.ruediste.p2psync.libp2p.mux.yamux.YamuxProtocolBinding}),
  * and once per application stream for protocol negotiation (bindings = the
@@ -25,14 +25,12 @@ import com.github.ruediste.p2psync.libp2p.core.P2PStream;
  *
  * <p>
  * Ported from {@code io.libp2p.multistream.MultistreamImpl} (jvm-libp2p);
- * upstream's
- * {@code preHandler}/{@code postHandler}/pipeline-installation hooks and the
- * {@code CompletableFuture}-returning {@code initChannel} have no equivalent
- * here — negotiation
- * and the binding's {@code initInitiator}/{@code initResponder} are both plain
- * blocking calls, so
- * {@link #negotiateInitiator} / {@link #negotiateResponder} simply
- * returns the resolved {@link Result} once both steps complete (or throws).
+ * upstream's {@code preHandler}/{@code postHandler}/pipeline-installation hooks
+ * and the {@code CompletableFuture}-returning {@code initChannel} have no
+ * equivalent here — negotiation and the binding's
+ * {@code initInitiator}/{@code initResponder} are both plain blocking calls, so
+ * {@link #negotiateInitiator} / {@link #negotiateResponder} simply returns the
+ * resolved {@link Result} once both steps complete (or throws).
  */
 public final class Multistream<TInitiator, TResponder> {
 
@@ -66,9 +64,8 @@ public final class Multistream<TInitiator, TResponder> {
      * binding's {@link ProtocolBinding#initInitiator}.
      *
      * <p>
-     * Announces every candidate protocol from every binding (in
-     * binding order,
-     * each binding's own preference order) until the responder accepts one.
+     * Announces every candidate protocol from every binding (in binding order, each
+     * binding's own preference order) until the responder accepts one.
      */
     public Result<TInitiator> negotiateInitiator(P2PStream stream) {
         if (!stream.isInitiator())
@@ -99,8 +96,8 @@ public final class Multistream<TInitiator, TResponder> {
 
     /**
      * Negotiates as the initiator: proposes each of {@code protocols} in order
-     * until the
-     * responder accepts one (by echoing it back) or all candidates are exhausted.
+     * until the responder accepts one (by echoing it back) or all candidates are
+     * exhausted.
      *
      * @return the agreed protocol id.
      * @throws RuntimeException if none of {@code protocols} were accepted by the
@@ -152,10 +149,8 @@ public final class Multistream<TInitiator, TResponder> {
 
     /**
      * Negotiates as the responder: waits for the initiator's proposals, accepting
-     * (by echoing
-     * back) the first one that matches any of {@code matchers}, or replying
-     * {@code na} and
-     * waiting for the next proposal otherwise.
+     * (by echoing back) the first one that matches any of {@code matchers}, or
+     * replying {@code na} and waiting for the next proposal otherwise.
      *
      * @return the agreed protocol id.
      */
@@ -189,17 +184,13 @@ public final class Multistream<TInitiator, TResponder> {
 
     /**
      * Resolves the local {@link ProtocolBinding} matching a protocol id that
-     * multistream-select
-     * negotiation ({@link Multistream}) agreed on.
+     * multistream-select negotiation ({@link Multistream}) agreed on.
      * 
      * @throws RuntimeException if none of {@code bindings} matches
-     *                          {@code selectedProtocol} —
-     *                          this should not normally happen, since
-     *                          {@code selectedProtocol}
-     *                          is itself the result of negotiating against these
-     *                          same
-     *                          bindings' matchers/announced protocols; see the M1
-     *                          deviation
+     *                          {@code selectedProtocol} — this should not normally
+     *                          happen, since {@code selectedProtocol} is itself the
+     *                          result of negotiating against these same bindings'
+     *                          matchers/announced protocols; see the M1 deviation
      *                          note on exceptions (this stands in for upstream's
      *                          {@code NoSuchLocalProtocolException}).
      */

@@ -10,8 +10,8 @@ import com.google.protobuf.ByteString;
 
 /**
  * Verification of {@link DomainSignatures} of users on structures carrying the
- * public key of the signer. A {@link UserId} is a hash of the public key, so the
- * verification checks that the key belongs to the expected user, then the
+ * public key of the signer. A {@link UserId} is a hash of the public key, so
+ * the verification checks that the key belongs to the expected user, then the
  * signature.
  */
 public final class UserSignatures {

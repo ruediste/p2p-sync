@@ -1,10 +1,10 @@
 package com.github.ruediste.p2psync.libp2p.security.noise;
 
+import static com.github.ruediste.p2psync.libp2p.test.TestStreams.readExact;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static com.github.ruediste.p2psync.libp2p.test.TestStreams.readExact;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;

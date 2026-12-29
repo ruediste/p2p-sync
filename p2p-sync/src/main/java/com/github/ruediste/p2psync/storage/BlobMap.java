@@ -31,7 +31,10 @@ import com.google.protobuf.Parser;
 public final class BlobMap<K> implements Iterable<K> {
     /** Blobs below this size are stored in the tree. */
     static final int INLINE_LIMIT = 2 * 1024;
-    /** Blobs below this size, but not inline, are stored in blocks referenced by the tree directly. */
+    /**
+     * Blobs below this size, but not inline, are stored in blocks referenced by the
+     * tree directly.
+     */
     static final int EXTENT_LIMIT = 512 * 1024;
     /** Maximum number of blocks referenced by an entry of the tree. */
     static final int REFS_PER_ENTRY = 16;
@@ -60,7 +63,10 @@ public final class BlobMap<K> implements Iterable<K> {
     record EntryValue(byte[] inline, long blobLength, long[] blocks) {
     }
 
-    /** References the data blocks of a consecutive range of a blob, which it owns exclusively. */
+    /**
+     * References the data blocks of a consecutive range of a blob, which it owns
+     * exclusively.
+     */
     static final class ExternalExtentBlock implements BlockType.BlockInstance<ExternalExtentBlock> {
         static final BlockType<ExternalExtentBlock> TYPE = new BlockType<>(Area.DATA, false) {
             @Override
@@ -99,6 +105,7 @@ public final class BlobMap<K> implements Iterable<K> {
             true);
 
     private final DataStorage storage;
+
     /** The configuration of the tree containing the blobs. */
     public static class Config<K> extends BTreeConfig<EntryKey<K>, EntryValue> {
         public Config(Area area, KeyType<K> keyType) {
@@ -253,7 +260,8 @@ public final class BlobMap<K> implements Iterable<K> {
         }
 
         if (type == EntryType.INLINE) {
-            byte[] inline = blob == null ? new byte[(int) newLength] : Arrays.copyOf(blob.first.inline, (int) newLength);
+            byte[] inline = blob == null ? new byte[(int) newLength]
+                    : Arrays.copyOf(blob.first.inline, (int) newLength);
             System.arraycopy(data, 0, inline, (int) offset, data.length);
             tree.put(key(key, type, 0), new EntryValue(inline, newLength, null));
         } else
@@ -367,13 +375,19 @@ public final class BlobMap<K> implements Iterable<K> {
     // Iteration
     // ------------------------------------------------------------------
 
-    /** The keys of all blobs in ascending order. The map must not be modified while iterating. */
+    /**
+     * The keys of all blobs in ascending order. The map must not be modified while
+     * iterating.
+     */
     @Override
     public Iterator<K> iterator() {
         return keys(tree.iterator());
     }
 
-    /** The keys starting at the given one in ascending order, see {@link #iterator()}. */
+    /**
+     * The keys starting at the given one in ascending order, see
+     * {@link #iterator()}.
+     */
     public Iterator<K> iterator(K fromInclusive) {
         var entries = tree.floorOrLowestIterator(key(fromInclusive, EntryType.INLINE, 0));
         KeyType<EntryKey<K>> keyType = tree.config.keyType;

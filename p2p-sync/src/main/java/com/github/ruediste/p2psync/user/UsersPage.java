@@ -24,8 +24,8 @@ import com.github.ruediste.p2psync.ui.Theme;
 
 /**
  * User management: lists the users of the node, lets the user set their labels
- * and export their key pairs, and create or import further users. Also shows how the
- * synchronization of each user with other nodes is going.
+ * and export their key pairs, and create or import further users. Also shows
+ * how the synchronization of each user with other nodes is going.
  */
 public final class UsersPage extends Page {
     public static final String NAME = "users";

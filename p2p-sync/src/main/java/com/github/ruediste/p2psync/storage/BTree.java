@@ -20,12 +20,9 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
  * <p/>
  * A tree is a copy-on-write B+ tree with variable sized values. Keys have a
  * fixed serialized size per tree. Internal nodes only store keys and child
- * pointers,
- * leaves
- * store the actual key/value pairs. All keys of a node are sorted in ascending
- * (unsigned lexicographic serialized-byte) order and each child pointer holds
- * the smallest key
- * reachable in the child's subtree.
+ * pointers, leaves store the actual key/value pairs. All keys of a node are
+ * sorted in ascending (unsigned lexicographic serialized-byte) order and each
+ * child pointer holds the smallest key reachable in the child's subtree.
  *
  * <p/>
  * Modifications copy existing tree blocks, but may overwrite blocks modified in
@@ -547,7 +544,10 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         return floorIterator(serializeKey(key), false);
     }
 
-    /** The entry with the greatest key less than {@code key}, or {@code null} if there is none. */
+    /**
+     * The entry with the greatest key less than {@code key}, or {@code null} if
+     * there is none.
+     */
     public Entry<K, V> lowerEntry(K key) {
         return lowerEntry(serializeKey(key));
     }

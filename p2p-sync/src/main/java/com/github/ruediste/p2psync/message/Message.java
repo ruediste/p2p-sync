@@ -3,8 +3,8 @@ package com.github.ruediste.p2psync.message;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.Objects;
+import java.util.Optional;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
@@ -109,7 +109,10 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, Strin
         return attachments.stream().filter(FileAttachment.class::isInstance).map(FileAttachment.class::cast).toList();
     }
 
-    /** The number of the last part: the text is always present, followed by the files. */
+    /**
+     * The number of the last part: the text is always present, followed by the
+     * files.
+     */
     public int lastPart() {
         return TEXT_PART + files().size();
     }
@@ -131,7 +134,9 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, Strin
                 UserId.fromProto(object.getRecipient()), object.getSentAtMillis(), textPreview, attachments);
     }
 
-    /** Parses a message object received from another node, empty if it is malformed. */
+    /**
+     * Parses a message object received from another node, empty if it is malformed.
+     */
     static Optional<Message> parse(MessageProto object) {
         try {
             return Optional.of(fromProto(object, ""));
@@ -156,7 +161,10 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, Strin
         return object.build();
     }
 
-    /** Whether a new message object would exceed {@link #MAX_OBJECT_BYTES} once it is signed. */
+    /**
+     * Whether a new message object would exceed {@link #MAX_OBJECT_BYTES} once it
+     * is signed.
+     */
     static boolean isTooLarge(MessageProto object) {
         // leaves room for the fields which are not signed
         return object.getSerializedSize() > MAX_OBJECT_BYTES - 1024;

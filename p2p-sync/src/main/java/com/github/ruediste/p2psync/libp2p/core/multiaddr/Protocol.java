@@ -17,10 +17,9 @@ import com.github.ruediste.p2psync.libp2p.core.PeerId;
  *
  * <p>
  * Ported from {@code io.libp2p.core.multiformats.Protocol} (jvm-libp2p),
- * trimmed to the
- * minimal subset needed here: {@code ip4}/{@code ip6}/{@code tcp}/{@code p2p}
- * (no DNS variants,
- * no unix/onion/websocket/etc.).
+ * trimmed to the minimal subset needed here:
+ * {@code ip4}/{@code ip6}/{@code tcp}/{@code p2p} (no DNS variants, no
+ * unix/onion/websocket/etc.).
  */
 public enum Protocol {
 

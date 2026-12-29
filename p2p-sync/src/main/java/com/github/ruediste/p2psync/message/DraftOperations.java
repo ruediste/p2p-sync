@@ -11,7 +11,9 @@ import com.github.ruediste.p2psync.proto.Sync.DraftUpdateOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.google.protobuf.ByteString;
 
-/** Creates the serialized operations changing drafts, using the current time. */
+/**
+ * Creates the serialized operations changing drafts, using the current time.
+ */
 final class DraftOperations {
     private DraftOperations() {
     }
@@ -28,8 +30,8 @@ final class DraftOperations {
     /**
      * If the text changed, it is the data part.
      *
-     * @param recipient the new recipient, {@code null} to clear it. Ignored if it did
-     *                  not change.
+     * @param recipient the new recipient, {@code null} to clear it. Ignored if it
+     *                  did not change.
      */
     static ByteString update(FullGuid id, boolean recipientChanged, UserId recipient) {
         var update = DraftUpdateOperationProto.newBuilder().setId(id.toProto())

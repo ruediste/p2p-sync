@@ -1,10 +1,10 @@
 # FAILURE-01 — Sync Recovery after Network Interruption
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | FAILURE-01 |
-| **Feature** | Synchronization robustness / resumable transfer |
-| **Priority** | High |
+| Field        | Value                                           |
+| ------------ | ----------------------------------------------- |
+| **Test ID**  | FAILURE-01                                      |
+| **Feature**  | Synchronization robustness / resumable transfer |
+| **Priority** | High                                            |
 
 ## Test Case Description
 

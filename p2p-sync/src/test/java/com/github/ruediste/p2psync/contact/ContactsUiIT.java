@@ -23,9 +23,9 @@ import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
 /**
- * Tests that the contacts page shows the changes of other nodes, using the UI of the
- * running application without a network. The changes are made directly in the node, which
- * has the same effect as merging them. Requires a display.
+ * Tests that the contacts page shows the changes of other nodes, using the UI
+ * of the running application without a network. The changes are made directly
+ * in the node, which has the same effect as merging them. Requires a display.
  */
 @Tag("integration")
 public class ContactsUiIT {
@@ -80,9 +80,9 @@ public class ContactsUiIT {
     }
 
     /**
-     * Adds a contact and changes the shown one while the user is editing it. Verifies that
-     * the changes appear, except in the field edited by the user, and that saving keeps the
-     * changes of both.
+     * Adds a contact and changes the shown one while the user is editing it.
+     * Verifies that the changes appear, except in the field edited by the user, and
+     * that saving keeps the changes of both.
      */
     @Test
     void changesAppearWhileEditing() {
@@ -101,9 +101,10 @@ public class ContactsUiIT {
     }
 
     /**
-     * Deletes the shown contact while the user is editing it. Verifies that the entered
-     * values are kept, that the user is told, and that the contact can be added again. Then
-     * deletes it once more without any changes. Verifies that another contact is shown.
+     * Deletes the shown contact while the user is editing it. Verifies that the
+     * entered values are kept, that the user is told, and that the contact can be
+     * added again. Then deletes it once more without any changes. Verifies that
+     * another contact is shown.
      */
     @Test
     void contactIsDeletedWhileEditing() {
@@ -126,8 +127,8 @@ public class ContactsUiIT {
     }
 
     /**
-     * Changes the contacts while the user is adding a new one. Verifies that the entered
-     * values are kept.
+     * Changes the contacts while the user is adding a new one. Verifies that the
+     * entered values are kept.
      */
     @Test
     void changesAppearWhileAdding() {

@@ -23,9 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Unit test suite for DataStorage verifying Copy-on-Write (CoW) transactional
- * semantics,
- * atomic superblock commits, deferred free space reclamation, and crash
- * rollback behavior.
+ * semantics, atomic superblock commits, deferred free space reclamation, and
+ * crash rollback behavior.
  */
 public class DataStorageTest {
 
@@ -296,8 +295,8 @@ public class DataStorageTest {
 
     /**
      * Mutates written objects and read results, then overwrites the parent to
-     * verify
-     * both buffered and direct writes retain their original bytes and child edges.
+     * verify both buffered and direct writes retain their original bytes and child
+     * edges.
      */
     @Test
     void writesSnapshotBytesAndReferences() {
@@ -426,7 +425,8 @@ public class DataStorageTest {
 
         assertTrue(blockOffset > 0);
         assertEquals(blockOffset, handle.blockOffset);
-        assertArrayEquals(secondValue, Arrays.copyOf(storage.readBlock(blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, secondValue.length));
+        assertArrayEquals(secondValue, Arrays
+                .copyOf(storage.readBlock(blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, secondValue.length));
     }
 
     /**
@@ -445,7 +445,8 @@ public class DataStorageTest {
         handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         storage.open(dbPath);
         assertEquals(firstOffset, handle.blockOffset);
-        assertArrayEquals(new byte[] { 1, 2, 3 }, Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
+        assertArrayEquals(new byte[] { 1, 2, 3 },
+                Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
         handle.write(new DataStorage.ByteArrayBlock(new byte[] { 4, 5, 6 }));
         assertNotEquals(firstOffset, handle.blockOffset);
         storage.commit();
@@ -455,9 +456,11 @@ public class DataStorageTest {
         handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         storage.open(dbPath);
         storage.commit();
-        assertArrayEquals(new byte[] { 4, 5, 6 }, Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
+        assertArrayEquals(new byte[] { 4, 5, 6 },
+                Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
         storage.open(dbPath);
-        assertArrayEquals(new byte[] { 4, 5, 6 }, Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
+        assertArrayEquals(new byte[] { 4, 5, 6 },
+                Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
     }
 
     /**
@@ -534,7 +537,8 @@ public class DataStorageTest {
         handle = storage.getRootRefHandle(17, DataStorage.BYTE_ARRAY_BLOCK_TYPE);
         storage.open(dbPath);
         assertEquals(blockOffset, handle.blockOffset);
-        assertArrayEquals(new byte[] { 1, 2, 3 }, Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
+        assertArrayEquals(new byte[] { 1, 2, 3 },
+                Arrays.copyOf(storage.readBlock(handle.blockOffset, DataStorage.BYTE_ARRAY_BLOCK_TYPE).data, 3));
     }
 
     /**
@@ -678,8 +682,10 @@ public class DataStorageTest {
 
             byte[] data2 = new byte[storage.blockSize(DataStorage.Area.META)];
             Arrays.fill(data2, (byte) 0x22);
-            long b2 = storage.writeNewBlock(new DataStorage.ByteArrayBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META), data2));
-            storage.incrementRefCount(new BlockType.BlockRef(b2, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
+            long b2 = storage.writeNewBlock(
+                    new DataStorage.ByteArrayBlock(DataStorage.byteArrayBlockType(DataStorage.Area.META), data2));
+            storage.incrementRefCount(
+                    new BlockType.BlockRef(b2, DataStorage.byteArrayBlockType(DataStorage.Area.META)));
 
             storage.commit();
 

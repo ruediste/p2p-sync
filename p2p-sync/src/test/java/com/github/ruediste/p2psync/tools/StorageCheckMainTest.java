@@ -12,8 +12,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.node.Node;
 
 /** Verifies the command line tool checking a node database. */
 public class StorageCheckMainTest {
@@ -46,7 +46,9 @@ public class StorageCheckMainTest {
         assertFalse(output.toString().contains("not registered"), output::toString);
     }
 
-    /** Verifies the exit code for a missing file, and that the file is not created. */
+    /**
+     * Verifies the exit code for a missing file, and that the file is not created.
+     */
     @Test
     void missingFileIsReported() {
         Path missing = tempDir.resolve("missing.db");

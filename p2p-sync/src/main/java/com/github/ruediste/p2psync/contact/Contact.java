@@ -16,13 +16,13 @@ import com.github.ruediste.p2psync.proto.Sync.UserIdProto;
 public record Contact(FullGuid id, ContactProto data) {
 
     /**
-     * The maximum size of the first name, the last name, the email address and the phone
-     * number, each in UTF-8.
+     * The maximum size of the first name, the last name, the email address and the
+     * phone number, each in UTF-8.
      *
      * <p>
-     * A contact is a single entry of a tree, and two of them have to fit into a block. The
-     * size is limited per field instead of per contact, so concurrent updates of different
-     * fields always result in a valid contact.
+     * A contact is a single entry of a tree, and two of them have to fit into a
+     * block. The size is limited per field instead of per contact, so concurrent
+     * updates of different fields always result in a valid contact.
      */
     public static final int MAX_FIELD_BYTES = 500;
     /** The maximum size of the notes in UTF-8, see {@link #MAX_FIELD_BYTES}. */
@@ -102,7 +102,9 @@ public record Contact(FullGuid id, ContactProto data) {
         return builder.build();
     }
 
-    /** Trims the present text fields and turns an empty user id into an absent one. */
+    /**
+     * Trims the present text fields and turns an empty user id into an absent one.
+     */
     static ContactUpdateProto normalize(ContactUpdateProto update) {
         var builder = update.toBuilder();
         if (update.hasFirstName())

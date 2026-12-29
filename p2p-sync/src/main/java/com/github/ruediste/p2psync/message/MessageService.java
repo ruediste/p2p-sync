@@ -30,18 +30,21 @@ import com.google.protobuf.ByteString;
  * <p>
  * Used by:
  * <ul>
- * <li>{@link MessagesPage}, when the user sends a draft or saves an attachment</li>
- * <li>{@link MessageDeliveryAppCtrl}, which listens to {@link #messageSent} to deliver
- * the message to other nodes. The controller is not known here.</li>
+ * <li>{@link MessagesPage}, when the user sends a draft or saves an
+ * attachment</li>
+ * <li>{@link MessageDeliveryAppCtrl}, which listens to {@link #messageSent} to
+ * deliver the message to other nodes. The controller is not known here.</li>
  * </ul>
  * Uses:
  * <ul>
- * <li>{@link MessageStore} of the sender to read the draft and to put the message into
- * the outbox, and that of any user to read the content to be saved</li>
- * <li>{@link PartialMessageService} for the copy of the text which is signed</li>
+ * <li>{@link MessageStore} of the sender to read the draft and to put the
+ * message into the outbox, and that of any user to read the content to be
+ * saved</li>
+ * <li>{@link PartialMessageService} for the copy of the text which is
+ * signed</li>
  * <li>{@link MessageSignatures} to sign the message</li>
- * <li>{@link MessageReceptionService} to hand over the message if the recipient is a
- * user of this node</li>
+ * <li>{@link MessageReceptionService} to hand over the message if the recipient
+ * is a user of this node</li>
  * <li>{@link Node} for the node lock and the key of the sender</li>
  * </ul>
  */
@@ -87,7 +90,9 @@ public final class MessageService {
         return result;
     }
 
-    /** @param partial used for the copy of the text. Removed if the draft is sent. */
+    /**
+     * @param partial used for the copy of the text. Removed if the draft is sent.
+     */
     private SendResult signAndSend(UserId sender, FullGuid draftId, MessageKey partial) {
         // the draft can be changed while it is being sent, so use a copy of the text
         Draft draft = node.modifySilently(() -> {

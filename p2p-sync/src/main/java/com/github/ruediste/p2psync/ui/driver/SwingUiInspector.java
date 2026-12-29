@@ -21,8 +21,8 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPasswordField;
-import javax.swing.JTable;
 import javax.swing.JTabbedPane;
+import javax.swing.JTable;
 import javax.swing.ListCellRenderer;
 import javax.swing.text.JTextComponent;
 
@@ -198,13 +198,18 @@ final class SwingUiInspector {
         return null;
     }
 
-    /** The text field of an editable combo box, {@code null} if it is not editable. */
+    /**
+     * The text field of an editable combo box, {@code null} if it is not editable.
+     */
     static JTextComponent editor(JComboBox<?> combo) {
         return combo.isEditable() && combo.getEditor().getEditorComponent() instanceof JTextComponent text ? text
                 : null;
     }
 
-    /** Whether the text or an item of a list contains the given text, ignoring the case. */
+    /**
+     * Whether the text or an item of a list contains the given text, ignoring the
+     * case.
+     */
     static boolean containsText(Component component, String wanted) {
         String expected = wanted.toLowerCase(Locale.ROOT);
         String text = componentText(component);
@@ -223,7 +228,10 @@ final class SwingUiInspector {
     // Dialogs
     // ------------------------------------------------------------------
 
-    /** The modal dialog blocking the other windows, or {@code null} if there is none. */
+    /**
+     * The modal dialog blocking the other windows, or {@code null} if there is
+     * none.
+     */
     static Dialog activeModal(List<Component> windows) {
         Dialog result = null;
         for (Component window : windows) {

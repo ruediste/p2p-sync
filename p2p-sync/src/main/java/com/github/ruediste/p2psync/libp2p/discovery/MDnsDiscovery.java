@@ -98,7 +98,9 @@ public final class MDnsDiscovery implements Discoverer {
         return t;
     });
 
-    /** TXT property carrying the stable peer id, independent of the instance name. */
+    /**
+     * TXT property carrying the stable peer id, independent of the instance name.
+     */
     private static final String PEER_ID_PROPERTY = "peerId";
 
     /**
@@ -194,8 +196,7 @@ public final class MDnsDiscovery implements Discoverer {
 
     /**
      * Determines the currently wanted set of (interface address -&gt; TCP ports)
-     * and
-     * reconciles the running {@link JmDNS} instances against it: instances for
+     * and reconciles the running {@link JmDNS} instances against it: instances for
      * interfaces that vanished are stopped, instances are started or recreated for
      * addresses that are new or changed.
      *
@@ -344,11 +345,11 @@ public final class MDnsDiscovery implements Discoverer {
         try {
             JmDNS dns = JmDNS.create(a);
             try {
-String peerIdStr = peerId.toBase58();
-            for (int port : ports) {
-                dns.registerService(ServiceInfo.create(serviceTag, peerIdStr, port, 0, 0,
-                        Map.of(PEER_ID_PROPERTY, peerIdStr)));
-            }
+                String peerIdStr = peerId.toBase58();
+                for (int port : ports) {
+                    dns.registerService(ServiceInfo.create(serviceTag, peerIdStr, port, 0, 0,
+                            Map.of(PEER_ID_PROPERTY, peerIdStr)));
+                }
                 dns.addServiceListener(serviceTag, new Listener());
             } catch (Exception e) {
                 try {

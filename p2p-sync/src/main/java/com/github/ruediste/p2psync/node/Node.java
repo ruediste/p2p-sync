@@ -41,14 +41,14 @@ public class Node implements AutoCloseable {
     public final Event<Node> changed = new Event<>();
 
     /**
-     * Triggered on a separate thread after the node was blocked, with the error which
-     * occurred. See {@link #blockedBy()}.
+     * Triggered on a separate thread after the node was blocked, with the error
+     * which occurred. See {@link #blockedBy()}.
      */
     public final Event<Throwable> blocked = new Event<>();
 
     /**
-     * Triggered after a user was imported, on the importing thread without holding the
-     * node lock. The listeners must not block.
+     * Triggered after a user was imported, on the importing thread without holding
+     * the node lock. The listeners must not block.
      */
     public final Event<UserId> userImported = new Event<>();
 
@@ -65,7 +65,10 @@ public class Node implements AutoCloseable {
     /** Sending the messages of the users. */
     public final MessageService messages = new MessageService(this, partialMessages, messageReception);
 
-    /** Guards starting and stopping {@link #network}. Acquired before the node lock, never after it. */
+    /**
+     * Guards starting and stopping {@link #network}. Acquired before the node lock,
+     * never after it.
+     */
     private final Object networkLock = new Object();
     private volatile NodeNetwork network;
 
@@ -160,12 +163,12 @@ public class Node implements AutoCloseable {
      * user of this node and saves the node.
      *
      * <p>
-     * The user's USER sync unit already exists on the nodes hosting the user. This node
-     * joins it by retrieving all operations from one of them as soon as the network is
-     * running and such a node is available, see {@code doc/core-concepts.md}. Until
-     * this has been completed, {@link #hasUserSyncUnit(UserId)} is false and the user's
-     * data, such as the contacts, is not available. Must not be called while holding the
-     * node lock.
+     * The user's USER sync unit already exists on the nodes hosting the user. This
+     * node joins it by retrieving all operations from one of them as soon as the
+     * network is running and such a node is available, see
+     * {@code doc/core-concepts.md}. Until this has been completed,
+     * {@link #hasUserSyncUnit(UserId)} is false and the user's data, such as the
+     * contacts, is not available. Must not be called while holding the node lock.
      *
      * @return the id of the imported user
      * @throws IllegalArgumentException if the data is invalid or the user already
@@ -205,9 +208,9 @@ public class Node implements AutoCloseable {
      *
      * <p>
      * The modification has to validate everything before changing something. An
-     * exception thrown before the first change is passed on without consequences. If it
-     * is thrown later, or if saving fails, the state in memory is not usable anymore,
-     * so the node is blocked, see {@link #blockedBy()}.
+     * exception thrown before the first change is passed on without consequences.
+     * If it is thrown later, or if saving fails, the state in memory is not usable
+     * anymore, so the node is blocked, see {@link #blockedBy()}.
      *
      * <p>
      * Must not be called by another modification, as this would save the incomplete
@@ -259,11 +262,11 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * The error which blocked the node, or {@code null} if it is working. The state in
-     * memory of a blocked node contains incomplete changes. They must neither be used
-     * nor saved, so every access fails with a {@link NodeBlockedException} and the
-     * network is stopped. The database still contains the state before the failed
-     * modification, which is loaded when the node is started again.
+     * The error which blocked the node, or {@code null} if it is working. The state
+     * in memory of a blocked node contains incomplete changes. They must neither be
+     * used nor saved, so every access fails with a {@link NodeBlockedException} and
+     * the network is stopped. The database still contains the state before the
+     * failed modification, which is loaded when the node is started again.
      */
     public Throwable blockedBy() {
         return blockedBy;
@@ -302,12 +305,17 @@ public class Node implements AutoCloseable {
                 .map(userId -> nodeState.userKey(userId)).toList();
     }
 
-    /** The USER sync units which are available on this node, thus not being joined. */
+    /**
+     * The USER sync units which are available on this node, thus not being joined.
+     */
     public Stream<UserSyncUnit> userSyncUnits() {
         return allUserSyncUnits().filter(unit -> !unit.isJoining());
     }
 
-    /** Like {@link #userSyncUnits()}, including those being joined. Only used to synchronize them. */
+    /**
+     * Like {@link #userSyncUnits()}, including those being joined. Only used to
+     * synchronize them.
+     */
     public Stream<UserSyncUnit> allUserSyncUnits() {
         return nodeState.syncUnits.values().stream()
                 .filter(UserSyncUnit.class::isInstance).map(UserSyncUnit.class::cast);
@@ -324,8 +332,8 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * Like {@link #findUserSyncUnit(UserId)}, but also returns a unit which is being
-     * joined. Only used to synchronize it.
+     * Like {@link #findUserSyncUnit(UserId)}, but also returns a unit which is
+     * being joined. Only used to synchronize it.
      */
     public UserSyncUnit findAnyUserSyncUnit(UserId userId) {
         return (UserSyncUnit) nodeState.syncUnits.get(UserSyncUnit.syncUnitId(userId));
@@ -360,7 +368,9 @@ public class Node implements AutoCloseable {
         }
     }
 
-    /** Disconnects this node from the network. Does nothing if it is not connected. */
+    /**
+     * Disconnects this node from the network. Does nothing if it is not connected.
+     */
     public void stopNetwork() {
         synchronized (networkLock) {
             NodeNetwork stopping = network;
@@ -375,7 +385,10 @@ public class Node implements AutoCloseable {
         return network;
     }
 
-    /** The delivery of messages to other nodes, or {@code null} if the network is not running. */
+    /**
+     * The delivery of messages to other nodes, or {@code null} if the network is
+     * not running.
+     */
     public MessageDeliveryAppCtrl messageDelivery() {
         NodeNetwork current = network;
         return current == null ? null : current.messageDelivery;

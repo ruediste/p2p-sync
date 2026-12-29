@@ -53,8 +53,8 @@ public final class PartsHasher {
     /**
      * Adds a whole part, reading it in chunks.
      *
-     * @param reader returns the data at the given offset: {@link #CHUNK_SIZE} bytes,
-     *               or less at the end of the part
+     * @param reader returns the data at the given offset: {@link #CHUNK_SIZE}
+     *               bytes, or less at the end of the part
      */
     public PartsHasher addPart(long length, LongFunction<byte[]> reader) {
         startPart(length);

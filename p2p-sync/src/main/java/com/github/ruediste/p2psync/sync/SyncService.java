@@ -41,15 +41,14 @@ import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
  * Retrieves the operations this node is missing from other nodes, see
- * {@code doc/core-concepts.md}, and merges them. Also joins the sync units of imported
- * users this way. The operations are verified and
- * stored first. {@link SyncAppCtrl} decides when this happens. The counterpart on the
- * other node is the {@link SyncResponseService}.
+ * {@code doc/core-concepts.md}, and merges them. Also joins the sync units of
+ * imported users this way. The operations are verified and stored first.
+ * {@link SyncAppCtrl} decides when this happens. The counterpart on the other
+ * node is the {@link SyncResponseService}.
  *
  * <p>
  * The node lock is only held to write a limited amount of data. It must not be
- * held when
- * calling this service.
+ * held when calling this service.
  */
 public final class SyncService {
     private static final Logger LOG = LoggerFactory.getLogger(SyncService.class);
@@ -66,8 +65,8 @@ public final class SyncService {
     private final UserProofProtocol userProofs;
     private final SyncProtocol protocol;
     /**
-     * Triggered after operations of a user have been merged, or its sync unit became
-     * available, on the merging thread. The listeners must not block.
+     * Triggered after operations of a user have been merged, or its sync unit
+     * became available, on the merging thread. The listeners must not block.
      */
     public final Event<UserId> merged = new Event<>();
 
@@ -82,13 +81,13 @@ public final class SyncService {
     // ------------------------------------------------------------------
 
     /**
-     * Retrieves and merges the missing operations of all users hosted by both this node
-     * and the one at the other end of the connection.
+     * Retrieves and merges the missing operations of all users hosted by both this
+     * node and the one at the other end of the connection.
      *
-     * @return false if the other node sent invalid data and should not be used for some
-     *         time
-     * @throws RuntimeException if the transfer was interrupted. The operations received
-     *                          completely have been merged.
+     * @return false if the other node sent invalid data and should not be used for
+     *         some time
+     * @throws RuntimeException if the transfer was interrupted. The operations
+     *                          received completely have been merged.
      */
     boolean retrieveAll(Connection connection, RetrievalObserver observer) {
         List<UserId> users = node.read(() -> node.allUserSyncUnits().map(unit -> unit.owner).toList());
@@ -134,8 +133,9 @@ public final class SyncService {
     }
 
     /**
-     * Makes the sync unit available if it was being joined. Everything the other node had
-     * when the transfer started has been merged, so the state is as complete as there.
+     * Makes the sync unit available if it was being joined. Everything the other
+     * node had when the transfer started has been merged, so the state is as
+     * complete as there.
      */
     private void completeJoining(UserSyncUnit unit) {
         boolean completed = node.read(unit::isJoining) && node.modifySilently(() -> {
@@ -157,7 +157,9 @@ public final class SyncService {
         node.read(() -> node.allUserSyncUnits().map(unit -> unit.owner).toList()).forEach(this::merge);
     }
 
-    /** Merges the operations received, holding the node lock for a short time only. */
+    /**
+     * Merges the operations received, holding the node lock for a short time only.
+     */
     private void merge(UserId user) {
         UserSyncUnit unit = node.read(() -> {
             UserSyncUnit existing = node.findAnyUserSyncUnit(user);
@@ -177,8 +179,9 @@ public final class SyncService {
     }
 
     /**
-     * What this node has of each user, see {@link OperationBasedSyncUnit#receivedClocks()}.
-     * Does not contain units which are being joined: they are not supplied to other nodes.
+     * What this node has of each user, see
+     * {@link OperationBasedSyncUnit#receivedClocks()}. Does not contain units which
+     * are being joined: they are not supplied to other nodes.
      */
     Map<UserId, Map<AuthorId, Long>> receivedClocks() {
         return node.read(() -> node.userSyncUnits()
@@ -210,20 +213,23 @@ public final class SyncService {
 
     /**
      * Retrieves all missing operations of a user from the node at the other end of
-     * the
-     * connection, without merging them. Blocks until they have been transferred.
+     * the connection, without merging them. Blocks until they have been
+     * transferred.
      *
      * @throws IllegalArgumentException if this node has no such user
-     * @throws RuntimeException      if the transfer was interrupted. The data
-     *                               received so far
-     *                               is kept, and the next transfer continues there.
+     * @throws RuntimeException         if the transfer was interrupted. The data
+     *                                  received so far is kept, and the next
+     *                                  transfer continues there.
      */
     public SyncResult retrieve(Connection connection, UserId owner) {
         return retrieve(connection, owner, (operations, bytes) -> {
         });
     }
 
-    /** Called whenever some of the data has been written, with the amounts since the start of the transfer. */
+    /**
+     * Called whenever some of the data has been written, with the amounts since the
+     * start of the transfer.
+     */
     private interface WriteListener {
         void written(int operations, long bytes);
     }
@@ -253,8 +259,10 @@ public final class SyncService {
     /**
      * Creates a request.
      *
-     * @param received   see {@link OperationBasedSyncUnit#receivedClocks()}
-     * @param incompleteOperations see {@link OperationBasedSyncUnit#incompleteOperations()}
+     * @param received             see
+     *                             {@link OperationBasedSyncUnit#receivedClocks()}
+     * @param incompleteOperations see
+     *                             {@link OperationBasedSyncUnit#incompleteOperations()}
      */
     static SyncRequestProto request(UserId owner, Map<AuthorId, Long> received,
             Map<TimestampP2P, OperationReceiveStateProto> incompleteOperations) {
@@ -444,8 +452,7 @@ public final class SyncService {
             part = chunk.getPart();
             offset = chunk.getOffset();
             // The incomplete operation of the author is not used if the other node starts
-            // it from
-            // the beginning, or does not have it. In both cases it cannot be valid.
+            // it from the beginning, or does not have it. In both cases it cannot be valid.
             for (var other : List.copyOf(incompleteOperations.keySet())) {
                 if (!other.authorId().equals(author))
                     continue;
@@ -526,9 +533,8 @@ public final class SyncService {
             node.modifySilently(() -> {
                 checkAvailable();
                 // Has been checked when the data arrived. In the meantime, this node could only
-                // have
-                // authored an operation itself, which matters if it has forgotten operations of
-                // its own.
+                // have authored an operation itself, which matters if it has forgotten
+                // operations of its own.
                 for (var timestamp : changedOperations) {
                     if (!unit.canReceive(timestamp))
                         throw new IllegalStateException("The operation " + timestamp + " exists already");

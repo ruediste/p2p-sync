@@ -20,9 +20,9 @@ import com.google.protobuf.ByteString;
 
 /**
  * Writes the texts and files of drafts, see {@code doc/messages.md}. Changes
- * without such content are made by the methods of {@link DraftStore}. Drafts are
- * sent by {@link MessageService#sendDraft}. None of the methods may be called
- * while holding the node lock.
+ * without such content are made by the methods of {@link DraftStore}. Drafts
+ * are sent by {@link MessageService#sendDraft}. None of the methods may be
+ * called while holding the node lock.
  */
 public final class DraftService {
     private final Node node;

@@ -15,9 +15,8 @@ import com.github.ruediste.p2psync.libp2p.security.SecureSession;
 
 /**
  * Builds a fully upgraded {@link Connection} from a raw {@link Socket}. Runs
- * the upgrade
- * sequence (security negotiation, then muxer negotiation) as plain sequential
- * blocking calls.
+ * the upgrade sequence (security negotiation, then muxer negotiation) as plain
+ * sequential blocking calls.
  */
 public final class DefaultConnectionBuilder implements ConnectionBuilder {
 

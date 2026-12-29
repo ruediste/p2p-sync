@@ -373,9 +373,8 @@ class BTreeStorageTest {
 
     /**
      * Keeps a snapshot root while mutating and deleting the live tree.
-     * Copy-on-write
-     * must preserve the snapshot, and recursively releasing its final reference
-     * must reclaim every remaining node and leaf block.
+     * Copy-on-write must preserve the snapshot, and recursively releasing its final
+     * reference must reclaim every remaining node and leaf block.
      */
     @Test
     void copiedPathsPreserveSnapshotsAndRecursivelyReleaseAllBlocks() {
@@ -408,10 +407,9 @@ class BTreeStorageTest {
 
     /**
      * Applies deterministic random inserts and removals across simulated
-     * transaction
-     * boundaries. After every operation, iteration and values must match a
-     * sorted-map
-     * model; releasing the final root must leave no allocated blocks behind.
+     * transaction boundaries. After every operation, iteration and values must
+     * match a sorted-map model; releasing the final root must leave no allocated
+     * blocks behind.
      */
     @Test
     void mixedMutationsAcrossTransactionsMatchSortedMapWithoutLeaks() {

@@ -1,10 +1,10 @@
 # SYNC-01 — Basic User File Synchronization
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | SYNC-01 |
-| **Feature** | File synchronization / USER SyncUnit |
-| **Priority** | High |
+| Field        | Value                                |
+| ------------ | ------------------------------------ |
+| **Test ID**  | SYNC-01                              |
+| **Feature**  | File synchronization / USER SyncUnit |
+| **Priority** | High                                 |
 
 ## Test Case Description
 

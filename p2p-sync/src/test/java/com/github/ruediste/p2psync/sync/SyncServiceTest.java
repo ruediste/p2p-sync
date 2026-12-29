@@ -50,8 +50,7 @@ import com.google.protobuf.ByteString;
 /**
  * Tests retrieving the operations of a user from other nodes, over loopback TCP
  * connections. The logs of the nodes are compared byte by byte. How operations
- * are merged is
- * tested by {@code MergeTest}.
+ * are merged is tested by {@code MergeTest}.
  */
 public class SyncServiceTest {
     @TempDir
@@ -142,12 +141,10 @@ public class SyncServiceTest {
 
     /**
      * Retrieves contacts, drafts with an empty text, an empty file and a large
-     * file, and a
-     * message which was sent. Verifies that the logs are identical and the
-     * operations are only
-     * applied by merging, that a second transfer is empty, and that a third node
-     * can retrieve
-     * the operations from the second one, together with those of the second one.
+     * file, and a message which was sent. Verifies that the logs are identical and
+     * the operations are only applied by merging, that a second transfer is empty,
+     * and that a third node can retrieve the operations from the second one,
+     * together with those of the second one.
      */
     @Test
     void operationsArriveAndAreForwarded() throws Exception {
@@ -179,10 +176,9 @@ public class SyncServiceTest {
 
     /**
      * Closes the connection while a file is being transferred, and restarts the
-     * retrieving
-     * node. Verifies that the data received so far is kept, that a responding node
-     * is asked for
-     * the remaining data only, and that the operation is completed by another node.
+     * retrieving node. Verifies that the data received so far is kept, that a
+     * responding node is asked for the remaining data only, and that the operation
+     * is completed by another node.
      */
     @Test
     void interruptedTransferContinuesWithAnotherNode() throws Exception {
@@ -231,10 +227,8 @@ public class SyncServiceTest {
 
     /**
      * Retrieves an operation of which the node already has more data than the
-     * operation
-     * contains. Verifies that the data is discarded and the operation transferred
-     * from the
-     * beginning, instead of failing each time.
+     * operation contains. Verifies that the data is discarded and the operation
+     * transferred from the beginning, instead of failing each time.
      */
     @Test
     void impossiblePositionRestartsOperation() {
@@ -249,10 +243,8 @@ public class SyncServiceTest {
 
     /**
      * Adds an operation while a response is being sent. Verifies that only the
-     * operations
-     * announced at the start are sent: later ones could be missing predecessors
-     * which were
-     * retrieved in the meantime.
+     * operations announced at the start are sent: later ones could be missing
+     * predecessors which were retrieved in the meantime.
      */
     @Test
     void onlyAnnouncedOperationsAreSent() {
@@ -273,10 +265,10 @@ public class SyncServiceTest {
     }
 
     /**
-     * The example of the section "Avoiding Gaps" in {@code doc/core-concepts.md}: while
-     * node b is sending its operations, it retrieves two operations of c, one of which
-     * is inserted before the position reached. Verifies that neither of them is sent,
-     * and that both are sent in response to the next request.
+     * The example of the section "Avoiding Gaps" in {@code doc/core-concepts.md}:
+     * while node b is sending its operations, it retrieves two operations of c, one
+     * of which is inserted before the position reached. Verifies that neither of
+     * them is sent, and that both are sent in response to the next request.
      */
     @Test
     void operationsInsertedWhileSendingLeaveNoGap() {
@@ -315,8 +307,8 @@ public class SyncServiceTest {
 
     /**
      * Retrieves more operations than are examined at once by the responding node,
-     * of which the
-     * first ones are known already. Verifies that all are received exactly once.
+     * of which the first ones are known already. Verifies that all are received
+     * exactly once.
      */
     @Test
     void largeLogIsSentInPages() {
@@ -339,11 +331,9 @@ public class SyncServiceTest {
 
     /**
      * Damages operations in the log of the responding node: a small one, and one
-     * which is
-     * written in several steps before it can be verified. Verifies that only the
-     * operations
-     * before it are kept, and that all are retrieved once the log has been
-     * repaired.
+     * which is written in several steps before it can be verified. Verifies that
+     * only the operations before it are kept, and that all are retrieved once the
+     * log has been repaired.
      */
     @Test
     void invalidSignatureEndsTransfer() throws Exception {
@@ -382,10 +372,8 @@ public class SyncServiceTest {
 
     /**
      * Retrieves operations from a peer which hosts the user, but violates the
-     * protocol. Verifies
-     * that each response is recognized as invalid, that nothing is stored, and that
-     * the node
-     * continues to work.
+     * protocol. Verifies that each response is recognized as invalid, that nothing
+     * is stored, and that the node continues to work.
      */
     @Test
     void protocolViolationsAreRejected() throws Exception {
@@ -464,10 +452,9 @@ public class SyncServiceTest {
 
     /**
      * Requests the operations from hosts which do not know the key of alice: one
-     * does not return
-     * a proof, the other one a proof made for another connection. Verifies that no
-     * data is sent,
-     * and that a host with a valid proof gets the data.
+     * does not return a proof, the other one a proof made for another connection.
+     * Verifies that no data is sent, and that a host with a valid proof gets the
+     * data.
      */
     @Test
     void operationsAreOnlySentToNodesHostingTheUser() throws Exception {
@@ -497,10 +484,9 @@ public class SyncServiceTest {
 
     /**
      * Requests operations from nodes which do not host the user, or do not have its
-     * data.
-     * Verifies the results. Then the user is imported on a node which was asked for
-     * it just
-     * before on the same connection. Verifies that its request is accepted at once.
+     * data. Verifies the results. Then the user is imported on a node which was
+     * asked for it just before on the same connection. Verifies that its request is
+     * accepted at once.
      */
     @Test
     void userImportedAfterChallengeIsAccepted() {
@@ -521,8 +507,7 @@ public class SyncServiceTest {
 
     /**
      * Starts a second transfer while the first one is running. Verifies that it is
-     * refused, and
-     * possible again afterwards.
+     * refused, and possible again afterwards.
      */
     @Test
     void onlyOneTransferAtATime() {

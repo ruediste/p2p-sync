@@ -1,10 +1,10 @@
 # STORAGE-02 — Concurrent FUSE and Sync Access
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | STORAGE-02 |
-| **Feature** | Storage / node state locking |
-| **Priority** | High |
+| Field        | Value                        |
+| ------------ | ---------------------------- |
+| **Test ID**  | STORAGE-02                   |
+| **Feature**  | Storage / node state locking |
+| **Priority** | High                         |
 
 ## Test Case Description
 

@@ -1,19 +1,19 @@
 package com.github.ruediste.p2psync.node;
 
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.CompletableFuture;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -149,8 +149,8 @@ public class NodeTest {
     }
 
     /**
-     * Fails before changing anything: by a validation, by a nested modification, and by
-     * an unknown user. Verifies that the node can still be used.
+     * Fails before changing anything: by a validation, by a nested modification,
+     * and by an unknown user. Verifies that the node can still be used.
      */
     @Test
     void failedValidationDoesNotBlockTheNode() {
@@ -167,9 +167,10 @@ public class NodeTest {
     }
 
     /**
-     * Fails after creating a contact, after only allocating an id, and while committing.
-     * Verifies that the node cannot be used afterwards and stops its network, and that
-     * the state before the modification is available after a restart.
+     * Fails after creating a contact, after only allocating an id, and while
+     * committing. Verifies that the node cannot be used afterwards and stops its
+     * network, and that the state before the modification is available after a
+     * restart.
      */
     @Test
     void failureAfterAChangeBlocksTheNode() throws Exception {
@@ -288,9 +289,9 @@ public class NodeTest {
     /**
      * Creates a user and imports one exported from another node. Verifies the
      * created user has a USER sync unit, while that of the imported user is not
-     * available (it has to be joined from a node hosting the user), so accessing its
-     * contacts fails, and no operations can be recorded. Removing and re-importing a
-     * created user also leaves it without an available sync unit.
+     * available (it has to be joined from a node hosting the user), so accessing
+     * its contacts fails, and no operations can be recorded. Removing and
+     * re-importing a created user also leaves it without an available sync unit.
      */
     @Test
     void syncUnitOfImportedUserHasToBeJoined() {
@@ -360,8 +361,8 @@ public class NodeTest {
     @Test
     void removingUserRemovesSyncUnit() {
         var alice = node.createUser("Alice");
-        node.modify(() -> node.userSyncUnit(alice)
-                .contacts.create(ContactProto.newBuilder().setFirstName("Bob").build()));
+        node.modify(
+                () -> node.userSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Bob").build()));
         var id = UserSyncUnit.syncUnitId(alice);
         assertTrue(node.nodeState.syncUnitTree.contains(id));
 

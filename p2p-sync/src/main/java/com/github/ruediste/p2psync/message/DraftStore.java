@@ -25,10 +25,10 @@ import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
-import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage;
-import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
+import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
 import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
@@ -41,7 +41,10 @@ import com.google.protobuf.Empty;
  * drafts sent.
  */
 final class DraftStore {
-    /** The part of a draft containing the text, of an attachment containing the file, and of the operations. */
+    /**
+     * The part of a draft containing the text, of an attachment containing the
+     * file, and of the operations.
+     */
     private static final int CONTENT_PART = 1;
 
     static final BlobPartMap.Config<ShortGuid> BLOBS_CONFIG = new BlobPartMap.Config<>(Area.META, ShortGuid.KEY_TYPE);
@@ -66,9 +69,9 @@ final class DraftStore {
     /** The drafts by the time of the last change. */
     final BTree<OutgoingKey, Empty> times;
     /**
-     * Part 0 is the {@link DraftAttachmentProto}, part 1 the content of a file. Also
-     * contains the files removed from their draft, as an operation of another node
-     * sending the draft with the file might arrive later.
+     * Part 0 is the {@link DraftAttachmentProto}, part 1 the content of a file.
+     * Also contains the files removed from their draft, as an operation of another
+     * node sending the draft with the file might arrive later.
      */
     final TypedBlobPartMap<ShortGuid, DraftAttachmentProto> attachments;
 
@@ -118,8 +121,8 @@ final class DraftStore {
     }
 
     /**
-     * Checks that an attachment can be added to a draft. Several nodes can exceed the
-     * limit together, the draft cannot be sent in this case.
+     * Checks that an attachment can be added to a draft. Several nodes can exceed
+     * the limit together, the draft cannot be sent in this case.
      *
      * @throws NoSuchElementException   if the draft does not exist
      * @throws IllegalArgumentException if the draft has too many attachments
@@ -178,7 +181,10 @@ final class DraftStore {
         partialMessages.copyFrom(drafts, existing(draftId), CONTENT_PART, partialMessage, Message.TEXT_PART);
     }
 
-    /** Reads from an attached file, even if it was removed from the draft in the meantime. */
+    /**
+     * Reads from an attached file, even if it was removed from the draft in the
+     * meantime.
+     */
     byte[] readFile(FullGuid attachmentId, long offset, int length) {
         return attachments.read(existing(attachmentId), CONTENT_PART, offset, length);
     }
@@ -311,7 +317,8 @@ final class DraftStore {
             return;
         attachments.writeObject(id, DraftAttachmentProto.newBuilder().setDraftId(add.getDraftId())
                 .setAttachment(add.getAttachment())
-                // The draft was deleted concurrently, but the author might have sent it with this file
+                // The draft was deleted concurrently, but the author might have sent it with
+                // this file
                 .setRemoved(draft == null).build());
         if (isFile)
             attachments.copyFrom(operationParts, timestamp, CONTENT_PART, id, CONTENT_PART);
@@ -348,7 +355,10 @@ final class DraftStore {
         remove(id, draft);
     }
 
-    /** Removes an attachment from the view, but keeps the content of a file. See {@link #attachments}. */
+    /**
+     * Removes an attachment from the view, but keeps the content of a file. See
+     * {@link #attachments}.
+     */
     private void hide(ShortGuid id, DraftAttachmentProto attachment) {
         if (attachment.getAttachment().hasFile())
             attachments.writeObject(id, attachment.toBuilder().setRemoved(true).build());

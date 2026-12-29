@@ -10,8 +10,8 @@ import com.google.protobuf.ByteString;
  * structure.
  * <p>
  * The prefix is derived from the name of the constant, for example
- * {@code p2p-sync:user-proof:v1:}. This makes the prefixes unique, and none is a
- * prefix of another one. Renaming a constant invalidates the existing
+ * {@code p2p-sync:user-proof:v1:}. This makes the prefixes unique, and none is
+ * a prefix of another one. Renaming a constant invalidates the existing
  * signatures.
  */
 public enum SignatureDomain {

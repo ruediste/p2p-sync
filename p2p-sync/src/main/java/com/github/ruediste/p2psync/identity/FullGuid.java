@@ -5,14 +5,14 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 
-import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.github.ruediste.p2psync.proto.Sync.GuidProto;
+import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.google.protobuf.ByteString;
 
 /**
- * A full entity id consisting of a 32-byte {@link AuthorId} followed by an 8-byte
- * counter. The byte representation is the 40-byte big-endian encoding stored in
- * user operations and file-tree state.
+ * A full entity id consisting of a 32-byte {@link AuthorId} followed by an
+ * 8-byte counter. The byte representation is the 40-byte big-endian encoding
+ * stored in user operations and file-tree state.
  */
 public final class FullGuid {
     public static final int LENGTH = AuthorId.LENGTH + Long.BYTES;
@@ -67,7 +67,9 @@ public final class FullGuid {
         return counter;
     }
 
-    /** @throws IllegalArgumentException if the id is missing or has the wrong length */
+    /**
+     * @throws IllegalArgumentException if the id is missing or has the wrong length
+     */
     public static FullGuid fromProto(GuidProto proto) {
         return fromBytes(proto.getData().toByteArray());
     }

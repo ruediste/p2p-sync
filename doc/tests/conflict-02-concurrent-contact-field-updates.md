@@ -1,10 +1,10 @@
 # CONFLICT-02 — Concurrent Contact Field Updates
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | CONFLICT-02 |
-| **Feature** | Conflict resolution / per-field contact updates |
-| **Priority** | High |
+| Field        | Value                                           |
+| ------------ | ----------------------------------------------- |
+| **Test ID**  | CONFLICT-02                                     |
+| **Feature**  | Conflict resolution / per-field contact updates |
+| **Priority** | High                                            |
 
 ## Test Case Description
 
@@ -38,7 +38,7 @@ replication, and that updates to the same field resolve deterministically.
 6. Inspect contact `bob` on the **Contacts** page of both nodes, without leaving the page in
    between.
 
-7. Repeat the test with both nodes changing the *same* field to different values.
+7. Repeat the test with both nodes changing the _same_ field to different values.
 
 ## Expected Result
 

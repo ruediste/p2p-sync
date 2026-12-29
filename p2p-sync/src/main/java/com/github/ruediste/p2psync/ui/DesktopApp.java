@@ -1,11 +1,11 @@
 package com.github.ruediste.p2psync.ui;
 
-import java.awt.Container;
 import java.awt.AWTException;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
@@ -25,17 +25,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import javax.swing.JScrollBar;
-import javax.swing.JList;
-import javax.swing.JComboBox;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JScrollBar;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
@@ -205,7 +205,9 @@ public final class DesktopApp implements AutoCloseable {
             showPage(currentPage == null ? OverviewPage.NAME : UsersPage.NAME);
     }
 
-    /** Shows the number of unread messages of the current user in the navigation. */
+    /**
+     * Shows the number of unread messages of the current user in the navigation.
+     */
     private void unreadChanged(int count) {
         JButton button = navButtons.get(MessagesPage.NAME);
         if (button != null)
@@ -254,7 +256,9 @@ public final class DesktopApp implements AutoCloseable {
         return nav;
     }
 
-    /** Shows the current user; clicking it opens the users page to switch the user. */
+    /**
+     * Shows the current user; clicking it opens the users page to switch the user.
+     */
     private JPanel buildCurrentUser() {
         JPanel panel = new JPanel();
         panel.setName("currentUserPanel");
@@ -424,7 +428,10 @@ public final class DesktopApp implements AutoCloseable {
             current.dispose();
     }
 
-    /** Saves unsaved input of the shown page, such as a draft. Must be called on the EDT. */
+    /**
+     * Saves unsaved input of the shown page, such as a draft. Must be called on the
+     * EDT.
+     */
     public void saveInput() {
         if (currentPage != null)
             pages.get(currentPage).saveInput();

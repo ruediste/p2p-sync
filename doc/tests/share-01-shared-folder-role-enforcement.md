@@ -1,10 +1,10 @@
 # SHARE-01 — Shared Folder Role Enforcement
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | SHARE-01 |
-| **Feature** | SyncUnit authorization / roles |
-| **Priority** | High |
+| Field        | Value                          |
+| ------------ | ------------------------------ |
+| **Test ID**  | SHARE-01                       |
+| **Feature**  | SyncUnit authorization / roles |
+| **Priority** | High                           |
 
 ## Test Case Description
 

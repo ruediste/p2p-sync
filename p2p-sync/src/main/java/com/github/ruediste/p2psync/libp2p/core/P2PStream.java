@@ -6,17 +6,19 @@ import java.util.Optional;
 import com.github.ruediste.p2psync.libp2p.mux.MuxerSession;
 
 /**
- * A single logical P2P stream: the {@link P2PInputStream}/{@link P2POutputStream} pair for it,
- * plus whether this side is the one that opened/dialed it (the _initiator_) or the one that
+ * A single logical P2P stream: the
+ * {@link P2PInputStream}/{@link P2POutputStream} pair for it, plus whether this
+ * side is the one that opened/dialed it (the _initiator_) or the one that
  * accepted it (the _responder_).
  *
  * <p>
- * This is the unit multistream-select negotiates on (see {@code multistream.Multistream}): a
- * whole connection's raw/Noise-encrypted streams before security/muxer negotiation, or a
- * single Yamux stream's streams for per-application-protocol negotiation. Bundling the
- * initiator/responder flag together with the streams themselves (rather than passing it around
- * as a separate {@code boolean}) means a single negotiate call can pick the
- * right negotiation role on its own — see {@code doc/transport-streams-threading.md}.
+ * This is the unit multistream-select negotiates on (see
+ * {@code multistream.Multistream}): a whole connection's raw/Noise-encrypted
+ * streams before security/muxer negotiation, or a single Yamux stream's streams
+ * for per-application-protocol negotiation. Bundling the initiator/responder
+ * flag together with the streams themselves (rather than passing it around as a
+ * separate {@code boolean}) means a single negotiate call can pick the right
+ * negotiation role on its own — see {@code doc/transport-streams-threading.md}.
  */
 public final class P2PStream implements Closeable {
 
@@ -85,8 +87,8 @@ public final class P2PStream implements Closeable {
     }
 
     /**
-     * Closes both the input and output stream. If both throw, the first exception is thrown
-     * with the second added as a suppressed exception (matching the usual
+     * Closes both the input and output stream. If both throw, the first exception
+     * is thrown with the second added as a suppressed exception (matching the usual
      * try-with-resources/{@code Closeable} convention).
      */
     @Override

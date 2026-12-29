@@ -69,7 +69,9 @@ public final class YamuxSession implements MuxerSession {
         Thread.ofVirtual().name("yamux-reader").start(this::readerLoop);
     }
 
-    /** The authenticated remote peer, empty if the underlying stream is not secured. */
+    /**
+     * The authenticated remote peer, empty if the underlying stream is not secured.
+     */
     public Optional<RemotePeer> getRemotePeer() {
         return remotePeer;
     }

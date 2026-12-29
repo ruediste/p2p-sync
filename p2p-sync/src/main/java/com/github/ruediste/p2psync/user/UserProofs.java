@@ -38,7 +38,10 @@ public final class UserProofs {
                 throw new IllegalArgumentException("The nonce must contain " + NONCE_LENGTH + " bytes");
         }
 
-        /** The signed data without the domain. All fields have a fixed length, so the encoding is unambiguous. */
+        /**
+         * The signed data without the domain. All fields have a fixed length, so the
+         * encoding is unambiguous.
+         */
         private ByteString signedData(UserId userId) {
             return ByteString.copyFrom(channelBinding)
                     .concat(ByteString.copyFrom(verifier.bytes()))
@@ -65,7 +68,8 @@ public final class UserProofs {
      */
     public static UserId verify(Context context, UserProofProto proof) {
         UserId userId = UserId.fromPublicKey(PubKey.from(proof.getUserPublicKey().getData().toByteArray()));
-        UserSignatures.verify(SignatureDomain.USER_PROOF, context.signedData(userId), proof.getUserPublicKey(), proof.getSignature(),
+        UserSignatures.verify(SignatureDomain.USER_PROOF, context.signedData(userId), proof.getUserPublicKey(),
+                proof.getSignature(),
                 userId);
         return userId;
     }

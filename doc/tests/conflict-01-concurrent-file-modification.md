@@ -1,10 +1,10 @@
 # CONFLICT-01 — Concurrent File Modification
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | CONFLICT-01 |
-| **Feature** | Conflict resolution / deterministic ordering |
-| **Priority** | High |
+| Field        | Value                                        |
+| ------------ | -------------------------------------------- |
+| **Test ID**  | CONFLICT-01                                  |
+| **Feature**  | Conflict resolution / deterministic ordering |
+| **Priority** | High                                         |
 
 ## Test Case Description
 

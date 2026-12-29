@@ -353,7 +353,9 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         return addSlot(new RefSlot());
     }
 
-    /** Adds a slot. Public, so a part of the slots can be defined by another class. */
+    /**
+     * Adds a slot. Public, so a part of the slots can be defined by another class.
+     */
     public RefSlot refSlot(BTreeConfig<?, ?> treeConfig) {
         return refSlot(treeConfig.blockType);
     }

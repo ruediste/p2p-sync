@@ -13,8 +13,8 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
  * The protocol notifying another node that a sync unit has changed, see
- * {@code doc/core-concepts.md}. This is only a hint: the operations are retrieved
- * by the notified node using the {@link SyncProtocol}.
+ * {@code doc/core-concepts.md}. This is only a hint: the operations are
+ * retrieved by the notified node using the {@link SyncProtocol}.
  */
 public final class UnitChangedProtocol extends RequestProtocol<UnitChangedProto> {
     public static final String PROTOCOL = "/p2p-sync/unit-changed/1.0.0";

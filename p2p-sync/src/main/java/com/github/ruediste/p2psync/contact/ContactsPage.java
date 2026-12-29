@@ -43,8 +43,9 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
  * The contact list of the current user as a master-detail view: the contacts
  * are listed on the left, the selected contact is edited on the right. "New
  * contact" switches the detail to an empty form for adding a contact. Each
- * change is recorded as an operation signed by the current user. Changes of other nodes
- * are shown immediately, but do not replace what has been entered and not saved yet.
+ * change is recorded as an operation signed by the current user. Changes of
+ * other nodes are shown immediately, but do not replace what has been entered
+ * and not saved yet.
  */
 public final class ContactsPage extends Page {
     public static final String NAME = "contacts";
@@ -233,7 +234,10 @@ public final class ContactsPage extends Page {
             showContact(contacts.get(0));
     }
 
-    /** Offers to add the contact in the form again, after it was deleted by another node. */
+    /**
+     * Offers to add the contact in the form again, after it was deleted by another
+     * node.
+     */
     private void showDeleted() {
         selected = null;
         showNewHeader();
@@ -359,13 +363,19 @@ public final class ContactsPage extends Page {
         }
     }
 
-    /** Reads from the USER sync unit of the current user while holding the node lock. */
+    /**
+     * Reads from the USER sync unit of the current user while holding the node
+     * lock.
+     */
     private <T> T read(Function<UserSyncUnit, T> reader) {
         UserId user = actions.currentUser();
         return actions.node.read(() -> reader.apply(actions.node.userSyncUnit(user)));
     }
 
-    /** Modifies the USER sync unit of the current user while holding the node lock, then saves the node. */
+    /**
+     * Modifies the USER sync unit of the current user while holding the node lock,
+     * then saves the node.
+     */
     private <T> T modify(Function<UserSyncUnit, T> modification) {
         UserId user = actions.currentUser();
         return actions.node.modify(() -> modification.apply(actions.node.userSyncUnit(user)));
@@ -384,7 +394,9 @@ public final class ContactsPage extends Page {
         final JTextArea notes = Theme.textArea(4, 10);
         final JPanel panel = new JPanel(new GridBagLayout());
         private final List<JTextComponent> fields = List.of(firstName, lastName, email, phone, userId, notes);
-        /** The stored values the user has seen, to find out what has been entered since. */
+        /**
+         * The stored values the user has seen, to find out what has been entered since.
+         */
         private ContactProto shown = ContactProto.getDefaultInstance();
         /** The text of each field for {@link #shown}. */
         private List<String> shownTexts = texts(shown);

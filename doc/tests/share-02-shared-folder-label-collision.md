@@ -1,10 +1,10 @@
 # SHARE-02 — Shared Folder Label Collision
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | SHARE-02 |
-| **Feature** | Shared folder / combined root view labels |
-| **Priority** | Medium |
+| Field        | Value                                     |
+| ------------ | ----------------------------------------- |
+| **Test ID**  | SHARE-02                                  |
+| **Feature**  | Shared folder / combined root view labels |
+| **Priority** | Medium                                    |
 
 ## Test Case Description
 

@@ -30,11 +30,11 @@ import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
-import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
+import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.IntSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
-import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
 import com.github.ruediste.p2psync.sync.OperationList;
 import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
@@ -49,8 +49,8 @@ import com.google.protobuf.InvalidProtocolBufferException;
  */
 public final class MessageStore {
     /** Configuration of the outbox and sent trees. */
-    static final BlobPartMap.Config<OutgoingKey> OUTGOING_CONFIG =
-            new BlobPartMap.Config<>(Area.META, OutgoingKey.KEY_TYPE);
+    static final BlobPartMap.Config<OutgoingKey> OUTGOING_CONFIG = new BlobPartMap.Config<>(Area.META,
+            OutgoingKey.KEY_TYPE);
 
     static final BTreeConfig<ShortGuid, OutgoingIndexEntryProto> OUTGOING_INDEX_CONFIG = BTreeConfig.create(
             Area.META,
@@ -64,7 +64,10 @@ public final class MessageStore {
             MessageKey.KEY_TYPE,
             InboxIndexEntryProto.parser());
 
-    /** The slots of a block referencing the messages and drafts of the current state. */
+    /**
+     * The slots of a block referencing the messages and drafts of the current
+     * state.
+     */
     public static final class Slots {
         private final RefSlot outbox;
         private final RefSlot sent;
@@ -89,7 +92,10 @@ public final class MessageStore {
     private final UserId owner;
     private final ShortAuthorIdMap shortAuthorIds;
     private final OperationList operations;
-    /** The messages to be delivered, by send time. Never contains messages to the owner. */
+    /**
+     * The messages to be delivered, by send time. Never contains messages to the
+     * owner.
+     */
     final TypedBlobPartMap<OutgoingKey, MessageProto> outbox;
     /** The delivered messages, by send time. */
     final TypedBlobPartMap<OutgoingKey, MessageProto> sent;
@@ -167,8 +173,8 @@ public final class MessageStore {
     }
 
     /**
-     * Sends a draft by authoring a {@code MESSAGE_SEND} operation, which removes the
-     * draft and puts the message into the outbox until
+     * Sends a draft by authoring a {@code MESSAGE_SEND} operation, which removes
+     * the draft and puts the message into the outbox until
      * {@link #markDelivered(MessageReceipt)} is called. A message to the owner is
      * delivered to the inbox at once instead.
      *
@@ -210,8 +216,8 @@ public final class MessageStore {
      * The messages which have to be delivered, latest first. Never contains
      * messages to the owner.
      *
-     * @param before only return messages before this one, {@code null} to start with
-     *               the latest
+     * @param before only return messages before this one, {@code null} to start
+     *               with the latest
      * @param limit  the maximum number of messages returned
      */
     public List<Message> outbox(MessageCursor before, int limit) {
@@ -228,7 +234,9 @@ public final class MessageStore {
         return page(OutgoingKey.of(after, shortAuthorIds), limit, outbox::higherKey, key -> load(outbox, key));
     }
 
-    /** The delivered messages, latest first. For the parameters see {@link #outbox}. */
+    /**
+     * The delivered messages, latest first. For the parameters see {@link #outbox}.
+     */
     public List<SentMessage> sent(MessageCursor before, int limit) {
         return page(OutgoingKey.of(before, shortAuthorIds), limit, sent::lowerKey, key -> {
             MessageProto object = sent.readObject(key);
@@ -350,9 +358,9 @@ public final class MessageStore {
      *
      * @param operation   see {@link #receiveOperation(MessageProto, long)}
      * @param contentHash the hash of the operation, {@code null} to calculate it
-     * @return the receipt, or a rejection if the message is not addressed to the owner,
-     *         sent by the owner, or does not match its parts. Nothing is changed in the
-     *         latter case.
+     * @return the receipt, or a rejection if the message is not addressed to the
+     *         owner, sent by the owner, or does not match its parts. Nothing is
+     *         changed in the latter case.
      */
     ReceiveResult receive(MessageKey key, ByteString operation, byte[] contentHash) {
         if (receipt(key) == null) {
@@ -391,7 +399,10 @@ public final class MessageStore {
                 .build());
     }
 
-    /** Marks a message of the inbox as read. Does nothing if it is missing or read already. */
+    /**
+     * Marks a message of the inbox as read. Does nothing if it is missing or read
+     * already.
+     */
     public void markRead(MessageKey key) {
         InboxIndexEntryProto entry = inboxIndex.get(key);
         if (entry == null || entry.getState() != InboxStateProto.UNREAD)
@@ -484,7 +495,9 @@ public final class MessageStore {
         return true;
     }
 
-    /** Whether the text and the files exist and have the size given in the message. */
+    /**
+     * Whether the text and the files exist and have the size given in the message.
+     */
     private static <K> boolean hasContent(BlobPartMap<K> parts, K key, Message message) {
         return hasDataParts(parts, key, message.lastPart())
                 && message.files().stream().allMatch(file -> parts.length(key, file.part()) == file.size());
@@ -495,9 +508,9 @@ public final class MessageStore {
         return dataParts.equals(IntStream.rangeClosed(1, lastPart).boxed().toList());
     }
 
-    // The signature of a message is not verified when applying an operation, as this
-    // would require reading all parts. The content is covered by the signatures of the
-    // operations.
+    // The signature of a message is not verified when applying an operation, as
+    // this would require reading all parts. The content is covered by the
+    // signatures of the operations.
 
     private void applyMessageSend(TimestampP2P timestamp, MessageSendOperationProto send) {
         Message message = Message.fromProto(send.getMessage(), "");

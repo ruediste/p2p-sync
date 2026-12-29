@@ -14,19 +14,22 @@ import com.github.ruediste.p2psync.libp2p.core.P2POutputStream;
  *
  * <p>
  * Ported from the framing upstream builds out of Netty's
- * {@code ProtobufVarint32LengthFieldPrepender}/{@code LimitedProtobufVarint32FrameDecoder} +
- * {@code StringEncoder}/{@code StringDecoder} + {@code StringSuffixCodec('\n')}. Here it's just
- * a couple of methods operating directly on {@link P2PInputStream}/{@link P2POutputStream} —
- * no frame-decoder/pipeline framework needed since these are already blocking streams.
+ * {@code ProtobufVarint32LengthFieldPrepender}/{@code LimitedProtobufVarint32FrameDecoder}
+ * + {@code StringEncoder}/{@code StringDecoder} +
+ * {@code StringSuffixCodec('\n')}. Here it's just a couple of methods operating
+ * directly on {@link P2PInputStream}/{@link P2POutputStream} — no
+ * frame-decoder/pipeline framework needed since these are already blocking
+ * streams.
  *
  * <p>
- * The varint length prefix is decoded one byte at a time via {@link P2PInputStream#read()}
- * (stopping as soon as the continuation bit is clear); the fixed-length string body afterwards
- * is read with {@link P2PInputStream#readFully(byte[])}. Neither method declares a checked
- * exception, matching {@link P2PInputStream}/{@link P2POutputStream}: a genuine I/O failure
- * (premature EOF) surfaces as {@link UncheckedIOException}; a malformed/oversized message is a
- * protocol violation and surfaces as a plain {@link RuntimeException} (no bespoke exception
- * hierarchy).
+ * The varint length prefix is decoded one byte at a time via
+ * {@link P2PInputStream#read()} (stopping as soon as the continuation bit is
+ * clear); the fixed-length string body afterwards is read with
+ * {@link P2PInputStream#readFully(byte[])}. Neither method declares a checked
+ * exception, matching {@link P2PInputStream}/{@link P2POutputStream}: a genuine
+ * I/O failure (premature EOF) surfaces as {@link UncheckedIOException}; a
+ * malformed/oversized message is a protocol violation and surfaces as a plain
+ * {@link RuntimeException} (no bespoke exception hierarchy).
  */
 public final class MultistreamFraming {
 

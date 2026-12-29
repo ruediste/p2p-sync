@@ -12,8 +12,8 @@ import com.google.protobuf.MessageLite;
 import com.google.protobuf.Parser;
 
 /**
- * Transfers protobuf messages over a stream, each preceded by its length (4 bytes, big
- * endian). Used by all protocols exchanging data between nodes.
+ * Transfers protobuf messages over a stream, each preceded by its length (4
+ * bytes, big endian). Used by all protocols exchanging data between nodes.
  */
 public final class MessageFraming {
     static final int MAX_MESSAGE_BYTES = 1024 * 1024 + 16 * 1024;

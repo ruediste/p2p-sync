@@ -18,9 +18,9 @@ import com.google.protobuf.ByteString;
 /**
  * The partial messages of a {@link UserSyncUnit}, see {@code doc/messages.md}:
  * data which is kept here until it is complete and an operation takes it over.
- * This is the text or a file the owner is adding to a draft, the text of a draft
- * being sent, or a message being received. Large data is written chunk by chunk.
- * Local to the node, not part of the replicated state.
+ * This is the text or a file the owner is adding to a draft, the text of a
+ * draft being sent, or a message being received. Large data is written chunk by
+ * chunk. Local to the node, not part of the replicated state.
  */
 public final class PartialMessageStore {
     static final BlobPartMap.Config<MessageKey> MESSAGES_CONFIG = new BlobPartMap.Config<>(Area.META,

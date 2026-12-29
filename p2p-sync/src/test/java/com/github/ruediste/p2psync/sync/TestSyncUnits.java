@@ -7,17 +7,21 @@ import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.storage.SlotBlock;
-
 import com.google.protobuf.MessageLite;
 
-/** Gives tests in other packages access to internals of sync units, and transfers operations between them. */
+/**
+ * Gives tests in other packages access to internals of sync units, and
+ * transfers operations between them.
+ */
 public final class TestSyncUnits {
     private static final int CHUNK_SIZE = 100_000;
 
     private TestSyncUnits() {
     }
 
-    /** All operations of a unit in order, including those which are not merged yet. */
+    /**
+     * All operations of a unit in order, including those which are not merged yet.
+     */
     public static List<TimestampP2P> operations(OperationBasedSyncUnit<?> unit) {
         var result = new ArrayList<TimestampP2P>();
         unit.operations.log.forEach(result::add);
@@ -25,7 +29,8 @@ public final class TestSyncUnits {
     }
 
     /**
-     * Transfers the complete operations which the target is missing, without merging them.
+     * Transfers the complete operations which the target is missing, without
+     * merging them.
      *
      * @param limit the maximum number of operations
      * @return the number of operations transferred
@@ -47,7 +52,8 @@ public final class TestSyncUnits {
     }
 
     /**
-     * Verifies an operation after its data has been transferred, and completes or discards it.
+     * Verifies an operation after its data has been transferred, and completes or
+     * discards it.
      *
      * @return whether the operation is valid
      */
@@ -93,7 +99,10 @@ public final class TestSyncUnits {
         return result;
     }
 
-    /** Evaluates the reader while the unit contains the state of a snapshot. It must not change the unit. */
+    /**
+     * Evaluates the reader while the unit contains the state of a snapshot. It must
+     * not change the unit.
+     */
     public static <S extends SlotBlock<S>, T> T readSnapshot(
             OperationBasedSyncUnit<S> unit, TimestampP2P snapshot, Supplier<T> reader) {
         S current = unit.currentState();
@@ -106,8 +115,9 @@ public final class TestSyncUnits {
     }
 
     /**
-     * Applies an operation to the current state, without adding it to the operations
-     * of the unit. Used to test how operations are applied independent of merging.
+     * Applies an operation to the current state, without adding it to the
+     * operations of the unit. Used to test how operations are applied independent
+     * of merging.
      */
     public static void apply(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp, MessageLite operation) {
         unit.markChanged();

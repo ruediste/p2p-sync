@@ -1,10 +1,10 @@
 # STORAGE-01 — Large File Handling (Inline vs. Extent)
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | STORAGE-01 |
-| **Feature** | Storage engine / `FileTree` |
-| **Priority** | Medium |
+| Field        | Value                       |
+| ------------ | --------------------------- |
+| **Test ID**  | STORAGE-01                  |
+| **Feature**  | Storage engine / `FileTree` |
+| **Priority** | Medium                      |
 
 ## Test Case Description
 

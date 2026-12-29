@@ -293,8 +293,7 @@ public class DataStorage implements Closeable {
     /**
      * The deferred free blocks store all blocks which are not used anymore, but
      * have been used in the last transaction. They are persisted to disk and added
-     * back
-     * to the free space tree at the beginning of the next transaction.
+     * back to the free space tree at the beginning of the next transaction.
      * 
      * The blocks are stored as a linked list, with each block pointing to the next
      * one. Only the head of the list is kept in memory. The lists are stored in
@@ -325,9 +324,8 @@ public class DataStorage implements Closeable {
 
     /**
      * While removing the {@link #pendingFreeTreeRemovals} from the free trees,
-     * callbacks use it to detect in-flight
-     * blocks. When they become free during the removal process, they are added to
-     * the {@link #putBackBlocksToFreeTree}.
+     * callbacks use it to detect in-flight blocks. When they become free during the
+     * removal process, they are added to the {@link #putBackBlocksToFreeTree}.
      */
     EnumMap<Area, HashSet<Long>> blocksBeingRemovedFromFreeTree = new EnumMap<>(Area.class);
 
@@ -376,8 +374,9 @@ public class DataStorage implements Closeable {
     final HashMap<Long, ModifiedBlock> modifiedBlocks = new HashMap<>();
 
     /**
-     * Committed blocks which have been replaced in {@link RefMode#TRANSFER} mode. Their references have been moved to the new
-     * version, so freeing them must not release their references again.
+     * Committed blocks which have been replaced in {@link RefMode#TRANSFER} mode.
+     * Their references have been moved to the new version, so freeing them must not
+     * release their references again.
      */
     final HashSet<Long> referencesTransferred = new HashSet<>();
 
@@ -632,10 +631,10 @@ public class DataStorage implements Closeable {
     }
 
     /**
-     * Frees a block immediately which was written in the current transaction and has
-     * never been referenced, including its references to other blocks. Without this,
-     * it would be freed at commit. Use {@link #decrementRefCount} to drop a reference
-     * to a block instead. Does nothing if the offset is zero.
+     * Frees a block immediately which was written in the current transaction and
+     * has never been referenced, including its references to other blocks. Without
+     * this, it would be freed at commit. Use {@link #decrementRefCount} to drop a
+     * reference to a block instead. Does nothing if the offset is zero.
      *
      * @throws IllegalStateException if the block was not written in the current
      *                               transaction, or if it is referenced. Nothing is
@@ -655,7 +654,9 @@ public class DataStorage implements Closeable {
         freeUnreferencedAllocatedBlock(ref);
     }
 
-    /** Frees a block allocated in the current transaction with a ref count of zero. */
+    /**
+     * Frees a block allocated in the current transaction with a ref count of zero.
+     */
     private void freeUnreferencedAllocatedBlock(BlockRef ref) {
         releaseReferencedBlocks(ref.blockOffset(), ref.type());
         freeAllocatedBlock(ref.blockOffset(), ref.type().area);
@@ -1081,9 +1082,9 @@ public class DataStorage implements Closeable {
     }
 
     /**
-     * Increases whenever blocks are written, allocated or freed, or references to them
-     * change. Allows to find out whether something was changed in the meantime, not how
-     * much.
+     * Increases whenever blocks are written, allocated or freed, or references to
+     * them change. Allows to find out whether something was changed in the
+     * meantime, not how much.
      */
     public long changeCount() {
         return changeCount;

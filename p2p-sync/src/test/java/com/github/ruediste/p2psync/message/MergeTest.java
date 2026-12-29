@@ -43,9 +43,10 @@ import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
- * Tests merging the operations of several nodes hosting the same user. There is no network:
- * the operations are transferred directly between the sync units. The state of the nodes is
- * compared using a textual description of all contacts, drafts and messages.
+ * Tests merging the operations of several nodes hosting the same user. There is
+ * no network: the operations are transferred directly between the sync units.
+ * The state of the nodes is compared using a textual description of all
+ * contacts, drafts and messages.
  */
 public class MergeTest {
     @TempDir
@@ -104,7 +105,10 @@ public class MergeTest {
             return node.modify(() -> TestSyncUnits.merge(unit()));
         }
 
-        /** Continues the current merge or starts one. Returns whether there are more operations to merge. */
+        /**
+         * Continues the current merge or starts one. Returns whether there are more
+         * operations to merge.
+         */
         boolean mergeNext(int maxOperations) {
             if (merger == null)
                 merger = unit().startMerge();
@@ -136,14 +140,18 @@ public class MergeTest {
             return node.read(this::describe);
         }
 
-        /** Describes the state. The order of the lines does not depend on the node-local short ids. */
+        /**
+         * Describes the state. The order of the lines does not depend on the node-local
+         * short ids.
+         */
         private String describe() {
             var lines = new ArrayList<String>();
             var ids = unit().shortAuthorIds;
             unit().contacts.list().forEach(contact -> lines.add("contact " + contact));
             MessageStore store = messages();
             for (var key : store.outbox)
-                lines.add("outbox " + key.sentAtMillis() + " " + ids.toFull(key.messageId()) + parts(store.outbox, key));
+                lines.add(
+                        "outbox " + key.sentAtMillis() + " " + ids.toFull(key.messageId()) + parts(store.outbox, key));
             for (var key : store.sent)
                 lines.add("sent " + key.sentAtMillis() + " " + ids.toFull(key.messageId()) + parts(store.sent, key));
             for (var key : store.inbox)
@@ -204,7 +212,10 @@ public class MergeTest {
         return list.get(random.nextInt(list.size()));
     }
 
-    /** Performs a random change as a user would do. Can have no effect, for example if there are no drafts. */
+    /**
+     * Performs a random change as a user would do. Can have no effect, for example
+     * if there are no drafts.
+     */
     private void change(Replica replica, Random random) throws Exception {
         Node node = replica.node;
         MessageStore store = replica.messages();
@@ -249,7 +260,8 @@ public class MergeTest {
                 var withAttachments = drafts.stream().filter(draft -> !draft.attachments().isEmpty()).toList();
                 if (!withAttachments.isEmpty()) {
                     var draft = pick(random, withAttachments);
-                    node.modify(() -> store.drafts.removeAttachment(draft.id(), pick(random, draft.attachments()).id()));
+                    node.modify(
+                            () -> store.drafts.removeAttachment(draft.id(), pick(random, draft.attachments()).id()));
                 }
             }
             case 10 -> {
@@ -274,7 +286,8 @@ public class MergeTest {
                 if (!outbox.isEmpty()) {
                     var key = pick(random, outbox).key();
                     if (random.nextInt(3) > 0)
-                        node.modify(() -> store.markDelivered(MessageReceipt.create(key, random.nextInt(1000), bobKey)));
+                        node.modify(
+                                () -> store.markDelivered(MessageReceipt.create(key, random.nextInt(1000), bobKey)));
                     else
                         node.modify(() -> store.deleteOutgoingMessage(key.messageId()));
                 }
@@ -283,14 +296,16 @@ public class MergeTest {
     }
 
     /**
-     * Three nodes perform random changes. In between, they retrieve a random number of
-     * operations from each other, merge all or some of them or continue without merging, and
-     * restart. In the end, all operations are exchanged in a different order for each node.
+     * Three nodes perform random changes. In between, they retrieve a random number
+     * of operations from each other, merge all or some of them or continue without
+     * merging, and restart. In the end, all operations are exchanged in a different
+     * order for each node.
      *
      * <p>
-     * Verifies that all nodes have the same state. A further node applies all operations one
-     * by one in their final order, thus without reverting. Its state after each operation has
-     * to match the snapshots of the other nodes: they must not be affected by later changes.
+     * Verifies that all nodes have the same state. A further node applies all
+     * operations one by one in their final order, thus without reverting. Its state
+     * after each operation has to match the snapshots of the other nodes: they must
+     * not be affected by later changes.
      */
     @Tag("integration")
     @ParameterizedTest
@@ -350,9 +365,9 @@ public class MergeTest {
     // ------------------------------------------------------------------
 
     /**
-     * Two nodes change different fields and the same field of a contact, and link two contacts
-     * to the same user. Verifies that the changes of different fields survive, and that the
-     * same one of the conflicting changes wins on both nodes.
+     * Two nodes change different fields and the same field of a contact, and link
+     * two contacts to the same user. Verifies that the changes of different fields
+     * survive, and that the same one of the conflicting changes wins on both nodes.
      */
     @Test
     void concurrentContactChangesAreMerged() {
@@ -362,26 +377,30 @@ public class MergeTest {
         var second = a.createContact("Second");
         b.sync(a);
 
-        a.updateContact(first, a.contact(first).toBuilder().setEmail("a").setNotes("a").setUserId(bob.toProto()).build());
+        a.updateContact(first,
+                a.contact(first).toBuilder().setEmail("a").setNotes("a").setUserId(bob.toProto()).build());
         b.updateContact(first, b.contact(first).toBuilder().setPhone("b").setNotes("b").build());
         b.updateContact(second, b.contact(second).toBuilder().setUserId(bob.toProto()).build());
         a.sync(b);
         b.sync(a);
 
         assertEquals(a.state(), b.state());
-        // the first change of both nodes has the same clock value, so the author id decides
+        // the first change of both nodes has the same clock value, so the author id
+        // decides
         String notes = a.unit().authorId.compareTo(b.unit().authorId) > 0 ? "a" : "b";
-        assertEquals(ContactProto.newBuilder().setFirstName("First").setEmail("a").setPhone("b").setNotes(notes).build(),
+        assertEquals(
+                ContactProto.newBuilder().setFirstName("First").setEmail("a").setPhone("b").setNotes(notes).build(),
                 a.contact(first));
         assertEquals(ContactProto.newBuilder().setFirstName("Second").setUserId(bob.toProto()).build(),
                 a.contact(second));
     }
 
     /**
-     * A draft with a file is sent on one node, while the other one removes the file, or
-     * deletes the draft, or sends it too. The other node performs more changes before, so its
-     * operation is later, or the other way round. Verifies that the message is sent exactly
-     * once with the file, and that the draft is gone.
+     * A draft with a file is sent on one node, while the other one removes the
+     * file, or deletes the draft, or sends it too. The other node performs more
+     * changes before, so its operation is later, or the other way round. Verifies
+     * that the message is sent exactly once with the file, and that the draft is
+     * gone.
      */
     @Test
     void draftSentConcurrentlyKeepsItsFile() throws Exception {
@@ -409,7 +428,8 @@ public class MergeTest {
                 var outbox = b.node.read(() -> b.messages().outbox(null, 10));
                 assertEquals(List.of(draft), outbox.stream().map(m -> m.key().messageId()).toList());
                 assertEquals(message.attachments(), outbox.get(0).attachments());
-                assertEquals(5000, b.node.read(() -> b.messages().contentLength(MessageBox.OUTGOING, message.key(), 2)));
+                assertEquals(5000,
+                        b.node.read(() -> b.messages().contentLength(MessageBox.OUTGOING, message.key(), 2)));
                 b.node.modify(() -> b.messages().deleteOutgoingMessage(draft));
                 a.sync(b);
             }
@@ -417,9 +437,9 @@ public class MergeTest {
     }
 
     /**
-     * The same message is received by two nodes, and read or deleted by one of them. Verifies
-     * that it is in the inbox once with the time of the earlier operation, and that the change
-     * is applied on both.
+     * The same message is received by two nodes, and read or deleted by one of
+     * them. Verifies that it is in the inbox once with the time of the earlier
+     * operation, and that the change is applied on both.
      */
     @Test
     void messageReceivedTwiceIsKeptOnce() {
@@ -449,10 +469,10 @@ public class MergeTest {
     // ------------------------------------------------------------------
 
     /**
-     * Restarts a node after receiving a part of an operation, after completing it, and after
-     * merging it. Verifies that the state only changes by merging, that an incomplete
-     * operation is not merged, and that a local operation recorded in between is later than
-     * the received one.
+     * Restarts a node after receiving a part of an operation, after completing it,
+     * and after merging it. Verifies that the state only changes by merging, that
+     * an incomplete operation is not merged, and that a local operation recorded in
+     * between is later than the received one.
      */
     @Test
     void receivedOperationsSurviveRestart() {
@@ -490,9 +510,9 @@ public class MergeTest {
     }
 
     /**
-     * Records and receives operations exceeding the maximum size. Verifies that both are
-     * rejected before anything is changed, as the nodes are not blocked, and that a slightly
-     * smaller operation is accepted by both.
+     * Records and receives operations exceeding the maximum size. Verifies that
+     * both are rejected before anything is changed, as the nodes are not blocked,
+     * and that a slightly smaller operation is accepted by both.
      */
     @Test
     void tooLargeOperationsAreRejected() {
@@ -516,10 +536,10 @@ public class MergeTest {
     }
 
     /**
-     * Receives operations which are not acceptable: one which exists already, clock values
-     * outside of the valid range, one moved to another author, and one with modified data.
-     * Verifies that they are rejected and not merged, and that the valid operation can be
-     * received afterwards.
+     * Receives operations which are not acceptable: one which exists already, clock
+     * values outside of the valid range, one moved to another author, and one with
+     * modified data. Verifies that they are rejected and not merged, and that the
+     * valid operation can be received afterwards.
      */
     @Test
     void invalidOperationsAreNotMerged() {
@@ -555,11 +575,12 @@ public class MergeTest {
     }
 
     /**
-     * Creates contacts on one node in a single modification, which creates several snapshots.
-     * Then merges a contact created early on another node, which reverts to the initial
-     * snapshot, and one created later, which reverts to another one. Verifies that each
-     * snapshot contains exactly the contacts created up to its timestamp, thus is not modified
-     * by the following operations, and that the storage is consistent.
+     * Creates contacts on one node in a single modification, which creates several
+     * snapshots. Then merges a contact created early on another node, which reverts
+     * to the initial snapshot, and one created later, which reverts to another one.
+     * Verifies that each snapshot contains exactly the contacts created up to its
+     * timestamp, thus is not modified by the following operations, and that the
+     * storage is consistent.
      */
     @Test
     void snapshotsAreNotModified() {
@@ -586,11 +607,11 @@ public class MergeTest {
     }
 
     /**
-     * Merges an operation from far back in several steps. In between, further contacts are
-     * created locally, an even earlier operation is received, and the node is restarted.
-     * Verifies that only the local changes are visible until the last step, that all
-     * contacts are present afterwards, and that the snapshots and the storage are
-     * consistent.
+     * Merges an operation from far back in several steps. In between, further
+     * contacts are created locally, an even earlier operation is received, and the
+     * node is restarted. Verifies that only the local changes are visible until the
+     * last step, that all contacts are present afterwards, and that the snapshots
+     * and the storage are consistent.
      */
     @Test
     void operationsAreReplayedInSteps() {
@@ -645,9 +666,10 @@ public class MergeTest {
     }
 
     /**
-     * Starts another merge while operations are being replayed. Verifies that the first one
-     * cannot be continued without blocking the node, that the second one includes all
-     * operations, and that it cannot be continued after it has been completed.
+     * Starts another merge while operations are being replayed. Verifies that the
+     * first one cannot be continued without blocking the node, that the second one
+     * includes all operations, and that it cannot be continued after it has been
+     * completed.
      */
     @Test
     void newMergeReplacesPreviousOne() {
@@ -682,9 +704,10 @@ public class MergeTest {
     }
 
     /**
-     * Records many operations in a single modification. Verifies that the number of snapshots
-     * remains small, that the initial one is kept, and that their distance is at most about
-     * half of their age, so reverting does not replay much more than necessary.
+     * Records many operations in a single modification. Verifies that the number of
+     * snapshots remains small, that the initial one is kept, and that their
+     * distance is at most about half of their age, so reverting does not replay
+     * much more than necessary.
      */
     @Test
     void olderSnapshotsAreRemoved() {

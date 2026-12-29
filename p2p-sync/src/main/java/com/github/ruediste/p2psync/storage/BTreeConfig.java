@@ -19,12 +19,9 @@ import com.google.protobuf.Parser;
  * <p/>
  * A tree is a copy-on-write B+ tree with variable sized values. Keys have a
  * fixed serialized size per tree. Internal nodes only store keys and child
- * pointers,
- * leaves
- * store the actual key/value pairs. All keys of a node are sorted in ascending
- * (unsigned lexicographic serialized-byte) order and each child pointer holds
- * the smallest key
- * reachable in the child's subtree.
+ * pointers, leaves store the actual key/value pairs. All keys of a node are
+ * sorted in ascending (unsigned lexicographic serialized-byte) order and each
+ * child pointer holds the smallest key reachable in the child's subtree.
  *
  * <p/>
  * Modifications copy existing tree blocks, but may overwrite blocks modified in
@@ -47,7 +44,10 @@ public class BTreeConfig<K, V> {
     public final KeyType<K> keyType;
     public final ValueType<? super K, V> valueType;
     public final int keySize;
-    /** If true, the tree nodes are exclusive blocks (see {@link BlockType#exclusive}) */
+    /**
+     * If true, the tree nodes are exclusive blocks (see
+     * {@link BlockType#exclusive})
+     */
     public final boolean exclusive;
 
     public final BlockType<NodeBlock> blockType;

@@ -19,7 +19,10 @@ import com.github.ruediste.p2psync.proto.Sync.UserProofResponseProto;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.user.UserProofs;
 
-/** A host which is not a node, but can prove that it hosts a user. Its behavior is defined by the test. */
+/**
+ * A host which is not a node, but can prove that it hosts a user. Its behavior
+ * is defined by the test.
+ */
 final class SimulatedPeer {
     private SimulatedPeer() {
     }

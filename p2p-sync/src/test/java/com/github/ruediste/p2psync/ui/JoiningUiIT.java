@@ -18,17 +18,20 @@ import com.github.ruediste.p2psync.proto.Sync.ContactProto;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
-/** Tests what the application shows for a user which was imported. Requires a display. */
+/**
+ * Tests what the application shows for a user which was imported. Requires a
+ * display.
+ */
 @Tag("integration")
 public class JoiningUiIT {
     @TempDir
     Path tempDir;
 
     /**
-     * Shows the contacts of an imported user, before another node hosting the user is
-     * known. Verifies that the page tells that they are not available, and that they appear
-     * once such a node is found, while the page remains open. Also verifies the
-     * synchronization status on the users page before and afterwards.
+     * Shows the contacts of an imported user, before another node hosting the user
+     * is known. Verifies that the page tells that they are not available, and that
+     * they appear once such a node is found, while the page remains open. Also
+     * verifies the synchronization status on the users page before and afterwards.
      */
     @Test
     void contactsAppearAfterJoining() throws Exception {

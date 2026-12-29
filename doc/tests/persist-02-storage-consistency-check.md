@@ -1,10 +1,10 @@
 # PERSIST-02 — Storage Consistency Check
 
-| Field | Value |
-| --- | --- |
-| **Test ID** | PERSIST-02 |
-| **Feature** | Data persistence / storage integrity |
-| **Priority** | High |
+| Field        | Value                                |
+| ------------ | ------------------------------------ |
+| **Test ID**  | PERSIST-02                           |
+| **Feature**  | Data persistence / storage integrity |
+| **Priority** | High                                 |
 
 ## Test Case Description
 

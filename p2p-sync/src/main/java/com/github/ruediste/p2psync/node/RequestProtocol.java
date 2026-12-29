@@ -15,12 +15,14 @@ import com.google.protobuf.MessageLite;
 import com.google.protobuf.Parser;
 
 /**
- * Base class of the protocols with one request and one response per stream. Both
- * are protobuf messages, each preceded by its length (4 bytes, big endian).
+ * Base class of the protocols with one request and one response per stream.
+ * Both are protobuf messages, each preceded by its length (4 bytes, big
+ * endian).
  *
  * @param <R> the type of the requests
  */
-public abstract class RequestProtocol<R extends MessageLite> implements ProtocolBinding<P2PStream, Void>, AutoCloseable {
+public abstract class RequestProtocol<R extends MessageLite>
+        implements ProtocolBinding<P2PStream, Void>, AutoCloseable {
     private static final long TIMEOUT_SECONDS = 30;
 
     private final ProtocolDescriptor descriptor;
@@ -53,7 +55,10 @@ public abstract class RequestProtocol<R extends MessageLite> implements Protocol
         return stream;
     }
 
-    /** Sends a request to the node at the other end of the session and waits for the response. */
+    /**
+     * Sends a request to the node at the other end of the session and waits for the
+     * response.
+     */
     protected final <T extends MessageLite> T exchange(MuxerSession session, R request,
             Parser<T> responseParser) {
         var future = CompletableFuture.supplyAsync(() -> {

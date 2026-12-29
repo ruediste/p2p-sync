@@ -11,8 +11,8 @@ import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
-import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
 import com.google.protobuf.ByteString;
 
@@ -27,24 +27,30 @@ import com.google.protobuf.ByteString;
  * skips those with a receive state.
  */
 public final class OperationList implements Iterable<OperationList.Entry> {
-    public static final BlobPartMap.Config<TimestampP2P> OPERATIONS_CONFIG =
-            new BlobPartMap.Config<>(Area.META, TimestampP2P.KEY_TYPE);
+    public static final BlobPartMap.Config<TimestampP2P> OPERATIONS_CONFIG = new BlobPartMap.Config<>(Area.META,
+            TimestampP2P.KEY_TYPE);
     public static final BTreeConfig<TimestampP2P, OperationReceiveStateProto> RECEIVE_STATES_CONFIG = BTreeConfig
             .create(Area.META, TimestampP2P.KEY_TYPE, OperationReceiveStateProto.parser());
 
     /**
-     * The maximum size of part 0 of an operation, as it has to be loaded into memory.
-     * Has to be the same on all nodes: an operation exceeding it is rejected by the
-     * others, so it must not be authored either.
+     * The maximum size of part 0 of an operation, as it has to be loaded into
+     * memory. Has to be the same on all nodes: an operation exceeding it is
+     * rejected by the others, so it must not be authored either.
      */
     public static final int MAX_OBJECT_BYTES = 4 * 1024 * 1024;
-    /** More than the size of everything but the data in a {@link SignedOperationProto}. */
+    /**
+     * More than the size of everything but the data in a
+     * {@link SignedOperationProto}.
+     */
     private static final int SIGNATURE_RESERVE_BYTES = 1024;
 
     public record Entry(TimestampP2P timestamp, SignedOperationProto operation) {
     }
 
-    /** The operations with all of their parts, including those which are being received. */
+    /**
+     * The operations with all of their parts, including those which are being
+     * received.
+     */
     public final TypedBlobPartMap<TimestampP2P, SignedOperationProto> log;
     /** The operations which are not part of the current state yet. */
     public final BTree<TimestampP2P, OperationReceiveStateProto> receiveStates;
@@ -85,7 +91,8 @@ public final class OperationList implements Iterable<OperationList.Entry> {
      * @param source      a map in the same storage
      * @param contentHash the hash of the data and the data parts calculated by
      *                    {@link PartsHasher}, or {@code null} to calculate it.
-     *                    Calculating it in advance avoids reading large parts while holding the node lock.
+     *                    Calculating it in advance avoids reading large parts while
+     *                    holding the node lock.
      */
     public <S> void append(TimestampP2P timestamp, ByteString data, PrivKey authorKey, BlobPartMap<S> source,
             S sourceKey, byte[] contentHash) {
@@ -109,7 +116,10 @@ public final class OperationList implements Iterable<OperationList.Entry> {
                 .build());
     }
 
-    /** Whether all parts of the operation are covered by a valid signature of the author. */
+    /**
+     * Whether all parts of the operation are covered by a valid signature of the
+     * author.
+     */
     public boolean verify(TimestampP2P timestamp, PubKey authorKey) {
         try {
             SignedOperationProto operation = get(timestamp);
@@ -182,7 +192,10 @@ public final class OperationList implements Iterable<OperationList.Entry> {
     // Iteration
     // ------------------------------------------------------------------
 
-    /** The operations of the current state in order. The list must not be modified while iterating. */
+    /**
+     * The operations of the current state in order. The list must not be modified
+     * while iterating.
+     */
     @Override
     public Iterator<Entry> iterator() {
         var timestamps = log.iterator();

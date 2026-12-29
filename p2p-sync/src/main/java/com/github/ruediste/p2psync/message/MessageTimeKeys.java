@@ -14,7 +14,10 @@ final class MessageTimeKeys {
     private MessageTimeKeys() {
     }
 
-    /** Key of the outbox and sent trees, and of the drafts by the time of the last change. */
+    /**
+     * Key of the outbox and sent trees, and of the drafts by the time of the last
+     * change.
+     */
     record OutgoingKey(long sentAtMillis, ShortGuid messageId) {
         /** @param cursor can be {@code null} */
         static OutgoingKey of(MessageCursor cursor, ShortAuthorIdMap shortAuthorIds) {
@@ -65,7 +68,10 @@ final class MessageTimeKeys {
         };
     }
 
-    /** Keys are compared as unsigned bytes: flipping the sign bit sorts negative times first. */
+    /**
+     * Keys are compared as unsigned bytes: flipping the sign bit sorts negative
+     * times first.
+     */
     private static void putTime(ByteBuffer buffer, long millis) {
         buffer.putLong(millis ^ Long.MIN_VALUE);
     }

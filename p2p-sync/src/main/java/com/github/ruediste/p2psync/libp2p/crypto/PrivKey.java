@@ -12,10 +12,8 @@ import com.github.ruediste.p2psync.proto.Libp2P;
  *
  * <p>
  * Ported from {@code io.libp2p.core.crypto.PrivKey} (jvm-libp2p). The upstream
- * top-level
- * {@code generateKeyPair(type, bits, random)} function (in {@code Key.kt}) is
- * exposed here as
- * the static
+ * top-level {@code generateKeyPair(type, bits, random)} function (in
+ * {@code Key.kt}) is exposed here as the static
  * {@link #generate(KeyType)}/{@link #generate(KeyType, SecureRandom)} factory
  * methods instead, since Java has no top-level functions.
  */
@@ -43,8 +41,8 @@ public abstract class PrivKey {
 
     /**
      * The raw key material, in the format expected by {@code crypto.proto}'s
-     * {@code Data} field
-     * for this key's {@link #getKeyType()} (e.g. the 32-byte raw seed for Ed25519).
+     * {@code Data} field for this key's {@link #getKeyType()} (e.g. the 32-byte raw
+     * seed for Ed25519).
      */
     public abstract byte[] raw();
 

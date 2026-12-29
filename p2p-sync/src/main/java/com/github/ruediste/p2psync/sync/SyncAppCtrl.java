@@ -23,10 +23,8 @@ import com.github.ruediste.p2psync.util.RetryDelayHelper;
 /**
  * Decides when operations are retrieved from which node, see
  * {@code doc/core-concepts.md}. A single thread calls the {@link SyncService}
- * for one
- * peer after the other. It cycles through all known peers, with a pause after
- * each
- * cycle. Peers which became available or have changes are preferred.
+ * for one peer after the other. It cycles through all known peers, with a pause
+ * after each cycle. Peers which became available or have changes are preferred.
  */
 public final class SyncAppCtrl {
     private static final Logger LOG = LoggerFactory.getLogger(SyncAppCtrl.class);
@@ -35,8 +33,7 @@ public final class SyncAppCtrl {
      * Why a peer is not used at the moment.
      *
      * @param invalid whether it sent invalid data, otherwise it could not be
-     *                reached or
-     *                the transfer failed
+     *                reached or the transfer failed
      * @param until   in terms of {@link System#nanoTime()}
      * @param error   shown to the user of the application
      */
@@ -46,7 +43,10 @@ public final class SyncAppCtrl {
         }
     }
 
-    /** What is known about a peer which was asked for its operations. Only used by {@link #status}. */
+    /**
+     * What is known about a peer which was asked for its operations. Only used by
+     * {@link #status}.
+     */
     private static final class PeerState {
         /** The users of this node which are hosted by the peer as well. */
         final Set<UserId> hosted = new HashSet<>();
@@ -116,8 +116,8 @@ public final class SyncAppCtrl {
     /**
      * Has to be called when a peer was discovered, or connected to this node.
      * Retrieves its operations without waiting for the next cycle, also if it could
-     * not
-     * be reached before. Peers which sent invalid data are ignored for some time.
+     * not be reached before. Peers which sent invalid data are ignored for some
+     * time.
      */
     public synchronized void peerAvailable(PeerId peer) {
         Skip skip = skips.get(peer);
@@ -130,7 +130,10 @@ public final class SyncAppCtrl {
         notifyAll();
     }
 
-    /** Retrieves the operations of an imported user from any peer without waiting for the next cycle. */
+    /**
+     * Retrieves the operations of an imported user from any peer without waiting
+     * for the next cycle.
+     */
     public synchronized void userImported(UserId user) {
         // the user could have been removed before
         lastCompleted.remove(user);
@@ -139,8 +142,9 @@ public final class SyncAppCtrl {
     }
 
     /**
-     * Retrieves the operations of all users from all known peers, also from those which
-     * have been skipped due to a failure or invalid data. Does not wait for it.
+     * Retrieves the operations of all users from all known peers, also from those
+     * which have been skipped due to a failure or invalid data. Does not wait for
+     * it.
      *
      * @return the number of peers
      */

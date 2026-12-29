@@ -20,11 +20,9 @@ import com.github.ruediste.p2psync.libp2p.transport.ListeningTransport;
 
 /**
  * Wraps a bound {@link ServerSocket}. {@link #start()} spawns one dedicated
- * virtual thread
- * running an accept loop. Each accepted socket gets its own fresh virtual
- * thread that runs the
- * full connection upgrade sequence synchronously before invoking the
- * application's
+ * virtual thread running an accept loop. Each accepted socket gets its own
+ * fresh virtual thread that runs the full connection upgrade sequence
+ * synchronously before invoking the application's
  * {@link ConnectionEstablishedListener}.
  *
  * <p>

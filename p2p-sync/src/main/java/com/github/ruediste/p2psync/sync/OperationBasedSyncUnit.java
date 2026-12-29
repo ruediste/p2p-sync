@@ -31,12 +31,10 @@ import com.google.protobuf.ByteString;
 
 /**
  * A sync unit whose state is the result of applying signed operations in the
- * order of their
- * timestamps, see {@code doc/core-concepts.md}. This class contains the
- * operations, the
- * clocks and the snapshots, and merges operations of other nodes. The
- * subclasses define the
- * state and the effect of the operations.
+ * order of their timestamps, see {@code doc/core-concepts.md}. This class
+ * contains the operations, the clocks and the snapshots, and merges operations
+ * of other nodes. The subclasses define the state and the effect of the
+ * operations.
  *
  * <p>
  * Like all node state, a sync unit must only be accessed while holding the node
@@ -131,9 +129,8 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
      * <p>
      * All earlier operations of the author are complete as well, provided that they
      * are received in order. This cannot be verified here, since the clock values
-     * of
-     * an author normally have gaps. If an operation was skipped, it would never be
-     * retrieved. Therefore, the order has to be guaranteed by the sync protocol.
+     * of an author normally have gaps. If an operation was skipped, it would never
+     * be retrieved. Therefore, the order has to be guaranteed by the sync protocol.
      */
     private final BTree<AuthorId, Long> receivedClocks;
 
@@ -165,10 +162,16 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
      */
     private long currentStateBlock;
 
-    /** See {@link #lastApplied()}, {@code null} if not determined since the unit was loaded. */
+    /**
+     * See {@link #lastApplied()}, {@code null} if not determined since the unit was
+     * loaded.
+     */
     private TimestampP2P lastApplied;
 
-    /** The merge in progress, {@code null} if there is none. See {@link #startMerge()}. */
+    /**
+     * The merge in progress, {@code null} if there is none. See
+     * {@link #startMerge()}.
+     */
     private OperationMerger activeMerger;
 
     /** See {@link #startReceiving()}. */
@@ -205,15 +208,12 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /**
      * Applies an operation to the current state. This has to be deterministic: the
-     * result only
-     * depends on the state and the operation, on every node.
+     * result only depends on the state and the operation, on every node.
      *
      * <p>
      * An operation which is malformed or not applicable has to be ignored without
-     * changing the
-     * state. An exception blocks the node, also after a restart, as the operation
-     * remains in
-     * the list.
+     * changing the state. An exception blocks the node, also after a restart, as
+     * the operation remains in the list.
      *
      * @param timestamp identifies the data parts in {@link #operations}
      * @param data      the content of the operation object
@@ -321,9 +321,10 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     // ------------------------------------------------------------------
 
     /**
-     * Whether the unit exists on other nodes, but its operations have not been retrieved
-     * and merged yet. Until then, its state is incomplete: it must only be used to receive
-     * and merge operations, and no local operations can be recorded.
+     * Whether the unit exists on other nodes, but its operations have not been
+     * retrieved and merged yet. Until then, its state is incomplete: it must only
+     * be used to receive and merge operations, and no local operations can be
+     * recorded.
      */
     public final boolean isJoining() {
         return joining;
@@ -347,12 +348,10 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /**
      * Records a new local operation: advances the clock, signs the operation with
-     * the user
-     * key, appends it to the operation list and applies it to the current state. As
-     * it is
-     * later than all complete operations, it can be applied directly. The order
-     * relative to
-     * operations which are not merged yet is established by merging them, see {@link #startMerge()}.
+     * the user key, appends it to the operation list and applies it to the current
+     * state. As it is later than all complete operations, it can be applied
+     * directly. The order relative to operations which are not merged yet is
+     * established by merging them, see {@link #startMerge()}.
      */
     protected final void record(ByteString data) {
         OperationList.checkDataSize(data);
@@ -386,8 +385,7 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /**
      * The clock value up to which all operations of an author are complete, 0 if
-     * there are
-     * none. See {@link #receivedClocks}.
+     * there are none. See {@link #receivedClocks}.
      */
     public final long receivedClock(AuthorId author) {
         Long result = receivedClocks.get(author);
@@ -415,8 +413,8 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     }
 
     /**
-     * Whether an operation of another node can be received: its clock value is valid,
-     * and neither it nor a later operation of the same author is complete.
+     * Whether an operation of another node can be received: its clock value is
+     * valid, and neither it nor a later operation of the same author is complete.
      */
     public final boolean canReceive(TimestampP2P timestamp) {
         return timestamp.counter() >= 1 && timestamp.counter() <= MAX_CLOCK
@@ -424,9 +422,9 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     }
 
     /**
-     * Marks an operation as complete after all of its data has been received, so it is
-     * merged by the current or next merge, see {@link #startMerge()}. The caller has to verify it before,
-     * using {@link #signingKey}.
+     * Marks an operation as complete after all of its data has been received, so it
+     * is merged by the current or next merge, see {@link #startMerge()}. The caller
+     * has to verify it before, using {@link #signingKey}.
      */
     public final void completeReceive(TimestampP2P timestamp) {
         operations.completeReceive(timestamp);
@@ -439,13 +437,19 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
             activeMerger.operationCompleted(timestamp);
     }
 
-    /** Removes an operation which is being received, for example because it is not valid. */
+    /**
+     * Removes an operation which is being received, for example because it is not
+     * valid.
+     */
     public final void discardReceive(TimestampP2P timestamp) {
         operations.discardReceive(timestamp);
         changed = true;
     }
 
-    /** See {@link #receivedClock}, for all authors with at least one complete operation. */
+    /**
+     * See {@link #receivedClock}, for all authors with at least one complete
+     * operation.
+     */
     public final Map<AuthorId, Long> receivedClocks() {
         var result = new HashMap<AuthorId, Long>();
         receivedClocks.forEach(result::put);
@@ -464,9 +468,9 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /**
      * Has to be called before receiving operations from another node. If it returns
-     * true, {@link #endReceiving()} has to be called afterwards, even if the transfer
-     * fails. Ensures that operations are only received from one node at a time. Not
-     * persistent. Thread safe, the node lock is not required.
+     * true, {@link #endReceiving()} has to be called afterwards, even if the
+     * transfer fails. Ensures that operations are only received from one node at a
+     * time. Not persistent. Thread safe, the node lock is not required.
      *
      * @return false if operations are being received already
      */
@@ -474,7 +478,9 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         return receiving.compareAndSet(false, true);
     }
 
-    /** See {@link #startReceiving()}. Thread safe, the node lock is not required. */
+    /**
+     * See {@link #startReceiving()}. Thread safe, the node lock is not required.
+     */
     public final void endReceiving() {
         receiving.set(false);
     }
@@ -483,22 +489,27 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     // Merging
     // ------------------------------------------------------------------
 
-    /** Whether there are complete operations of other nodes which are not merged. */
+    /**
+     * Whether there are complete operations of other nodes which are not merged.
+     */
     public final boolean canMerge() {
         return firstReady() != null;
     }
 
     /**
-     * Starts merging the complete operations of other nodes. Nothing is changed until
-     * {@link OperationMerger#next} is called. A previous merge which has not been
-     * completed is abandoned, and its merger cannot be used anymore.
+     * Starts merging the complete operations of other nodes. Nothing is changed
+     * until {@link OperationMerger#next} is called. A previous merge which has not
+     * been completed is abandoned, and its merger cannot be used anymore.
      */
     public final OperationMerger startMerge() {
         activeMerger = new OperationMerger();
         return activeMerger;
     }
 
-    /** The first complete operation which is not merged, {@code null} if there is none. */
+    /**
+     * The first complete operation which is not merged, {@code null} if there is
+     * none.
+     */
     private TimestampP2P firstReady() {
         for (var entry : operations.receiveStates) {
             if (entry.value.getReady())
@@ -508,27 +519,31 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     }
 
     /**
-     * A single merge of the complete operations of other nodes into the current state of
-     * the unit, see {@link #startMerge()}. Includes operations completed meanwhile. This happens in steps, so the node lock is never held for
-     * long. The unit can be used and modified between the steps.
+     * A single merge of the complete operations of other nodes into the current
+     * state of the unit, see {@link #startMerge()}. Includes operations completed
+     * meanwhile. This happens in steps, so the node lock is never held for long.
+     * The unit can be used and modified between the steps.
      *
      * <p>
-     * Usually, the operations are later than all those in the current state, and are
-     * applied directly. Otherwise, the operations following them have to be
-     * <em>replayed</em>: the unit is reverted to an earlier snapshot, and all operations
-     * after it are applied again. After each step but the last one, the previous state is
-     * restored, so the current state remains as it was until the replay has been
-     * completed. The next step continues with the last snapshot created.
+     * Usually, the operations are later than all those in the current state, and
+     * are applied directly. Otherwise, the operations following them have to be
+     * <em>replayed</em>: the unit is reverted to an earlier snapshot, and all
+     * operations after it are applied again. After each step but the last one, the
+     * previous state is restored, so the current state remains as it was until the
+     * replay has been completed. The next step continues with the last snapshot
+     * created.
      *
      * <p>
-     * The progress is not persistent. The operations are marked as not merged until the
-     * replay has been completed, so a merge can be abandoned at any time, for example
-     * because the application is closed. The next one starts the replay again.
+     * The progress is not persistent. The operations are marked as not merged until
+     * the replay has been completed, so a merge can be abandoned at any time, for
+     * example because the application is closed. The next one starts the replay
+     * again.
      */
     public final class OperationMerger {
         /**
-         * The operation at which the replay continues, {@code null} if there is no replay
-         * in progress. The snapshots before it are valid, the later ones are not.
+         * The operation at which the replay continues, {@code null} if there is no
+         * replay in progress. The snapshots before it are valid, the later ones are
+         * not.
          */
         private TimestampP2P replayPosition;
 
@@ -542,8 +557,9 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
          *                      rounded up to the next snapshot.
          * @return whether there are more operations to merge. Otherwise, the merge has
          *         been completed.
-         * @throws IllegalStateException if the merge has been completed before, or another
-         *                               one has been started. Nothing is changed.
+         * @throws IllegalStateException if the merge has been completed before, or
+         *                               another one has been started. Nothing is
+         *                               changed.
          */
         public boolean next(int maxOperations) {
             if (activeMerger != this)
@@ -590,7 +606,10 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
             return false;
         }
 
-        /** Replays operations, beginning with the latest snapshot before {@link #replayPosition}. */
+        /**
+         * Replays operations, beginning with the latest snapshot before
+         * {@link #replayPosition}.
+         */
         private boolean replayNext(int maxOperations) {
             var previousState = new PreviousState();
             int count = 0;
@@ -617,8 +636,8 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         }
 
         /**
-         * Reverts the current state to the latest snapshot before the given operation, and
-         * removes the later snapshots.
+         * Reverts the current state to the latest snapshot before the given operation,
+         * and removes the later snapshots.
          *
          * @return the timestamp of the snapshot
          */
@@ -636,8 +655,9 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     }
 
     /**
-     * Keeps the current state while operations are replayed. Either {@link #restore()} or
-     * {@link #discard()} has to be called in the same transaction.
+     * Keeps the current state while operations are replayed. Either
+     * {@link #restore()} or {@link #discard()} has to be called in the same
+     * transaction.
      */
     private final class PreviousState {
         /** Gives the state its own reference. */
@@ -659,7 +679,10 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         }
     }
 
-    /** The latest operation contained in the current state, {@link #INITIAL_SNAPSHOT} if there is none. */
+    /**
+     * The latest operation contained in the current state,
+     * {@link #INITIAL_SNAPSHOT} if there is none.
+     */
     private TimestampP2P lastApplied() {
         if (lastApplied == null) {
             lastApplied = operations.log.lowerKey(null);
@@ -700,8 +723,8 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /**
      * Writes the current state to {@link #currentStateBlock}, replacing the
-     * previous
-     * one. Has to be called whenever the current state is the same as a snapshot.
+     * previous one. Has to be called whenever the current state is the same as a
+     * snapshot.
      *
      * <p>
      * If the root of a tree has only a single reference, modifying the tree changes
@@ -726,13 +749,11 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     /**
      * Removes snapshots such that the distance between them grows with their age. A
-     * snapshot
-     * is not needed if the distance between its neighbors is at most half of their
-     * age. Thus,
-     * reverting by a number of clock values replays at most about 1.5 times as
-     * many, plus
-     * those between the latest snapshots, while the number of snapshots only grows
-     * logarithmically. The first and the last snapshot are always kept.
+     * snapshot is not needed if the distance between its neighbors is at most half
+     * of their age. Thus, reverting by a number of clock values replays at most
+     * about 1.5 times as many, plus those between the latest snapshots, while the
+     * number of snapshots only grows logarithmically. The first and the last
+     * snapshot are always kept.
      */
     private void removeRedundantSnapshots() {
         var newer = snapshotTree.lastEntry();

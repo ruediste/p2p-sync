@@ -33,8 +33,7 @@ public final class ByteBuf {
 
     /**
      * A read-only view over {@code bytes} (not copied): reader index starts at
-     * {@code 0},
-     * writer index (i.e. the readable limit) is {@code bytes.length}.
+     * {@code 0}, writer index (i.e. the readable limit) is {@code bytes.length}.
      */
     public static ByteBuf wrappedBuffer(byte[] bytes) {
         return new ByteBuf(bytes, bytes.length, 0);

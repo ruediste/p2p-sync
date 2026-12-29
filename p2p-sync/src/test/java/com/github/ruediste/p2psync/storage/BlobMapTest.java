@@ -28,9 +28,10 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage.RootRefHandle;
 
 /**
- * Tests {@link BlobMap}, {@link BlobPartMap} and {@link TypedBlobPartMap}. After each commit, the file is
- * verified using {@link StorageCheck}, which detects leaked blocks, wrong
- * reference counts and exclusive blocks with several owners.
+ * Tests {@link BlobMap}, {@link BlobPartMap} and {@link TypedBlobPartMap}.
+ * After each commit, the file is verified using {@link StorageCheck}, which
+ * detects leaked blocks, wrong reference counts and exclusive blocks with
+ * several owners.
  */
 public class BlobMapTest {
     private static final BlobMap.Config<Long> CONFIG = new BlobMap.Config<>(Area.META, KeyType.longs());
@@ -116,7 +117,8 @@ public class BlobMapTest {
         storage.close();
         var checked = new DataStorage();
         handles(checked);
-        long result = StorageCheck.check(checked, dbPath).stats.get(Area.DATA).blocks(StorageCheck.BlockKind.REFERENCED);
+        long result = StorageCheck.check(checked, dbPath).stats.get(Area.DATA)
+                .blocks(StorageCheck.BlockKind.REFERENCED);
         openStorage();
         return result;
     }
@@ -131,7 +133,10 @@ public class BlobMapTest {
                 2 * MB + 1);
     }
 
-    /** Like {@link #roundTripsAllSizes()}, with a blob spanning several entries of external extents. */
+    /**
+     * Like {@link #roundTripsAllSizes()}, with a blob spanning several entries of
+     * external extents.
+     */
     @Test
     @Tag("integration")
     void roundTripsLargeBlob() {
@@ -163,7 +168,9 @@ public class BlobMapTest {
         assertEquals(emptyBlocks, referencedDataBlocks());
     }
 
-    /** Ranges are clipped at the end of the blob, and writes must not leave holes. */
+    /**
+     * Ranges are clipped at the end of the blob, and writes must not leave holes.
+     */
     @Test
     void checksRanges() {
         for (int length : new int[] { 100, 10 * KB, MB }) {
@@ -180,8 +187,8 @@ public class BlobMapTest {
 
     /**
      * Grows a blob by appending chunks with a commit after some of them, thus
-     * moving it through all storage types. With a known final length, the final type
-     * is used from the beginning.
+     * moving it through all storage types. With a known final length, the final
+     * type is used from the beginning.
      */
     @Test
     void appends() {
@@ -203,8 +210,8 @@ public class BlobMapTest {
 
     /**
      * Copying a blob of 8 MiB only adds a few blocks. Modifying the copy must not
-     * change the original, and vice versa. The entries of the smaller blob are in the
-     * same leaf, which then references the same blocks twice.
+     * change the original, and vice versa. The entries of the smaller blob are in
+     * the same leaf, which then references the same blocks twice.
      */
     @Test
     void copiesShareDataUntilModified() {

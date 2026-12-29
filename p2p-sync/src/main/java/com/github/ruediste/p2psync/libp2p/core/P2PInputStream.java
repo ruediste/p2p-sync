@@ -8,41 +8,33 @@ import java.io.UncheckedIOException;
 
 /**
  * Minimal blocking input stream abstraction used throughout the libp2p port
- * instead of a
- * Netty {@code Channel}/{@code ByteBuf}. See
+ * instead of a Netty {@code Channel}/{@code ByteBuf}. See
  * {@code doc/transport-streams-threading.md} for the full rationale.
  *
  * <p>
  * Every layer of the stack (raw TCP socket, Noise-encrypted connection, an
- * individual Yamux
- * stream) is exposed to the layer above it as a
- * {@link P2PInputStream}/{@link P2POutputStream}
- * pair. Implementations are expected to block the calling (virtual) thread
- * until data is
- * available, exactly like {@link InputStream}.
+ * individual Yamux stream) is exposed to the layer above it as a
+ * {@link P2PInputStream}/{@link P2POutputStream} pair. Implementations are
+ * expected to block the calling (virtual) thread until data is available,
+ * exactly like {@link InputStream}.
  *
  * <p>
  * Unlike {@link InputStream}, none of these methods declare a checked
- * exception: there is no bespoke exception hierarchy, just plain JDK
- * exceptions — implementations must catch any underlying
- * {@link IOException} and
- * rethrow it wrapped in {@link UncheckedIOException} instead of declaring
- * {@code throws
- * IOException} everywhere. This keeps every caller's code a plain straight-line
- * sequence of
- * blocking calls with no {@code try/catch}-for-plumbing noise; callers that do
- * want to react to
- * I/O failures can still catch {@link UncheckedIOException} and unwrap {@link
- * UncheckedIOException#getCause()}.
+ * exception: there is no bespoke exception hierarchy, just plain JDK exceptions
+ * — implementations must catch any underlying {@link IOException} and rethrow
+ * it wrapped in {@link UncheckedIOException} instead of declaring
+ * {@code throws IOException} everywhere. This keeps every caller's code a plain
+ * straight-line sequence of blocking calls with no
+ * {@code try/catch}-for-plumbing noise; callers that do want to react to I/O
+ * failures can still catch {@link UncheckedIOException} and unwrap
+ * {@link UncheckedIOException#getCause()}.
  */
 public abstract class P2PInputStream implements Closeable {
 
     /**
      * Same contract as {@link InputStream#read(byte[], int, int)}: blocks until at
-     * least one
-     * byte is available (or EOF/error), and may return fewer bytes than requested.
-     * Returns
-     * {@code -1} on end of stream.
+     * least one byte is available (or EOF/error), and may return fewer bytes than
+     * requested. Returns {@code -1} on end of stream.
      *
      * @throws UncheckedIOException if the underlying I/O fails.
      */
@@ -50,15 +42,12 @@ public abstract class P2PInputStream implements Closeable {
 
     /**
      * Same contract as {@link InputStream#read()}: blocks for, and returns, a
-     * single byte
-     * (0-255), or {@code -1} on EOF.
+     * single byte (0-255), or {@code -1} on EOF.
      *
      * <p>
      * Defined in terms of {@link #read(byte[], int, int)} so subclasses only ever
-     * need to
-     * implement the array-based version; overriding this one too is only worth it
-     * if a layer
-     * has a cheaper single-byte path.
+     * need to implement the array-based version; overriding this one too is only
+     * worth it if a layer has a cheaper single-byte path.
      */
     public int read() {
         byte[] single = new byte[1];
@@ -68,14 +57,11 @@ public abstract class P2PInputStream implements Closeable {
 
     /**
      * Reads exactly {@code len} bytes into {@code buf} starting at {@code off},
-     * blocking (and
-     * looping over {@link #read(byte[], int, int)}) until either that many bytes
-     * have been
-     * read or the stream reaches EOF first.
+     * blocking (and looping over {@link #read(byte[], int, int)}) until either that
+     * many bytes have been read or the stream reaches EOF first.
      *
      * @throws UncheckedIOException wrapping an {@link EOFException} if the stream
-     *                              reaches EOF
-     *                              before {@code len} bytes were read.
+     *                              reaches EOF before {@code len} bytes were read.
      */
     public void readFully(byte[] buf, int off, int len) {
         int total = 0;
@@ -99,10 +85,9 @@ public abstract class P2PInputStream implements Closeable {
 
     /**
      * Adapts a plain {@link InputStream} (e.g. {@code Socket#getInputStream()}, or
-     * a
-     * {@code PipedInputStream} used in tests) to a {@link P2PInputStream}, wrapping
-     * any
-     * {@link IOException} it throws in an {@link UncheckedIOException}.
+     * a {@code PipedInputStream} used in tests) to a {@link P2PInputStream},
+     * wrapping any {@link IOException} it throws in an
+     * {@link UncheckedIOException}.
      */
     public static P2PInputStream wrap(InputStream in) {
         return new P2PInputStream() {

@@ -7,10 +7,9 @@ import com.github.ruediste.p2psync.proto.Libp2P;
  *
  * <p>
  * Ported (trimmed) from {@code io.libp2p.core.crypto.KeyType} (jvm-libp2p).
- * Upstream also lists
- * {@code RSA}/{@code SECP256K1}/{@code ECDSA}; only {@code ED25519} is
- * implemented here — adding a case for another type is a small, mechanical
- * change once the underlying signature primitive exists.
+ * Upstream also lists {@code RSA}/{@code SECP256K1}/{@code ECDSA}; only
+ * {@code ED25519} is implemented here — adding a case for another type is a
+ * small, mechanical change once the underlying signature primitive exists.
  */
 public enum KeyType {
 
@@ -25,8 +24,8 @@ public enum KeyType {
     /**
      * The corresponding generated
      * {@code com.github.ruediste.p2psync.proto.libp2p.Crypto.KeyType} protobuf enum
-     * constant, as
-     * stored in marshaled {@code PublicKey}/{@code PrivateKey} messages.
+     * constant, as stored in marshaled {@code PublicKey}/{@code PrivateKey}
+     * messages.
      */
     public Libp2P.KeyType toProto() {
         return proto;
