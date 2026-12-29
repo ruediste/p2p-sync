@@ -14,8 +14,8 @@ import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
 import com.github.ruediste.p2psync.node.MessageFraming;
-import com.github.ruediste.p2psync.proto.Sync.UserProofRequest;
-import com.github.ruediste.p2psync.proto.Sync.UserProofResponse;
+import com.github.ruediste.p2psync.proto.Sync.UserProofRequestProto;
+import com.github.ruediste.p2psync.proto.Sync.UserProofResponseProto;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.user.UserProofs;
 
@@ -55,9 +55,9 @@ final class SimulatedPeer {
         PrivKey hostKey = PrivKey.generate(KeyType.ED25519);
         var builder = new HostBuilder().privateKey(hostKey).listenAddress("/ip4/127.0.0.1/tcp/0")
                 .protocolHandler(new RawProtocol(UserProofProtocol.PROTOCOL, stream -> {
-                    var request = MessageFraming.read(stream.getIn(), UserProofRequest.parser());
+                    var request = MessageFraming.read(stream.getIn(), UserProofRequestProto.parser());
                     var verifier = stream.getRemotePeer().get();
-                    var response = UserProofResponse.newBuilder();
+                    var response = UserProofResponseProto.newBuilder();
                     if (userKey != null)
                         response.addProofs(UserProofs.create(context.apply(new UserProofs.Context(
                                 verifier.channelBinding(), NodeId.fromPublicKey(verifier.publicKey()),

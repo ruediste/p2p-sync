@@ -6,7 +6,7 @@ import java.util.Objects;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
-import com.github.ruediste.p2psync.proto.Sync.ContactProtoUpdate;
+import com.github.ruediste.p2psync.proto.Sync.ContactUpdateProto;
 import com.github.ruediste.p2psync.proto.Sync.UserIdProto;
 
 /**
@@ -103,7 +103,7 @@ public record Contact(FullGuid id, ContactProto data) {
     }
 
     /** Trims the present text fields and turns an empty user id into an absent one. */
-    static ContactProtoUpdate normalize(ContactProtoUpdate update) {
+    static ContactUpdateProto normalize(ContactUpdateProto update) {
         var builder = update.toBuilder();
         if (update.hasFirstName())
             builder.setFirstName(update.getFirstName().strip());
@@ -121,7 +121,7 @@ public record Contact(FullGuid id, ContactProto data) {
     }
 
     /** Applies the present fields of the update to the contact. */
-    static ContactProto apply(ContactProto contact, ContactProtoUpdate update) {
+    static ContactProto apply(ContactProto contact, ContactUpdateProto update) {
         var builder = contact.toBuilder();
         if (update.getHasUserId()) {
             if (update.hasUserId() && !update.getUserId().getData().isEmpty())

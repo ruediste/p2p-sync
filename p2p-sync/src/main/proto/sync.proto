@@ -54,7 +54,7 @@ message ContactProto {
 // Updates individual fields of a contact. Only the fields which are present
 // are changed. The user id is changed if hasUserId is set; it is cleared if
 // userId is absent or empty.
-message ContactProtoUpdate {
+message ContactUpdateProto {
   bool hasUserId = 1;
   optional UserIdProto userId    = 2;
   optional string firstName = 3;
@@ -107,7 +107,7 @@ message ContactCreateOperationProto{
 
 message ContactUpdateOperationProto {
 	GuidProto id = 1;
-	ContactProtoUpdate update = 2;
+	ContactUpdateProto update = 2;
 }
 
 message ContactDeleteOperationProto {
@@ -124,13 +124,13 @@ message UserPublicKeyProto {
 // ---------------------------------------------------------------------------
 
 // Asks the peer to prove that it hosts the given users
-message UserProofRequest {
+message UserProofRequestProto {
   bytes nonce = 1; // 32 random bytes, fresh for every request
   repeated UserIdProto userIds = 2;
 }
 
 // Contains proofs only for the hosted users
-message UserProofResponse {
+message UserProofResponseProto {
   repeated UserProofProto proofs = 1;
 }
 
@@ -317,36 +317,36 @@ message DraftDeleteOperationProto {
 // protocol /p2p-sync/message/1.0.0
 
 // Starts the delivery of a message
-message MessageOffer {
+message MessageOfferProto {
   UserIdProto sender = 1;
   GuidProto messageId = 2;
   UserIdProto recipient = 3;
 }
 
-message MessageChunk {
+message MessageChunkProto {
   uint32 part = 1;
   bytes data = 2;
   bool lastOfPart = 3;
 }
 
 // Sent in response to the offer, and after the transfer
-message DeliveryResponse {
+message DeliveryResponseProto {
   oneof response {
     SignedMessageReceiptProto receipt = 1;
-    DeliveryRejection rejected = 2;
+    DeliveryRejectionProto rejected = 2;
     // only in response to the offer: where the transfer has to start
-    MessagePosition position = 3;
+    MessagePositionProto position = 3;
     // the message is still being verified, another response follows
     bool verifying = 4;
   }
 }
 
-message MessagePosition {
+message MessagePositionProto {
   uint32 part = 1;
   uint64 offset = 2;
 }
 
-enum DeliveryRejection {
+enum DeliveryRejectionProto {
   DELIVERY_REJECTION_UNSPECIFIED = 0;
   NOT_HOSTED = 1;
   UNIT_UNAVAILABLE = 2;

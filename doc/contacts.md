@@ -79,7 +79,7 @@ operation kinds are:
   operation carries the complete contact record and is the only operation that
   does so.
 - `CONTACT_UPDATE`: updates individual fields of an existing contact
-  (`ContactProtoUpdate`). Only the fields present in the update are changed; a
+  (`ContactUpdateProto`). Only the fields present in the update are changed; a
   local edit records only the fields that actually changed. A text field is
   cleared with an empty value. The user ID is changed if `hasUserId` is set, and
   cleared if `userId` is absent or empty. Updates to different fields are

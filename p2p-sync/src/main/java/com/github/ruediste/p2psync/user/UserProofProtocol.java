@@ -25,8 +25,8 @@ import com.github.ruediste.p2psync.libp2p.mux.MuxerSession;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.RequestProtocol;
 import com.github.ruediste.p2psync.proto.Sync.UserProofProto;
-import com.github.ruediste.p2psync.proto.Sync.UserProofRequest;
-import com.github.ruediste.p2psync.proto.Sync.UserProofResponse;
+import com.github.ruediste.p2psync.proto.Sync.UserProofRequestProto;
+import com.github.ruediste.p2psync.proto.Sync.UserProofResponseProto;
 import com.google.protobuf.ByteString;
 
 /**
@@ -35,7 +35,7 @@ import com.google.protobuf.ByteString;
  * connection, and are remembered for it. They are shared by all other protocols
  * using the connection.
  */
-public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
+public final class UserProofProtocol extends RequestProtocol<UserProofRequestProto> {
     public static final String PROTOCOL = "/p2p-sync/user-proof/1.0.0";
 
     static final int MAX_USERS_PER_REQUEST = 100;
@@ -61,7 +61,7 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
     private final Map<MuxerSession, HostedUsers> hostedUsers = new ConcurrentHashMap<>();
 
     public UserProofProtocol(Node node) {
-        super(PROTOCOL, UserProofRequest.parser());
+        super(PROTOCOL, UserProofRequestProto.parser());
         this.node = node;
         this.nodeId = node.nodeId();
     }
@@ -129,9 +129,9 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
     private Set<UserId> requestProofs(MuxerSession session, RemotePeer peer, List<UserId> userIds) {
         byte[] nonce = new byte[UserProofs.NONCE_LENGTH];
         RANDOM.nextBytes(nonce);
-        var request = UserProofRequest.newBuilder().setNonce(ByteString.copyFrom(nonce));
+        var request = UserProofRequestProto.newBuilder().setNonce(ByteString.copyFrom(nonce));
         userIds.forEach(userId -> request.addUserIds(userId.toProto()));
-        var response = exchange(session, request.build(), UserProofResponse.parser());
+        var response = exchange(session, request.build(), UserProofResponseProto.parser());
 
         // Everything but the nonce is taken from our own end of the connection
         var context = new UserProofs.Context(peer.channelBinding(), nodeId,
@@ -192,7 +192,7 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
     // ------------------------------------------------------------------
 
     @Override
-    protected UserProofResponse handle(P2PStream stream, UserProofRequest request) {
+    protected UserProofResponseProto handle(P2PStream stream, UserProofRequestProto request) {
         RemotePeer verifier = stream.getRemotePeer()
                 .orElseThrow(() -> new IllegalStateException("The connection is not secured"));
         if (request.getUserIdsCount() > MAX_USERS_PER_REQUEST)
@@ -203,7 +203,7 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequest> {
         var userIds = new LinkedHashSet<UserId>();
         request.getUserIdsList().forEach(userId -> userIds.add(UserId.fromProto(userId)));
 
-        var response = UserProofResponse.newBuilder();
+        var response = UserProofResponseProto.newBuilder();
         for (var userKey : node.hostedUserKeys(userIds))
             response.addProofs(UserProofs.create(context, userKey));
         return response.build();

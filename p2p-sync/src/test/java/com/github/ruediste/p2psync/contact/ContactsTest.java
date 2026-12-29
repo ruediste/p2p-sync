@@ -19,13 +19,11 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
-import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeState;
 import com.github.ruediste.p2psync.proto.Sync.ContactCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
-import com.github.ruediste.p2psync.proto.Sync.ContactProtoUpdate;
+import com.github.ruediste.p2psync.proto.Sync.ContactUpdateProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactUpdateOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.GuidProto;
 import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
@@ -190,7 +188,7 @@ public class ContactsTest {
                 assertTrue(ops.get(i - 1).timestamp().compareTo(op.timestamp()) < 0);
         }
         assertTrue(ops.get(0).parse().hasCreate());
-        assertEquals(ContactProtoUpdate.newBuilder().setLastName("Builder").build(),
+        assertEquals(ContactUpdateProto.newBuilder().setLastName("Builder").build(),
                 ops.get(1).parse().getUpdate().getUpdate());
         assertTrue(ops.get(2).parse().hasDelete());
     }
@@ -263,20 +261,20 @@ public class ContactsTest {
         assertEquals(3, unit.contacts.list().size());
 
         // carol takes the link of bob: bob stays, unlinked
-        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, ContactProtoUpdate.newBuilder().setHasUserId(true)
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, ContactUpdateProto.newBuilder().setHasUserId(true)
                 .setUserId(dave.toProto()).build()));
         assertNull(unit.contacts.get(bob).userId());
         assertEquals(dave, unit.contacts.get(carol).userId());
 
         // a contact consisting only of its link is removed when the link moves
         var onlyLinkUser = unit.contacts.get(onlyLink).userId();
-        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, ContactProtoUpdate.newBuilder().setHasUserId(true)
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, ContactUpdateProto.newBuilder().setHasUserId(true)
                 .setUserId(onlyLinkUser.toProto()).build()));
         assertNull(unit.contacts.get(onlyLink));
         assertEquals(onlyLinkUser, unit.contacts.get(bob).userId());
 
         // updates to a deleted contact are ignored
-        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(onlyLink, ContactProtoUpdate.newBuilder().setFirstName("Ghost").build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(onlyLink, ContactUpdateProto.newBuilder().setFirstName("Ghost").build()));
         assertNull(unit.contacts.get(onlyLink));
 
         // malformed operations are ignored
@@ -287,7 +285,7 @@ public class ContactsTest {
         assertEquals(2, unit.contacts.list().size());
 
         // clearing the last field removes the contact
-        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, ContactProtoUpdate.newBuilder().setFirstName("").setHasUserId(true).build()));
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, ContactUpdateProto.newBuilder().setFirstName("").setHasUserId(true).build()));
         assertNull(unit.contacts.get(carol));
         assertEquals(1, unit.contacts.list().size());
     }
@@ -297,7 +295,7 @@ public class ContactsTest {
                 .setId(id.toProto()).setContact(contact)).build();
     }
 
-    private static UserSyncUnitOperationProto updateOp(FullGuid id, ContactProtoUpdate update) {
+    private static UserSyncUnitOperationProto updateOp(FullGuid id, ContactUpdateProto update) {
         return UserSyncUnitOperationProto.newBuilder().setUpdate(ContactUpdateOperationProto.newBuilder()
                 .setId(id.toProto()).setUpdate(update)).build();
     }
@@ -310,14 +308,14 @@ public class ContactsTest {
     }
 
     /** For each text field, an update setting only this field to one byte more than possible. */
-    private static List<ContactProtoUpdate> tooLongUpdates() {
+    private static List<ContactUpdateProto> tooLongUpdates() {
         String text = "n".repeat(Contact.MAX_FIELD_BYTES + 1);
         return List.of(
-                ContactProtoUpdate.newBuilder().setFirstName(text).build(),
-                ContactProtoUpdate.newBuilder().setLastName(text).build(),
-                ContactProtoUpdate.newBuilder().setEmail(text).build(),
-                ContactProtoUpdate.newBuilder().setPhone(text).build(),
-                ContactProtoUpdate.newBuilder().setNotes("n".repeat(Contact.MAX_NOTES_BYTES + 1)).build());
+                ContactUpdateProto.newBuilder().setFirstName(text).build(),
+                ContactUpdateProto.newBuilder().setLastName(text).build(),
+                ContactUpdateProto.newBuilder().setEmail(text).build(),
+                ContactUpdateProto.newBuilder().setPhone(text).build(),
+                ContactUpdateProto.newBuilder().setNotes("n".repeat(Contact.MAX_NOTES_BYTES + 1)).build());
     }
 
     /**
@@ -354,11 +352,11 @@ public class ContactsTest {
     void replayedFieldsAreLimitedIndividually() {
         var expected = largestContact();
         var updates = List.of(
-                ContactProtoUpdate.newBuilder().setFirstName(expected.getFirstName()).build(),
-                ContactProtoUpdate.newBuilder().setLastName(expected.getLastName()).build(),
-                ContactProtoUpdate.newBuilder().setEmail(expected.getEmail()).build(),
-                ContactProtoUpdate.newBuilder().setPhone(expected.getPhone()).build(),
-                ContactProtoUpdate.newBuilder().setNotes(expected.getNotes()).build());
+                ContactUpdateProto.newBuilder().setFirstName(expected.getFirstName()).build(),
+                ContactUpdateProto.newBuilder().setLastName(expected.getLastName()).build(),
+                ContactUpdateProto.newBuilder().setEmail(expected.getEmail()).build(),
+                ContactUpdateProto.newBuilder().setPhone(expected.getPhone()).build(),
+                ContactUpdateProto.newBuilder().setNotes(expected.getNotes()).build());
         var bob = new FullGuid(authorId(), 101);
         var carol = new FullGuid(authorId(), 102);
         var unknown = new FullGuid(authorId(), 103);

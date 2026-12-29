@@ -11,7 +11,7 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync.ContactCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactDeleteOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
-import com.github.ruediste.p2psync.proto.Sync.ContactProtoUpdate;
+import com.github.ruediste.p2psync.proto.Sync.ContactUpdateProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactUpdateOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
@@ -114,8 +114,8 @@ public final class ContactStore {
             throw new IllegalArgumentException("Unknown contact " + id);
         values = Contact.normalize(values);
         validateLocal(values, shortId);
-        ContactProtoUpdate update = diff(existing, values);
-        if (update.equals(ContactProtoUpdate.getDefaultInstance()))
+        ContactUpdateProto update = diff(existing, values);
+        if (update.equals(ContactUpdateProto.getDefaultInstance()))
             return;
         unit.record(UserSyncUnitOperationProto.newBuilder()
                 .setUpdate(ContactUpdateOperationProto.newBuilder().setId(id.toProto()).setUpdate(update))
@@ -131,7 +131,7 @@ public final class ContactStore {
         Contact existing = get(id);
         if (existing == null)
             throw new IllegalArgumentException("The contact does not exist anymore");
-        ContactProtoUpdate changes = diff(Contact.normalize(shown), Contact.normalize(values));
+        ContactUpdateProto changes = diff(Contact.normalize(shown), Contact.normalize(values));
         update(id, Contact.apply(existing.data(), changes));
     }
 
@@ -165,8 +165,8 @@ public final class ContactStore {
     }
 
     /** The update changing {@code from} into {@code to}, containing only the changed fields. */
-    static ContactProtoUpdate diff(ContactProto from, ContactProto to) {
-        var update = ContactProtoUpdate.newBuilder();
+    static ContactUpdateProto diff(ContactProto from, ContactProto to) {
+        var update = ContactUpdateProto.newBuilder();
         if (!Objects.equals(Contact.userId(from), Contact.userId(to))) {
             update.setHasUserId(true);
             if (to.hasUserId())

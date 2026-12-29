@@ -16,11 +16,11 @@ import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.ReceiveResult.Received;
 import com.github.ruediste.p2psync.message.ReceiveResult.Rejected;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.proto.Sync.DeliveryRejection;
-import com.github.ruediste.p2psync.proto.Sync.DeliveryResponse;
-import com.github.ruediste.p2psync.proto.Sync.MessageChunk;
-import com.github.ruediste.p2psync.proto.Sync.MessageOffer;
-import com.github.ruediste.p2psync.proto.Sync.MessagePosition;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryRejectionProto;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryResponseProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageChunkProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageOfferProto;
+import com.github.ruediste.p2psync.proto.Sync.MessagePositionProto;
 import com.github.ruediste.p2psync.proto.Sync.MessageProto;
 import com.github.ruediste.p2psync.sync.PartsHasher;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
@@ -115,7 +115,7 @@ public final class MessageReceptionService {
                     markDelivered(receipt);
                 return received;
             });
-            if (result instanceof Rejected(DeliveryRejection reason)) {
+            if (result instanceof Rejected(DeliveryRejectionProto reason)) {
                 partialMessages.discard(recipient, key);
                 LOG.warn("Message {} was rejected by user {} of this node: {}", key.messageId(), recipient, reason);
             }
@@ -147,37 +147,37 @@ public final class MessageReceptionService {
      *                  an exception, the data received so far is kept.
      * @param responses sends a response to the other node
      */
-    void receive(MessageOffer offer, Supplier<MessageChunk> chunks, Consumer<DeliveryResponse> responses) {
-        var response = DeliveryResponse.newBuilder();
+    void receive(MessageOfferProto offer, Supplier<MessageChunkProto> chunks, Consumer<DeliveryResponseProto> responses) {
+        var response = DeliveryResponseProto.newBuilder();
         switch (receiveMessage(offer, chunks, responses)) {
             case Received(MessageReceipt receipt) -> response.setReceipt(receipt.signed());
-            case Rejected(DeliveryRejection reason) -> response.setRejected(reason);
+            case Rejected(DeliveryRejectionProto reason) -> response.setRejected(reason);
         }
         responses.accept(response.build());
     }
 
-    private ReceiveResult receiveMessage(MessageOffer offer, Supplier<MessageChunk> chunks,
-            Consumer<DeliveryResponse> responses) {
+    private ReceiveResult receiveMessage(MessageOfferProto offer, Supplier<MessageChunkProto> chunks,
+            Consumer<DeliveryResponseProto> responses) {
         Reception reception = parse(offer);
         if (reception == null || reception.recipient.equals(reception.key.sender()))
-            return new Rejected(DeliveryRejection.INVALID);
+            return new Rejected(DeliveryRejectionProto.INVALID);
         UserId recipient = reception.recipient;
         MessageKey key = reception.key;
         if (node.hostedUserKeys(List.of(recipient)).isEmpty())
-            return new Rejected(DeliveryRejection.NOT_HOSTED);
+            return new Rejected(DeliveryRejectionProto.NOT_HOSTED);
         MessageReceptions receptions = node.read(() -> {
             UserSyncUnit unit = node.findUserSyncUnit(recipient);
             return unit == null ? null : unit.messages.partialMessages.receptions;
         });
         if (receptions == null)
-            return new Rejected(DeliveryRejection.UNIT_UNAVAILABLE);
+            return new Rejected(DeliveryRejectionProto.UNIT_UNAVAILABLE);
         if (!receptions.start(key))
-            return new Rejected(DeliveryRejection.BUSY);
+            return new Rejected(DeliveryRejectionProto.BUSY);
         try {
             MessageReceipt known = read(recipient, store -> store.receipt(key));
             if (known != null)
                 return new Received(known);
-            DeliveryRejection rejection = new PartReceiver(reception).receive(chunks, responses);
+            DeliveryRejectionProto rejection = new PartReceiver(reception).receive(chunks, responses);
             ReceiveResult result = rejection == null ? complete(reception, responses) : new Rejected(rejection);
             if (result instanceof Rejected)
                 // the data is of no use, start from the beginning the next time
@@ -189,7 +189,7 @@ public final class MessageReceptionService {
     }
 
     /** Returns {@code null} if the offer is malformed. */
-    private static Reception parse(MessageOffer offer) {
+    private static Reception parse(MessageOfferProto offer) {
         try {
             return new Reception(UserId.fromProto(offer.getRecipient()),
                     new MessageKey(UserId.fromProto(offer.getSender()), FullGuid.fromProto(offer.getMessageId())));
@@ -223,13 +223,13 @@ public final class MessageReceptionService {
             }
         }
 
-        DeliveryRejection receive(Supplier<MessageChunk> chunks, Consumer<DeliveryResponse> responses) {
+        DeliveryRejectionProto receive(Supplier<MessageChunkProto> chunks, Consumer<DeliveryResponseProto> responses) {
             if (part > 0 && !readObject())
-                return DeliveryRejection.INVALID;
-            responses.accept(DeliveryResponse.newBuilder()
-                    .setPosition(MessagePosition.newBuilder().setPart(part).setOffset(offset)).build());
+                return DeliveryRejectionProto.INVALID;
+            responses.accept(DeliveryResponseProto.newBuilder()
+                    .setPosition(MessagePositionProto.newBuilder().setPart(part).setOffset(offset)).build());
             while (message == null || part <= message.lastPart()) {
-                MessageChunk chunk;
+                MessageChunkProto chunk;
                 try {
                     chunk = chunks.get();
                 } catch (RuntimeException e) {
@@ -240,28 +240,28 @@ public final class MessageReceptionService {
                     }
                     throw e;
                 }
-                DeliveryRejection rejection = add(chunk);
+                DeliveryRejectionProto rejection = add(chunk);
                 if (rejection != null)
                     return rejection;
             }
             return null;
         }
 
-        private DeliveryRejection add(MessageChunk chunk) {
+        private DeliveryRejectionProto add(MessageChunkProto chunk) {
             if (chunk.getPart() != part || chunk.getData().isEmpty() && !chunk.getLastOfPart())
-                return DeliveryRejection.INVALID;
+                return DeliveryRejectionProto.INVALID;
             long length = offset + buffer.size() + chunk.getData().size();
             FileAttachment file = part <= Message.TEXT_PART ? null
                     : message.files().get(part - Message.TEXT_PART - 1);
             if (part == 0 && length > Message.MAX_OBJECT_BYTES)
-                return DeliveryRejection.TOO_LARGE;
+                return DeliveryRejectionProto.TOO_LARGE;
             if (file != null && (length > file.size() || chunk.getLastOfPart() && length != file.size()))
-                return DeliveryRejection.INVALID;
+                return DeliveryRejectionProto.INVALID;
 
             buffer.writeBytes(chunk.getData().toByteArray());
             if (chunk.getLastOfPart() || buffer.size() >= PartialMessageService.CHUNK_SIZE)
                 flush(chunk.getLastOfPart());
-            return part > 0 && message == null && !readObject() ? DeliveryRejection.INVALID : null;
+            return part > 0 && message == null && !readObject() ? DeliveryRejectionProto.INVALID : null;
         }
 
         private void flush(boolean endOfPart) {
@@ -299,7 +299,7 @@ public final class MessageReceptionService {
     }
 
     /** Verifies the signature of a partial message and moves it to the inbox. */
-    private ReceiveResult complete(Reception reception, Consumer<DeliveryResponse> responses) {
+    private ReceiveResult complete(Reception reception, Consumer<DeliveryResponseProto> responses) {
         MessageKey key = reception.key;
         MessageProto object = read(reception.recipient, store -> store.partialMessages.object(key));
         ByteString operation = MessageStore.receiveOperation(object, System.currentTimeMillis());
@@ -308,12 +308,12 @@ public final class MessageReceptionService {
         long[] lastResponse = { System.nanoTime() };
         partialMessages.hashParts(reception.recipient, key, Message.fromProto(object, "").lastPart(), () -> {
             if (System.nanoTime() - lastResponse[0] > VERIFYING_INTERVAL_NANOS) {
-                responses.accept(DeliveryResponse.newBuilder().setVerifying(true).build());
+                responses.accept(DeliveryResponseProto.newBuilder().setVerifying(true).build());
                 lastResponse[0] = System.nanoTime();
             }
         }, messageHasher, operationHasher);
         if (!MessageSignatures.isValid(object, messageHasher.finish()))
-            return new Rejected(DeliveryRejection.INVALID);
+            return new Rejected(DeliveryRejectionProto.INVALID);
         return node.modify(() -> node.userSyncUnit(reception.recipient).messages.receive(key, operation,
                 operationHasher.finish()));
     }

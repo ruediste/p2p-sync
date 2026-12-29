@@ -120,7 +120,6 @@ public class DataStorageTest {
      */
     @Test
     void genericBlockReplacementUsesLiveOwnership() {
-        var area = DataStorage.Area.DATA;
         long offset = storage.writeNewBlock(new ReferenceBlock(0));
         var ref = new BlockType.BlockRef(offset, ReferenceBlock.TYPE);
         storage.incrementRefCount(ref);

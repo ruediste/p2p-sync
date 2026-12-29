@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.proto.Sync.DeliveryRejection;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
@@ -528,7 +528,7 @@ public class MessagesTest {
         assertEquals(List.of("note"), sentTexts());
         assertEquals(List.of("note"), inboxTexts());
         assertEquals(0, node.read(() -> unit().messages.unreadCount()));
-        assertEquals(new ReceiveResult.Rejected(DeliveryRejection.INVALID), node.modify(() -> unit().messages
+        assertEquals(new ReceiveResult.Rejected(DeliveryRejectionProto.INVALID), node.modify(() -> unit().messages
                 .receive(message.key(), MessageStore.receiveOperation(message.toProto(), 1), null)));
     }
 
@@ -551,7 +551,7 @@ public class MessagesTest {
         });
         for (var object : List.of(valid.object(), other.object(), file.toProto())) {
             var key = Message.fromProto(object, "").key();
-            assertEquals(new ReceiveResult.Rejected(DeliveryRejection.INVALID), node.modify(
+            assertEquals(new ReceiveResult.Rejected(DeliveryRejectionProto.INVALID), node.modify(
                     () -> unit().messages.receive(key, MessageStore.receiveOperation(object, 1), null)));
         }
         FullGuid draft = node.drafts.create(alice, bob, "draft");

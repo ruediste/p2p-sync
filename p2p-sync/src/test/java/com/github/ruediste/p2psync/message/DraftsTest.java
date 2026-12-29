@@ -112,21 +112,18 @@ public class DraftsTest {
     }
 
     private int storedAttachments() {
-        return node.read(() -> {
-            int count = 0;
-            for (var ignored : unit().messages.drafts.attachments)
-                count++;
-            return count;
-        });
+        return node.read(() -> count(unit().messages.drafts.attachments));
     }
 
     private int operationCount() {
-        return node.read(() -> {
-            int count = 0;
-            for (var ignored : unit().operations)
-                count++;
-            return count;
-        });
+        return node.read(() -> count(unit().operations));
+    }
+
+    private static int count(Iterable<?> entries) {
+        int count = 0;
+        for (var iterator = entries.iterator(); iterator.hasNext(); iterator.next())
+            count++;
+        return count;
     }
 
     /** Applies an operation of another node. {@code content} is the data part, if any. */

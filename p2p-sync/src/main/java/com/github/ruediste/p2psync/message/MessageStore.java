@@ -14,7 +14,7 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.InboxKey;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.OutgoingKey;
-import com.github.ruediste.p2psync.proto.Sync.DeliveryRejection;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.InboxIndexEntryProto;
 import com.github.ruediste.p2psync.proto.Sync.InboxStateProto;
 import com.github.ruediste.p2psync.proto.Sync.MessageBoxProto;
@@ -359,7 +359,7 @@ public final class MessageStore {
             Message message = Message.parse(parse(operation).getMessageReceive().getMessage()).orElse(null);
             if (message == null || !message.key().equals(key) || !message.recipient().equals(owner)
                     || message.toOneself() || !hasContent(partialMessages.messages, key, message))
-                return new ReceiveResult.Rejected(DeliveryRejection.INVALID);
+                return new ReceiveResult.Rejected(DeliveryRejectionProto.INVALID);
             partialMessages.record(operation, key, contentHash);
         }
         MessageReceipt receipt = receipt(key);

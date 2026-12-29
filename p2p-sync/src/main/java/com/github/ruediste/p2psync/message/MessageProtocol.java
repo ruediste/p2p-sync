@@ -14,11 +14,11 @@ import com.github.ruediste.p2psync.node.MessageFraming;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.node.TransferWatchdog;
-import com.github.ruediste.p2psync.proto.Sync.DeliveryRejection;
-import com.github.ruediste.p2psync.proto.Sync.DeliveryResponse;
-import com.github.ruediste.p2psync.proto.Sync.MessageChunk;
-import com.github.ruediste.p2psync.proto.Sync.MessageOffer;
-import com.github.ruediste.p2psync.proto.Sync.MessagePosition;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryRejectionProto;
+import com.github.ruediste.p2psync.proto.Sync.DeliveryResponseProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageChunkProto;
+import com.github.ruediste.p2psync.proto.Sync.MessageOfferProto;
+import com.github.ruediste.p2psync.proto.Sync.MessagePositionProto;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
@@ -28,7 +28,7 @@ import com.github.ruediste.p2psync.user.UserProofProtocol;
  */
 public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, AutoCloseable {
     public static final String PROTOCOL = "/p2p-sync/message/1.0.0";
-    /** Maximum amount of data in a {@link MessageChunk}. */
+    /** Maximum amount of data in a {@link MessageChunkProto}. */
     public static final int MAX_CHUNK_BYTES = PartTransferHelper.MAX_CHUNK_BYTES;
 
     /**
@@ -83,11 +83,11 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
         // Closing the connection wakes this thread, whatever it is waiting for
         try (var watchdog = new TransferWatchdog(connection::close);
                 P2PStream stream = connection.muxerSession().createStream(this)) {
-            MessageFraming.write(stream.getOut(), MessageOffer.newBuilder()
+            MessageFraming.write(stream.getOut(), MessageOfferProto.newBuilder()
                     .setSender(message.sender().toProto())
                     .setMessageId(message.key().messageId().toProto())
                     .setRecipient(message.recipient().toProto()).build());
-            var response = MessageFraming.read(stream.getIn(), DeliveryResponse.parser());
+            var response = MessageFraming.read(stream.getIn(), DeliveryResponseProto.parser());
             watchdog.progress();
             if (response.hasPosition())
                 response = transfer(stream, message, response.getPosition(), watchdog);
@@ -95,7 +95,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
         }
     }
 
-    private DeliveryResponse transfer(P2PStream stream, Message message, MessagePosition start,
+    private DeliveryResponseProto transfer(P2PStream stream, Message message, MessagePositionProto start,
             TransferWatchdog watchdog) {
         // The message can be rejected at any time. Closing the stream ends the sending.
         var response = CompletableFuture.supplyAsync(() -> readFinalResponse(stream, watchdog), executor);
@@ -114,16 +114,16 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
         }
     }
 
-    private static DeliveryResponse readFinalResponse(P2PStream stream, TransferWatchdog watchdog) {
+    private static DeliveryResponseProto readFinalResponse(P2PStream stream, TransferWatchdog watchdog) {
         while (true) {
-            var response = MessageFraming.read(stream.getIn(), DeliveryResponse.parser());
+            var response = MessageFraming.read(stream.getIn(), DeliveryResponseProto.parser());
             watchdog.progress();
             if (!response.getVerifying())
                 return response;
         }
     }
 
-    private void sendParts(P2PStream stream, Message message, MessagePosition start, TransferWatchdog watchdog) {
+    private void sendParts(P2PStream stream, Message message, MessagePositionProto start, TransferWatchdog watchdog) {
         long offset = start.getOffset();
         for (int part = start.getPart(); part <= message.lastPart(); part++) {
             int currentPart = part;
@@ -134,7 +134,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
                     position -> read(message, store -> store.readContent(MessageBox.OUTGOING, message.key(),
                             currentPart, position, PartTransferHelper.READ_BYTES)),
                     (position, data, lastOfPart) -> {
-                        MessageFraming.write(stream.getOut(), MessageChunk.newBuilder().setPart(currentPart)
+                        MessageFraming.write(stream.getOut(), MessageChunkProto.newBuilder().setPart(currentPart)
                                 .setData(data).setLastOfPart(lastOfPart).build());
                         watchdog.progress();
                     });
@@ -146,7 +146,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
         return node.read(() -> reader.apply(node.userSyncUnit(message.sender()).messages));
     }
 
-    private Outcome outcome(Connection connection, Message message, DeliveryResponse response) {
+    private Outcome outcome(Connection connection, Message message, DeliveryResponseProto response) {
         if (response.hasReceipt()) {
             try {
                 MessageReceipt receipt = MessageReceipt.verify(response.getReceipt());
@@ -157,7 +157,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
             }
             return new Outcome(null, "The receipt of the recipient is not valid");
         }
-        if (response.getRejected() == DeliveryRejection.NOT_HOSTED)
+        if (response.getRejected() == DeliveryRejectionProto.NOT_HOSTED)
             userProofs.forgetProof(connection, message.recipient());
         return new Outcome(null, switch (response.getRejected()) {
             case NOT_HOSTED -> "The node does not host the recipient anymore";
@@ -177,9 +177,9 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
     @Override
     public Void initResponder(P2PStream stream, String selectedProtocol) {
         try (var watchdog = new TransferWatchdog(stream::close)) {
-            var offer = MessageFraming.read(stream.getIn(), MessageOffer.parser());
+            var offer = MessageFraming.read(stream.getIn(), MessageOfferProto.parser());
             reception.receive(offer, () -> {
-                var chunk = MessageFraming.read(stream.getIn(), MessageChunk.parser());
+                var chunk = MessageFraming.read(stream.getIn(), MessageChunkProto.parser());
                 watchdog.progress();
                 if (chunk.getData().size() > MAX_CHUNK_BYTES)
                     throw new IllegalArgumentException("The chunk is too large");
