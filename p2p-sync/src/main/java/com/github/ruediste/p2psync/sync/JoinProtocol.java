@@ -1,7 +1,7 @@
 package com.github.ruediste.p2psync.sync;
 
-import com.github.ruediste.p2psync.proto.Sync.JoinRequestProto;
-import com.github.ruediste.p2psync.proto.Sync.JoinResponseProto;
+import com.github.ruediste.p2psync.proto.Join.JoinRequestProto;
+import com.github.ruediste.p2psync.proto.Join.JoinResponseProto;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**

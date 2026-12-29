@@ -1,0 +1,167 @@
+// Direct messages, see doc/messages.md
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "common.proto";
+import "libp2p.proto";
+
+// The message object, part 0 of a message. Part 1 is the text, followed by a
+// part for each file attachment.
+message MessageProto {
+  GuidProto                       id           = 1; // FullGuid in the USER unit of the sender
+  UserIdProto                     sender       = 2;
+  UserIdProto                     recipient    = 3;
+  int64                           sentAtMillis = 4; // informational, wall clock of the sender
+  repeated MessageAttachmentProto attachments  = 5;
+
+  // The following fields are not signed
+
+  UserPublicKeyProto senderPublicKey = 6;
+  // over "p2p-sync:message:v1:" || content hash
+  SignatureProto signature = 7;
+  // only for sent messages, absent for messages to oneself
+  optional SignedMessageReceiptProto receipt = 8;
+  // only in the inbox
+  optional int64 receivedAtMillis = 9;
+}
+
+message MessageAttachmentProto {
+  oneof content {
+    FileAttachmentProto file         = 1;
+    SampleInviteProto   sampleInvite = 2;
+  }
+}
+
+// The n-th file attachment of a message is stored in part n + 1
+message FileAttachmentProto {
+  string name      = 1;
+  string mediaType = 2;
+  int64  size      = 3; // in bytes
+}
+
+// Placeholder for the invites to join a sync unit
+message SampleInviteProto {
+  string text = 1;
+}
+
+message MessageReceiptProto {
+  UserIdProto sender           = 1;
+  GuidProto   messageId        = 2;
+  UserIdProto recipient        = 3;
+  int64       receivedAtMillis = 4;
+}
+
+message SignedMessageReceiptProto {
+  bytes              receipt            = 1; // serialized MessageReceiptProto
+  UserPublicKeyProto recipientPublicKey = 2;
+  SignatureProto     signature          = 3; // over "p2p-sync:message-receipt:v1:" || receipt
+}
+
+// state entries
+
+// Progress of a message which is being received
+message PartialMessageStateProto {
+  // up to where the message has been received
+  uint32 part               = 1;
+  uint64 offset             = 2; // within the part
+  int64  lastReceivedMillis = 3;
+}
+
+// Locates an outgoing message by its id
+message OutgoingIndexEntryProto {
+  int64 sentAtMillis = 1;
+  bool  delivered    = 2; // whether it is in the sent tree instead of the outbox
+}
+
+enum InboxStateProto {
+  UNREAD = 0;
+  READ   = 1;
+  // The message was removed from the inbox. The index entry remains, so a
+  // repeated delivery does not bring the message back.
+  DELETED = 2;
+}
+
+// Locates a received message by its id
+message InboxIndexEntryProto {
+  int64           receivedAtMillis = 1;
+  InboxStateProto state            = 2;
+}
+
+// operations
+
+// Sends the draft with the same id. The text is data part 1 of the operation.
+message MessageSendOperationProto {
+  MessageProto message = 1;
+  // the attachments of the draft which contain the files of the message, in order
+  repeated GuidProto attachmentIds = 2;
+}
+
+message MessageDeliveredOperationProto {
+  SignedMessageReceiptProto receipt = 1;
+}
+
+// The text and the file attachments are the data parts of the operation
+message MessageReceiveOperationProto {
+  MessageProto message          = 1;
+  int64        receivedAtMillis = 2;
+}
+
+message MessageMarkReadOperationProto {
+  UserIdProto sender    = 1;
+  GuidProto   messageId = 2;
+}
+
+enum MessageBoxProto {
+  MESSAGE_BOX_UNSPECIFIED = 0;
+  INBOX                   = 1;
+  OUTGOING                = 2; // outbox or sent, wherever the message is
+}
+
+message MessageDeleteOperationProto {
+  MessageBoxProto box       = 1;
+  UserIdProto     sender    = 2;
+  GuidProto       messageId = 3;
+}
+
+// protocol /p2p-sync/message/1.0.0
+
+// Starts the delivery of a message
+message MessageOfferProto {
+  UserIdProto sender    = 1;
+  GuidProto   messageId = 2;
+  UserIdProto recipient = 3;
+}
+
+message MessageChunkProto {
+  uint32 part       = 1;
+  bytes  data       = 2;
+  bool   lastOfPart = 3;
+}
+
+// Sent in response to the offer, and after the transfer
+message DeliveryResponseProto {
+  oneof response {
+    SignedMessageReceiptProto receipt  = 1;
+    DeliveryRejectionProto    rejected = 2;
+    // only in response to the offer: where the transfer has to start
+    MessagePositionProto position = 3;
+    // the message is still being verified, another response follows
+    bool verifying = 4;
+  }
+}
+
+message MessagePositionProto {
+  uint32 part   = 1;
+  uint64 offset = 2;
+}
+
+enum DeliveryRejectionProto {
+  DELIVERY_REJECTION_UNSPECIFIED = 0;
+  NOT_HOSTED                     = 1;
+  UNIT_UNAVAILABLE               = 2;
+  INVALID                        = 3;
+  TOO_LARGE                      = 4;
+  // the message is being received on another connection
+  BUSY = 5;
+}

@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
-import com.github.ruediste.p2psync.proto.Sync.AuthorClockProto;
+import com.github.ruediste.p2psync.proto.Unit.AuthorClockProto;
 import com.google.protobuf.ByteString;
 
 /**

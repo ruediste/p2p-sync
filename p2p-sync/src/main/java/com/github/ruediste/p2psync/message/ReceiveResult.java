@@ -1,6 +1,6 @@
 package com.github.ruediste.p2psync.message;
 
-import com.github.ruediste.p2psync.proto.Sync.DeliveryRejectionProto;
+import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 
 /** The outcome of receiving a message. */
 sealed interface ReceiveResult {

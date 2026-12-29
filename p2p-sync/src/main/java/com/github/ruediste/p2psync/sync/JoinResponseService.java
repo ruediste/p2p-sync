@@ -9,15 +9,15 @@ import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
-import com.github.ruediste.p2psync.proto.Sync.JoinRequestProto;
-import com.github.ruediste.p2psync.proto.Sync.JoinResponseProto;
-import com.github.ruediste.p2psync.proto.Sync.JoinStartProto;
-import com.github.ruediste.p2psync.proto.Sync.JoinStateProto;
-import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
-import com.github.ruediste.p2psync.proto.Sync.SnapshotChunkProto;
-import com.github.ruediste.p2psync.proto.Sync.SnapshotPositionProto;
+import com.github.ruediste.p2psync.proto.Join.JoinRequestProto;
+import com.github.ruediste.p2psync.proto.Join.JoinResponseProto;
+import com.github.ruediste.p2psync.proto.Join.JoinStartProto;
+import com.github.ruediste.p2psync.proto.Join.JoinStateProto;
+import com.github.ruediste.p2psync.proto.Join.SnapshotChunkProto;
+import com.github.ruediste.p2psync.proto.Join.SnapshotPositionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
+import com.github.ruediste.p2psync.proto.Unit.NodeAddOperationProto;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**

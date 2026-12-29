@@ -14,11 +14,11 @@ import com.github.ruediste.p2psync.node.MessageFraming;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.node.TransferWatchdog;
-import com.github.ruediste.p2psync.proto.Sync.DeliveryRejectionProto;
-import com.github.ruediste.p2psync.proto.Sync.DeliveryResponseProto;
-import com.github.ruediste.p2psync.proto.Sync.MessageChunkProto;
-import com.github.ruediste.p2psync.proto.Sync.MessageOfferProto;
-import com.github.ruediste.p2psync.proto.Sync.MessagePositionProto;
+import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
+import com.github.ruediste.p2psync.proto.Message.DeliveryResponseProto;
+import com.github.ruediste.p2psync.proto.Message.MessageChunkProto;
+import com.github.ruediste.p2psync.proto.Message.MessageOfferProto;
+import com.github.ruediste.p2psync.proto.Message.MessagePositionProto;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**

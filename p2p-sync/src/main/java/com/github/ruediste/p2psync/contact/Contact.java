@@ -5,9 +5,9 @@ import java.util.Objects;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.proto.Sync.ContactProto;
-import com.github.ruediste.p2psync.proto.Sync.ContactUpdateProto;
-import com.github.ruediste.p2psync.proto.Sync.UserIdProto;
+import com.github.ruediste.p2psync.proto.Common.UserIdProto;
+import com.github.ruediste.p2psync.proto.Contact.ContactProto;
+import com.github.ruediste.p2psync.proto.Contact.ContactUpdateProto;
 
 /**
  * A contact of a user's contact list, as materialized in the current state of

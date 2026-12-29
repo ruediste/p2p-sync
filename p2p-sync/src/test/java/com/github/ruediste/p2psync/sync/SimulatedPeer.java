@@ -14,8 +14,8 @@ import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
 import com.github.ruediste.p2psync.node.MessageFraming;
-import com.github.ruediste.p2psync.proto.Sync.UserProofRequestProto;
-import com.github.ruediste.p2psync.proto.Sync.UserProofResponseProto;
+import com.github.ruediste.p2psync.proto.User.UserProofRequestProto;
+import com.github.ruediste.p2psync.proto.User.UserProofResponseProto;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.user.UserProofs;
 

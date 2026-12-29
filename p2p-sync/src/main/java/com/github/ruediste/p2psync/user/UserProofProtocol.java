@@ -24,9 +24,9 @@ import com.github.ruediste.p2psync.libp2p.core.RemotePeer;
 import com.github.ruediste.p2psync.libp2p.mux.MuxerSession;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.RequestProtocol;
-import com.github.ruediste.p2psync.proto.Sync.UserProofProto;
-import com.github.ruediste.p2psync.proto.Sync.UserProofRequestProto;
-import com.github.ruediste.p2psync.proto.Sync.UserProofResponseProto;
+import com.github.ruediste.p2psync.proto.User.UserProofProto;
+import com.github.ruediste.p2psync.proto.User.UserProofRequestProto;
+import com.github.ruediste.p2psync.proto.User.UserProofResponseProto;
 import com.google.protobuf.ByteString;
 
 /**

@@ -33,7 +33,7 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.text.JTextComponent;
 
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
 import com.github.ruediste.p2psync.user.UserActions;

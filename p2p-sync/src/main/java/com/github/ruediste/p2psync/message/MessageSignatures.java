@@ -4,7 +4,7 @@ import com.github.ruediste.p2psync.identity.DomainSignatures;
 import com.github.ruediste.p2psync.identity.SignatureDomain;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
-import com.github.ruediste.p2psync.proto.Sync.MessageProto;
+import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.sync.PartsHasher;
 import com.github.ruediste.p2psync.user.UserSignatures;
 import com.google.protobuf.ByteString;

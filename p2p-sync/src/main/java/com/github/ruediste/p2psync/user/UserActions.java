@@ -23,7 +23,7 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeBlockedException;
-import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
+import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.sync.UnitNode;
 import com.github.ruediste.p2psync.ui.Theme;
 

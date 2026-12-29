@@ -7,9 +7,9 @@ import java.util.Map;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
-import com.github.ruediste.p2psync.proto.Sync.SnapshotChunkProto;
-import com.github.ruediste.p2psync.proto.Sync.SnapshotIdProto;
-import com.github.ruediste.p2psync.proto.Sync.SnapshotPositionProto;
+import com.github.ruediste.p2psync.proto.Join.SnapshotChunkProto;
+import com.github.ruediste.p2psync.proto.Join.SnapshotIdProto;
+import com.github.ruediste.p2psync.proto.Join.SnapshotPositionProto;
 import com.github.ruediste.p2psync.storage.SerializedTree;
 import com.google.protobuf.ByteString;
 

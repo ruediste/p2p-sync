@@ -20,7 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.NetworkConfig;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 

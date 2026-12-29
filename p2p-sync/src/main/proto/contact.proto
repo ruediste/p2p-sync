@@ -1,0 +1,42 @@
+// Contact list
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "common.proto";
+
+message ContactProto {
+  optional UserIdProto userId    = 1;
+  string               firstName = 2;
+  string               lastName  = 3;
+  string               email     = 4;
+  string               phone     = 5;
+  string               notes     = 6;
+}
+
+// Updates individual fields of a contact. Only the fields which are present
+// are changed. The user id is changed if hasUserId is set; it is cleared if
+// userId is absent or empty.
+message ContactUpdateProto {
+  bool                 hasUserId = 1;
+  optional UserIdProto userId    = 2;
+  optional string      firstName = 3;
+  optional string      lastName  = 4;
+  optional string      email     = 5;
+  optional string      phone     = 6;
+  optional string      notes     = 7;
+}
+
+message ContactCreateOperationProto{
+  GuidProto    id      = 1;
+  ContactProto contact = 2;
+}
+
+message ContactUpdateOperationProto {
+  GuidProto          id     = 1;
+  ContactUpdateProto update = 2;
+}
+
+message ContactDeleteOperationProto {
+  GuidProto id = 1;
+}

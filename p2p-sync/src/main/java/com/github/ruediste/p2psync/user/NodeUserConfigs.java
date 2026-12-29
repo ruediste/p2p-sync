@@ -9,7 +9,7 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.proto.Libp2P.KeyPairProto;
 import com.github.ruediste.p2psync.proto.Libp2P.PrivateKeyProto;
-import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
+import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 

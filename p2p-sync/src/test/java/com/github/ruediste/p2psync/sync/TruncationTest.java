@@ -23,7 +23,7 @@ import com.github.ruediste.p2psync.message.TestMessages;
 import com.github.ruediste.p2psync.node.NetworkConfig;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeState;
-import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.storage.DataStorage;

@@ -1,0 +1,21 @@
+// Configuration of the node
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "libp2p.proto";
+
+message NodeUserConfigurationProto {
+  KeyPairProto keyPair   = 1;
+  string       userLabel = 2;
+}
+
+// node-local configuration, stored in the node database
+message NodeConfigurationProto {
+  // the node key pair. Its public key derives the NodeId
+  KeyPairProto keyPair = 1;
+}
+
+message NodeUserConfigurationsProto {
+  repeated NodeUserConfigurationProto configs = 1;
+}

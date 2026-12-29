@@ -8,7 +8,7 @@ import java.util.Objects;
 
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.libp2p.security.CryptoUtils;
-import com.github.ruediste.p2psync.proto.Sync.UserIdProto;
+import com.github.ruediste.p2psync.proto.Common.UserIdProto;
 import com.google.protobuf.ByteString;
 
 public final class UserId implements Comparable<UserId> {

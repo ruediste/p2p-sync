@@ -34,7 +34,7 @@ import com.github.ruediste.p2psync.message.SendResult.Reason;
 import com.github.ruediste.p2psync.message.SendResult.Rejected;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeState;
-import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;

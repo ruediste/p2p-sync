@@ -358,6 +358,7 @@ public final class BlobMap<K> implements Iterable<K> {
      * @param source a map in the same storage, can be this map
      * @throws NoSuchElementException if the source does not contain the blob
      */
+    @SuppressWarnings("unlikely-arg-type")
     public <S> void copyFrom(BlobMap<S> source, S sourceKey, K targetKey) {
         if (source.storage != storage)
             throw new IllegalArgumentException("The maps are not in the same storage");

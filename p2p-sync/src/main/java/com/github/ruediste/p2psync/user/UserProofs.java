@@ -8,7 +8,7 @@ import com.github.ruediste.p2psync.identity.SignatureDomain;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
-import com.github.ruediste.p2psync.proto.Sync.UserProofProto;
+import com.github.ruediste.p2psync.proto.User.UserProofProto;
 import com.google.protobuf.ByteString;
 
 /**

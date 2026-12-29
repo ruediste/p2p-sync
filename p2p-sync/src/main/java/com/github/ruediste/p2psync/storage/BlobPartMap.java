@@ -148,6 +148,7 @@ public sealed class BlobPartMap<K> implements Iterable<K> permits TypedBlobPartM
      *
      * @throws NoSuchElementException if the source does not contain the key
      */
+    @SuppressWarnings("unlikely-arg-type")
     public <S> void copyFrom(BlobPartMap<S> source, S sourceKey, K targetKey) {
         var parts = source.parts(sourceKey);
         if (parts.isEmpty())

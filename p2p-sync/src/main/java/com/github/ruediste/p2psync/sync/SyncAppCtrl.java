@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.node.NodeNetwork;
-import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
+import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.util.RetryDelayHelper;
 

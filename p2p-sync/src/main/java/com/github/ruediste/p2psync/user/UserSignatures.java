@@ -4,8 +4,8 @@ import com.github.ruediste.p2psync.identity.DomainSignatures;
 import com.github.ruediste.p2psync.identity.SignatureDomain;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
+import com.github.ruediste.p2psync.proto.Common.UserPublicKeyProto;
 import com.github.ruediste.p2psync.proto.Libp2P.SignatureProto;
-import com.github.ruediste.p2psync.proto.Sync.UserPublicKeyProto;
 import com.google.protobuf.ByteString;
 
 /**

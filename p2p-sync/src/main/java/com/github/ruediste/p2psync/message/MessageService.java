@@ -18,7 +18,7 @@ import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.SendResult.Reason;
 import com.github.ruediste.p2psync.message.SendResult.Rejected;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.proto.Sync.MessageProto;
+import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
 

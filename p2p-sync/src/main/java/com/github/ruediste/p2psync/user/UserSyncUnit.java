@@ -14,7 +14,7 @@ import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.message.MessageStore;
 import com.github.ruediste.p2psync.message.PartialMessageStore;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.BlockType;
 import com.github.ruediste.p2psync.storage.DataStorage;

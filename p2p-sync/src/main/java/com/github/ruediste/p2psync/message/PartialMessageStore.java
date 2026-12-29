@@ -2,8 +2,8 @@ package com.github.ruediste.p2psync.message;
 
 import java.util.ArrayList;
 
-import com.github.ruediste.p2psync.proto.Sync.MessageProto;
-import com.github.ruediste.p2psync.proto.Sync.PartialMessageStateProto;
+import com.github.ruediste.p2psync.proto.Message.MessageProto;
+import com.github.ruediste.p2psync.proto.Message.PartialMessageStateProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BlobPartMap;

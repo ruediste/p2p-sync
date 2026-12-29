@@ -8,7 +8,7 @@ import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.proto.Sync.JoinSupplierProto;
+import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.storage.TestSlotBlocks;
 import com.google.protobuf.MessageLite;
 

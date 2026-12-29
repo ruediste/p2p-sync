@@ -5,7 +5,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 
-import com.github.ruediste.p2psync.proto.Sync.P2PTimestampProto;
+import com.github.ruediste.p2psync.proto.Common.P2PTimestampProto;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.google.protobuf.ByteString;
 

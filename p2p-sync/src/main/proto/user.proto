@@ -1,0 +1,51 @@
+// The USER sync unit and user proofs, see doc/core-concepts.md
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "common.proto";
+import "contact.proto";
+import "draft.proto";
+import "libp2p.proto";
+import "message.proto";
+import "unit.proto";
+
+message UserSyncUnitOperationProto {
+  oneof operation {
+    // same field as in UnitOperationProto
+    CommonOperationProto                common                = 1;
+    ContactCreateOperationProto         create                = 2;
+    ContactUpdateOperationProto         update                = 3;
+    ContactDeleteOperationProto         delete                = 4;
+    MessageSendOperationProto           messageSend           = 5;
+    MessageDeliveredOperationProto      messageDelivered      = 6;
+    MessageReceiveOperationProto        messageReceive        = 7;
+    MessageMarkReadOperationProto       messageMarkRead       = 8;
+    MessageDeleteOperationProto         messageDelete         = 9;
+    DraftCreateOperationProto           draftCreate           = 10;
+    DraftUpdateOperationProto           draftUpdate           = 11;
+    DraftAddAttachmentOperationProto    draftAddAttachment    = 12;
+    DraftRemoveAttachmentOperationProto draftRemoveAttachment = 13;
+    DraftDeleteOperationProto           draftDelete           = 14;
+  }
+}
+
+// protocol /p2p-sync/user-proof/1.0.0
+
+// Asks the peer to prove that it hosts the given users
+message UserProofRequestProto {
+  bytes                nonce   = 1; // 32 random bytes, fresh for every request
+  repeated UserIdProto userIds = 2;
+}
+
+// Contains proofs only for the hosted users
+message UserProofResponseProto {
+  repeated UserProofProto proofs = 1;
+}
+
+message UserProofProto {
+  UserPublicKeyProto userPublicKey = 1;
+  // over "p2p-sync:user-proof:v1:" || channelBinding || verifierNodeId ||
+  // proverNodeId || nonce || userId
+  SignatureProto signature = 2;
+}

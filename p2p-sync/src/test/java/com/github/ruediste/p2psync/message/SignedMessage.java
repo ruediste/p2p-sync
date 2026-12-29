@@ -10,7 +10,7 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
-import com.github.ruediste.p2psync.proto.Sync.MessageProto;
+import com.github.ruediste.p2psync.proto.Message.MessageProto;
 
 /**
  * A complete message of a user who is not hosted by the tested node.

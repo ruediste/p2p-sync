@@ -18,7 +18,7 @@ import javax.swing.JTextField;
 import javax.swing.Timer;
 
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
+import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.sync.SyncStatus;
 import com.github.ruediste.p2psync.sync.UnitNode;
 import com.github.ruediste.p2psync.ui.Page;

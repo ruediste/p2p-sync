@@ -3,12 +3,12 @@ package com.github.ruediste.p2psync.message;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.Attachment;
-import com.github.ruediste.p2psync.proto.Sync.DraftAddAttachmentOperationProto;
-import com.github.ruediste.p2psync.proto.Sync.DraftCreateOperationProto;
-import com.github.ruediste.p2psync.proto.Sync.DraftDeleteOperationProto;
-import com.github.ruediste.p2psync.proto.Sync.DraftRemoveAttachmentOperationProto;
-import com.github.ruediste.p2psync.proto.Sync.DraftUpdateOperationProto;
-import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Draft.DraftAddAttachmentOperationProto;
+import com.github.ruediste.p2psync.proto.Draft.DraftCreateOperationProto;
+import com.github.ruediste.p2psync.proto.Draft.DraftDeleteOperationProto;
+import com.github.ruediste.p2psync.proto.Draft.DraftRemoveAttachmentOperationProto;
+import com.github.ruediste.p2psync.proto.Draft.DraftUpdateOperationProto;
+import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.google.protobuf.ByteString;
 
 /**

@@ -1,0 +1,101 @@
+// Operations and nodes of a sync unit, independent of its content, see
+// doc/core-concepts.md
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "common.proto";
+import "libp2p.proto";
+
+// Part 0 of an operation, see doc/core-concepts.md
+message SignedOperationProto{
+	// the serialized operation data
+  bytes data = 1;
+
+	// over "p2p-sync:operation:v1:" || timestamp || content hash
+  SignatureProto signature = 2;
+}
+
+// State of an operation which was retrieved from another node and is not merged yet
+message OperationReceiveStateProto {
+	// whether the operation is complete and verified; the position is not set in this case
+  bool ready = 1;
+	// up to where the operation has been retrieved
+  uint32 part   = 2;
+  uint64 offset = 3; // within the part
+}
+
+// The part of an operation object which is the same for all sync units. The operation
+// message of each unit reserves field 1 for it, all other fields are defined by the unit.
+message UnitOperationProto {
+  CommonOperationProto common = 1;
+}
+
+// Operations concerning the nodes of a sync unit, see doc/core-concepts.md
+message CommonOperationProto {
+  oneof operation {
+    NodeAddOperationProto     nodeAdd     = 1;
+    AcknowledgeOperationProto acknowledge = 2;
+    NodeLeaveOperationProto   nodeLeave   = 3;
+    NodeRemoveOperationProto  nodeRemove  = 4;
+    NodeRenameOperationProto  nodeRename  = 5;
+  }
+}
+
+// The author does not take part in the unit anymore. Its last operation
+message NodeLeaveOperationProto {}
+
+// Removes a node which has been lost
+message NodeRemoveOperationProto {
+  bytes authorId = 1;
+}
+
+// Changes the name of any node
+message NodeRenameOperationProto {
+  bytes  authorId = 1;
+  string nodeName = 2; // not blank
+}
+
+// Adds an active node to the unit
+message NodeAddOperationProto {
+  bytes  authorId = 1;
+  string nodeName = 2; // shown to the user
+}
+
+// What the author has received
+message AcknowledgeOperationProto {
+  // only contains the clocks which changed since the last acknowledgment
+  repeated AuthorClockProto clocks               = 1;
+  int64                     acknowledgedAtMillis = 2; // wall clock of the author
+}
+
+// All operations of the author up to this clock value are available
+message AuthorClockProto {
+  bytes  authorId = 1;
+  uint64 clock    = 2;
+}
+
+enum UnitNodeStatusProto {
+  UNIT_NODE_STATUS_UNSPECIFIED = 0;
+  UNIT_NODE_ACTIVE             = 1;
+  UNIT_NODE_REMOVED            = 2; // removed by another node
+  UNIT_NODE_LEFT               = 3;
+  // removed, but not all active nodes have confirmed it yet
+  UNIT_NODE_REMOVING = 4;
+}
+
+// state entry: a node which is or was active in the unit
+message UnitNodeProto {
+  UnitNodeStatusProto status = 1;
+  string              name   = 2;
+  // the clock value of the last operation which has been applied
+  uint64 lastClock = 3;
+  // the same, but not considering acknowledgments
+  uint64 lastChangeClock = 4;
+  // when it last authored an acknowledgment, 0 if never
+  int64 acknowledgedAtMillis = 5;
+  // the clock value of its last acknowledgment, 0 if there is none
+  uint64 acknowledgeClock = 6;
+  // the operation which removed the node
+  optional P2PTimestampProto removedBy = 7;
+}

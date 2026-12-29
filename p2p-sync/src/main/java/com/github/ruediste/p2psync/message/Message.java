@@ -8,8 +8,8 @@ import java.util.Optional;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.proto.Sync.MessageAttachmentProto;
-import com.github.ruediste.p2psync.proto.Sync.MessageProto;
+import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
+import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 
 /**

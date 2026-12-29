@@ -21,12 +21,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Libp2P.KeyPairProto;
 import com.github.ruediste.p2psync.proto.Libp2P.KeyType;
-import com.github.ruediste.p2psync.proto.Sync.ContactProto;
-import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
-import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationsProto;
-import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
+import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationsProto;
+import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.SyncUnitType;
 import com.github.ruediste.p2psync.user.NodeUserConfigs;

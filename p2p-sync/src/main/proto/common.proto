@@ -1,0 +1,32 @@
+// Identifiers and keys used by all other files
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+// Identifies a user. See UserId and doc/core-concepts.md
+message UserIdProto {
+  // 32 bytes: SHA-256("p2p-sync:user-id:v1:" || public key of the user), where the
+  // key is a serialized libp2p PublicKey
+  bytes data = 1;
+}
+
+// Identifies an entity within a sync unit, such as a contact or a message, or a sync
+// unit itself. See FullGuid and doc/core-concepts.md
+message GuidProto {
+  // 40 bytes: the AuthorId (32 bytes), followed by a counter (8 bytes, big endian).
+  // The order is the opposite of P2PTimestampProto. The id of a USER sync unit contains
+  // the UserId of the owner instead of the AuthorId, and the counter is 0.
+  bytes data = 1;
+}
+
+// Identifies an operation within a sync unit, and defines the order of the
+// operations. See TimestampP2P and doc/core-concepts.md
+message P2PTimestampProto{
+	// 40 bytes: the value of the Lamport clock (8 bytes, big endian), followed by
+	// the AuthorId (32 bytes)
+  bytes data = 1;
+}
+
+message UserPublicKeyProto {
+  bytes data = 1; // serialized libp2p PublicKey
+}
