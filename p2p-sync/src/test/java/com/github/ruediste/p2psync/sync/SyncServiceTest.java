@@ -78,19 +78,36 @@ public class SyncServiceTest {
         return node;
     }
 
-    /** Starts a node hosting alice. */
+    /**
+     * Starts a node hosting alice. All nodes started this way have the operations
+     * adding them, so only those authored later are transferred.
+     */
     private Node start(String name) {
         Node node = startEmpty(name);
         if (alice == null) {
             alice = node.createUser("Alice");
             aliceKeyPair = node.exportUserKeyPair(alice);
-        } else
+        } else {
             TestNodes.importWithEmptySyncUnit(node, aliceKeyPair);
+            for (Node other : nodes) {
+                if (other == node || unit(other) == null)
+                    continue;
+                exchange(node, other);
+                exchange(other, node);
+            }
+        }
         return node;
     }
 
+    private void exchange(Node source, Node target) {
+        target.modify(() -> {
+            TestSyncUnits.transfer(unit(source), unit(target), Integer.MAX_VALUE);
+            TestSyncUnits.merge(unit(target));
+        });
+    }
+
     private UserSyncUnit unit(Node node) {
-        return node.userSyncUnit(alice);
+        return node.findAnyUserSyncUnit(alice);
     }
 
     private static Connection connect(Node node, Node peer) {
@@ -151,13 +168,14 @@ public class SyncServiceTest {
         Node a = start("a");
         Node b = start("b");
         Node c = start("c");
+        int initial = TestSyncUnits.operations(unit(a)).size();
         createContact(a, "Bob");
         a.modify(() -> unit(a).contacts.delete(unit(a).contacts.list().get(0).id()));
         createContact(a, "Carol");
         a.drafts.create(alice, null, "");
         TestMessages.send(a, alice, alice, "x".repeat(200_000),
                 List.of(randomFile(0), randomFile(1_500_000), randomFile(1000)));
-        int count = TestSyncUnits.operations(unit(a)).size();
+        int count = TestSyncUnits.operations(unit(a)).size() - initial;
 
         assertEquals(result(Status.COMPLETED, count), retrieve(b, a));
         assertSameOperations(a, b);
@@ -235,7 +253,7 @@ public class SyncServiceTest {
         Node a = start("a");
         Node b = start("b");
         createContact(a, "Bob");
-        var timestamp = TestSyncUnits.operations(unit(a)).get(0);
+        var timestamp = TestSyncUnits.operations(unit(a)).getLast();
         b.modify(() -> unit(b).receive(timestamp, 0, 0, new byte[10_000]));
         assertEquals(result(Status.COMPLETED, 1), retrieve(b, a));
         assertSameOperations(a, b);
@@ -250,7 +268,7 @@ public class SyncServiceTest {
     void onlyAnnouncedOperationsAreSent() {
         Node a = start("a");
         createContact(a, "Bob");
-        var expected = TestSyncUnits.operations(unit(a)).get(0).toProto();
+        var expected = TestSyncUnits.operations(unit(a)).stream().map(TimestampP2P::toProto).toList();
         var responses = new ArrayList<SyncResponseProto>();
         new SyncResponseService(a).respond(
                 SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build(),
@@ -259,9 +277,10 @@ public class SyncServiceTest {
                         createContact(a, "Carol");
                     responses.add(response);
                 });
-        assertEquals(3, responses.size());
-        assertEquals(expected, responses.get(1).getChunk().getTimestamp());
-        assertTrue(responses.get(2).hasEnd());
+        assertEquals(4, responses.size());
+        assertEquals(expected,
+                responses.subList(1, 3).stream().map(response -> response.getChunk().getTimestamp()).toList());
+        assertTrue(responses.get(3).hasEnd());
     }
 
     /**
@@ -341,6 +360,7 @@ public class SyncServiceTest {
             alice = null;
             Node a = start("a" + size);
             Node b = start("b" + size);
+            int initial = TestSyncUnits.operations(unit(b)).size();
             createContact(a, "Bob");
             TestMessages.send(a, alice, alice, "text", List.of(randomFile(size)));
             var timestamps = TestSyncUnits.operations(unit(a));
@@ -348,11 +368,11 @@ public class SyncServiceTest {
             var damaged = timestamps.stream().filter(t -> log.contains(t, 1) && log.length(t, 1) == size).findFirst()
                     .get();
             int valid = timestamps.indexOf(damaged);
-            assertTrue(valid > 0);
+            assertTrue(valid > initial);
             byte[] original = log.read(damaged, 1, size - 1, 1);
 
             write(a, damaged, size - 1, (byte) (original[0] + 1));
-            assertEquals(result(Status.INVALID, valid), retrieve(b, a));
+            assertEquals(result(Status.INVALID, valid - initial), retrieve(b, a));
             assertEquals(timestamps.subList(0, valid), TestSyncUnits.operations(unit(b)));
             assertEquals(Map.of(), unit(b).incompleteOperations());
 
@@ -378,9 +398,10 @@ public class SyncServiceTest {
     @Test
     void protocolViolationsAreRejected() throws Exception {
         Node a = start("a");
-        Node b = start("b");
+        Node b = startEmpty("b");
+        b.importUserKeyPair(aliceKeyPair); // joining, thus without own operations
         createContact(a, "Bob");
-        createContact(a, "Carol");
+        // adding node a, and the contact
         var valid = respond(a,
                 SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build());
         assertEquals(4, valid.size());
@@ -426,7 +447,7 @@ public class SyncServiceTest {
             assertEquals(Map.of(), unit(b).incompleteOperations());
             if (result.operations() > 0) {
                 b.removeUser(alice);
-                TestNodes.importWithEmptySyncUnit(b, aliceKeyPair);
+                b.importUserKeyPair(aliceKeyPair);
             }
         }
         assertNull(b.blockedBy());
@@ -497,7 +518,7 @@ public class SyncServiceTest {
         assertEquals(result(Status.NOT_HOSTED, 0), a.network().sync.retrieve(connection, alice));
         TestNodes.importWithEmptySyncUnit(b, aliceKeyPair);
         assertEquals(Set.of(), a.network().userProofs.hostedUsers(connection, List.of(alice)));
-        assertEquals(result(Status.COMPLETED, 1), retrieve(b, a));
+        assertEquals(result(Status.COMPLETED, 2), retrieve(b, a)); // adding node a, and the contact
 
         Node c = startEmpty("c");
         c.importUserKeyPair(aliceKeyPair);

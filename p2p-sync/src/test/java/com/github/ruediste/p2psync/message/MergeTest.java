@@ -41,6 +41,7 @@ import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.OperationList;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
  * Tests merging the operations of several nodes hosting the same user. There is
@@ -68,6 +69,11 @@ public class MergeTest {
         UserSyncUnit.OperationMerger merger;
 
         Replica(String name) {
+            this(name, false);
+        }
+
+        /** @param joining whether the node only applies operations of others */
+        Replica(String name, boolean joining) {
             path = tempDir.resolve(name + ".db").toString();
             node.start(path);
             if (alice == null) {
@@ -75,13 +81,15 @@ public class MergeTest {
                 aliceKeyPair = node.exportUserKeyPair(alice);
                 for (int i = 0; i < 10; i++)
                     bobsMessages.add(SignedMessage.create(bobKey, i, alice, i, "message " + i, new byte[i * 1000]));
-            } else
+            } else if (joining)
+                node.importUserKeyPair(aliceKeyPair);
+            else
                 TestNodes.importWithEmptySyncUnit(node, aliceKeyPair);
             replicas.add(this);
         }
 
         UserSyncUnit unit() {
-            return node.userSyncUnit(alice);
+            return node.findAnyUserSyncUnit(alice);
         }
 
         MessageStore messages() {
@@ -138,6 +146,11 @@ public class MergeTest {
 
         String state() {
             return node.read(this::describe);
+        }
+
+        /** Also describes the active nodes and their acknowledgments. */
+        String stateWithNodes() {
+            return node.read(() -> describe() + "\n" + TestSyncUnits.describeNodes(unit()));
         }
 
         /**
@@ -222,7 +235,7 @@ public class MergeTest {
         var contacts = node.read(() -> replica.unit().contacts.list());
         var drafts = node.read(() -> store.drafts.list(null, 1000));
         String text = "text " + "x".repeat(random.nextInt(4) == 0 ? 5000 : 10) + random.nextInt(1000);
-        switch (random.nextInt(14)) {
+        switch (random.nextInt(15)) {
             case 0 -> replica.createContact("name " + random.nextInt());
             case 1, 2 -> {
                 if (!contacts.isEmpty()) {
@@ -272,6 +285,10 @@ public class MergeTest {
                 if (!drafts.isEmpty())
                     TestMessages.send(node, alice, pick(random, drafts).id());
             }
+            case 13 -> node.modify(() -> {
+                if (replica.unit().needsAcknowledgment())
+                    replica.unit().acknowledge(random.nextInt(1000));
+            });
             case 12 -> receive(replica, pick(random, bobsMessages), random.nextInt(1000));
             default -> {
                 var inbox = node.read(() -> store.inbox(null, 1000));
@@ -337,25 +354,26 @@ public class MergeTest {
         }
 
         Replica first = replicas.get(0);
-        String expected = first.state();
+        String expected = first.stateWithNodes();
+        assertTrue(expected.contains("acknowledged"));
         for (Replica replica : replicas)
-            assertEquals(expected, replica.state());
+            assertEquals(expected, replica.stateWithNodes());
 
-        var sequential = new Replica("sequential");
+        var sequential = new Replica("sequential", true);
         Map<TimestampP2P, String> states = new HashMap<>();
-        states.put(UserSyncUnit.INITIAL_SNAPSHOT, sequential.state());
+        states.put(UserSyncUnit.INITIAL_SNAPSHOT, sequential.stateWithNodes());
         for (var timestamp : TestSyncUnits.operations(first.unit())) {
             assertEquals(1, sequential.retrieve(first, 1));
             assertTrue(sequential.merge());
-            states.put(timestamp, sequential.state());
+            states.put(timestamp, sequential.stateWithNodes());
         }
-        assertEquals(expected, sequential.state());
+        assertEquals(expected, sequential.stateWithNodes());
         for (Replica replica : replicas) {
             var snapshots = TestSyncUnits.snapshots(replica.unit());
             assertTrue(snapshots.size() > 2, () -> "Only " + snapshots.size() + " snapshots");
             for (var snapshot : snapshots)
                 assertEquals(states.get(snapshot),
-                        TestSyncUnits.readSnapshot(replica.unit(), snapshot, replica::state));
+                        TestSyncUnits.readSnapshot(replica.unit(), snapshot, replica::stateWithNodes));
         }
         checkStorage();
     }
@@ -523,10 +541,10 @@ public class MergeTest {
         assertThrows(IllegalArgumentException.class, () -> a.node.modify(() -> a.unit().record(tooLarge)));
         assertThrows(IllegalArgumentException.class, () -> b.node.modify(() -> b.unit()
                 .receive(new TimestampP2P(1, a.unit().authorId), 0, 0, tooLarge.toByteArray())));
-        assertEquals(List.of(), TestSyncUnits.operations(a.unit()));
+        assertEquals(1, TestSyncUnits.operations(a.unit()).size()); // adding the node
 
         a.node.modify(() -> a.unit().record(operation(OperationList.MAX_OBJECT_BYTES - 2000)));
-        assertEquals(1, b.retrieve(a, Integer.MAX_VALUE));
+        assertEquals(2, b.retrieve(a, Integer.MAX_VALUE));
         assertTrue(b.merge());
     }
 
@@ -547,7 +565,7 @@ public class MergeTest {
         var b = new Replica("b");
         a.createContact("Contact");
         String before = b.state();
-        var timestamp = TestSyncUnits.operations(a.unit()).get(0);
+        var timestamp = TestSyncUnits.operations(a.unit()).getLast();
         byte[] data = a.unit().operations.log.read(timestamp, 0, 0, Integer.MAX_VALUE);
 
         for (long clock : new long[] { -1, 0, Long.MAX_VALUE })
@@ -596,7 +614,7 @@ public class MergeTest {
         a.sync(b);
         checkSnapshots(a, 251);
 
-        b.retrieve(a, 151);
+        b.retrieve(a, 152);
         b.createContact("late");
         a.sync(b);
         checkSnapshots(a, 252);
@@ -680,7 +698,7 @@ public class MergeTest {
             for (int i = 0; i < 250; i++)
                 a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
         });
-        a.retrieve(b, 1);
+        a.retrieve(b, 2); // adding the node, and the contact
         var first = a.unit().startMerge();
         assertTrue(a.node.modify(() -> first.next(100)));
         var second = a.unit().startMerge();
@@ -691,7 +709,7 @@ public class MergeTest {
         checkStorage();
     }
 
-    /** Requires that each operation creates a contact. */
+    /** Requires that contacts are only created, not changed. */
     private static void checkSnapshots(Replica replica, int contacts) {
         UserSyncUnit unit = replica.unit();
         assertEquals(contacts, unit.contacts.list().size());
@@ -699,8 +717,17 @@ public class MergeTest {
         var snapshots = TestSyncUnits.snapshots(unit);
         assertTrue(snapshots.size() > 2, snapshots::toString);
         for (var snapshot : snapshots)
-            assertEquals(operations.indexOf(snapshot) + 1,
+            assertEquals((int) operations.stream().filter(timestamp -> timestamp.compareTo(snapshot) <= 0)
+                    .filter(timestamp -> createsContact(unit, timestamp)).count(),
                     TestSyncUnits.readSnapshot(unit, snapshot, () -> unit.contacts.list().size()));
+    }
+
+    private static boolean createsContact(UserSyncUnit unit, TimestampP2P timestamp) {
+        try {
+            return UserSyncUnitOperationProto.parseFrom(unit.operations.get(timestamp).getData()).hasCreate();
+        } catch (InvalidProtocolBufferException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

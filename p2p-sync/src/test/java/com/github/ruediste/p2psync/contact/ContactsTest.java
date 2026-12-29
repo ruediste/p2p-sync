@@ -115,11 +115,12 @@ public class ContactsTest {
         return NodeUserConfigs.userId(NodeUserConfigs.generate(""));
     }
 
+    /** All operations but the first one, which adds the node to the unit. */
     private List<SignedEntry> operations() {
         var result = new ArrayList<SignedEntry>();
         for (var entry : node.userSyncUnit(alice).operations)
             result.add(new SignedEntry(entry.timestamp(), entry.operation()));
-        return result;
+        return result.subList(1, result.size());
     }
 
     private record SignedEntry(TimestampP2P timestamp, SignedOperationProto operation) {

@@ -81,13 +81,15 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     /**
      * Creates an empty sync unit with a new author id.
      *
-     * @param userKey the private key of the owner
-     * @param joining whether the unit exists on other nodes already, see
-     *                {@link #isJoining()}
+     * @param userKey  the private key of the owner
+     * @param joining  whether the unit exists on other nodes already, see
+     *                 {@link #isJoining()}
+     * @param nodeName the name of this node shown to the user
      */
-    public static UserSyncUnit create(DataStorage storage, UserId owner, PrivKey userKey, boolean joining) {
+    public static UserSyncUnit create(DataStorage storage, UserId owner, PrivKey userKey, boolean joining,
+            String nodeName) {
         var unit = new UserSyncUnit(storage, owner, AuthorId.generate(), userKey);
-        unit.initialize(joining);
+        unit.initialize(joining, nodeName);
         return unit;
     }
 
@@ -113,7 +115,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     }
 
     @Override
-    protected StateBlock currentState() {
+    protected StateBlock createStateBlock() {
         var state = new StateBlock();
         contacts.save(state.contacts);
         messages.save(state.messages);
@@ -121,7 +123,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     }
 
     @Override
-    protected void setCurrentState(StateBlock state) {
+    protected void loadState(StateBlock state) {
         contacts.load(state.contacts);
         messages.load(state.messages);
     }
@@ -212,7 +214,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     }
 
     /** References the current state or a snapshot. */
-    static class StateBlock extends SlotBlock<StateBlock> {
+    static class StateBlock extends OperationBasedSyncUnit.StateBlock<StateBlock> {
         static final BlockType<StateBlock> TYPE = new SlotBlockType<>(Area.DATA, false, StateBlock::new);
         static final StateType<StateBlock> STATE_TYPE = new StateType<>(TYPE);
 

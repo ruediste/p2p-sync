@@ -1,5 +1,7 @@
 package com.github.ruediste.p2psync.node;
 
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -52,6 +54,8 @@ public class Node implements AutoCloseable {
      */
     public final Event<UserId> userImported = new Event<>();
 
+    /** See {@link #name()}. */
+    private String name;
     private boolean closed;
     /** Whether a modification is running. */
     private boolean modifying;
@@ -73,6 +77,7 @@ public class Node implements AutoCloseable {
     private volatile NodeNetwork network;
 
     public synchronized void start(String nodeDbFile) {
+        name = hostName();
         storage = new DataStorage();
         nodeState = new NodeState(storage);
         storage.newFileInitialized.addListener(ignored -> nodeState.initializeNewStorage());
@@ -89,6 +94,23 @@ public class Node implements AutoCloseable {
     /** The id of this node, derived from the node key pair. */
     public synchronized NodeId nodeId() {
         return nodeState.nodeId;
+    }
+
+    /**
+     * The name of the computer. Tells the user which node is which, but is not
+     * necessarily unique.
+     */
+    public synchronized String name() {
+        return name;
+    }
+
+    private static String hostName() {
+        try {
+            return InetAddress.getLocalHost().getHostName();
+        } catch (UnknownHostException e) {
+            LOG.debug("The host name cannot be determined", e);
+            return "Unknown computer";
+        }
     }
 
     /** The user configurations of this node, in storage order. */
@@ -431,7 +453,7 @@ public class Node implements AutoCloseable {
         var id = UserSyncUnit.syncUnitId(userId);
         nodeState.removedSyncUnits.remove(id);
         nodeState.syncUnits.put(id, UserSyncUnit.create(storage, userId,
-                NodeUserConfigs.privateKey(config.getKeyPair()), joining));
+                NodeUserConfigs.privateKey(config.getKeyPair()), joining, name));
     }
 
     private void updateUserConfigurations(NodeUserConfigurationsProto configs) {

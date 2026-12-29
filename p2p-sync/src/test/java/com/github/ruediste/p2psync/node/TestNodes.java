@@ -31,7 +31,7 @@ public final class TestNodes {
      */
     public static void importWithEmptySyncUnit(Node node, byte[] keyPair) {
         UserId user = node.importUserKeyPair(keyPair);
-        node.modify(() -> node.findAnyUserSyncUnit(user).completeJoining());
+        node.modify(() -> node.findAnyUserSyncUnit(user).completeJoining(node.name()));
     }
 
     /** Skips the current test if mDNS cannot be used. */

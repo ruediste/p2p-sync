@@ -1,0 +1,222 @@
+package com.github.ruediste.p2psync.sync;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.proto.Sync.AcknowledgeOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.CommonOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.UnitNodeProto;
+import com.github.ruediste.p2psync.proto.Sync.UnitNodeStatusProto;
+import com.github.ruediste.p2psync.storage.BTree;
+import com.github.ruediste.p2psync.storage.BTreeConfig;
+import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
+import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
+import com.github.ruediste.p2psync.storage.SlotBlock;
+import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
+import com.google.protobuf.ByteString;
+
+/**
+ * The nodes of a sync unit and what they have acknowledged, see
+ * {@code doc/core-concepts.md}. This is the part of the replicated state which
+ * is common to all operation based units. Only changed by applying operations.
+ */
+public final class ActiveNodeStore {
+    /** Limits the size of the entries. More than any valid host name. */
+    static final int MAX_NAME_BYTES = 256;
+
+    /**
+     * @param node   the node which authored the acknowledgment
+     * @param author the author of the operations acknowledged
+     */
+    public record AcknowledgmentKey(AuthorId node, AuthorId author) {
+        static final KeyType<AcknowledgmentKey> KEY_TYPE = new KeyType<>() {
+            @Override
+            public int keySize() {
+                return 2 * AuthorId.LENGTH;
+            }
+
+            @Override
+            public ByteBuffer serialize(AcknowledgmentKey value) {
+                return ByteBuffer.allocate(keySize()).put(value.node.bytes()).put(value.author.bytes()).flip();
+            }
+
+            @Override
+            public AcknowledgmentKey deserialize(ByteBuffer buffer) {
+                return new AcknowledgmentKey(AuthorId.KEY_TYPE.deserialize(buffer),
+                        AuthorId.KEY_TYPE.deserialize(buffer));
+            }
+        };
+    }
+
+    private static final BTreeConfig<AuthorId, UnitNodeProto> NODES_CONFIG = BTreeConfig.create(Area.META,
+            AuthorId.KEY_TYPE, UnitNodeProto.parser());
+    private static final BTreeConfig<AcknowledgmentKey, Long> ACKNOWLEDGMENTS_CONFIG = BTreeConfig.create(Area.META,
+            AcknowledgmentKey.KEY_TYPE, BTreeConfig.valueType(DataStorage.LONG_SERIALIZER));
+
+    /** The slots of a block referencing the nodes. */
+    static final class Slots {
+        private final RefSlot nodes;
+        private final RefSlot acknowledgments;
+
+        Slots(SlotBlock<?> block) {
+            nodes = block.refSlot(NODES_CONFIG);
+            acknowledgments = block.refSlot(ACKNOWLEDGMENTS_CONFIG);
+        }
+    }
+
+    /** All nodes which have ever been added, including those not active anymore. */
+    final BTree<AuthorId, UnitNodeProto> nodes;
+    /**
+     * The clock value up to which a node has acknowledged the operations of an
+     * author.
+     */
+    final BTree<AcknowledgmentKey, Long> acknowledgments;
+
+    ActiveNodeStore(DataStorage storage) {
+        nodes = new BTree<>(storage, NODES_CONFIG, 0);
+        acknowledgments = new BTree<>(storage, ACKNOWLEDGMENTS_CONFIG, 0);
+    }
+
+    void load(Slots slots) {
+        nodes.rootOffset = slots.nodes.blockOffset;
+        acknowledgments.rootOffset = slots.acknowledgments.blockOffset;
+    }
+
+    void save(Slots slots) {
+        slots.nodes.blockOffset = nodes.rootOffset;
+        slots.acknowledgments.blockOffset = acknowledgments.rootOffset;
+    }
+
+    /**
+     * Whether the operations of the author are applied, and other nodes have to
+     * wait for its acknowledgments.
+     */
+    public boolean isActive(AuthorId author) {
+        return isActive(nodes.get(author));
+    }
+
+    private static boolean isActive(UnitNodeProto node) {
+        return node != null && node.getStatus() == UnitNodeStatusProto.UNIT_NODE_ACTIVE;
+    }
+
+    /**
+     * The clock value up to which a node has acknowledged the operations of an
+     * author, 0 if there is no acknowledgment.
+     */
+    public long acknowledged(AuthorId node, AuthorId author) {
+        Long result = acknowledgments.get(new AcknowledgmentKey(node, author));
+        return result == null ? 0 : result;
+    }
+
+    // ------------------------------------------------------------------
+    // Creating operations
+    // ------------------------------------------------------------------
+
+    /** @throws IllegalArgumentException if the name is too long */
+    static CommonOperationProto nodeAddOperation(AuthorId author, String nodeName) {
+        Objects.requireNonNull(nodeName, "nodeName");
+        if (!isValidName(nodeName))
+            throw new IllegalArgumentException("The node name is too long");
+        return CommonOperationProto.newBuilder().setNodeAdd(NodeAddOperationProto.newBuilder()
+                .setAuthorId(ByteString.copyFrom(author.bytes())).setNodeName(nodeName)).build();
+    }
+
+    private static boolean isValidName(String name) {
+        return name.getBytes(StandardCharsets.UTF_8).length <= MAX_NAME_BYTES;
+    }
+
+    /**
+     * Whether the state contains operations of other nodes which are not
+     * acknowledged by the given one. Acknowledgments are not considered. Otherwise,
+     * the nodes would acknowledge each other's acknowledgments forever.
+     */
+    boolean needsAcknowledgment(AuthorId self) {
+        for (var entry : nodes) {
+            if (!entry.key.equals(self) && entry.value.getLastChangeClock() > acknowledged(self, entry.key))
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * The acknowledgment of all operations contained in the state, including the
+     * acknowledgments of other nodes.
+     */
+    CommonOperationProto acknowledgeOperation(AuthorId self, long timeMillis) {
+        var clocks = new HashMap<AuthorId, Long>();
+        for (var entry : nodes) {
+            if (!entry.key.equals(self) && entry.value.getLastClock() > acknowledged(self, entry.key))
+                clocks.put(entry.key, entry.value.getLastClock());
+        }
+        return CommonOperationProto.newBuilder().setAcknowledge(AcknowledgeOperationProto.newBuilder()
+                .addAllClocks(AuthorClocksHelper.toProto(clocks)).setAcknowledgedAtMillis(timeMillis)).build();
+    }
+
+    // ------------------------------------------------------------------
+    // Applying operations
+    // ------------------------------------------------------------------
+
+    /**
+     * Has to be called for each operation of the unit when it is applied. Malformed
+     * operations have no effect.
+     *
+     * @param operation {@code null} if it is an operation of the subclass of the
+     *                  unit
+     * @return false if the author is not active, so the operation has to be ignored
+     */
+    boolean apply(TimestampP2P timestamp, CommonOperationProto operation) {
+        AuthorId author = timestamp.authorId();
+        if (operation != null && operation.hasNodeAdd())
+            addNode(author, operation.getNodeAdd());
+        UnitNodeProto node = nodes.get(author);
+        if (!isActive(node))
+            return false;
+        var updated = node.toBuilder().setLastClock(timestamp.counter());
+        if (operation != null && operation.hasAcknowledge()) {
+            updated.setAcknowledgedAtMillis(operation.getAcknowledge().getAcknowledgedAtMillis());
+            acknowledge(timestamp, operation.getAcknowledge());
+        } else
+            updated.setLastChangeClock(timestamp.counter());
+        nodes.put(author, updated.build());
+        return true;
+    }
+
+    private void addNode(AuthorId author, NodeAddOperationProto operation) {
+        AuthorId added;
+        try {
+            added = AuthorId.fromBytes(operation.getAuthorId().toByteArray());
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        // The node creating the unit adds itself, and so do joining nodes for now. A
+        // node
+        // which was removed cannot return with the same id.
+        if (!isValidName(operation.getNodeName()) || nodes.contains(added)
+                || !added.equals(author) && !isActive(author))
+            return;
+        nodes.put(added, UnitNodeProto.newBuilder().setStatus(UnitNodeStatusProto.UNIT_NODE_ACTIVE)
+                .setName(operation.getNodeName()).build());
+    }
+
+    private void acknowledge(TimestampP2P timestamp, AcknowledgeOperationProto operation) {
+        Map<AuthorId, Long> clocks;
+        try {
+            clocks = AuthorClocksHelper.fromProto(operation.getClocksList());
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        clocks.forEach((author, clock) -> {
+            // a node can only have received earlier operations
+            if (clock < timestamp.counter() && nodes.contains(author)
+                    && clock > acknowledged(timestamp.authorId(), author))
+                acknowledgments.put(new AcknowledgmentKey(timestamp.authorId(), author), clock);
+        });
+    }
+}

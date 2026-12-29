@@ -33,11 +33,11 @@
 
 ### Step 1: Active Nodes and Acknowledgments
 
-- [ ] Allow operations handled by `OperationBasedSyncUnit` itself in addition to those of the subclass, and add a part of the state common to all units. It contains for each author: status (active, removed, left), last acknowledgment of each other author, clock of the last operation applied, node name, time of the last acknowledgment.
-- [ ] `NODE_ADD`: recorded by the node creating the unit as its first operation. Until step 3, a joining node adds itself.
-- [ ] `ACKNOWLEDGE`: only contains the clocks which changed since the last one. Recorded if operations other than acknowledgments have been received, after a delay such that many changes cause a single one. A controller in `sync` decides when.
-- [ ] Ignore operations of authors which are not active when applying them. This is deterministic, as `NODE_ADD` is always earlier.
-- [ ] Tests: acknowledgments end once all nodes are up to date; the state is the same for any order of arrival.
+- [x] Allow operations handled by `OperationBasedSyncUnit` itself in addition to those of the subclass, and add a part of the state common to all units. It contains for each author: status (active, removed, left), last acknowledgment of each other author, clock of the last operation applied, node name, time of the last acknowledgment.
+- [x] `NODE_ADD`: recorded by the node creating the unit as its first operation. Until step 3, a joining node adds itself.
+- [x] `ACKNOWLEDGE`: only contains the clocks which changed since the last one. Recorded if operations other than acknowledgments have been received, after a delay such that many changes cause a single one. A controller in `sync` decides when.
+- [x] Ignore operations of authors which are not active when applying them. This is deterministic, as `NODE_ADD` is always earlier.
+- [x] Tests: acknowledgments end once all nodes are up to date; the state is the same for any order of arrival.
 
 ### Step 2: Base Snapshot
 
@@ -78,6 +78,8 @@
 ### Step 7: User Interface and Documentation
 
 - [ ] Users page: list the nodes of each user with their name and last activity, and allow removing a node. Tell which node blocks truncation.
+- [ ] `NODE_RENAME`: contains the `AuthorId` and the new name, the latest one wins. Any active node can rename any other one, also a lost one before removing it. Add renaming to the node list. Initially, the name is the host name, so two nodes on the same computer cannot be distinguished.
+- [ ] Tests: concurrent renames result in the same name on all nodes; a name which is too long is rejected when entered, and ignored when received.
 - [ ] Replace the sections about active nodes, joining, leaving and truncation in `core-concepts.md`. Remove the unused classes `ActiveNodeSet` and `ActiveNodeController`, also from `design-blueprint.md`.
 - [ ] Manual test with two application windows: join, delete a large attachment, and check that the space is reused.
 
@@ -95,4 +97,4 @@
 
 1. **Participation list and shared folders**, using the same protocol and merge.
 2. **Retrieving from several peers concurrently**, if cycling through them turns out to be too slow. Has to preserve that operations arrive without gaps, and consider that they can arrive before those they build upon.
-3. After changes by the agent/claude, the code is not formatted the same way as the IDE formats it (on save). Find a way of formatting the code after modifications by the agent.
+3. split `sync.proto`

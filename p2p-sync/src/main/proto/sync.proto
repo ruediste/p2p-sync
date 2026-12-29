@@ -82,8 +82,56 @@ message OperationReceiveStateProto {
   uint64 offset = 3; // within the part
 }
 
+// The part of an operation object which is the same for all sync units. The operation
+// message of each unit reserves field 1 for it, all other fields are defined by the unit.
+message UnitOperationProto {
+  CommonOperationProto common = 1;
+}
+
+// Operations concerning the nodes of a sync unit, see doc/core-concepts.md
+message CommonOperationProto {
+  oneof operation {
+    NodeAddOperationProto     nodeAdd     = 1;
+    AcknowledgeOperationProto acknowledge = 2;
+  }
+}
+
+// Adds an active node to the unit
+message NodeAddOperationProto {
+  bytes  authorId = 1;
+  string nodeName = 2; // shown to the user
+}
+
+// What the author has received
+message AcknowledgeOperationProto {
+  // only contains the clocks which changed since the last acknowledgment
+  repeated AuthorClockProto clocks               = 1;
+  int64                     acknowledgedAtMillis = 2; // wall clock of the author
+}
+
+enum UnitNodeStatusProto {
+  UNIT_NODE_STATUS_UNSPECIFIED = 0;
+  UNIT_NODE_ACTIVE             = 1;
+  UNIT_NODE_REMOVED            = 2; // removed by another node
+  UNIT_NODE_LEFT               = 3;
+}
+
+// state entry: a node which is or was active in the unit
+message UnitNodeProto {
+  UnitNodeStatusProto status = 1;
+  string              name   = 2;
+  // the clock value of the last operation which has been applied
+  uint64 lastClock = 3;
+  // the same, but not considering acknowledgments
+  uint64 lastChangeClock = 4;
+  // when it last authored an acknowledgment, 0 if never
+  int64 acknowledgedAtMillis = 5;
+}
+
 message UserSyncUnitOperationProto {
   oneof operation {
+    // same field as in UnitOperationProto
+    CommonOperationProto                common                = 1;
     ContactCreateOperationProto         create                = 2;
     ContactUpdateOperationProto         update                = 3;
     ContactDeleteOperationProto         delete                = 4;

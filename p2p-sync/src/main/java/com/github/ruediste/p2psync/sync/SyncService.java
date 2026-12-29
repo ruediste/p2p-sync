@@ -141,7 +141,7 @@ public final class SyncService {
         boolean completed = node.read(unit::isJoining) && node.modifySilently(() -> {
             if (node.findAnyUserSyncUnit(unit.owner) != unit)
                 return false; // removed in the meantime
-            unit.completeJoining();
+            unit.completeJoining(node.name());
             return true;
         });
         if (!completed)
@@ -176,6 +176,23 @@ public final class SyncService {
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
         node.changed.trigger(node);
         merged.trigger(user);
+    }
+
+    /**
+     * Records an acknowledgment for each user of which operations of other nodes
+     * have been merged since the last one.
+     */
+    void acknowledgeAll() {
+        List<UserId> users = node.read(() -> node.userSyncUnits()
+                .filter(UserSyncUnit::needsAcknowledgment).map(unit -> unit.owner).toList());
+        for (UserId user : users) {
+            node.modify(() -> {
+                UserSyncUnit unit = node.findUserSyncUnit(user);
+                // could have been removed, or received further operations
+                if (unit != null && unit.needsAcknowledgment())
+                    unit.acknowledge(System.currentTimeMillis());
+            });
+        }
     }
 
     /**

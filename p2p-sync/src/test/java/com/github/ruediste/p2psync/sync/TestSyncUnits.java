@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.google.protobuf.MessageLite;
 
 /**
@@ -92,6 +91,16 @@ public final class TestSyncUnits {
         return result;
     }
 
+    /** Describes the active nodes and their acknowledgments. */
+    public static String describeNodes(OperationBasedSyncUnit<?> unit) {
+        var result = new StringBuilder();
+        unit.activeNodes.nodes.forEach((author, node) -> result.append("node ").append(author).append(" ")
+                .append(node.toString().replace('\n', ' ')).append("\n"));
+        unit.activeNodes.acknowledgments.forEach((key, clock) -> result.append(key.node()).append(" acknowledged ")
+                .append(key.author()).append(" ").append(clock).append("\n"));
+        return result.toString();
+    }
+
     /** The timestamps of the snapshots in order. */
     public static List<TimestampP2P> snapshots(OperationBasedSyncUnit<?> unit) {
         var result = new ArrayList<TimestampP2P>();
@@ -103,7 +112,7 @@ public final class TestSyncUnits {
      * Evaluates the reader while the unit contains the state of a snapshot. It must
      * not change the unit.
      */
-    public static <S extends SlotBlock<S>, T> T readSnapshot(
+    public static <S extends OperationBasedSyncUnit.StateBlock<S>, T> T readSnapshot(
             OperationBasedSyncUnit<S> unit, TimestampP2P snapshot, Supplier<T> reader) {
         S current = unit.currentState();
         unit.setCurrentState(unit.readSnapshot(snapshot));

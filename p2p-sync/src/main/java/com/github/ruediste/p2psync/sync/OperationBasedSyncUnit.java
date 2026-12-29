@@ -12,7 +12,9 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
+import com.github.ruediste.p2psync.proto.Sync.CommonOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationReceiveStateProto;
+import com.github.ruediste.p2psync.proto.Sync.UnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
@@ -28,13 +30,15 @@ import com.github.ruediste.p2psync.storage.SlotBlock.IntSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.LongSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.google.protobuf.ByteString;
+import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
  * A sync unit whose state is the result of applying signed operations in the
  * order of their timestamps, see {@code doc/core-concepts.md}. This class
  * contains the operations, the clocks and the snapshots, and merges operations
  * of other nodes. The subclasses define the state and the effect of the
- * operations.
+ * operations. The operations concerning the nodes of the unit are handled here,
+ * and their part of the state is the {@link ActiveNodeStore}.
  *
  * <p>
  * Like all node state, a sync unit must only be accessed while holding the node
@@ -44,7 +48,7 @@ import com.google.protobuf.ByteString;
  *            the snapshots.
  *            It must not reference exclusive blocks, as they cannot be shared.
  */
-public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends SyncUnit {
+public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.StateBlock<S>> extends SyncUnit {
 
     /** The timestamp of the initial, empty snapshot. Lower than any operation. */
     public static final TimestampP2P INITIAL_SNAPSHOT = new TimestampP2P(0,
@@ -73,6 +77,15 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         public StateType(BlockType<S> blockType) {
             this(blockType, BTreeConfig.create(Area.META, TimestampP2P.KEY_TYPE, ValueType.blockRef(blockType)));
         }
+    }
+
+    /**
+     * References the current state or a snapshot. Contains the part of the state
+     * which is common to all operation based units, the subclasses add their own
+     * slots.
+     */
+    protected abstract static class StateBlock<T extends StateBlock<T>> extends SlotBlock<T> {
+        private final ActiveNodeStore.Slots activeNodes = new ActiveNodeStore.Slots(this);
     }
 
     /**
@@ -119,6 +132,8 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
 
     public final OperationList operations;
     public final ShortAuthorIdMap shortAuthorIds;
+    /** The part of the state which is common to all operation based units. */
+    public final ActiveNodeStore activeNodes;
 
     /**
      * For each author, the clock value of the last operation which is complete,
@@ -189,6 +204,7 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         this.userKey = Objects.requireNonNull(userKey, "userKey");
         operations = new OperationList(storage);
         shortAuthorIds = new ShortAuthorIdMap(storage);
+        activeNodes = new ActiveNodeStore(storage);
         receivedClocks = new BTree<>(storage, RECEIVED_CLOCKS_CONFIG, 0);
         snapshotTree = new BTree<>(storage, stateType.snapshotTreeConfig, 0);
     }
@@ -198,16 +214,21 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     // ------------------------------------------------------------------
 
     /**
-     * Creates a block referencing the current state. The block is not written to
-     * the storage.
+     * Creates a block referencing the part of the current state defined by the
+     * subclass. The block is not written to the storage.
      */
-    protected abstract S currentState();
-
-    /** Replaces the current state with the one referenced by the block. */
-    protected abstract void setCurrentState(S state);
+    protected abstract S createStateBlock();
 
     /**
-     * Applies an operation to the current state. This has to be deterministic: the
+     * Replaces the part of the current state defined by the subclass with the one
+     * referenced by the block.
+     */
+    protected abstract void loadState(S state);
+
+    /**
+     * Applies an operation of the subclass to the current state. Not called for
+     * those handled by this class, and those of authors which are not active. This
+     * has to be deterministic: the
      * result only depends on the state and the operation, on every node.
      *
      * <p>
@@ -228,16 +249,38 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     // ------------------------------------------------------------------
 
     /**
-     * Sets up a new unit: the clock is set to 1, and the initial snapshot is
-     * created.
-     *
-     * @param joining see {@link #isJoining()}
+     * Creates a block referencing the current state. The block is not written to
+     * the storage.
      */
-    protected final void initialize(boolean joining) {
+    final S currentState() {
+        S state = createStateBlock();
+        // private members are not accessible using the type variable
+        StateBlock<S> common = state;
+        activeNodes.save(common.activeNodes);
+        return state;
+    }
+
+    /** Replaces the current state with the one referenced by the block. */
+    final void setCurrentState(S state) {
+        StateBlock<S> common = state;
+        activeNodes.load(common.activeNodes);
+        loadState(state);
+    }
+
+    /**
+     * Sets up a new unit: the clock is set to 1, and the initial snapshot is
+     * created. Unless joining, this node is added as the first active one.
+     *
+     * @param joining  see {@link #isJoining()}
+     * @param nodeName the name of this node shown to the user, not used if joining
+     */
+    protected final void initialize(boolean joining, String nodeName) {
         this.joining = joining;
         clock = 1;
         snapshotTree.put(INITIAL_SNAPSHOT, storage.writeNewBlock(currentState()));
         changed = true;
+        if (!joining)
+            recordCommon(ActiveNodeStore.nodeAddOperation(authorId, nodeName));
     }
 
     /** The author id contained in the root block of a unit. */
@@ -330,10 +373,61 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
         return joining;
     }
 
-    /** Has to be called once all operations of another node have been merged. */
-    public final void completeJoining() {
+    /**
+     * Has to be called once all operations of another node have been merged. Adds
+     * this node to the active ones.
+     *
+     * <p>
+     * This is temporary until joining uses a snapshot: the node supplying it will
+     * then add this node before sending it. For now, this node adds itself, and
+     * only at the end, as the operation has to be later than all existing ones.
+     * Otherwise, the other nodes would have to replay almost all operations.
+     *
+     * @param nodeName the name of this node shown to the user
+     */
+    public final void completeJoining(String nodeName) {
+        var operation = ActiveNodeStore.nodeAddOperation(authorId, nodeName);
         joining = false;
         changed = true;
+        recordCommon(operation);
+    }
+
+    // ------------------------------------------------------------------
+    // Acknowledgments
+    // ------------------------------------------------------------------
+
+    /**
+     * Whether operations of other nodes have been merged since the last
+     * acknowledgment. False while there are operations which are not merged, as the
+     * nodes which authored them might not be known yet.
+     */
+    public final boolean needsAcknowledgment() {
+        return !joining && activeNodes.needsAcknowledgment(authorId) && !canMerge();
+    }
+
+    /**
+     * Records which operations of other nodes this node has. Must only be called if
+     * {@link #needsAcknowledgment()} returns true.
+     */
+    public final void acknowledge(long timeMillis) {
+        recordCommon(activeNodes.acknowledgeOperation(authorId, timeMillis));
+    }
+
+    private void recordCommon(CommonOperationProto operation) {
+        record(UnitOperationProto.newBuilder().setCommon(operation).build().toByteString());
+    }
+
+    /**
+     * The operation to be handled by this class, {@code null} if it is one of the
+     * subclass or malformed.
+     */
+    private static CommonOperationProto commonOperation(ByteString data) {
+        try {
+            var operation = UnitOperationProto.parseFrom(data);
+            return operation.hasCommon() ? operation.getCommon() : null;
+        } catch (InvalidProtocolBufferException e) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -695,7 +789,9 @@ public abstract class OperationBasedSyncUnit<S extends SlotBlock<S>> extends Syn
     }
 
     private void applyAndCount(TimestampP2P timestamp, ByteString data) {
-        applyOperation(timestamp, data);
+        var common = commonOperation(data);
+        if (activeNodes.apply(timestamp, common) && common == null)
+            applyOperation(timestamp, data);
         lastApplied = timestamp;
         if (++operationsSinceSnapshot >= SNAPSHOT_INTERVAL)
             createSnapshot(timestamp);

@@ -380,7 +380,7 @@ public class SyncAppCtrlTest {
         Node a = startOffline("a");
         Node b = startOffline("b");
         createContact(a, "1");
-        b.modify(() -> TestSyncUnits.transfer(a.userSyncUnit(alice), b.userSyncUnit(alice), 1));
+        b.modify(() -> TestSyncUnits.transfer(a.userSyncUnit(alice), b.userSyncUnit(alice), Integer.MAX_VALUE));
         assertEquals(List.of(), contacts(b));
         b.startNetwork(NetworkConfig.loopback());
         waitForContacts(b, "1");
@@ -567,6 +567,48 @@ public class SyncAppCtrlTest {
     }
 
     // ------------------------------------------------------------------
+    // Acknowledgments
+    // ------------------------------------------------------------------
+
+    /**
+     * Two nodes acknowledge the operations of each other after a short delay, and
+     * the first one creates many contacts. Verifies that each node acknowledges the
+     * last change of the other one, that many changes are combined, and that no
+     * further operations are authored once the nodes are up to date.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void operationsAreAcknowledged() throws Exception {
+        for (String name : List.of("a", "b"))
+            startOffline(name).startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE)
+                    .withAcknowledgmentDelay(Duration.ofMillis(500)));
+        Node a = nodes.get(0);
+        Node b = nodes.get(1);
+        AuthorId authorA = a.userSyncUnit(alice).authorId;
+        AuthorId authorB = b.userSyncUnit(alice).authorId;
+        introduce(b, a);
+        for (int i = 0; i < 50; i++)
+            createContact(a, "" + i);
+        long lastChange = a.read(() -> a.userSyncUnit(alice).receivedClock(authorA));
+
+        for (Node node : nodes) {
+            waitFor("the acknowledgments arrive", () -> node.read(() -> {
+                var active = node.userSyncUnit(alice).activeNodes;
+                return active.acknowledged(authorB, authorA) >= lastChange
+                        && active.acknowledged(authorA, authorB) > 0;
+            }));
+        }
+        Thread.sleep(2000);
+        var operations = a.read(() -> TestSyncUnits.operations(a.userSyncUnit(alice)));
+        assertEquals(operations, b.read(() -> TestSyncUnits.operations(b.userSyncUnit(alice))));
+        // two nodes added and 50 contacts
+        int acknowledgments = operations.size() - 52;
+        assertTrue(acknowledgments <= 8, acknowledgments + " acknowledgments");
+        Thread.sleep(1500);
+        assertEquals(operations.size(), a.read(() -> TestSyncUnits.operations(a.userSyncUnit(alice)).size()));
+    }
+
+    // ------------------------------------------------------------------
     // Status
     // ------------------------------------------------------------------
 
@@ -660,7 +702,7 @@ public class SyncAppCtrlTest {
         });
         introduce(b, a);
         waitFor("the progress is reported", () -> reported.get() != null);
-        assertEquals(0, reported.get().operations());
+        assertEquals(1, reported.get().operations()); // adding node a
         assertTrue(reported.get().bytes() >= 1024 * 1024);
         waitFor("the failure is reported", () -> !problem(b).isEmpty());
         assertNull(b.network().syncCtrl.status(alice).transfer());

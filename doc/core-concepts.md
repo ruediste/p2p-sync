@@ -127,6 +127,8 @@ When authoring an operation locally, the node increments the SyncUnit clock, bui
 
 ## Active Nodes
 
+Note: the active nodes of a unit are part of its replicated state, see [Nodes of a Unit](#nodes-of-a-unit). The remainder of this section describes an earlier design, which is not implemented. It will be replaced once nodes can be removed.
+
 For various purposes, the system keeps track of the set of active nodes. They are tracked per sync unit. This set includes all nodes that are currently participating in the network and are expected to contribute to the synchronization process. Note that this does not mean the nodes are currently operating or reachable. A node can go offline for days or weeks and still be considered active.
 
 Each sync unit stores the set of active nodes. For each node, some additional data is maintained (see below). The active node sets are exchanged and merged between nodes to maintain a consistent view of the network.
@@ -175,7 +177,7 @@ While joining, the state of the unit is incomplete:
 - No operations can be recorded.
 - The node rejects requests for its operations with `SYNC_UNIT_UNAVAILABLE`. Thus nodes which are both joining do not complete each other's units.
 
-The unit becomes available once a transfer has been completed and all operations have been merged: the node then has everything the other node had at the start of the transfer. An interrupted transfer can be continued with another node. It does not matter which node completes it, so joining does not depend on the node it started with.
+The unit becomes available once a transfer has been completed and all operations have been merged. The node then adds itself to the [nodes of the unit](#nodes-of-a-unit) by its first operation, and has everything the other node had at the start of the transfer. An interrupted transfer can be continued with another node. It does not matter which node completes it, so joining does not depend on the node it started with.
 
 If all other nodes hosting the user are lost, joining never completes.
 
@@ -236,6 +238,19 @@ When a new operation is created locally, it is appended to the operation list an
 3. Apply all following operations in order. Ready operations lose their receive state, those which are not complete are skipped.
 
 Applying an operation has to be deterministic. Malformed operations are ignored by all nodes. As they remain in the list, they must not cause an error: this would block the node again after each restart.
+
+#### Nodes of a Unit
+
+The nodes are part of the state of each unit, together with the state defined by the subclass. They are identified by their `AuthorId`, and changed by the following operations, which are common to all units. The operation message of each unit reserves field 1 for them, see `UnitOperationProto`.
+
+- `NODE_ADD`: adds an active node with its name, which is the host name. It is the first operation of the node creating the unit. A joining node adds itself when joining has been completed. A node which is active already can also add another one.
+- `ACKNOWLEDGE`: contains the clocks up to which the author has received the operations of the other nodes, and when it was authored. Only the clocks which changed since the last acknowledgment are included.
+
+Operations of authors which are not active are ignored when they are applied. This is the same on all nodes, as the `NODE_ADD` always has an earlier timestamp than the other operations of the node.
+
+For each node, the state contains its status, its name, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a node by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of nodes. This is implemented by `ActiveNodeStore`.
+
+Operations are acknowledged one minute after they have been merged, so many changes cause a single acknowledgment. `AcknowledgmentAppCtrl` decides when this happens.
 
 #### Snapshots
 
@@ -372,4 +387,4 @@ In addition, it answers whether a node can still author operations without knowi
 - A node which is offline blocks the truncation until it returns or leaves the set of active nodes.
 - A joining node has to be added to the active nodes before it receives the snapshot, so no operations it needs are removed.
 
-Note: neither truncation nor acknowledgments are implemented yet.
+Note: truncation is not implemented yet. For the acknowledgments see [Nodes of a Unit](#nodes-of-a-unit).
