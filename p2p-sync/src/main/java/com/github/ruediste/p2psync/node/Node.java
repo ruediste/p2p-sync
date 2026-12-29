@@ -46,6 +46,12 @@ public class Node implements AutoCloseable {
      */
     public final Event<Throwable> blocked = new Event<>();
 
+    /**
+     * Triggered after a user was imported, on the importing thread without holding the
+     * node lock. The listeners must not block.
+     */
+    public final Event<UserId> userImported = new Event<>();
+
     private boolean closed;
     /** Whether a modification is running. */
     private boolean modifying;
@@ -97,7 +103,7 @@ public class Node implements AutoCloseable {
         var config = NodeUserConfigs.generate(label);
         var userId = NodeUserConfigs.userId(config);
         return modifySilently(() -> {
-            addUserSyncUnit(userId, config);
+            addUserSyncUnit(userId, config, false);
             updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
             return userId;
         });
@@ -154,25 +160,29 @@ public class Node implements AutoCloseable {
      * user of this node and saves the node.
      *
      * <p>
-     * The user's USER sync unit is not created: it already exists on the nodes
-     * hosting the user and has to be joined by downloading its causally stable
-     * snapshot from one of them (see {@code doc/core-concepts.md}). Until then,
-     * {@link #hasUserSyncUnit(UserId)} is false and the user's data, such as the
-     * contacts, is not available. Joining is not implemented yet.
+     * The user's USER sync unit already exists on the nodes hosting the user. This node
+     * joins it by retrieving all operations from one of them as soon as the network is
+     * running and such a node is available, see {@code doc/core-concepts.md}. Until
+     * this has been completed, {@link #hasUserSyncUnit(UserId)} is false and the user's
+     * data, such as the contacts, is not available. Must not be called while holding the
+     * node lock.
      *
      * @return the id of the imported user
      * @throws IllegalArgumentException if the data is invalid or the user already
      *                                  exists on this node
      */
-    public synchronized UserId importUserKeyPair(byte[] data) {
+    public UserId importUserKeyPair(byte[] data) {
         var config = NodeUserConfigs.parse(data);
         var userId = NodeUserConfigs.userId(config);
-        return modifySilently(() -> {
+        modifySilently(() -> {
             if (findUserIndex(userId) >= 0)
                 throw new IllegalArgumentException("User " + userId + " already exists on this node");
+            addUserSyncUnit(userId, config, true);
             updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
-            return userId;
+            return null;
         });
+        userImported.trigger(userId);
+        return userId;
     }
 
     // ------------------------------------------------------------------
@@ -292,17 +302,32 @@ public class Node implements AutoCloseable {
                 .map(userId -> nodeState.userKey(userId)).toList();
     }
 
+    /** The USER sync units which are available on this node, thus not being joined. */
     public Stream<UserSyncUnit> userSyncUnits() {
+        return allUserSyncUnits().filter(unit -> !unit.isJoining());
+    }
+
+    /** Like {@link #userSyncUnits()}, including those being joined. Only used to synchronize them. */
+    public Stream<UserSyncUnit> allUserSyncUnits() {
         return nodeState.syncUnits.values().stream()
                 .filter(UserSyncUnit.class::isInstance).map(UserSyncUnit.class::cast);
     }
 
     /**
      * The USER sync unit of a user, or {@code null} if it is not available on this
-     * node. Much faster than searching the user configurations, which derives the
-     * user ids from the private keys.
+     * node, also while it is being joined. Much faster than searching the user
+     * configurations, which derives the user ids from the private keys.
      */
     public UserSyncUnit findUserSyncUnit(UserId userId) {
+        UserSyncUnit unit = findAnyUserSyncUnit(userId);
+        return unit == null || unit.isJoining() ? null : unit;
+    }
+
+    /**
+     * Like {@link #findUserSyncUnit(UserId)}, but also returns a unit which is being
+     * joined. Only used to synchronize it.
+     */
+    public UserSyncUnit findAnyUserSyncUnit(UserId userId) {
         return (UserSyncUnit) nodeState.syncUnits.get(UserSyncUnit.syncUnitId(userId));
     }
 
@@ -359,7 +384,7 @@ public class Node implements AutoCloseable {
     /**
      * Whether the USER sync unit of the given user is available on this node. It
      * is available for a user created on this node, but not for an imported user
-     * until the node joined the sync unit.
+     * until the node has joined the sync unit.
      *
      * @throws IllegalArgumentException if this node has no such user
      */
@@ -388,12 +413,12 @@ public class Node implements AutoCloseable {
         return unit;
     }
 
-    /** Creates the USER sync unit of a newly created user. */
-    private void addUserSyncUnit(UserId userId, NodeUserConfigurationProto config) {
+    /** Creates the USER sync unit of a new user of this node. */
+    private void addUserSyncUnit(UserId userId, NodeUserConfigurationProto config, boolean joining) {
         var id = UserSyncUnit.syncUnitId(userId);
         nodeState.removedSyncUnits.remove(id);
         nodeState.syncUnits.put(id, UserSyncUnit.create(storage, userId,
-                NodeUserConfigs.privateKey(config.getKeyPair())));
+                NodeUserConfigs.privateKey(config.getKeyPair()), joining));
     }
 
     private void updateUserConfigurations(NodeUserConfigurationsProto configs) {

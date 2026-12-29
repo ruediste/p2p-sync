@@ -27,11 +27,9 @@ The owner of a `USER` SyncUnit is recovered from its id the same way.
 How a node obtains the SyncUnit depends on how the user got onto the node:
 
 - **Creating a user**: the user, and thus its SyncUnit, is new and exists on no other node. The node creates the SyncUnit locally: the Lamport clock is set to 1 and the initial, empty snapshot is stored at timestamp `(0, AuthorId 0…0)`.
-- **Importing a user**: the SyncUnit already exists on the nodes hosting the user. Creating a fresh, empty SyncUnit would start a diverging history, so the importing node instead looks for an existing node hosting the SyncUnit and joins it (see [Joining](#joining)): it downloads the causally stable snapshot and then all operations after it. Until the join is complete, the SyncUnit is not available on the importing node, and neither is the user's data, such as the contact list.
+- **Importing a user**: the SyncUnit already exists on the nodes hosting the user. Creating a fresh, empty SyncUnit would start a diverging history, so the importing node instead looks for an existing node hosting the SyncUnit and joins it (see [Joining](#joining)) by retrieving all of its operations. Until the join is complete, the SyncUnit is not available on the importing node, and neither is the user's data, such as the contact list.
 
 When a user is removed from a node, its SyncUnit is removed from that node as well.
-
-Joining is not implemented yet: an imported user's SyncUnit stays unavailable.
 
 The SyncUnit currently contains the user's contact list (see [Contacts](contacts.md)) and the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)). Its operations are signed with the user key; see [Signed Operations](#signed-operations).
 
@@ -168,6 +166,22 @@ type ActiveNodeInfo = {
 The node sets to not change frequently. To avoid repeated transfer between nodes, whenever a set changed, the sync unit clock is incremented and included in the metadata of the set, together with the node identifier. If a node receives a superset of it's local set, it replaces it's own set with the received set, including clock and node identifier metadata. Before transferring the whole sets, the clock and node identifiers of the sets are compared. If they are equal, no transfer is necessary.
 
 ### Joining
+
+When a user is imported, the node creates an empty unit with a new `AuthorId`, which is marked as _joining_. This is saved, so joining continues after a restart. The operations are then retrieved and merged by the [Sync Protocol](#sync-protocol), in the same way as for units which are available. Importing a user starts this immediately, otherwise it happens as soon as a node hosting the user is available.
+
+While joining, the state of the unit is incomplete:
+
+- It is treated as not available everywhere else, for example by the user interface and when messages are received.
+- No operations can be recorded.
+- The node rejects requests for its operations with `SYNC_UNIT_UNAVAILABLE`. Thus nodes which are both joining do not complete each other's units.
+
+The unit becomes available once a transfer has been completed and all operations have been merged: the node then has everything the other node had at the start of the transfer. An interrupted transfer can be continued with another node. It does not matter which node completes it, so joining does not depend on the node it started with.
+
+If all other nodes hosting the user are lost, joining never completes.
+
+#### Joining Using a Snapshot
+
+Note: this is not implemented yet. It is needed once logs are truncated, as no node has all operations anymore.
 
 When a node wants to join the network, it first contacts an existing node and requests a the start of a join transaction. The existing node add the new node to it's `ActiveNodeInfo`, using the timestamp of the current causally stable snapshot as `lastSeenTimestamp`. This blocks log truncation for that snapshot.
 

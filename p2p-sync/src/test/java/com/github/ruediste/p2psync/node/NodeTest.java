@@ -26,6 +26,7 @@ import com.github.ruediste.p2psync.proto.Libp2P.KeyType;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationsProto;
+import com.github.ruediste.p2psync.proto.Sync.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.SyncUnitType;
 import com.github.ruediste.p2psync.user.NodeUserConfigs;
@@ -286,13 +287,13 @@ public class NodeTest {
 
     /**
      * Creates a user and imports one exported from another node. Verifies the
-     * created user has a USER sync unit, while the imported user has none (its
-     * sync unit has to be joined from a node hosting the user), so accessing its
-     * contacts fails. Removing and re-importing a created user also leaves it
-     * without a sync unit.
+     * created user has a USER sync unit, while that of the imported user is not
+     * available (it has to be joined from a node hosting the user), so accessing its
+     * contacts fails, and no operations can be recorded. Removing and re-importing a
+     * created user also leaves it without an available sync unit.
      */
     @Test
-    void onlyCreatedUsersGetASyncUnit() {
+    void syncUnitOfImportedUserHasToBeJoined() {
         var created = node.createUser("Alice");
         assertTrue(node.hasUserSyncUnit(created));
 
@@ -308,6 +309,11 @@ public class NodeTest {
         assertTrue(node.hasUserSyncUnit(created));
         assertFalse(node.hasUserSyncUnit(imported));
         assertThrows(IllegalStateException.class, () -> node.userSyncUnit(imported));
+        var joining = node.findAnyUserSyncUnit(imported);
+        assertTrue(joining.isJoining());
+        assertThrows(IllegalStateException.class,
+                () -> node.modify(() -> joining.record(UserSyncUnitOperationProto.getDefaultInstance())));
+        assertNull(node.blockedBy());
 
         byte[] aliceExport = node.exportUserKeyPair(created);
         node.removeUser(created);

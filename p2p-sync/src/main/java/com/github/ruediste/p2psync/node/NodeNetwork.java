@@ -9,10 +9,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
@@ -52,6 +54,8 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     private final SyncAppCtrl syncCtrl;
     /** {@code null} if operations are not retrieved automatically. */
     private final SyncNotificationAppCtrl syncNotification;
+    private final Node node;
+    private final Consumer<UserId> userImportedListener = this::userImported;
     private final Host host;
     private final boolean discoverPeers;
     final MessageDeliveryAppCtrl messageDelivery;
@@ -59,6 +63,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     private final Map<PeerId, PeerInfo> peers = new ConcurrentHashMap<>();
 
     NodeNetwork(Node node, PrivKey nodeKey, NetworkConfig config) {
+        this.node = node;
         discoverPeers = config.discoverPeers();
         userProofs = new UserProofProtocol(node);
         messageProtocol = new MessageProtocol(node, node.messageReception, userProofs);
@@ -103,6 +108,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
             if (syncCtrl != null) {
                 syncNotification.start();
                 syncCtrl.start();
+                node.userImported.addListener(userImportedListener);
             }
         } catch (RuntimeException e) {
             close();
@@ -127,6 +133,10 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
             userProofs.forgetNotHosted(peer.getPeerId());
             peerAvailable(peer.getPeerId());
         }
+    }
+
+    private void userImported(UserId user) {
+        syncCtrl.userImported();
     }
 
     private void peerAvailable(PeerId peer) {
@@ -173,6 +183,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
 
     @Override
     public void close() {
+        node.userImported.removeListener(userImportedListener);
         messageDelivery.stop();
         if (syncCtrl != null) {
             syncNotification.stop();

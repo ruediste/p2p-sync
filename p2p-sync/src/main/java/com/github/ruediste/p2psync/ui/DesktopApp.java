@@ -115,18 +115,21 @@ public final class DesktopApp implements AutoCloseable {
         addPage(new SetupPage(actions));
         addPage(new OverviewPage(actions, () -> showPage(UsersPage.NAME)));
         var messages = new MessagesPage(actions, this::unreadChanged);
-        addPage(new ContactsPage(actions, userId -> {
+        var contacts = new ContactsPage(actions, userId -> {
             showPage(MessagesPage.NAME);
             messages.compose(userId);
-        }));
+        });
+        addPage(contacts);
         addPage(messages);
         node.changed.addListener(ignored -> {
             // several changes in a row only cause a single refresh
             if (messagesRefreshPending.compareAndSet(false, true))
                 SwingUtilities.invokeLater(() -> {
                     messagesRefreshPending.set(false);
-                    if (!closed.get())
+                    if (!closed.get()) {
                         messages.refresh();
+                        contacts.refreshIfUnavailable();
+                    }
                 });
         });
         addPage(new UsersPage(actions));

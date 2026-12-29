@@ -1,7 +1,10 @@
 package com.github.ruediste.p2psync.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetAddress;
@@ -372,6 +375,166 @@ public class SyncAppCtrlTest {
         assertEquals(List.of(), contacts(b));
         b.startNetwork(NetworkConfig.loopback());
         waitForContacts(b, "1");
+    }
+
+    // ------------------------------------------------------------------
+    // Joining
+    // ------------------------------------------------------------------
+
+    /** Starts a node without users, which knows another one. */
+    private Node startEmpty(String name, Node peer) {
+        Node node = new Node();
+        nodes.add(node);
+        node.start(tempDir.resolve(name + ".db").toString());
+        node.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
+        introduce(node, peer);
+        return node;
+    }
+
+    private void waitForUnit(Node node) throws InterruptedException {
+        waitFor("the unit is available", () -> node.hasUserSyncUnit(alice));
+    }
+
+    /**
+     * Imports a user on a running node which is connected already. Verifies that its unit
+     * only becomes available with all contacts, and that both nodes receive the changes of
+     * the other one afterwards. Then removes the user from the second node and imports it
+     * again. Verifies that it is joined again with a new author id, and that new contacts
+     * of both nodes still arrive.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void importedUserIsJoined() throws Exception {
+        Node a = start("a");
+        for (String name : List.of("1", "2", "3"))
+            createContact(a, name);
+        Node b = startEmpty("b", a);
+        b.importUserKeyPair(aliceKeyPair);
+        waitForUnit(b);
+        assertEquals(List.of("1", "2", "3"), contacts(b));
+        createContact(b, "4");
+        createContact(a, "5");
+        waitForContacts(a, "1", "2", "3", "4", "5");
+        waitForContacts(b, "1", "2", "3", "4", "5");
+
+        AuthorId previous = b.userSyncUnit(alice).authorId;
+        b.removeUser(alice);
+        b.importUserKeyPair(aliceKeyPair);
+        waitForUnit(b);
+        assertNotEquals(previous, b.userSyncUnit(alice).authorId);
+        assertEquals(contacts(a), contacts(b));
+        createContact(b, "6");
+        waitForContacts(a, "1", "2", "3", "4", "5", "6");
+        createContact(a, "7");
+        waitForContacts(b, "1", "2", "3", "4", "5", "6", "7");
+    }
+
+    /**
+     * Imports a user without any operations on a node which is connected to another one and
+     * idle. Verifies that its unit becomes available. As there are no changes and no
+     * further cycles, only the import can have started this.
+     */
+    @Test
+    void importStartsJoining() throws Exception {
+        Node a = start("a");
+        Node b = startEmpty("b", a);
+        waitFor("the nodes are connected", () -> !b.network().connections().isEmpty());
+        Thread.sleep(300); // the first request has been completed
+        b.importUserKeyPair(aliceKeyPair);
+        waitForUnit(b);
+        assertEquals(List.of(), contacts(b));
+    }
+
+    /**
+     * Closes the connection while a node is joining, after some of the operations have
+     * been merged, and restarts the node. Verifies that the unit is not available, neither
+     * locally nor for other nodes, that a node which is joining itself cannot supply it,
+     * and that joining continues with another node. This node also has a message which is
+     * delivered by the joined node.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void interruptedJoiningContinues() throws Exception {
+        Node a = start("a", null);
+        a.modify(() -> {
+            for (int i = 0; i < 1500; i++)
+                a.userSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
+        });
+        Node c = startOffline("c");
+        c.modify(() -> TestSyncUnits.transfer(a.userSyncUnit(alice), c.userSyncUnit(alice), Integer.MAX_VALUE));
+        c.modify(() -> TestSyncUnits.merge(c.userSyncUnit(alice)));
+
+        Node b = new Node();
+        b.start(tempDir.resolve("b.db").toString());
+        b.importUserKeyPair(aliceKeyPair);
+        b.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        b.network().peerFound(a.network().self());
+        var connection = b.network().connect(a.network().self().getPeerId());
+        var commits = new AtomicInteger();
+        TestNodes.failCommits(b, () -> {
+            if (commits.incrementAndGet() == 1)
+                connection.close();
+            return false;
+        });
+        assertThrows(RuntimeException.class, () -> b.network().sync.retrieveAll(connection, () -> false));
+        int merged = b.read(() -> b.findAnyUserSyncUnit(alice).contacts.list().size());
+        assertTrue(merged > 0 && merged < 1500, merged + " contacts");
+        assertFalse(b.hasUserSyncUnit(alice));
+        b.close();
+
+        Node b2 = new Node();
+        nodes.add(b2);
+        b2.start(tempDir.resolve("b.db").toString());
+        b2.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
+        assertFalse(b2.hasUserSyncUnit(alice));
+        assertEquals(Map.of(), b2.network().sync.receivedClocks());
+        Node d = startEmpty("d", b2);
+        d.importUserKeyPair(aliceKeyPair);
+        assertEquals(SyncResult.Status.UNIT_UNAVAILABLE, d.network().sync
+                .retrieve(d.network().connect(b2.network().self().getPeerId()), alice).status());
+
+        // bob is hosted by d only, and c does not know d
+        UserId bob = d.createUser("Bob");
+        TestMessages.send(c, alice, bob, "hello");
+        c.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        introduce(b2, c);
+        waitForUnit(b2);
+        assertEquals(1500, contacts(b2).size());
+        waitForUnit(d);
+        assertEquals(1500, contacts(d).size());
+        waitFor("the message is delivered",
+                () -> d.read(() -> d.userSyncUnit(bob).messages.inbox(null, 10).size()) == 1);
+    }
+
+    /**
+     * A peer sends invalid data while the node is joining. Verifies that the unit does not
+     * become available, and that it is joined using another peer.
+     */
+    @Test
+    void invalidPeerDoesNotCompleteJoining() throws Exception {
+        Node a = start("a");
+        createContact(a, "1");
+        var requests = new AtomicInteger();
+        Host invalid = startPeer(stream -> {
+            requests.incrementAndGet();
+            MessageFraming.write(stream.getOut(), SyncResponseProto.newBuilder().setStart(SyncStartProto.newBuilder()
+                    .addAllClocks(AuthorClocksHelper.toProto(Map.of(AuthorId.generate(), 1L)))).build());
+            MessageFraming.write(stream.getOut(),
+                    SyncResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
+        }, notification -> {
+        });
+        Node b = new Node();
+        nodes.add(b);
+        b.start(tempDir.resolve("b.db").toString());
+        b.importUserKeyPair(aliceKeyPair);
+        b.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        b.network().peerFound(SimulatedPeer.info(invalid));
+        assertFalse(b.network().sync.retrieveAll(b.network().connect(invalid.peerId()), () -> false));
+        assertEquals(1, requests.get());
+        assertFalse(b.hasUserSyncUnit(alice));
+        introduce(b, a);
+        assertTrue(b.network().sync.retrieveAll(b.network().connect(a.network().self().getPeerId()), () -> false));
+        assertEquals(List.of("1"), contacts(b));
     }
 
     /**

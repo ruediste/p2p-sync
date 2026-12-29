@@ -139,8 +139,8 @@ public final class MessagesPage extends Page {
     private final JLabel owner = Theme.subheading("");
     private final JButton newMessage = Theme.secondaryButton("New message");
     private final JLabel unavailable = Theme.muted("<html><div>The messages of this user are not available on "
-            + "this node yet. An imported user's data is downloaded from another node hosting the user, which "
-            + "is not implemented yet.</div></html>");
+            + "this node yet. They are downloaded once another node hosting the user is running and can be "
+            + "reached, and appear when this has been completed.</div></html>");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
 
     private final Map<Folder, JButton> folderButtons = new EnumMap<>(Folder.class);

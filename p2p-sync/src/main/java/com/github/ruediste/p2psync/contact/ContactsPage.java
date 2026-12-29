@@ -55,8 +55,8 @@ public final class ContactsPage extends Page {
     private final JButton newContact = Theme.secondaryButton("New contact");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
     private final JLabel unavailable = Theme.muted("<html><div>The contacts of this user are not available on "
-            + "this node yet. An imported user's data is downloaded from another node hosting the user, which "
-            + "is not implemented yet.</div></html>");
+            + "this node yet. They are downloaded once another node hosting the user is running and can be "
+            + "reached, and appear when this has been completed.</div></html>");
 
     private final JLabel detailHeading = Theme.subheading("");
     private final JLabel detailId = Theme.mono("");
@@ -165,6 +165,12 @@ public final class ContactsPage extends Page {
         delete.addActionListener(event -> deleteSelected());
         card.add(UserActions.row(save, sendMessage, delete));
         return card;
+    }
+
+    /** Shows the contacts once they have been downloaded after importing the user. */
+    public void refreshIfUnavailable() {
+        if (unavailable.isVisible() && actions.node.blockedBy() == null)
+            refresh();
     }
 
     @Override

@@ -26,18 +26,12 @@ Done, see [Scheduling](doc/core-concepts.md#scheduling). `SyncAppCtrl` cycles th
 
 ### Step 4: Joining
 
-- [ ] Importing a user creates an empty unit marked as _joining_. This is saved, so joining continues after a restart.
-- [ ] While joining, the unit is treated as not available: `Node.findUserSyncUnit` returns `null`, and no operations are authored.
-- [ ] Remember the highest clocks reported by the first peer. The unit becomes available once these operations have been merged. Merge in batches during joining, each in its own transaction.
-- [ ] A peer which is joining itself responds with `UNIT_UNAVAILABLE`.
-- [ ] Remove the restriction from `Node.importUserKeyPair`.
-
-Tests: import into an empty node; interrupt and restart while joining; use the unit on both nodes afterwards; remove the user and import it again on the same node.
+Done, see [Joining](doc/core-concepts.md#joining). `Node.importUserKeyPair` creates a unit which is joining, `SyncService` completes it. The tests are in `SyncAppCtrlTest` and `JoiningUiIT`.
 
 ### Step 5: User Interface and Documentation
 
 - [ ] Users page: show the state per user (joining with progress, last synchronization, number of nodes found, last error) and a "Sync now" button.
-- [ ] Contacts and messages page: show that the user is being joined instead of the current text.
+- [ ] Contacts page: refresh it when operations have been merged. Currently, changes of other nodes only appear after showing the page again.
 - [ ] Check what happens if a merge changes or removes what is being edited: an open draft which was changed or sent on another node, or a contact which was deleted. Entered text must not be lost silently.
 - [ ] Update `core-concepts.md` (joining, retrieval, author id, protocol), `contacts.md`, `messages.md`, the relevant comments in the code, and the setup in `doc/tests/README.md`, which describes a UI that does not exist anymore.
 - [ ] Execute the manual test [CONFLICT-02](doc/tests/conflict-02-concurrent-contact-field-updates.md), and [FAILURE-01](doc/tests/failure-01-sync-recovery-after-network-interruption.md) with a large attachment.

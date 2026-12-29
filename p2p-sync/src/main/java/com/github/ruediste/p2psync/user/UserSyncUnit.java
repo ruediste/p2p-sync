@@ -77,13 +77,15 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     }
 
     /**
-     * Creates a new, empty sync unit with a new author id.
+     * Creates an empty sync unit with a new author id.
      *
      * @param userKey the private key of the owner
+     * @param joining whether the unit exists on other nodes already, see
+     *                {@link #isJoining()}
      */
-    public static UserSyncUnit create(DataStorage storage, UserId owner, PrivKey userKey) {
+    public static UserSyncUnit create(DataStorage storage, UserId owner, PrivKey userKey, boolean joining) {
         var unit = new UserSyncUnit(storage, owner, AuthorId.generate(), userKey);
-        unit.initialize();
+        unit.initialize(joining);
         return unit;
     }
 

@@ -149,6 +149,34 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
         }
     }
 
+    /** Stored as a single byte, 1 for true and 0 for false. */
+    public static class BoolSlot extends Slot {
+        public boolean value;
+
+        @Override
+        List<BlockRef> getReferencedBlocks(DataStorage storage) {
+            return List.of();
+        }
+
+        @Override
+        void serialize(ByteBuffer buffer) {
+            buffer.put((byte) (value ? 1 : 0));
+        }
+
+        @Override
+        int serializedSize() {
+            return Byte.BYTES;
+        }
+
+        @Override
+        void deserialize(ByteBuffer buffer) {
+            byte stored = buffer.get();
+            if (stored != 0 && stored != 1)
+                throw new IllegalArgumentException("Invalid bool slot value: " + stored);
+            value = stored == 1;
+        }
+    }
+
     public static class UInt16sSlot extends Slot {
         public List<Integer> values = new ArrayList<>();
 
@@ -342,6 +370,11 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
     /** Adds a slot, see {@link #refSlot(BTreeConfig)}. */
     public IntSlot intSlot() {
         return addSlot(new IntSlot());
+    }
+
+    /** Adds a slot, see {@link #refSlot(BTreeConfig)}. */
+    public BoolSlot boolSlot() {
+        return addSlot(new BoolSlot());
     }
 
     /** Adds a slot, see {@link #refSlot(BTreeConfig)}. */

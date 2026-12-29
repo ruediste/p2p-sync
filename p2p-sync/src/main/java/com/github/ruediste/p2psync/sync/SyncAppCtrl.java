@@ -112,6 +112,12 @@ public final class SyncAppCtrl {
         notifyAll();
     }
 
+    /** Retrieves the operations of an imported user from any peer without waiting for the next cycle. */
+    public synchronized void userImported() {
+        requested.addAll(network.peers());
+        notifyAll();
+    }
+
     /** Processes the notification of another node that it has changes. */
     void unitChanged(PeerId peer, UnitChangedProto notification) {
         if (service.isMissingOperations(notification))

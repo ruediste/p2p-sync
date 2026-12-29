@@ -516,7 +516,7 @@ public class SyncServiceTest {
         Node c = startEmpty("c");
         c.importUserKeyPair(aliceKeyPair);
         assertEquals(result(Status.UNIT_UNAVAILABLE, 0), retrieve(a, c));
-        assertThrows(IllegalStateException.class, () -> retrieve(c, a));
+        assertThrows(IllegalArgumentException.class, () -> startEmpty("d").network().sync.retrieve(connection, alice));
     }
 
     /**

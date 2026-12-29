@@ -1,0 +1,68 @@
+package com.github.ruediste.p2psync.ui;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.github.ruediste.p2psync.node.NetworkConfig;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
+import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
+
+/** Tests what the application shows for a user which was imported. Requires a display. */
+@Tag("integration")
+public class JoiningUiIT {
+    @TempDir
+    Path tempDir;
+
+    /**
+     * Shows the contacts of an imported user, before another node hosting the user is
+     * known. Verifies that the page tells that they are not available, and that they appear
+     * once such a node is found, while the page remains open.
+     */
+    @Test
+    void contactsAppearAfterJoining() throws Exception {
+        SwingDriveClient.assumeDisplayAvailable();
+        try (Node other = new Node(); Node node = new Node()) {
+            other.start(tempDir.resolve("other.db").toString());
+            var alice = other.createUser("Alice");
+            other.modify(() -> other.userSyncUnit(alice).contacts
+                    .create(ContactProto.newBuilder().setFirstName("Bob").build()));
+            other.startNetwork(NetworkConfig.loopback());
+            node.start(tempDir.resolve("node.db").toString());
+            node.importUserKeyPair(other.exportUserKeyPair(alice));
+            node.startNetwork(NetworkConfig.loopback());
+
+            var closed = new CountDownLatch(1);
+            var app = new DesktopApp(node, closed::countDown);
+            app.showWindow();
+            try (var server = SwingDriveServer.start(0, app::frame, app::saveInput)) {
+                var ui = new SwingDriveClient(server.port());
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (app.frame() == null || !app.frame().isShowing()) {
+                    assertTrue(System.nanoTime() < deadline, "The window did not appear");
+                    Thread.sleep(10);
+                }
+                ui.click("nav-contacts");
+                ui.waitForText("contacts-unavailable", "not available on this node yet");
+                assertFalse(node.hasUserSyncUnit(alice));
+
+                node.network().peerFound(other.network().self());
+                ui.waitForText("contactList", "Bob");
+                assertEquals(1, ui.items("contactList").size());
+            } finally {
+                app.close();
+                assertTrue(closed.await(10, TimeUnit.SECONDS));
+            }
+        }
+    }
+}

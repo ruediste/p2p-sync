@@ -42,7 +42,8 @@ import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
  * Retrieves the operations this node is missing from other nodes, see
- * {@code doc/core-concepts.md}, and merges them. The operations are verified and
+ * {@code doc/core-concepts.md}, and merges them. Also joins the sync units of imported
+ * users this way. The operations are verified and
  * stored first. {@link SyncAppCtrl} decides when this happens. The counterpart on the
  * other node is the {@link SyncResponseService}.
  *
@@ -66,8 +67,8 @@ public final class SyncService {
     private final UserProofProtocol userProofs;
     private final SyncProtocol protocol;
     /**
-     * Triggered after operations of a user have been merged, on the merging thread. The
-     * listeners must not block.
+     * Triggered after operations of a user have been merged, or its sync unit became
+     * available, on the merging thread. The listeners must not block.
      */
     public final Event<UserId> merged = new Event<>();
 
@@ -92,7 +93,7 @@ public final class SyncService {
      *                          completely have been merged.
      */
     boolean retrieveAll(Connection connection, BooleanSupplier stopped) {
-        List<UserId> users = node.read(() -> node.userSyncUnits().map(unit -> unit.owner).toList());
+        List<UserId> users = node.read(() -> node.allUserSyncUnits().map(unit -> unit.owner).toList());
         // asks for all users at once
         Set<UserId> hosted = userProofs.hostedUsers(connection, users);
         for (UserId user : users) {
@@ -105,7 +106,7 @@ public final class SyncService {
     }
 
     private boolean retrieveAndMerge(Connection connection, UserId user) {
-        UserSyncUnit unit = node.read(() -> node.findUserSyncUnit(user));
+        UserSyncUnit unit = node.read(() -> node.findAnyUserSyncUnit(user));
         if (unit == null)
             return true;
         SyncResult result;
@@ -119,25 +120,46 @@ public final class SyncService {
             });
         } catch (RuntimeException e) {
             // not a failure of the other node
-            if (node.read(() -> node.findUserSyncUnit(user)) != unit)
+            if (node.read(() -> node.findAnyUserSyncUnit(user)) != unit)
                 return true;
             merge(user);
             throw e;
         }
         merge(user);
+        if (result.status() == Status.COMPLETED)
+            completeJoining(unit);
         LOG.debug("Synchronized user {} with peer {}: {}", user, connection.secureSession().getRemoteId(), result);
         return result.status() != Status.INVALID;
     }
 
+    /**
+     * Makes the sync unit available if it was being joined. Everything the other node had
+     * when the transfer started has been merged, so the state is as complete as there.
+     */
+    private void completeJoining(UserSyncUnit unit) {
+        boolean completed = node.read(unit::isJoining) && node.modifySilently(() -> {
+            if (node.findAnyUserSyncUnit(unit.owner) != unit)
+                return false; // removed in the meantime
+            unit.completeJoining();
+            return true;
+        });
+        if (!completed)
+            return;
+        LOG.info("Joined the sync unit of user {}", unit.owner);
+        node.changed.trigger(node);
+        // the messages have been merged before, but could not be delivered
+        merged.trigger(unit.owner);
+    }
+
     /** Merges the operations of all users which have been received before. */
     void mergeAll() {
-        node.read(() -> node.userSyncUnits().map(unit -> unit.owner).toList()).forEach(this::merge);
+        node.read(() -> node.allUserSyncUnits().map(unit -> unit.owner).toList()).forEach(this::merge);
     }
 
     /** Merges the operations received, holding the node lock for a short time only. */
     private void merge(UserId user) {
         UserSyncUnit unit = node.read(() -> {
-            UserSyncUnit existing = node.findUserSyncUnit(user);
+            UserSyncUnit existing = node.findAnyUserSyncUnit(user);
             return existing != null && existing.canMerge() ? existing : null;
         });
         if (unit == null)
@@ -146,14 +168,17 @@ public final class SyncService {
         OperationBasedSyncUnit<?> base = unit;
         OperationBasedSyncUnit<?>.OperationMerger merger = node.read(() -> base.startMerge());
         // ends if the user is removed
-        while (node.modifySilently(() -> node.findUserSyncUnit(user) == unit && merger.next(MERGE_OPERATIONS)))
+        while (node.modifySilently(() -> node.findAnyUserSyncUnit(user) == unit && merger.next(MERGE_OPERATIONS)))
             // otherwise, this thread would usually get the lock again before those waiting
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
         node.changed.trigger(node);
         merged.trigger(user);
     }
 
-    /** What this node has of each user, see {@link OperationBasedSyncUnit#receivedClocks()}. */
+    /**
+     * What this node has of each user, see {@link OperationBasedSyncUnit#receivedClocks()}.
+     * Does not contain units which are being joined: they are not supplied to other nodes.
+     */
     Map<UserId, Map<AuthorId, Long>> receivedClocks() {
         return node.read(() -> node.userSyncUnits()
                 .collect(Collectors.toMap(unit -> unit.owner, UserSyncUnit::receivedClocks)));
@@ -162,7 +187,7 @@ public final class SyncService {
     /**
      * Whether another node has operations which are missing on this node.
      *
-     * @return false if the sync unit is not available on this node
+     * @return false if this node does not host the user
      * @throws IllegalArgumentException if the notification is malformed
      */
     boolean isMissingOperations(UnitChangedProto notification) {
@@ -172,7 +197,7 @@ public final class SyncService {
             return false;
         var clocks = AuthorClocksHelper.fromProto(notification.getClocksList());
         return node.read(() -> {
-            UserSyncUnit unit = node.findUserSyncUnit(owner);
+            UserSyncUnit unit = node.findAnyUserSyncUnit(owner);
             return unit != null && clocks.entrySet().stream()
                     .anyMatch(entry -> entry.getValue() > unit.receivedClock(entry.getKey()));
         });
@@ -187,7 +212,7 @@ public final class SyncService {
      * the
      * connection, without merging them. Blocks until they have been transferred.
      *
-     * @throws IllegalStateException if the sync unit is not available on this node
+     * @throws IllegalArgumentException if this node has no such user
      * @throws RuntimeException      if the transfer was interrupted. The data
      *                               received so far
      *                               is kept, and the next transfer continues there.
@@ -199,7 +224,9 @@ public final class SyncService {
 
     /** @param written called whenever some of the data has been written */
     private SyncResult retrieve(Connection connection, UserId owner, Runnable written) {
-        UserSyncUnit unit = node.read(() -> node.userSyncUnit(owner));
+        UserSyncUnit unit = node.read(() -> node.findAnyUserSyncUnit(owner));
+        if (unit == null)
+            throw new IllegalArgumentException("Unknown user " + owner);
         if (!unit.startReceiving())
             return new SyncResult(Status.BUSY, 0);
         try {
@@ -519,7 +546,7 @@ public final class SyncService {
         }
 
         private void checkAvailable() {
-            if (node.findUserSyncUnit(unit.owner) != unit)
+            if (node.findAnyUserSyncUnit(unit.owner) != unit)
                 throw new IllegalStateException("The user has been removed");
         }
     }
