@@ -24,6 +24,7 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeBlockedException;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
+import com.github.ruediste.p2psync.sync.UnitNode;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
@@ -193,6 +194,40 @@ public final class UserActions {
             status.accept("Removed user \"" + name + "\"");
         } catch (RuntimeException error) {
             reportError("Could not remove the user", error);
+        }
+    }
+
+    /** Asks for a new name of a node hosting the user. */
+    public void renameNode(UserId userId, UnitNode unitNode) {
+        Object name = JOptionPane.showInputDialog(frame.get(), "Name of the node", "Rename node",
+                JOptionPane.PLAIN_MESSAGE, null, null, unitNode.name());
+        if (name == null || name.toString().strip().equals(unitNode.name()))
+            return;
+        changeNodes("Could not rename the node", "Renamed the node to \"" + name.toString().strip() + "\"",
+                userId, unit -> unit.renameNode(unitNode.id(), name.toString().strip()));
+    }
+
+    /** Removes a node hosting the user which has been lost. */
+    public void removeNode(UserId userId, UnitNode unitNode) {
+        int answer = JOptionPane.showConfirmDialog(frame.get(),
+                "<html><b>Remove the node \"" + Theme.escape(unitNode.name()) + "\"?</b><br><br>"
+                        + "Only do this if the node is lost or not used anymore. Changes it has not passed<br>"
+                        + "on to another node are not available until it returns.<br><br>"
+                        + "If the node is still available, remove the user there instead.</html>",
+                "Remove node", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer == JOptionPane.OK_OPTION)
+            changeNodes("Could not remove the node", "Removed the node \"" + unitNode.name() + "\"", userId,
+                    unit -> unit.removeNode(unitNode.id()));
+    }
+
+    private void changeNodes(String failure, String success, UserId userId, Consumer<UserSyncUnit> change) {
+        try {
+            node.modify(() -> change.accept(node.userSyncUnit(userId)));
+            status.accept(success);
+        } catch (IllegalArgumentException error) {
+            reportRejection(failure, error.getMessage());
+        } catch (RuntimeException error) {
+            reportError(failure, error);
         }
     }
 

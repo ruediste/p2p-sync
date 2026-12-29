@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.sync;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeLeaveOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeRemovalProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeRemoveOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.NodeRenameOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitNodeProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitNodeStatusProto;
 import com.github.ruediste.p2psync.storage.BTree;
@@ -191,6 +193,28 @@ public final class ActiveNodeStore {
         return nodes.contains(author);
     }
 
+    /** The nodes shown to the user, the local one first. */
+    List<UnitNode> list(AuthorId self) {
+        var result = new ArrayList<UnitNode>();
+        nodes.forEach((author, node) -> {
+            if (isApplied(node))
+                result.add(new UnitNode(author, node.getName(), author.equals(self), isRemoving(node),
+                        node.getAcknowledgedAtMillis(), !author.equals(self) && isMissingAcknowledgment(author)));
+        });
+        result.sort(Comparator.comparing((UnitNode node) -> !node.local()).thenComparing(UnitNode::name)
+                .thenComparing(node -> node.id().toString()));
+        return result;
+    }
+
+    /** Whether a node has not acknowledged all changes. */
+    private boolean isMissingAcknowledgment(AuthorId author) {
+        for (var entry : nodes) {
+            if (!entry.key.equals(author) && entry.value.getLastChangeClock() > acknowledged(author, entry.key))
+                return true;
+        }
+        return false;
+    }
+
     /**
      * The clock values of the last operation of each node which has authored any.
      */
@@ -275,6 +299,16 @@ public final class ActiveNodeStore {
                 .setAuthorId(ByteString.copyFrom(author.bytes()))).build();
     }
 
+    /** @throws IllegalArgumentException if the name is blank or too long */
+    static CommonOperationProto nodeRenameOperation(AuthorId author, String nodeName) {
+        if (nodeName.isBlank())
+            throw new IllegalArgumentException("The node name is empty");
+        if (!isValidName(nodeName))
+            throw new IllegalArgumentException("The node name is too long");
+        return CommonOperationProto.newBuilder().setNodeRename(NodeRenameOperationProto.newBuilder()
+                .setAuthorId(ByteString.copyFrom(author.bytes())).setNodeName(nodeName)).build();
+    }
+
     static boolean isValidName(String name) {
         return name.getBytes(StandardCharsets.UTF_8).length <= MAX_NAME_BYTES;
     }
@@ -343,9 +377,26 @@ public final class ActiveNodeStore {
         // otherwise, two nodes removing each other would both be removed
         if (operation != null && operation.hasNodeRemove() && isActive(node))
             removeNode(timestamp, operation.getNodeRemove());
+        if (operation != null && operation.hasNodeRename() && isActive(node))
+            renameNode(operation.getNodeRename());
         if (operation != null)
             completeRemovals();
         return true;
+    }
+
+    private void renameNode(NodeRenameOperationProto operation) {
+        String name = operation.getNodeName();
+        if (name.isBlank() || !isValidName(name))
+            return;
+        AuthorId renamed;
+        try {
+            renamed = AuthorId.fromBytes(operation.getAuthorId().toByteArray());
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        UnitNodeProto node = nodes.get(renamed);
+        if (node != null)
+            nodes.put(renamed, node.toBuilder().setName(name).build());
     }
 
     private void removeNode(TimestampP2P timestamp, NodeRemoveOperationProto operation) {

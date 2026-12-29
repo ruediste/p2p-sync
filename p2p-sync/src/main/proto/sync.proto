@@ -95,6 +95,7 @@ message CommonOperationProto {
     AcknowledgeOperationProto acknowledge = 2;
     NodeLeaveOperationProto   nodeLeave   = 3;
     NodeRemoveOperationProto  nodeRemove  = 4;
+    NodeRenameOperationProto  nodeRename  = 5;
   }
 }
 
@@ -104,6 +105,12 @@ message NodeLeaveOperationProto {}
 // Removes a node which has been lost
 message NodeRemoveOperationProto {
   bytes authorId = 1;
+}
+
+// Changes the name of any node
+message NodeRenameOperationProto {
+  bytes  authorId = 1;
+  string nodeName = 2; // not blank
 }
 
 // Adds an active node to the unit

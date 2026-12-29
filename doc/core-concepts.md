@@ -131,7 +131,7 @@ An **active node** of a unit can author operations, and has to receive those of 
 
 The nodes are part of the replicated state and are changed by operations, see [Nodes of a Unit](#nodes-of-a-unit). As operations are applied in the same order everywhere, all nodes arrive at the same set.
 
-The other nodes wait for the acknowledgments of an active node before they [remove operations](#log-truncation). A node which is not used anymore therefore has to leave, or has to be removed by another one. This only happens if the user decides it, so a node which was just not used for a long time is never removed by mistake.
+The other nodes wait for the acknowledgments of an active node before they [remove operations](#log-truncation). A node which is not used anymore therefore has to leave, or has to be removed by another one. The users page lists the nodes of each user, tells which ones have not acknowledged the latest changes, and allows renaming and removing them. Nodes are only removed if the user decides it, so a node which was just not used for a long time is never removed by mistake.
 
 ### Joining
 
@@ -252,6 +252,7 @@ The nodes are part of the state of each unit, together with the state defined by
 - `NODE_ADD`: adds an active node with its name, which is the host name. The first operation of a unit adds the node creating it. All others are added by an active node when they join, see [Joining](#joining).
 - `NODE_LEAVE`: the last operation of a node, see [Leaving](#leaving).
 - `NODE_REMOVE`: removes another node, see [Removing Lost Nodes](#removing-lost-nodes).
+- `NODE_RENAME`: changes the name of any node, also of a lost one. The latest change wins. Initially, two nodes on the same computer have the same name.
 - `ACKNOWLEDGE`: contains the clocks up to which the author has received the operations of the other nodes, and when it was authored. Only the clocks which changed since the last acknowledgment are included.
 
 Operations of authors which are neither active nor being removed are ignored when they are applied. This is the same on all nodes, as the `NODE_ADD` always has an earlier timestamp than the other operations of the node.
@@ -406,6 +407,8 @@ In addition, it answers whether a node can still author operations without knowi
 For the acknowledgments see [Nodes of a Unit](#nodes-of-a-unit).
 
 **Removing operations.** One minute after a change, together with the acknowledgments, each node removes the operations which are not after the [base snapshot](#snapshots) and have been acknowledged by all active nodes and those being removed, except by their author and the node itself. This is done in steps of 200 operations, so the node is not blocked for long. The content of a deleted message is freed with the operation which added it. If there is only a single node, all operations are removed.
+
+The space is not freed at the same time on all nodes. The base snapshot of a node which has acknowledged last is the one before its own acknowledgment, as the others do not acknowledge this one. If the acknowledgment causes data to be removed from the state, such as the files of a deleted draft, the snapshot still references the data until another node has authored something.
 
 **Missing operations.** For each author, a node stores the clock of the last operation removed (`TruncatedClocks`). After joining, these are the clocks of the last operations contained in the snapshot, as the node never had the operations contained in it. If a node requests operations which are not available anymore, the request is rejected with `SYNC_TRUNCATED`. Sending only the later ones would leave a gap.
 

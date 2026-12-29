@@ -78,11 +78,11 @@
 
 ### Step 7: User Interface and Documentation
 
-- [ ] Users page: list the nodes of each user with their name and last activity, and allow removing a node. Tell which node blocks truncation.
-- [ ] `NODE_RENAME`: contains the `AuthorId` and the new name, the latest one wins. Any active node can rename any other one, also a lost one before removing it. Add renaming to the node list. Initially, the name is the host name, so two nodes on the same computer cannot be distinguished.
-- [ ] Tests: concurrent renames result in the same name on all nodes; a name which is too long is rejected when entered, and ignored when received.
-- [ ] Replace the sections about active nodes, joining, leaving and truncation in `core-concepts.md`. Remove the unused classes `ActiveNodeSet` and `ActiveNodeController`, also from `design-blueprint.md`.
-- [ ] Manual test with two application windows: join, delete a large attachment, and check that the space is reused.
+- [x] Users page: list the nodes of each user with their name and last activity, and allow removing a node. Tell which node blocks truncation.
+- [x] `NODE_RENAME`: contains the `AuthorId` and the new name, the latest one wins. Any active node can rename any other one, also a lost one before removing it. Add renaming to the node list. Initially, the name is the host name, so two nodes on the same computer cannot be distinguished.
+- [x] Tests: concurrent renames result in the same name on all nodes; a name which is too long is rejected when entered, and ignored when received.
+- [x] Replace the sections about active nodes, joining, leaving and truncation in `core-concepts.md`. Remove the unused classes `ActiveNodeSet` and `ActiveNodeController`, also from `design-blueprint.md`.
+- [x] Manual test with two application windows: join, delete a large attachment, and check that the space is reused.
 
 ### Known Limitations
 
@@ -94,6 +94,7 @@
 - A node which has been added but never completes joining blocks truncation until it is removed.
 - If two groups of nodes have completely removed each other, one of them has to join the other. It has not kept the operations removed from its logs since, so these changes are lost. The same applies to a node which has removed all others by mistake.
 - If a removed node returns and has sent a draft with a file which the others have removed meanwhile, the message is lost.
+- A node which joins again after it was removed gets the host name as its name again.
 - Changes of a lost node which only another lost node has received are lost.
 - Restoring an old copy of `node.db` can lead to duplicate timestamps, as the node has forgotten its latest operations. After truncation, it can also be missing operations which no other node has anymore.
 

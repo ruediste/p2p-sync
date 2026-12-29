@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.user;
 
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
@@ -19,6 +20,7 @@ import javax.swing.Timer;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.sync.SyncStatus;
+import com.github.ruediste.p2psync.sync.UnitNode;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
 
@@ -42,6 +44,10 @@ public final class UsersPage extends Page {
      * possible.
      */
     private final Map<UserId, JButton> switchButtons = new HashMap<>();
+    /** Contain the nodes hosting each user. */
+    private final Map<UserId, JPanel> nodePanels = new HashMap<>();
+    /** What the {@link #nodePanels} show. */
+    private final Map<UserId, List<UnitNode>> shownNodes = new HashMap<>();
     private final Timer statusTimer = new Timer(STATUS_INTERVAL_MILLIS, event -> {
         if (isShowing())
             refreshStatus();
@@ -107,7 +113,63 @@ public final class UsersPage extends Page {
                 label.setText(statusText(user, status));
                 switchButtons.get(user).setVisible(status != null && status.lostSupplier() != null
                         && status.lostSupplier().otherAvailable());
+                refreshNodes(user);
             });
+    }
+
+    private void refreshNodes(UserId user) {
+        List<UnitNode> nodes = actions.node.read(() -> {
+            var unit = actions.node.findUserSyncUnit(user);
+            return unit == null ? List.of() : unit.nodes();
+        });
+        // keep the components while the user might be using them
+        if (nodes.equals(shownNodes.put(user, nodes)))
+            return;
+        JPanel panel = nodePanels.get(user);
+        panel.removeAll();
+        if (!nodes.isEmpty())
+            panel.add(left(Theme.subheading("Nodes of this user")));
+        for (int i = 0; i < nodes.size(); i++) {
+            UnitNode unitNode = nodes.get(i);
+            String suffix = "-" + panel.getName().substring("userNodes-".length()) + "-" + i;
+            JLabel description = Theme.muted(nodeText(unitNode));
+            description.setName("node" + suffix);
+            panel.add(Box.createVerticalStrut(8));
+            panel.add(left(description));
+            if (unitNode.removing())
+                continue;
+            JButton rename = Theme.secondaryButton("Rename\u2026");
+            rename.setName("renameNode" + suffix);
+            rename.addActionListener(event -> {
+                actions.renameNode(user, unitNode);
+                refreshStatus();
+            });
+            JButton remove = Theme.dangerButton("Remove node\u2026");
+            remove.setName("removeNode" + suffix);
+            remove.addActionListener(event -> {
+                actions.removeNode(user, unitNode);
+                refreshStatus();
+            });
+            panel.add(Box.createVerticalStrut(4));
+            panel.add(left(unitNode.local() ? UserActions.row(rename) : UserActions.row(rename, remove)));
+        }
+        panel.revalidate();
+        panel.repaint();
+    }
+
+    private static String nodeText(UnitNode unitNode) {
+        var text = new StringBuilder("<html><div><b>").append(Theme.escape(unitNode.name())).append("</b>");
+        if (unitNode.local())
+            return text.append(" (this node)</div></html>").toString();
+        if (unitNode.acknowledgedMillis() != 0)
+            text.append("<br>Last confirmed changes: ").append(DATE_TIME.format(
+                    Instant.ofEpochMilli(unitNode.acknowledgedMillis()).atZone(ZoneId.systemDefault())));
+        if (unitNode.removing())
+            text.append("<br>Is being removed. Waiting until the other nodes have confirmed it.");
+        else if (unitNode.behind())
+            text.append("<br>Has not confirmed the latest changes yet. Until then, the space of deleted content "
+                    + "cannot be reused.");
+        return text.append("</div></html>").toString();
     }
 
     /** @param status {@code null} if not connected to the network */
@@ -157,6 +219,8 @@ public final class UsersPage extends Page {
         usersPanel.removeAll();
         statusLabels.clear();
         switchButtons.clear();
+        nodePanels.clear();
+        shownNodes.clear();
         List<NodeUserConfigurationProto> configs = actions.node.userConfigurations();
         for (int index = 0; index < configs.size(); index++) {
             if (index > 0)
@@ -200,6 +264,11 @@ public final class UsersPage extends Page {
         switchSupplier.addActionListener(event -> switchSupplier(userId));
         switchButtons.put(userId, switchSupplier);
         card.add(UserActions.row(switchSupplier));
+        card.add(Box.createVerticalStrut(12));
+        JPanel nodes = Theme.column();
+        nodes.setName("userNodes-" + index);
+        nodePanels.put(userId, nodes);
+        card.add(left(nodes));
         card.add(Box.createVerticalStrut(12));
 
         JTextField labelField = Theme.textField(24);

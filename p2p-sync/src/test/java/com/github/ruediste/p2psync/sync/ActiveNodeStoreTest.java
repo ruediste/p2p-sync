@@ -24,6 +24,7 @@ import com.github.ruediste.p2psync.proto.Sync.AuthorClockProto;
 import com.github.ruediste.p2psync.proto.Sync.CommonOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.NodeRenameOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitNodeStatusProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitOperationProto;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
@@ -245,5 +246,75 @@ public class ActiveNodeStoreTest {
     private static CommonOperationProto acknowledge(ByteString author, long clock) {
         return CommonOperationProto.newBuilder().setAcknowledge(AcknowledgeOperationProto.newBuilder()
                 .addClocks(AuthorClockProto.newBuilder().setAuthorId(author).setClock(clock))).build();
+    }
+
+    private String nodeName(Node node, AuthorId author) {
+        return unit(node).activeNodes.nodes.get(author).getName();
+    }
+
+    /**
+     * Two nodes rename a third one concurrently. Verifies that the later name wins
+     * on all nodes, that names which are blank or too long are rejected without
+     * recording anything, and that they are ignored if another node has recorded
+     * them.
+     */
+    @Test
+    void nodesAreRenamed() {
+        Node a = start("a");
+        Node b = start("b");
+        Node c = start("c");
+        exchangeAll();
+        AuthorId authorC = unit(c).authorId;
+        a.modify(() -> unit(a).renameNode(authorC, "first"));
+        b.modify(() -> unit(b).renameNode(authorC, "earlier"));
+        b.modify(() -> unit(b).renameNode(authorC, "last"));
+        exchangeAll();
+        for (Node node : nodes)
+            assertEquals("last", nodeName(node, authorC));
+
+        String tooLong = "\u00e4".repeat(ActiveNodeStore.MAX_NAME_BYTES / 2 + 1);
+        int operations = TestSyncUnits.operations(unit(a)).size();
+        for (String name : List.of(tooLong, " "))
+            assertThrows(IllegalArgumentException.class, () -> unit(a).renameNode(authorC, name));
+        assertEquals(operations, TestSyncUnits.operations(unit(a)).size());
+        a.modify(() -> unit(a).renameNode(authorC, tooLong.substring(1)));
+        assertEquals(tooLong.substring(1), nodeName(a, authorC));
+
+        for (String name : List.of(tooLong, "")) {
+            a.modify(() -> {
+                var operation = NodeRenameOperationProto.newBuilder().setNodeName(name)
+                        .setAuthorId(ByteString.copyFrom(authorC.bytes()));
+                OperationBasedSyncUnit<?> base = unit(a);
+                base.markChanged();
+                base.activeNodes.apply(new TimestampP2P(1_000_000, base.authorId),
+                        CommonOperationProto.newBuilder().setNodeRename(operation).build());
+            });
+            assertEquals(tooLong.substring(1), nodeName(a, authorC));
+        }
+    }
+
+    /**
+     * Lists the nodes shown to the user after a change. Verifies that the local one
+     * comes first, and that the others are behind until they have acknowledged the
+     * change.
+     */
+    @Test
+    void nodesAreListed() {
+        Node a = start("a");
+        Node b = start("b");
+        exchangeAll();
+        acknowledge(b, 5);
+        exchangeAll();
+        b.modify(() -> unit(b).renameNode(unit(b).authorId, "0"));
+        exchangeAll();
+        createContact(a, "Bob");
+        assertEquals(List.of(new UnitNode(unit(a).authorId, a.name(), true, false, 0, false),
+                new UnitNode(unit(b).authorId, "0", false, false, 5, true)), unit(a).nodes());
+        exchangeAll();
+        acknowledge(b, 20);
+        exchangeAll();
+        assertEquals(new UnitNode(unit(b).authorId, "0", false, false, 20, false), unit(a).nodes().get(1));
+        a.modify(() -> unit(a).removeNode(unit(b).authorId));
+        assertTrue(unit(a).nodes().get(1).removing());
     }
 }

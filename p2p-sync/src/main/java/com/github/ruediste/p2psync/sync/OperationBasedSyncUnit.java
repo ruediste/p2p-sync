@@ -728,6 +728,23 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
+     * Changes the name of any node of the unit. The latest change wins.
+     *
+     * @throws IllegalArgumentException if the node does not exist, or the name is
+     *                                  blank or too long
+     */
+    public final void renameNode(AuthorId author, String name) {
+        if (!activeNodes.contains(author))
+            throw new IllegalArgumentException("Unknown node: " + author);
+        recordCommon(ActiveNodeStore.nodeRenameOperation(author, name));
+    }
+
+    /** The nodes which are active or being removed. */
+    public final List<UnitNode> nodes() {
+        return activeNodes.list(authorId);
+    }
+
+    /**
      * Whether this node has received an operation removing it. It has to join again
      * then.
      */

@@ -25,11 +25,11 @@ import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
 /**
- * Tests removing a user from a node while another node hosts it too. Requires a
- * display.
+ * Tests removing a user from a node while another node hosts it too, and
+ * managing the nodes on the users page. Requires a display.
  */
 @Tag("integration")
-public class LeavingUiIT {
+public class UserNodesUiIT {
     @TempDir
     Path tempDir;
 
@@ -123,5 +123,39 @@ public class LeavingUiIT {
         ui.clickText("Remove now");
         waitFor(() -> node.userConfigurations().isEmpty());
         assertEquals(0, other.read(() -> other.userSyncUnit(alice).contacts.list().size()));
+    }
+
+    /**
+     * Renames the other node, enters a name which is too long, and removes the
+     * node. Verifies that the list of nodes shows the new name, that the long one
+     * is
+     * rejected, and that the other node disappears from the list once this node has
+     * confirmed the removal.
+     */
+    @Test
+    void otherNodeIsRenamedAndRemoved() throws Exception {
+        ui.waitForText("node-0-0", "(this node)");
+        assertTrue(ui.query("removeNode-0-0").isEmpty());
+        ui.click("renameNode-0-1");
+        ui.waitForDialog("Name of the node");
+        ui.type("OptionPane.textField", "lost laptop");
+        ui.clickText("OK");
+        ui.waitForText("node-0-1", "lost laptop");
+
+        ui.click("renameNode-0-1");
+        ui.waitForDialog("Name of the node");
+        ui.type("OptionPane.textField", "x".repeat(300));
+        ui.clickText("OK");
+        ui.waitForDialog("The node name is too long");
+        ui.clickText("OK");
+
+        ui.click("removeNode-0-1");
+        ui.waitForDialog("Remove the node");
+        ui.clickText("OK");
+        ui.waitForText("node-0-1", "Is being removed");
+        assertTrue(node.read(() -> node.userSyncUnit(alice).needsAcknowledgment()));
+        node.modify(() -> node.userSyncUnit(alice).acknowledge(1));
+        waitFor(() -> ui.query("node-0-1").isEmpty());
+        assertEquals(1, ui.query("node-0-0").size());
     }
 }
