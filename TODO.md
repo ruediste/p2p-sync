@@ -1,36 +1,85 @@
 # Remaining Work
 
-## Sync Between Nodes
+## Active Nodes and Log Truncation
 
-**Goal:** the nodes hosting the same user exchange the operations of the USER sync unit over direct connections, and converge to the same contacts, drafts and messages. A user imported on a second node becomes usable there.
+**Goal:** operations are removed from the log once no node needs them anymore, so the content of deleted messages and drafts is freed. A new node joins using a snapshot instead of the whole log. Nodes which are not used anymore can be removed, so they do not block this forever.
 
-**Not included:** log truncation, acknowledgments, active node set, snapshot transfer, participation list, shared folders, relays. See [Afterwards](#afterwards).
+**Not included:** removing inactive nodes automatically, participation list, shared folders, relays.
+
+### Concepts
+
+- **Active node:** a node which can author operations, and which has to receive all operations of the others. It is identified by its `AuthorId`, not by its `NodeId`, since it gets a new one each time it joins.
+- **Acknowledgment:** an operation containing the received clock of each author. An operation is _acknowledged by a node_ if one of its acknowledgments covers it, or if the node is the author.
+- **Stable timestamp:** no operation before it can arrive anymore. It is the minimum of the received clocks of all active nodes.
+- **Base snapshot:** the oldest snapshot. It is at or before the stable timestamp, so it is never necessary to revert further back.
 
 ### Decisions
 
-1. **Join by downloading the whole log, without a snapshot.** As nothing is truncated yet, every node has all operations. An importing node starts with an empty unit and retrieves everything, using the same protocol as for normal synchronization. The snapshot transfer described in [Joining](doc/core-concepts.md#joining) is only needed once logs are truncated. Drawback: the content of deleted messages is transferred too.
-2. **No active node set yet.** It is only needed for truncation. Until then, the highest clock retrieved per author is sufficient.
-3. **A new author id each time a node creates or joins a unit.** Removing a user and importing it again on the same node resets the clock and `guidCounter`, but not the `NodeId`. The node could then create a timestamp or guid which already exists on another node with different content, and the nodes would never converge. Therefore, a random 32 byte id, stored in the unit, is used instead of the `NodeId` in timestamps and guids.
+1. **The active nodes are part of the replicated state, and are changed by operations.** This replaces the versioned node sets in [Active Nodes](doc/core-concepts.md#active-nodes), which would need their own transfer and conflict resolution. As operations are applied in the same order everywhere, all nodes arrive at the same set.
+2. **The node supplying the snapshot adds the joining node.** It records `NODE_ADD` before sending the snapshot. No confirmation by the other nodes is necessary:
+   - _Nothing the new node needs is removed._ An operation missing in the snapshot was not known to the supplying node at that time. It can only acknowledge the operation after the `NODE_ADD`. As its operations are retrieved in order, everybody who knows this acknowledgment also knows the new node, and waits for its acknowledgment too.
+   - _The stable timestamp remains correct._ It can only pass the `NODE_ADD` on nodes which have received it. The new node only authors later operations.
+3. **Leaving does not need several phases.** A node which leaves records `NODE_LEAVE` as its last operation. Everybody who receives it has all operations of that node.
+4. **A lost node is removed by another one** using `NODE_REMOVE`. The remaining nodes can have received different operations of it, so they have to agree on the last one:
+   - Each active node confirms the removal by its next acknowledgment. After that, it only accepts operations of the removed node which are covered by the confirmation of another node.
+   - Once all active nodes have confirmed, the last operation is the highest one confirmed. Until everybody has received the operations up to it, the removed node still limits the stable timestamp.
+   - Another node can be lost before passing on the operations it has confirmed. When it is removed, the last operations of all removed nodes are determined again from the new confirmations.
+   - A `NODE_REMOVE` authored by a node which has been removed itself, according to the order of the operations, is ignored. Two nodes removing each other therefore do not both disappear.
+5. **Joining always uses a snapshot.** Joining by downloading the whole log is removed. The new node receives the base snapshot, and then all later operations using the existing sync protocol. It cannot use the current state of the other node, as operations which are earlier than this state could still arrive.
+6. **The snapshot is transferred as entries, not as storage blocks.** The entries can be validated, and do not depend on the block layout. The short author ids are transferred too, as the keys contain them; the new node takes them over, since its own mapping is still empty. Drawback: content which is contained both in the snapshot and in an operation is transferred twice.
+7. **A removed node which returns joins again**, and authors its operations nobody has received once more using its new `AuthorId`. Thus no changes are lost.
+8. **Only the user decides that a node is lost**, on the Users page. A node which was just not used for a long time is therefore never removed by mistake.
+9. **A node which is switched off blocks truncation without limit.** The user is shown which node this is, and can remove it.
 
-### Step 1: Merge Received Operations
+### Step 1: Active Nodes and Acknowledgments
 
-Done, see [Operation Storage](doc/core-concepts.md#operation-storage-and-synchronization). `OperationBasedSyncUnit` contains `receivedClock`, `receive` and `completeReceive`, an `OperationMerger` merges the operations. The tests are in `MergeTest`.
+- [ ] Allow operations handled by `OperationBasedSyncUnit` itself in addition to those of the subclass, and add a part of the state common to all units. It contains for each author: status (active, removed, left), last acknowledgment of each other author, clock of the last operation applied, node name, time of the last acknowledgment.
+- [ ] `NODE_ADD`: recorded by the node creating the unit as its first operation. Until step 3, a joining node adds itself.
+- [ ] `ACKNOWLEDGE`: only contains the clocks which changed since the last one. Recorded if operations other than acknowledgments have been received, after a delay such that many changes cause a single one. A controller in `sync` decides when.
+- [ ] Ignore operations of authors which are not active when applying them. This is deterministic, as `NODE_ADD` is always earlier.
+- [ ] Tests: acknowledgments end once all nodes are up to date; the state is the same for any order of arrival.
 
-### Step 2: Sync Protocol
+### Step 2: Base Snapshot
 
-Done, see [Sync Protocol](doc/core-concepts.md#sync-protocol). `NodeNetwork.sync.retrieve` retrieves the missing operations of a user from a connected node. It does not merge them. The tests are in `SyncServiceTest`.
+- [ ] Calculate the stable timestamp after merging. Operations which are ready but not merged can contain a `NODE_ADD`.
+- [ ] Use the latest snapshot at or before the stable timestamp as base, and remove the earlier ones. If all applied operations are stable, create a snapshot of the current state first. Otherwise, up to 100 operations would remain in the log of a unit which is rarely changed.
+- [ ] The code assumes that the snapshot `INITIAL_SNAPSHOT` always exists, for example `lastApplied()`. Use the base snapshot instead.
+- [ ] Reject received operations which are not after the base snapshot. They must neither block the node nor be merged.
+- [ ] Tests: compare the state with a node which keeps everything, using random operations, delays and merges in steps.
 
-### Step 3: Scheduling
+### Step 3: Joining Using a Snapshot
 
-Done, see [Scheduling](doc/core-concepts.md#scheduling). `SyncAppCtrl` cycles through the peers, `SyncNotificationAppCtrl` notifies them of changes. The tests are in `SyncAppCtrlTest`, merging in steps is tested by `MergeTest`.
+- [ ] New protocol `/p2p-sync/unit-join/1.0.0`: both nodes prove that they host the user. The request contains the new `AuthorId` and the node name. The other node records `NODE_ADD` and sends the base snapshot, the short author ids, and the clock of the last operation of each author contained in the snapshot.
+- [ ] The new node uses these clocks as its received clocks, and retrieves the later operations. Its unit becomes available as before, once a transfer is complete and merged. It must have received its own `NODE_ADD`.
+- [ ] The base snapshot must not be replaced while it is being sent.
+- [ ] Continue an interrupted transfer if the other node still has the same base snapshot, otherwise start again. This matters for large attachments.
+- [ ] Validate the entries before storing them. A malformed snapshot must not block the node.
+- [ ] Tests: join while others make changes; join a second node through the first one; supplying node lost after the snapshot; interruption and restart on both sides; storage check afterwards.
 
-### Step 4: Joining
+### Step 4: Truncation
 
-Done, see [Joining](doc/core-concepts.md#joining). `Node.importUserKeyPair` creates a unit which is joining, `SyncService` completes it. The tests are in `SyncAppCtrlTest` and `JoiningUiIT`.
+- [ ] Remove operations which are not after the base snapshot and are acknowledged by all active nodes, in limited steps per transaction. Remember the clock of the last operation removed for each author.
+- [ ] `SyncResponseService`: if the requesting node is missing operations which are not available anymore, reject the request. `SYNC_NODE_REMOVED` if it is not an active node, `SYNC_TRUNCATED` otherwise. In the latter case, another node has the operations: a node which joined recently never had those contained in its snapshot.
+- [ ] Operations must not be removed while they are being sent.
+- [ ] Tests: the space of a deleted attachment is freed on all nodes; an offline node blocks truncation and receives everything when it returns.
 
-### Step 5: User Interface and Documentation
+### Step 5: Leaving and Removing Nodes
 
-Done. The Users page shows the `SyncStatus` provided by `SyncAppCtrl`. For what happens to unsaved input, see [Contacts](doc/contacts.md#changes-of-other-nodes) and the Javadoc of `MessagesPage`. The tests are in `SyncAppCtrlTest`, `ContactsUiIT`, `DraftsUiIT` and `JoiningUiIT`. The manual tests [CONFLICT-02](doc/tests/conflict-02-concurrent-contact-field-updates.md) and [FAILURE-01](doc/tests/failure-01-sync-recovery-after-network-interruption.md) passed with two application windows and an attachment of 60 MiB.
+- [ ] Removing a user from a node records `NODE_LEAVE`, and waits until another node has received it before removing the data. If no other node can be reached, ask the user whether to continue: the node then has to be removed by another one.
+- [ ] `NODE_REMOVE` with confirmations, see decision 4.
+- [ ] A node which finds out that it was removed joins again with a new `AuthorId`, and authors its operations nobody has received once more, see decision 7. They have to be kept until this is done, also if the application is closed.
+- [ ] Tests: the removed node has sent different operations to two others; two nodes remove each other; a second node is lost during the removal; a node is added during the removal; a removed node returns with new changes.
+
+### Step 6: Content of Removed Attachments
+
+- [ ] Remove hidden attachments of [drafts](doc/messages.md#drafts) once all active nodes have acknowledged the operation which removed them. Has to happen when applying an acknowledgment, so it is the same on all nodes. Requires storing the timestamp of the removal.
+- [ ] Test: a draft is sent on one node while its attachment is removed on another one, before and after the acknowledgments.
+
+### Step 7: User Interface and Documentation
+
+- [ ] Users page: list the nodes of each user with their name and last activity, and allow removing a node. Tell which node blocks truncation.
+- [ ] Replace the sections about active nodes, joining, leaving and truncation in `core-concepts.md`. Remove the unused classes `ActiveNodeSet` and `ActiveNodeController`, also from `design-blueprint.md`.
+- [ ] Manual test with two application windows: join, delete a large attachment, and check that the space is reused.
 
 ### Known Limitations
 
@@ -39,12 +88,11 @@ Done. The Users page shows the `SyncStatus` provided by `SyncAppCtrl`. For what 
 - A slow peer delays retrieving from the others: a peer which cannot be reached for up to 10 seconds, one which stopped responding for up to 30 seconds, and a large transfer until it is complete.
 - If an author is new to a node, or authors an operation after a long time, the responding node examines a large part of the log to find the operations. Only the timestamps are read.
 - If all other nodes hosting a user are lost, joining never completes.
-- Restoring an old copy of `node.db` can lead to duplicate timestamps, as the node has forgotten its latest operations.
+- A node which has been added but never completes joining blocks truncation until it is removed.
+- Restoring an old copy of `node.db` can lead to duplicate timestamps, as the node has forgotten its latest operations. After truncation, it can also be missing operations which no other node has anymore.
 
-### Afterwards
+## Afterwards
 
-1. **Active nodes and truncation:** `ACKNOWLEDGE` operations, stable timestamp, snapshot transfer for joining, removing the content of deleted drafts, leaving. Consider adding nodes by an ordinary operation instead of exchanging versioned sets. As the operations of a node are retrieved in order, everybody would know the new node before the stable timestamp passes its first operation.
-2. **Participation list and shared folders**, using the same protocol and merge.
-3. **Retrieving from several peers concurrently**, if cycling through them turns out to be too slow. Has to preserve that operations arrive without gaps, and consider that they can arrive before those they build upon.
-4. **Use the `Proto` suffix for all protobuf messages**, as for those of the sync protocol. Still to be renamed in `sync.proto`: `UserProofRequest`, `UserProofResponse`, `MessageOffer`, `MessageChunk`, `DeliveryResponse`, `MessagePosition`, `DeliveryRejection` and `ContactProtoUpdate` (to `ContactUpdateProto`).
-5. After changes by the agent/claude, the code is not formatted the same way as the IDE formats it (on save). Find a way of formatting the code after modifications by the agent.
+1. **Participation list and shared folders**, using the same protocol and merge.
+2. **Retrieving from several peers concurrently**, if cycling through them turns out to be too slow. Has to preserve that operations arrive without gaps, and consider that they can arrive before those they build upon.
+3. After changes by the agent/claude, the code is not formatted the same way as the IDE formats it (on save). Find a way of formatting the code after modifications by the agent.
