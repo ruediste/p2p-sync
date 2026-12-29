@@ -8,6 +8,7 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Assumptions;
 
 import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
 /** Gives tests in other packages access to internals of a node. */
 public final class TestNodes {
@@ -26,12 +27,18 @@ public final class TestNodes {
     }
 
     /**
-     * Imports a user and makes its USER sync unit available at once without any
-     * operations, which are then transferred by the test.
+     * Imports a user hosted by another node, and joins its USER sync unit at once,
+     * without using the network.
      */
-    public static void importWithEmptySyncUnit(Node node, byte[] keyPair) {
+    public static void importAndJoin(Node node, byte[] keyPair, Node source) {
         UserId user = node.importUserKeyPair(keyPair);
-        node.modify(() -> node.findAnyUserSyncUnit(user).completeJoining(node.name()));
+        var unit = node.findAnyUserSyncUnit(user);
+        source.modify(() -> source.userSyncUnit(user).addNode(unit.authorId, node.name()));
+        node.modify(() -> {
+            source.read(() -> TestSyncUnits.transfer(source.userSyncUnit(user), unit, Integer.MAX_VALUE));
+            TestSyncUnits.merge(unit);
+            unit.completeJoining();
+        });
     }
 
     /** Skips the current test if mDNS cannot be used. */

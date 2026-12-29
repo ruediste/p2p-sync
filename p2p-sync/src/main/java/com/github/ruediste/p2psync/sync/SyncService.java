@@ -24,6 +24,7 @@ import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.proto.Sync.AuthorProgressProto;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
@@ -135,13 +136,16 @@ public final class SyncService {
     /**
      * Makes the sync unit available if it was being joined. Everything the other
      * node had when the transfer started has been merged, so the state is as
-     * complete as there.
+     * complete as there. This includes the operation adding this node, otherwise
+     * the other node did not adhere to the protocol.
      */
     private void completeJoining(UserSyncUnit unit) {
         boolean completed = node.read(unit::isJoining) && node.modifySilently(() -> {
             if (node.findAnyUserSyncUnit(unit.owner) != unit)
                 return false; // removed in the meantime
-            unit.completeJoining(node.name());
+            if (!unit.activeNodes.isActive(unit.authorId))
+                return false;
+            unit.completeJoining();
             return true;
         });
         if (!completed)
@@ -318,6 +322,8 @@ public final class SyncService {
         private final Map<AuthorId, Long> receivedClocks;
         /** Operations of earlier transfers which are not complete. */
         private final Map<TimestampP2P, OperationReceiveStateProto> incompleteOperations;
+        /** No operation up to this one can be merged anymore. */
+        private final TimestampP2P baseSnapshot;
         private SyncProtocol.ResponseReader responseReader;
         /** What the other node has. */
         private Map<AuthorId, Long> available;
@@ -351,10 +357,15 @@ public final class SyncService {
             this.listener = listener;
             receivedClocks = read(unit::receivedClocks);
             incompleteOperations = read(unit::incompleteOperations);
+            baseSnapshot = read(unit::baseSnapshot);
         }
 
         SyncRequestProto request() {
-            return SyncService.request(unit.owner, receivedClocks, incompleteOperations);
+            var request = SyncService.request(unit.owner, receivedClocks, incompleteOperations);
+            if (!read(unit::isJoining))
+                return request;
+            return request.toBuilder().setJoining(NodeAddOperationProto.newBuilder()
+                    .setAuthorId(ByteString.copyFrom(unit.authorId.bytes())).setNodeName(node.name())).build();
         }
 
         SyncResult receive(SyncProtocol.ResponseReader responseReader) {
@@ -461,6 +472,8 @@ public final class SyncService {
                 throw new InvalidDataException("The operations are not in order");
             if (clock <= receivedClocks.getOrDefault(author, 0L) || clock > available.getOrDefault(author, 0L))
                 throw new InvalidDataException("The operation was not requested, or not announced");
+            if (timestamp.compareTo(baseSnapshot) <= 0)
+                throw new InvalidDataException("The operation is not after the base snapshot");
             var state = incompleteOperations.get(timestamp);
             boolean continued = state != null && chunk.getPart() == state.getPart()
                     && chunk.getOffset() == state.getOffset();
@@ -551,10 +564,10 @@ public final class SyncService {
                 checkAvailable();
                 // Has been checked when the data arrived. In the meantime, this node could only
                 // have authored an operation itself, which matters if it has forgotten
-                // operations of its own.
+                // operations of its own, or have advanced the base snapshot by merging.
                 for (var timestamp : changedOperations) {
                     if (!unit.canReceive(timestamp))
-                        throw new IllegalStateException("The operation " + timestamp + " exists already");
+                        throw new IllegalStateException("The operation " + timestamp + " cannot be received anymore");
                 }
                 changes.forEach(Runnable::run);
                 return null;

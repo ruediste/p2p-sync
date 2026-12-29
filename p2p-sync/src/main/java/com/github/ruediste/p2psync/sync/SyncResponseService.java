@@ -16,6 +16,7 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
@@ -95,7 +96,21 @@ public final class SyncResponseService {
             reject(SyncRejectionProto.SYNC_UNIT_UNAVAILABLE, responseSender);
             return;
         }
+        if (request.hasJoining())
+            addNode(unit, request.getJoining());
         new ResponseSender(unit, request, responseSender).send();
+    }
+
+    /** Has to be done before reading the clocks, so the new node receives this. */
+    private void addNode(UserSyncUnit unit, NodeAddOperationProto joining) {
+        var author = AuthorId.fromBytes(joining.getAuthorId().toByteArray());
+        if (node.read(() -> unit.activeNodes.contains(author)))
+            return;
+        node.modify(() -> {
+            if (node.findUserSyncUnit(unit.owner) != unit)
+                throw new IllegalStateException("The user has been removed");
+            unit.addNode(author, joining.getNodeName());
+        });
     }
 
     private static void reject(SyncRejectionProto reason, Consumer<SyncResponseProto> responseSender) {

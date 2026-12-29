@@ -414,6 +414,9 @@ message SyncRequestProto {
   GuidProto unitId = 1;
   // what the requesting node has. Authors of which it has nothing are omitted
   repeated AuthorProgressProto authors = 2;
+  // set while the requesting node is joining the unit. The responding node adds it to the
+  // active nodes before sending the operations
+  optional NodeAddOperationProto joining = 3;
 }
 
 // Up to where the operations of an author have been retrieved

@@ -56,7 +56,7 @@ public class ActiveNodeStoreTest {
             alice = node.createUser("Alice");
             aliceKeyPair = node.exportUserKeyPair(alice);
         } else
-            TestNodes.importWithEmptySyncUnit(node, aliceKeyPair);
+            TestNodes.importAndJoin(node, aliceKeyPair, nodes.get(0));
         return node;
     }
 
@@ -91,20 +91,26 @@ public class ActiveNodeStoreTest {
     }
 
     /**
-     * Creates a user and imports it on another node. Verifies that each node is
-     * active on its own at first, and that both are known to each other with their
-     * names after exchanging the operations, also after a restart.
+     * Creates a user and imports it on another node. Verifies that the first node
+     * is active on its own at first, and that both are known to each other with
+     * their names after joining, also after a restart. A node which has not been
+     * added cannot complete joining.
      */
     @Test
-    void nodesAddThemselves() {
+    void joiningNodeIsAdded() {
         Node a = start("a");
-        Node b = start("b");
         AuthorId authorA = unit(a).authorId;
+        assertEquals(List.of(authorA), unit(a).activeNodes.activeNodes());
+        Node notAdded = new Node();
+        nodes.add(notAdded);
+        notAdded.start(tempDir.resolve("notAdded.db").toString());
+        notAdded.importUserKeyPair(aliceKeyPair);
+        assertThrows(IllegalStateException.class,
+                () -> notAdded.modify(() -> notAdded.findAnyUserSyncUnit(alice).completeJoining()));
+
+        Node b = start("b");
         AuthorId authorB = unit(b).authorId;
-        assertTrue(unit(a).activeNodes.isActive(authorA));
-        assertFalse(unit(a).activeNodes.isActive(authorB));
-        sync(a, b);
-        sync(b, a);
+        assertTrue(unit(a).activeNodes.isActive(authorB));
         assertEquals(TestSyncUnits.describeNodes(unit(a)), TestSyncUnits.describeNodes(unit(b)));
 
         a.close();
@@ -131,8 +137,9 @@ public class ActiveNodeStoreTest {
         Node b = start("b");
         Node c = start("c");
         exchangeAll();
-        for (Node node : nodes)
-            assertTrue(acknowledge(node, 10));
+        assertFalse(acknowledge(a, 10)); // the others have not authored anything
+        assertTrue(acknowledge(b, 10));
+        assertTrue(acknowledge(c, 10));
         exchangeAll();
         for (Node node : nodes)
             assertFalse(acknowledge(node, 11));
@@ -182,10 +189,14 @@ public class ActiveNodeStoreTest {
     void operationsOfUnknownNodesAreIgnored() {
         Node a = start("a");
         Node b = start("b");
-        createContact(b, "Bob");
-        var timestamp = TestSyncUnits.operations(unit(b)).getLast();
+        Node c = new Node();
+        c.start(tempDir.resolve("c.db").toString());
+        nodes.add(c);
+        TestNodes.importAndJoin(c, aliceKeyPair, b); // not known to a
+        createContact(c, "Bob");
+        var timestamp = TestSyncUnits.operations(unit(c)).getLast();
         a.modify(() -> {
-            TestSyncUnits.transfer(unit(b), unit(a), timestamp);
+            TestSyncUnits.transfer(unit(c), unit(a), timestamp);
             assertTrue(TestSyncUnits.completeReceive(unit(a), timestamp));
             assertTrue(TestSyncUnits.merge(unit(a)));
         });

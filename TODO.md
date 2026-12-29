@@ -41,15 +41,16 @@
 
 ### Step 2: Base Snapshot
 
-- [ ] Calculate the stable timestamp after merging. Operations which are ready but not merged can contain a `NODE_ADD`.
-- [ ] Use the latest snapshot at or before the stable timestamp as base, and remove the earlier ones. If all applied operations are stable, create a snapshot of the current state first. Otherwise, up to 100 operations would remain in the log of a unit which is rarely changed.
-- [ ] The code assumes that the snapshot `INITIAL_SNAPSHOT` always exists, for example `lastApplied()`. Use the base snapshot instead.
-- [ ] Reject received operations which are not after the base snapshot. They must neither block the node nor be merged.
-- [ ] Tests: compare the state with a node which keeps everything, using random operations, delays and merges in steps.
+- [x] Calculate the stable timestamp after merging. Operations which are ready but not merged can contain a `NODE_ADD`.
+- [x] Use the latest snapshot at or before the stable timestamp as base, and remove the earlier ones. If all applied operations are stable, create a snapshot of the current state first. Otherwise, up to 100 operations would remain in the log of a unit which is rarely changed.
+- [x] The code assumes that the snapshot `INITIAL_SNAPSHOT` always exists, for example `lastApplied()`. Use the base snapshot instead.
+- [x] Reject received operations which are not after the base snapshot. They must neither block the node nor be merged.
+- [x] Tests: compare the state with a node which keeps everything, using random operations, delays and merges in steps.
+- [x] Added to this step: the responding node records `NODE_ADD` for a joining one before sending the operations. If the joining node added itself afterwards, this would be before the base snapshot of nodes which have advanced in the meantime.
 
 ### Step 3: Joining Using a Snapshot
 
-- [ ] New protocol `/p2p-sync/unit-join/1.0.0`: both nodes prove that they host the user. The request contains the new `AuthorId` and the node name. The other node records `NODE_ADD` and sends the base snapshot, the short author ids, and the clock of the last operation of each author contained in the snapshot.
+- [ ] New protocol `/p2p-sync/unit-join/1.0.0`: both nodes prove that they host the user. The request contains the new `AuthorId` and the node name. The other node records `NODE_ADD` (this already happens using the field `joining` of the `SyncRequestProto`, which is removed) and sends the base snapshot, the short author ids, and the clock of the last operation of each author contained in the snapshot.
 - [ ] The new node uses these clocks as its received clocks, and retrieves the later operations. Its unit becomes available as before, once a transfer is complete and merged. It must have received its own `NODE_ADD`.
 - [ ] The base snapshot must not be replaced while it is being sent.
 - [ ] Continue an interrupted transfer if the other node still has the same base snapshot, otherwise start again. This matters for large attachments.
@@ -62,6 +63,7 @@
 - [ ] `SyncResponseService`: if the requesting node is missing operations which are not available anymore, reject the request. `SYNC_NODE_REMOVED` if it is not an active node, `SYNC_TRUNCATED` otherwise. In the latter case, another node has the operations: a node which joined recently never had those contained in its snapshot.
 - [ ] Operations must not be removed while they are being sent.
 - [ ] Tests: the space of a deleted attachment is freed on all nodes; an offline node blocks truncation and receives everything when it returns.
+- [ ] The base snapshot advances after merging, and with each snapshot created by a local operation. If a unit has only a single node, up to 100 operations therefore remain in the log. Create a snapshot regularly in this case.
 
 ### Step 5: Leaving and Removing Nodes
 

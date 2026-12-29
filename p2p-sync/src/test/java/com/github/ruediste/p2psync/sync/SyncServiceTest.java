@@ -88,12 +88,12 @@ public class SyncServiceTest {
             alice = node.createUser("Alice");
             aliceKeyPair = node.exportUserKeyPair(alice);
         } else {
-            TestNodes.importWithEmptySyncUnit(node, aliceKeyPair);
+            Node source = nodes.stream().filter(other -> other != node && unit(other) != null).findFirst().get();
+            TestNodes.importAndJoin(node, aliceKeyPair, source);
             for (Node other : nodes) {
                 if (other == node || unit(other) == null)
                     continue;
                 exchange(node, other);
-                exchange(other, node);
             }
         }
         return node;
@@ -382,6 +382,32 @@ public class SyncServiceTest {
         }
     }
 
+    /**
+     * A node has an operation of an unknown author which is before the base
+     * snapshot of the retrieving node. Verifies that the response is considered to
+     * be invalid, and that the operation is not stored.
+     */
+    @Test
+    void operationBeforeBaseSnapshotEndsTransfer() {
+        Node a = start("a");
+        createContact(a, "Bob");
+        Node b = start("b");
+        var early = new TimestampP2P(1, AuthorId.generate());
+        assertTrue(unit(b).baseSnapshot().compareTo(early) > 0);
+        a.modify(() -> {
+            var operations = unit(a).operations;
+            operations.append(early, ByteString.EMPTY, aliceKey());
+            byte[] data = operations.log.read(early, 0, 0, Integer.MAX_VALUE);
+            operations.log.remove(early);
+            unit(a).receive(early, 0, 0, data);
+            assertTrue(TestSyncUnits.completeReceive(unit(a), early));
+        });
+        var before = TestSyncUnits.operations(unit(b));
+        assertEquals(result(Status.INVALID, 0), retrieve(b, a));
+        assertEquals(before, TestSyncUnits.operations(unit(b)));
+        assertNull(b.blockedBy());
+    }
+
     /** Changes a byte of part 1 of an operation in the log. */
     private void write(Node node, TimestampP2P timestamp, long offset, byte data) {
         node.modify(() -> {
@@ -451,7 +477,8 @@ public class SyncServiceTest {
             }
         }
         assertNull(b.blockedBy());
-        assertEquals(result(Status.COMPLETED, 2), retrieve(b, a));
+        // adding both nodes, and the contact
+        assertEquals(result(Status.COMPLETED, 3), retrieve(b, a));
         assertSameOperations(a, b);
     }
 
@@ -516,9 +543,9 @@ public class SyncServiceTest {
         createContact(a, "Bob");
         Connection connection = connect(a, b);
         assertEquals(result(Status.NOT_HOSTED, 0), a.network().sync.retrieve(connection, alice));
-        TestNodes.importWithEmptySyncUnit(b, aliceKeyPair);
+        b.importUserKeyPair(aliceKeyPair);
         assertEquals(Set.of(), a.network().userProofs.hostedUsers(connection, List.of(alice)));
-        assertEquals(result(Status.COMPLETED, 2), retrieve(b, a)); // adding node a, and the contact
+        assertEquals(result(Status.COMPLETED, 3), retrieve(b, a)); // adding both nodes, and the contact
 
         Node c = startEmpty("c");
         c.importUserKeyPair(aliceKeyPair);

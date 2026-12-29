@@ -2,7 +2,9 @@ package com.github.ruediste.p2psync.sync;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -106,6 +108,21 @@ public final class ActiveNodeStore {
         return node != null && node.getStatus() == UnitNodeStatusProto.UNIT_NODE_ACTIVE;
     }
 
+    /** All active nodes, including the local one. */
+    List<AuthorId> activeNodes() {
+        var result = new ArrayList<AuthorId>();
+        nodes.forEach((author, node) -> {
+            if (isActive(node))
+                result.add(author);
+        });
+        return result;
+    }
+
+    /** Whether the node has ever been added, even if it is not active anymore. */
+    boolean contains(AuthorId author) {
+        return nodes.contains(author);
+    }
+
     /**
      * The clock value up to which a node has acknowledged the operations of an
      * author, 0 if there is no acknowledgment.
@@ -195,11 +212,10 @@ public final class ActiveNodeStore {
         } catch (IllegalArgumentException e) {
             return;
         }
-        // The node creating the unit adds itself, and so do joining nodes for now. A
-        // node
-        // which was removed cannot return with the same id.
-        if (!isValidName(operation.getNodeName()) || nodes.contains(added)
-                || !added.equals(author) && !isActive(author))
+        // The node creating the unit adds itself, all others are added by an active one.
+        // A node which was removed cannot return with the same id.
+        boolean first = added.equals(author) && !nodes.iterator().hasNext();
+        if (!isValidName(operation.getNodeName()) || nodes.contains(added) || !first && !isActive(author))
             return;
         nodes.put(added, UnitNodeProto.newBuilder().setStatus(UnitNodeStatusProto.UNIT_NODE_ACTIVE)
                 .setName(operation.getNodeName()).build());

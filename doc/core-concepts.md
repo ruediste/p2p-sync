@@ -177,7 +177,9 @@ While joining, the state of the unit is incomplete:
 - No operations can be recorded.
 - The node rejects requests for its operations with `SYNC_UNIT_UNAVAILABLE`. Thus nodes which are both joining do not complete each other's units.
 
-The unit becomes available once a transfer has been completed and all operations have been merged. The node then adds itself to the [nodes of the unit](#nodes-of-a-unit) by its first operation, and has everything the other node had at the start of the transfer. An interrupted transfer can be continued with another node. It does not matter which node completes it, so joining does not depend on the node it started with.
+The unit becomes available once a transfer has been completed and all operations have been merged. The node then has everything the other node had at the start of the transfer. An interrupted transfer can be continued with another node. It does not matter which node completes it, so joining does not depend on the node it started with.
+
+The request of a joining node contains its new `AuthorId` and its name. The responding node adds it to the [nodes of the unit](#nodes-of-a-unit) before sending the operations, so the joining node receives this as well. It does not become available without it. If joining is continued with another node, this one adds the node too unless it knows it already. The later operation has no effect then.
 
 If all other nodes hosting the user are lost, joining never completes.
 
@@ -243,7 +245,7 @@ Applying an operation has to be deterministic. Malformed operations are ignored 
 
 The nodes are part of the state of each unit, together with the state defined by the subclass. They are identified by their `AuthorId`, and changed by the following operations, which are common to all units. The operation message of each unit reserves field 1 for them, see `UnitOperationProto`.
 
-- `NODE_ADD`: adds an active node with its name, which is the host name. It is the first operation of the node creating the unit. A joining node adds itself when joining has been completed. A node which is active already can also add another one.
+- `NODE_ADD`: adds an active node with its name, which is the host name. The first operation of a unit adds the node creating it. All others are added by an active node when they join, see [Joining](#joining).
 - `ACKNOWLEDGE`: contains the clocks up to which the author has received the operations of the other nodes, and when it was authored. Only the clocks which changed since the last acknowledgment are included.
 
 Operations of authors which are not active are ignored when they are applied. This is the same on all nodes, as the `NODE_ADD` always has an earlier timestamp than the other operations of the node.
@@ -254,7 +256,14 @@ Operations are acknowledged one minute after they have been merged, so many chan
 
 #### Snapshots
 
-A snapshot is created after every 100 operations applied, also while merging. Older ones are removed, such that the distance between snapshots grows with their age: a snapshot is not needed if the distance between its neighbors is at most half of the age of the newer one, both measured in clock values. Thus the number of snapshots only grows logarithmically, and reverting to an operation replays at most about half as many additional operations as there are after it. The initial snapshot is always kept.
+A snapshot is created after every 100 operations applied, also while merging. Older ones are removed, such that the distance between snapshots grows with their age: a snapshot is not needed if the distance between its neighbors is at most half of the age of the newer one, both measured in clock values. Thus the number of snapshots only grows logarithmically, and reverting to an operation replays at most about half as many additional operations as there are after it. The oldest snapshot is always kept.
+
+**Base snapshot.** This is the oldest snapshot. Initially, it is the empty one. Once all operations up to a later snapshot are stable, thus no earlier operation can arrive anymore, the later one becomes the base and those before it are removed. It is never necessary to revert further back.
+
+- The operations up to the minimum of the `ReceivedClocks` of all active nodes are stable. The local node is not considered, since its next operation is later than all known ones. This is determined after merging, as an operation which is not merged yet could add a node.
+- If all operations of the current state are stable, a snapshot of it is created first. Otherwise, the base of a unit which is rarely changed would remain far behind.
+- When a node is added which has not authored anything yet, no further operations are stable until its first acknowledgment. The base snapshot remains valid: a node can only advance beyond the `NODE_ADD` after having received it, and the new node only authors later operations.
+- An operation which is not after the base snapshot is rejected. A node which adheres to the protocol never sends one. If such an operation has been retrieved partially, it is removed.
 
 A snapshot shares its blocks with the current state. The current state in memory is not reference counted, which is a problem if it is the same as a snapshot: the roots of the trees seem to have a single owner, so the next modification would change the snapshot or take over its blocks (see [RefModes](data-storage.md#reference-count-tree-and-refmodes)). Therefore, whenever a snapshot is created or reverted to, an additional block referencing the current state is written. It is freed when the unit is saved.
 

@@ -72,7 +72,10 @@ public class MergeTest {
             this(name, false);
         }
 
-        /** @param joining whether the node only applies operations of others */
+        /**
+         * @param joining whether the node only applies operations of others. It keeps
+         *                all snapshots.
+         */
         Replica(String name, boolean joining) {
             path = tempDir.resolve(name + ".db").toString();
             node.start(path);
@@ -84,7 +87,7 @@ public class MergeTest {
             } else if (joining)
                 node.importUserKeyPair(aliceKeyPair);
             else
-                TestNodes.importWithEmptySyncUnit(node, aliceKeyPair);
+                TestNodes.importAndJoin(node, aliceKeyPair, replicas.get(0).node);
             replicas.add(this);
         }
 
@@ -322,7 +325,8 @@ public class MergeTest {
      * Verifies that all nodes have the same state. A further node applies all
      * operations one by one in their final order, thus without reverting. Its state
      * after each operation has to match the snapshots of the other nodes: they must
-     * not be affected by later changes.
+     * not be affected by later changes. The other nodes have removed their first
+     * snapshots, whereas this one keeps everything.
      */
     @Tag("integration")
     @ParameterizedTest
@@ -370,7 +374,8 @@ public class MergeTest {
         assertEquals(expected, sequential.stateWithNodes());
         for (Replica replica : replicas) {
             var snapshots = TestSyncUnits.snapshots(replica.unit());
-            assertTrue(snapshots.size() > 2, () -> "Only " + snapshots.size() + " snapshots");
+            assertEquals(replica == sequential, snapshots.contains(UserSyncUnit.INITIAL_SNAPSHOT));
+            assertEquals(snapshots.get(0), replica.unit().baseSnapshot());
             for (var snapshot : snapshots)
                 assertEquals(states.get(snapshot),
                         TestSyncUnits.readSnapshot(replica.unit(), snapshot, replica::stateWithNodes));
@@ -496,11 +501,13 @@ public class MergeTest {
     void receivedOperationsSurviveRestart() {
         var a = new Replica("a");
         var b = new Replica("b");
+        int known = TestSyncUnits.operations(a.unit()).size();
         a.node.drafts.create(alice, bob, "x".repeat(10_000));
         a.createContact("Contact");
         b.createContact("Local");
         String before = b.state();
-        var timestamps = TestSyncUnits.operations(a.unit());
+        var operations = TestSyncUnits.operations(a.unit());
+        var timestamps = operations.subList(known, operations.size());
 
         b.node.modify(() -> TestSyncUnits.transfer(a.unit(), b.unit(), timestamps.get(0)));
         b.restart();
@@ -540,11 +547,11 @@ public class MergeTest {
         var tooLarge = operation(OperationList.MAX_OBJECT_BYTES);
         assertThrows(IllegalArgumentException.class, () -> a.node.modify(() -> a.unit().record(tooLarge)));
         assertThrows(IllegalArgumentException.class, () -> b.node.modify(() -> b.unit()
-                .receive(new TimestampP2P(1, a.unit().authorId), 0, 0, tooLarge.toByteArray())));
-        assertEquals(1, TestSyncUnits.operations(a.unit()).size()); // adding the node
+                .receive(new TimestampP2P(100, a.unit().authorId), 0, 0, tooLarge.toByteArray())));
+        assertEquals(2, TestSyncUnits.operations(a.unit()).size()); // adding the nodes
 
         a.node.modify(() -> a.unit().record(operation(OperationList.MAX_OBJECT_BYTES - 2000)));
-        assertEquals(2, b.retrieve(a, Integer.MAX_VALUE));
+        assertEquals(1, b.retrieve(a, Integer.MAX_VALUE));
         assertTrue(b.merge());
     }
 
@@ -563,6 +570,7 @@ public class MergeTest {
     void invalidOperationsAreNotMerged() {
         var a = new Replica("a");
         var b = new Replica("b");
+        long received = b.unit().receivedClock(a.unit().authorId);
         a.createContact("Contact");
         String before = b.state();
         var timestamp = TestSyncUnits.operations(a.unit()).getLast();
@@ -582,7 +590,7 @@ public class MergeTest {
             b.unit().receive(timestamp, 0, 0, garbage);
             assertFalse(TestSyncUnits.completeReceive(b.unit(), timestamp));
         });
-        assertEquals(0, b.unit().receivedClock(timestamp.authorId()));
+        assertEquals(received, b.unit().receivedClock(timestamp.authorId()));
         assertFalse(b.merge());
         assertEquals(before, b.state());
 
@@ -611,8 +619,10 @@ public class MergeTest {
                 a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).setNotes(notes).build());
         });
         checkSnapshots(a, 250);
+        assertTrue(TestSyncUnits.snapshots(a.unit()).size() > 2);
         a.sync(b);
         checkSnapshots(a, 251);
+        assertTrue(TestSyncUnits.snapshots(a.unit()).size() > 2);
 
         b.retrieve(a, 152);
         b.createContact("late");
@@ -698,7 +708,7 @@ public class MergeTest {
             for (int i = 0; i < 250; i++)
                 a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
         });
-        a.retrieve(b, 2); // adding the node, and the contact
+        a.retrieve(b, 1);
         var first = a.unit().startMerge();
         assertTrue(a.node.modify(() -> first.next(100)));
         var second = a.unit().startMerge();
@@ -715,11 +725,107 @@ public class MergeTest {
         assertEquals(contacts, unit.contacts.list().size());
         var operations = TestSyncUnits.operations(unit);
         var snapshots = TestSyncUnits.snapshots(unit);
-        assertTrue(snapshots.size() > 2, snapshots::toString);
+        assertFalse(snapshots.isEmpty());
         for (var snapshot : snapshots)
             assertEquals((int) operations.stream().filter(timestamp -> timestamp.compareTo(snapshot) <= 0)
                     .filter(timestamp -> createsContact(unit, timestamp)).count(),
                     TestSyncUnits.readSnapshot(unit, snapshot, () -> unit.contacts.list().size()));
+    }
+
+    // ------------------------------------------------------------------
+    // Base snapshot
+    // ------------------------------------------------------------------
+
+    /**
+     * A node creates contacts which are received and acknowledged by another one.
+     * Verifies that the base snapshot of each node contains all operations, without
+     * any earlier snapshots, as soon as the node knows that the other one has them,
+     * but not before. Then a third node joins through the second one. Verifies that
+     * the first node still accepts its operations, although the third node has not
+     * acknowledged anything.
+     */
+    @Test
+    void baseSnapshotFollowsAcknowledgments() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        for (int i = 0; i < 5; i++)
+            a.createContact("" + i);
+        var latest = TestSyncUnits.operations(a.unit()).getLast();
+        assertEquals(UserSyncUnit.INITIAL_SNAPSHOT, a.unit().baseSnapshot());
+        b.sync(a);
+        assertEquals(List.of(latest), TestSyncUnits.snapshots(b.unit()));
+        a.sync(b);
+        assertEquals(UserSyncUnit.INITIAL_SNAPSHOT, a.unit().baseSnapshot());
+
+        b.node.modify(() -> b.unit().acknowledge(1));
+        var acknowledgment = TestSyncUnits.operations(b.unit()).getLast();
+        a.sync(b);
+        assertEquals(List.of(acknowledgment), TestSyncUnits.snapshots(a.unit()));
+        checkSnapshots(a, 5);
+        a.restart();
+        checkSnapshots(a, 5);
+
+        var c = new Replica("c", true);
+        b.node.modify(() -> b.unit().addNode(c.unit().authorId, "c"));
+        c.sync(b);
+        c.node.modify(() -> c.unit().completeJoining());
+        for (int i = 0; i < 120; i++)
+            a.createContact("concurrent");
+        c.createContact("c");
+        a.sync(b);
+        a.sync(c);
+        assertEquals(acknowledgment, a.unit().baseSnapshot());
+        checkSnapshots(a, 126);
+        b.sync(a);
+        c.sync(a);
+        assertEquals(a.stateWithNodes(), b.stateWithNodes());
+        assertEquals(a.stateWithNodes(), c.stateWithNodes());
+        checkStorage();
+    }
+
+    /**
+     * A single node records many operations. Verifies that the base snapshot
+     * advances with each snapshot, as no other node can author earlier operations.
+     */
+    @Test
+    void singleNodeKeepsOnlyLatestSnapshot() {
+        var a = new Replica("a");
+        a.node.modify(() -> {
+            for (int i = 0; i < 250; i++)
+                a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
+        });
+        var operations = TestSyncUnits.operations(a.unit());
+        assertEquals(List.of(operations.get(199)), TestSyncUnits.snapshots(a.unit()));
+        checkSnapshots(a, 250);
+        checkStorage();
+    }
+
+    /**
+     * Receives operations of an unknown author which are not after the base
+     * snapshot, or partially before the base snapshot has advanced. Verifies that
+     * they are rejected or removed, and that the node is not blocked and continues
+     * to merge.
+     */
+    @Test
+    void operationsBeforeBaseSnapshotAreRejected() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        var early = new TimestampP2P(b.unit().baseSnapshot().counter() + 1, AuthorId.generate());
+        b.node.modify(() -> b.unit().receive(early, 0, 0, new byte[10]));
+        assertEquals(1, b.unit().incompleteOperations().size());
+        for (int i = 0; i < 5; i++)
+            a.createContact("" + i);
+        b.sync(a);
+        assertTrue(b.unit().baseSnapshot().compareTo(early) > 0);
+        assertEquals(Map.of(), b.unit().incompleteOperations());
+        assertFalse(b.unit().canReceive(early));
+        assertThrows(IllegalArgumentException.class,
+                () -> b.node.modify(() -> b.unit().receive(early, 0, 0, new byte[10])));
+
+        a.createContact("later");
+        b.sync(a);
+        assertEquals(a.state(), b.state());
+        checkStorage();
     }
 
     private static boolean createsContact(UserSyncUnit unit, TimestampP2P timestamp) {
@@ -739,6 +845,7 @@ public class MergeTest {
     @Test
     void olderSnapshotsAreRemoved() {
         var a = new Replica("a");
+        new Replica("b"); // has not acknowledged anything, so the initial snapshot is kept
         var id = a.createContact("Contact");
         a.node.modify(() -> {
             for (int i = 0; i < 1000; i++)

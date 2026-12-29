@@ -374,22 +374,29 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * Has to be called once all operations of another node have been merged. Adds
-     * this node to the active ones.
-     *
-     * <p>
-     * This is temporary until joining uses a snapshot: the node supplying it will
-     * then add this node before sending it. For now, this node adds itself, and
-     * only at the end, as the operation has to be later than all existing ones.
-     * Otherwise, the other nodes would have to replay almost all operations.
-     *
-     * @param nodeName the name of this node shown to the user
+     * Has to be called once all operations of another node have been merged,
+     * including the one adding this node to the active ones.
      */
-    public final void completeJoining(String nodeName) {
-        var operation = ActiveNodeStore.nodeAddOperation(authorId, nodeName);
+    public final void completeJoining() {
+        if (!activeNodes.isActive(authorId))
+            throw new IllegalStateException("This node has not been added to the sync unit");
         joining = false;
         changed = true;
-        recordCommon(operation);
+        advanceBaseSnapshot();
+    }
+
+    /**
+     * Adds a joining node to the active ones, unless it has been added before. Has
+     * to be called before sending any operations to it. This way, every node which
+     * knows that the joining node has received an operation also waits for its
+     * acknowledgments.
+     *
+     * @param nodeName the name of the node shown to the user
+     * @throws IllegalArgumentException if the name is too long
+     */
+    public final void addNode(AuthorId author, String nodeName) {
+        if (!activeNodes.contains(author))
+            recordCommon(ActiveNodeStore.nodeAddOperation(author, nodeName));
     }
 
     // ------------------------------------------------------------------
@@ -451,7 +458,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         OperationList.checkDataSize(data);
         TimestampP2P timestamp = nextTimestamp();
         operations.append(timestamp, data, userKey);
-        applyAndCount(timestamp, data);
+        applyLocal(timestamp, data);
     }
 
     /**
@@ -462,7 +469,14 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         OperationList.checkDataSize(data);
         TimestampP2P timestamp = nextTimestamp();
         operations.append(timestamp, data, userKey, source, sourceKey, contentHash);
+        applyLocal(timestamp, data);
+    }
+
+    private void applyLocal(TimestampP2P timestamp, ByteString data) {
         applyAndCount(timestamp, data);
+        // a unit with a single node is never merged
+        if (operationsSinceSnapshot == 0)
+            advanceBaseSnapshot();
     }
 
     private TimestampP2P nextTimestamp() {
@@ -502,17 +516,21 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         if (timestamp.counter() <= receivedClock(timestamp.authorId()))
             throw new IllegalArgumentException("The operation " + timestamp + " or a later one of the same author"
                     + " has been received already");
+        if (timestamp.compareTo(baseSnapshot()) <= 0)
+            throw new IllegalArgumentException("The operation " + timestamp + " is not after the base snapshot");
         operations.receive(timestamp, part, offset, data);
         changed = true;
     }
 
     /**
      * Whether an operation of another node can be received: its clock value is
-     * valid, and neither it nor a later operation of the same author is complete.
+     * valid, it is after the {@link #baseSnapshot()}, and neither it nor a later
+     * operation of the same author is complete.
      */
     public final boolean canReceive(TimestampP2P timestamp) {
         return timestamp.counter() >= 1 && timestamp.counter() <= MAX_CLOCK
-                && timestamp.counter() > receivedClock(timestamp.authorId());
+                && timestamp.counter() > receivedClock(timestamp.authorId())
+                && timestamp.compareTo(baseSnapshot()) > 0;
     }
 
     /**
@@ -659,8 +677,10 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             if (activeMerger != this)
                 throw new IllegalStateException("The merge is not in progress anymore");
             boolean more = step(maxOperations);
-            if (!more)
+            if (!more) {
                 activeMerger = null;
+                advanceBaseSnapshot();
+            }
             return more;
         }
 
@@ -774,8 +794,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * The latest operation contained in the current state,
-     * {@link #INITIAL_SNAPSHOT} if there is none.
+     * The latest operation contained in the current state. If it is not in the
+     * operation list, the {@link #baseSnapshot()}: this is the state then.
      */
     private TimestampP2P lastApplied() {
         if (lastApplied == null) {
@@ -783,7 +803,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             while (lastApplied != null && operations.receiveStates.contains(lastApplied))
                 lastApplied = operations.log.lowerKey(lastApplied);
             if (lastApplied == null)
-                lastApplied = INITIAL_SNAPSHOT;
+                lastApplied = baseSnapshot();
         }
         return lastApplied;
     }
@@ -800,6 +820,59 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     // ------------------------------------------------------------------
     // Snapshots
     // ------------------------------------------------------------------
+
+    /**
+     * The oldest snapshot. No operation before it can arrive anymore, so it is
+     * never necessary to revert further back. The {@link #INITIAL_SNAPSHOT} until
+     * the first operations are stable.
+     */
+    public final TimestampP2P baseSnapshot() {
+        return snapshotTree.iterator().next().key;
+    }
+
+    /**
+     * The clock value up to which no more operations can arrive. As the operations
+     * of an author are received in order, this is the minimum of the received
+     * clocks of the active nodes. Must only be called if all complete operations
+     * are merged, as they could add further nodes.
+     */
+    private long stableClock() {
+        // the next operation of this node is later than all known ones
+        long result = clock;
+        for (AuthorId author : activeNodes.activeNodes()) {
+            if (!author.equals(authorId))
+                result = Math.min(result, receivedClock(author));
+        }
+        return result;
+    }
+
+    /**
+     * Uses the latest snapshot whose operations are all stable as base, and removes
+     * the earlier ones. Does nothing while there are operations to be merged.
+     */
+    private void advanceBaseSnapshot() {
+        if (joining || canMerge())
+            return;
+        long stableClock = stableClock();
+        // otherwise, the base of a unit which is rarely changed would remain far behind
+        if (operationsSinceSnapshot > 0 && lastApplied().counter() <= stableClock)
+            createSnapshot(lastApplied());
+        // all timestamps with the stable clock value are lower than this
+        var base = snapshotTree.lowerEntry(
+                new TimestampP2P(stableClock + 1, AuthorId.fromBytes(new byte[AuthorId.LENGTH])));
+        // there is none if a node has been added which has not authored anything yet
+        if (base == null || base.key.equals(baseSnapshot()))
+            return;
+        changed = true;
+        for (var older = snapshotTree.lowerEntry(base.key); older != null; older = snapshotTree
+                .lowerEntry(base.key))
+            snapshotTree.remove(older.key);
+        // only exist if an author is not active or did not adhere to the order
+        for (var timestamp : incompleteOperations().keySet()) {
+            if (timestamp.compareTo(base.key) <= 0)
+                operations.discardReceive(timestamp);
+        }
+    }
 
     /** Reads the state of an existing snapshot from the storage. */
     final S readSnapshot(TimestampP2P timestamp) {
@@ -848,8 +921,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * snapshot is not needed if the distance between its neighbors is at most half
      * of their age. Thus, reverting by a number of clock values replays at most
      * about 1.5 times as many, plus those between the latest snapshots, while the
-     * number of snapshots only grows logarithmically. The first and the last
-     * snapshot are always kept.
+     * number of snapshots only grows logarithmically. The first one, which is the
+     * {@link #baseSnapshot()}, and the last one are always kept.
      */
     private void removeRedundantSnapshots() {
         var newer = snapshotTree.lastEntry();

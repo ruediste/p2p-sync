@@ -85,7 +85,7 @@ public class SyncAppCtrlTest {
             alice = node.createUser("Alice");
             aliceKeyPair = node.exportUserKeyPair(alice);
         } else
-            TestNodes.importWithEmptySyncUnit(node, aliceKeyPair);
+            TestNodes.importAndJoin(node, aliceKeyPair, nodes.get(0));
         return node;
     }
 
@@ -516,8 +516,9 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * A peer sends invalid data while the node is joining. Verifies that the unit
-     * does not become available, and that it is joined using another peer.
+     * A peer sends invalid data while the node is joining, and another one does not
+     * add the node to the unit. Verifies that the unit does not become available,
+     * and that it is joined using a third peer.
      */
     @Test
     void invalidPeerDoesNotCompleteJoining() throws Exception {
@@ -541,6 +542,13 @@ public class SyncAppCtrlTest {
         assertFalse(b.network().sync.retrieveAll(b.network().connect(invalid.peerId()), () -> false));
         assertEquals(1, requests.get());
         assertFalse(b.hasUserSyncUnit(alice));
+
+        Host empty = startPeer(SyncAppCtrlTest::respondEmpty, notification -> {
+        });
+        b.network().peerFound(SimulatedPeer.info(empty));
+        assertTrue(b.network().sync.retrieveAll(b.network().connect(empty.peerId()), () -> false));
+        assertFalse(b.hasUserSyncUnit(alice));
+
         introduce(b, a);
         assertTrue(b.network().sync.retrieveAll(b.network().connect(a.network().self().getPeerId()), () -> false));
         assertEquals(List.of("1"), contacts(b));
@@ -572,7 +580,7 @@ public class SyncAppCtrlTest {
 
     /**
      * Two nodes acknowledge the operations of each other after a short delay, and
-     * the first one creates many contacts. Verifies that each node acknowledges the
+     * both create contacts. Verifies that each node acknowledges the
      * last change of the other one, that many changes are combined, and that no
      * further operations are authored once the nodes are up to date.
      */
@@ -589,6 +597,7 @@ public class SyncAppCtrlTest {
         introduce(b, a);
         for (int i = 0; i < 50; i++)
             createContact(a, "" + i);
+        createContact(b, "b");
         long lastChange = a.read(() -> a.userSyncUnit(alice).receivedClock(authorA));
 
         for (Node node : nodes) {
@@ -601,8 +610,8 @@ public class SyncAppCtrlTest {
         Thread.sleep(2000);
         var operations = a.read(() -> TestSyncUnits.operations(a.userSyncUnit(alice)));
         assertEquals(operations, b.read(() -> TestSyncUnits.operations(b.userSyncUnit(alice))));
-        // two nodes added and 50 contacts
-        int acknowledgments = operations.size() - 52;
+        // two nodes added and 51 contacts
+        int acknowledgments = operations.size() - 53;
         assertTrue(acknowledgments <= 8, acknowledgments + " acknowledgments");
         Thread.sleep(1500);
         assertEquals(operations.size(), a.read(() -> TestSyncUnits.operations(a.userSyncUnit(alice)).size()));
@@ -702,7 +711,7 @@ public class SyncAppCtrlTest {
         });
         introduce(b, a);
         waitFor("the progress is reported", () -> reported.get() != null);
-        assertEquals(1, reported.get().operations()); // adding node a
+        assertEquals(0, reported.get().operations());
         assertTrue(reported.get().bytes() >= 1024 * 1024);
         waitFor("the failure is reported", () -> !problem(b).isEmpty());
         assertNull(b.network().syncCtrl.status(alice).transfer());
