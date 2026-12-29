@@ -326,7 +326,10 @@ public class MergeTest {
      * operations one by one in their final order, thus without reverting. Its state
      * after each operation has to match the snapshots of the other nodes: they must
      * not be affected by later changes. The other nodes have removed their first
-     * snapshots, whereas this one keeps everything.
+     * snapshots, whereas this one keeps everything. Finally, a node joins using the
+     * base snapshot of each of them, which might not contain all operations yet,
+     * and
+     * retrieves the remaining ones. It has to arrive at the same state.
      */
     @Tag("integration")
     @ParameterizedTest
@@ -379,6 +382,16 @@ public class MergeTest {
             for (var snapshot : snapshots)
                 assertEquals(states.get(snapshot),
                         TestSyncUnits.readSnapshot(replica.unit(), snapshot, replica::stateWithNodes));
+        }
+        for (Replica source : List.copyOf(replicas.subList(0, 3))) {
+            var joined = new Replica("joined" + replicas.size(), true);
+            assertTrue(joined.node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joined.unit())));
+            assertEquals(states.get(source.unit().baseSnapshot()), joined.stateWithNodes());
+            joined.restart();
+            assertEquals(states.get(source.unit().baseSnapshot()), joined.stateWithNodes());
+            joined.sync(source);
+            assertEquals(expected, joined.stateWithNodes());
+            assertEquals(source.unit().receivedClocks(), joined.unit().receivedClocks());
         }
         checkStorage();
     }
@@ -751,11 +764,12 @@ public class MergeTest {
         for (int i = 0; i < 5; i++)
             a.createContact("" + i);
         var latest = TestSyncUnits.operations(a.unit()).getLast();
-        assertEquals(UserSyncUnit.INITIAL_SNAPSHOT, a.unit().baseSnapshot());
+        var initial = a.unit().baseSnapshot();
+        assertTrue(initial.compareTo(latest) < 0);
         b.sync(a);
         assertEquals(List.of(latest), TestSyncUnits.snapshots(b.unit()));
         a.sync(b);
-        assertEquals(UserSyncUnit.INITIAL_SNAPSHOT, a.unit().baseSnapshot());
+        assertEquals(initial, a.unit().baseSnapshot());
 
         b.node.modify(() -> b.unit().acknowledge(1));
         var acknowledgment = TestSyncUnits.operations(b.unit()).getLast();
@@ -838,25 +852,62 @@ public class MergeTest {
 
     /**
      * Records many operations in a single modification. Verifies that the number of
-     * snapshots remains small, that the initial one is kept, and that their
+     * snapshots remains small, that the base snapshot is kept, and that their
      * distance is at most about half of their age, so reverting does not replay
      * much more than necessary.
      */
     @Test
     void olderSnapshotsAreRemoved() {
         var a = new Replica("a");
-        new Replica("b"); // has not acknowledged anything, so the initial snapshot is kept
+        new Replica("b"); // has not acknowledged anything, so the base snapshot is kept
+        long base = a.unit().baseSnapshot().counter();
         var id = a.createContact("Contact");
         a.node.modify(() -> {
             for (int i = 0; i < 1000; i++)
                 a.unit().contacts.update(id, ContactProto.newBuilder().setFirstName("" + i).build());
         });
         var clocks = TestSyncUnits.snapshots(a.unit()).stream().map(TimestampP2P::counter).toList();
-        assertEquals(0, clocks.get(0));
+        assertEquals(base, clocks.get(0));
         assertTrue(clocks.size() > 5 && clocks.size() < 13, clocks::toString);
         for (int i = 1; i < clocks.size(); i++)
             assertTrue(clocks.get(i) - clocks.get(i - 1) <= 101 + (clocks.getLast() - clocks.get(i)) / 2,
                     clocks::toString);
         checkStorage();
+    }
+
+    // ------------------------------------------------------------------
+    // Joining
+    // ------------------------------------------------------------------
+
+    /**
+     * Transfers a snapshot to a joining node. Verifies that all values of the state
+     * which are not contained in a tree are restored. Each of them has to be set on
+     * the supplying node, so this fails if a value is added which is neither
+     * covered
+     * by this test nor restored.
+     */
+    @Test
+    void plainValuesAreRestoredFromSnapshot() {
+        var a = new Replica("a");
+        receive(a, bobsMessages.get(1), 100); // unread
+        var values = TestSyncUnits.plainStateValues(a.unit());
+        assertFalse(values.isEmpty());
+        assertTrue(values.stream().allMatch(value -> value.matches(".*[^0].*")), "Not set: " + values);
+
+        var b = new Replica("b", true);
+        a.node.modify(() -> a.unit().addNode(b.unit().authorId, "b"));
+        assertTrue(b.node.modify(() -> TestSyncUnits.transferSnapshot(a.unit(), b.unit())));
+        assertEquals(values, TestSyncUnits.plainStateValues(b.unit()));
+    }
+
+    /**
+     * Compares the number of trees of the state with the number of checks made
+     * after
+     * receiving a snapshot. Fails if a tree is added without a check.
+     */
+    @Test
+    void eachTreeOfSnapshotIsChecked() {
+        var counts = TestSyncUnits.treeAndCheckCount(new Replica("a").unit());
+        assertEquals(counts.get(0), counts.get(1));
     }
 }

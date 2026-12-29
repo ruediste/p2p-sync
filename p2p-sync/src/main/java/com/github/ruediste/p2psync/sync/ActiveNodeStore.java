@@ -132,6 +132,25 @@ public final class ActiveNodeStore {
         return result == null ? 0 : result;
     }
 
+    /**
+     * See {@link OperationBasedSyncUnit#addChecks}.
+     *
+     * @param clocks see {@link SnapshotReader#clocks}
+     */
+    void addChecks(List<StateCheck<?>> checks, Map<AuthorId, Long> clocks) {
+        checks.add(new StateCheck<>(nodes, author -> {
+            UnitNodeProto node = nodes.get(author);
+            // all operations applied are contained in the snapshot
+            return isValidName(node.getName()) && node.getLastClock() >= 0
+                    && node.getLastClock() <= clocks.getOrDefault(author, 0L) && switch (node.getStatus()) {
+                        case UNIT_NODE_ACTIVE, UNIT_NODE_REMOVED, UNIT_NODE_LEFT -> true;
+                        default -> false;
+                    };
+        }));
+        checks.add(new StateCheck<>(acknowledgments,
+                key -> nodes.contains(key.node()) && nodes.contains(key.author())));
+    }
+
     // ------------------------------------------------------------------
     // Creating operations
     // ------------------------------------------------------------------
@@ -212,7 +231,8 @@ public final class ActiveNodeStore {
         } catch (IllegalArgumentException e) {
             return;
         }
-        // The node creating the unit adds itself, all others are added by an active one.
+        // The node creating the unit adds itself, all others are added by an active
+        // one.
         // A node which was removed cannot return with the same id.
         boolean first = added.equals(author) && !nodes.iterator().hasNext();
         if (!isValidName(operation.getNodeName()) || nodes.contains(added) || !first && !isActive(author))

@@ -27,6 +27,9 @@ import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageDeliveryService;
 import com.github.ruediste.p2psync.message.MessageProtocol;
 import com.github.ruediste.p2psync.sync.AcknowledgmentAppCtrl;
+import com.github.ruediste.p2psync.sync.JoinProtocol;
+import com.github.ruediste.p2psync.sync.JoinResponseService;
+import com.github.ruediste.p2psync.sync.JoinService;
 import com.github.ruediste.p2psync.sync.SyncAppCtrl;
 import com.github.ruediste.p2psync.sync.SyncNotificationAppCtrl;
 import com.github.ruediste.p2psync.sync.SyncProtocol;
@@ -73,7 +76,8 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
         messageDelivery = new MessageDeliveryAppCtrl(node, node.messages, node.partialMessages,
                 new MessageDeliveryService(node, this, node.messageReception, userProofs, messageProtocol));
         var syncProtocol = new SyncProtocol(new SyncResponseService(node), userProofs);
-        sync = new SyncService(node, userProofs, syncProtocol);
+        var joinProtocol = new JoinProtocol(new JoinResponseService(node), userProofs);
+        sync = new SyncService(node, userProofs, syncProtocol, new JoinService(node, userProofs, joinProtocol));
         sync.merged.addListener(user -> messageDelivery.messagesMerged());
         if (config.syncInterval() == null) {
             syncCtrl = null;
@@ -92,6 +96,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
                 .protocolHandler(userProofs)
                 .protocolHandler(messageProtocol)
                 .protocolHandler(syncProtocol)
+                .protocolHandler(joinProtocol)
                 .connectionHandler(this::connected)
                 .discoveryListener(this);
         if (unitChangedProtocol != null)

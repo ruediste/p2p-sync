@@ -10,16 +10,13 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
-import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
-import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
-import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
@@ -66,10 +63,10 @@ public final class SyncResponseService {
     private record Page(List<Operation> operations, TimestampP2P next) {
     }
 
-    private final Node node;
+    private final UnitAccessService access;
 
     public SyncResponseService(Node node) {
-        this.node = node;
+        access = new UnitAccessService(node);
     }
 
     /**
@@ -80,41 +77,10 @@ public final class SyncResponseService {
      * @param responseSender sends a response to the requesting node
      */
     void respond(SyncRequestProto request, Predicate<UserId> provesUser, Consumer<SyncResponseProto> responseSender) {
-        FullGuid unitId = FullGuid.fromProto(request.getUnitId());
-        UserId owner = UserSyncUnit.owner(unitId);
-        if (!unitId.equals(UserSyncUnit.syncUnitId(owner)) || node.hostedUserKeys(List.of(owner)).isEmpty()) {
-            reject(SyncRejectionProto.SYNC_NOT_HOSTED, responseSender);
-            return;
-        }
-        // the operations contain private data
-        if (!provesUser.test(owner)) {
-            reject(SyncRejectionProto.SYNC_NOT_PROVEN, responseSender);
-            return;
-        }
-        UserSyncUnit unit = node.read(() -> node.findUserSyncUnit(owner));
-        if (unit == null) {
-            reject(SyncRejectionProto.SYNC_UNIT_UNAVAILABLE, responseSender);
-            return;
-        }
-        if (request.hasJoining())
-            addNode(unit, request.getJoining());
-        new ResponseSender(unit, request, responseSender).send();
-    }
-
-    /** Has to be done before reading the clocks, so the new node receives this. */
-    private void addNode(UserSyncUnit unit, NodeAddOperationProto joining) {
-        var author = AuthorId.fromBytes(joining.getAuthorId().toByteArray());
-        if (node.read(() -> unit.activeNodes.contains(author)))
-            return;
-        node.modify(() -> {
-            if (node.findUserSyncUnit(unit.owner) != unit)
-                throw new IllegalStateException("The user has been removed");
-            unit.addNode(author, joining.getNodeName());
-        });
-    }
-
-    private static void reject(SyncRejectionProto reason, Consumer<SyncResponseProto> responseSender) {
-        responseSender.accept(SyncResponseProto.newBuilder().setRejected(reason).build());
+        UserSyncUnit unit = access.requestedUnit(request.getUnitId(), provesUser, reason -> responseSender
+                .accept(SyncResponseProto.newBuilder().setRejected(reason).build()));
+        if (unit != null)
+            new ResponseSender(unit, request, responseSender).send();
     }
 
     /** Sends the missing operations. */
@@ -245,11 +211,7 @@ public final class SyncResponseService {
         }
 
         private <T> T read(Supplier<T> reader) {
-            return node.read(() -> {
-                if (node.findUserSyncUnit(unit.owner) != unit)
-                    throw new IllegalStateException("The user has been removed");
-                return reader.get();
-            });
+            return access.read(unit, reader);
         }
     }
 }

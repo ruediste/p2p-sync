@@ -21,6 +21,7 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
+import com.github.ruediste.p2psync.sync.StateCheck;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.UnknownFieldSet;
 
@@ -61,6 +62,16 @@ public final class ContactStore {
 
     public void save(Slots slots) {
         slots.contacts.blockOffset = contacts.rootOffset;
+    }
+
+    /** See {@link UserSyncUnit#addChecks}. */
+    public void addChecks(List<StateCheck<?>> checks) {
+        checks.add(new StateCheck<>(contacts, id -> {
+            shortAuthorIds.toFull(id); // has to exist
+            ContactProto contact = contacts.get(id);
+            Contact.checkFieldSizes(contact);
+            return Contact.isNonEmpty(contact) && sanitize(contact).equals(contact);
+        }));
     }
 
     /** The contacts of the current state, ordered by display name. */

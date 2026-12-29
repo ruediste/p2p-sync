@@ -38,6 +38,7 @@ import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Sync.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
@@ -383,27 +384,37 @@ public class SyncServiceTest {
     }
 
     /**
-     * A node has an operation of an unknown author which is before the base
-     * snapshot of the retrieving node. Verifies that the response is considered to
-     * be invalid, and that the operation is not stored.
+     * A peer sends a correctly signed operation of an unknown author which is
+     * before the base snapshot of the retrieving node. Verifies that the response
+     * is considered to be invalid, and that the operation is not stored.
      */
     @Test
-    void operationBeforeBaseSnapshotEndsTransfer() {
+    void operationBeforeBaseSnapshotEndsTransfer() throws Exception {
         Node a = start("a");
         createContact(a, "Bob");
         Node b = start("b");
         var early = new TimestampP2P(1, AuthorId.generate());
         assertTrue(unit(b).baseSnapshot().compareTo(early) > 0);
-        a.modify(() -> {
+        byte[] data = a.modify(() -> {
             var operations = unit(a).operations;
             operations.append(early, ByteString.EMPTY, aliceKey());
-            byte[] data = operations.log.read(early, 0, 0, Integer.MAX_VALUE);
+            byte[] object = operations.log.read(early, 0, 0, Integer.MAX_VALUE);
             operations.log.remove(early);
-            unit(a).receive(early, 0, 0, data);
-            assertTrue(TestSyncUnits.completeReceive(unit(a), early));
+            return object;
         });
+        var responses = List.of(start(Map.of(early.authorId(), 1L)),
+                SyncResponseProto.newBuilder().setChunk(OperationChunkProto.newBuilder()
+                        .setTimestamp(early.toProto()).setData(ByteString.copyFrom(data)).setLastOfOperation(true))
+                        .build(),
+                SyncResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
+        Host peer = startHost(aliceKey(), context -> context, stream -> {
+            MessageFraming.read(stream.getIn(), SyncRequestProto.parser());
+            responses.forEach(response -> MessageFraming.write(stream.getOut(), response));
+        });
+        b.network().peerFound(SimulatedPeer.info(peer));
         var before = TestSyncUnits.operations(unit(b));
-        assertEquals(result(Status.INVALID, 0), retrieve(b, a));
+        assertEquals(result(Status.INVALID, 0),
+                b.network().sync.retrieve(b.network().connect(peer.peerId()), alice));
         assertEquals(before, TestSyncUnits.operations(unit(b)));
         assertNull(b.blockedBy());
     }
@@ -477,8 +488,8 @@ public class SyncServiceTest {
             }
         }
         assertNull(b.blockedBy());
-        // adding both nodes, and the contact
-        assertEquals(result(Status.COMPLETED, 3), retrieve(b, a));
+        // adding node a, and the contact
+        assertEquals(result(Status.COMPLETED, 2), retrieve(b, a));
         assertSameOperations(a, b);
     }
 
@@ -545,7 +556,7 @@ public class SyncServiceTest {
         assertEquals(result(Status.NOT_HOSTED, 0), a.network().sync.retrieve(connection, alice));
         b.importUserKeyPair(aliceKeyPair);
         assertEquals(Set.of(), a.network().userProofs.hostedUsers(connection, List.of(alice)));
-        assertEquals(result(Status.COMPLETED, 3), retrieve(b, a)); // adding both nodes, and the contact
+        assertEquals(result(Status.COMPLETED, 2), retrieve(b, a)); // adding node a, and the contact
 
         Node c = startEmpty("c");
         c.importUserKeyPair(aliceKeyPair);

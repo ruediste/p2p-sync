@@ -50,12 +50,13 @@
 
 ### Step 3: Joining Using a Snapshot
 
-- [ ] New protocol `/p2p-sync/unit-join/1.0.0`: both nodes prove that they host the user. The request contains the new `AuthorId` and the node name. The other node records `NODE_ADD` (this already happens using the field `joining` of the `SyncRequestProto`, which is removed) and sends the base snapshot, the short author ids, and the clock of the last operation of each author contained in the snapshot.
-- [ ] The new node uses these clocks as its received clocks, and retrieves the later operations. Its unit becomes available as before, once a transfer is complete and merged. It must have received its own `NODE_ADD`.
-- [ ] The base snapshot must not be replaced while it is being sent.
-- [ ] Continue an interrupted transfer if the other node still has the same base snapshot, otherwise start again. This matters for large attachments.
-- [ ] Validate the entries before storing them. A malformed snapshot must not block the node.
-- [ ] Tests: join while others make changes; join a second node through the first one; supplying node lost after the snapshot; interruption and restart on both sides; storage check afterwards.
+- [x] New protocol `/p2p-sync/unit-join/1.0.0`: both nodes prove that they host the user. The request contains the new `AuthorId` and the node name. The other node records `NODE_ADD` and sends the base snapshot, the short author ids, and the clock of the last operation of each author contained in the snapshot.
+- [x] The new node uses these clocks as its received clocks, and retrieves the later operations. Its unit becomes available as before, once a transfer is complete and merged. It must have received its own `NODE_ADD`.
+- [x] The base snapshot must not be replaced while it is being sent.
+- [x] Continue an interrupted transfer if the other node still has the same base snapshot, otherwise start again. This matters for large attachments.
+- [x] Validate the entries before storing them. A malformed snapshot must not block the node.
+- [x] Added to this step: if the supplying node is lost after the snapshot, another one adds the new node too, without sending a snapshot again.
+- [x] Tests: join while others make changes; join a second node through the first one; supplying node lost after the snapshot; interruption and restart on both sides; storage check afterwards.
 
 ### Step 4: Truncation
 

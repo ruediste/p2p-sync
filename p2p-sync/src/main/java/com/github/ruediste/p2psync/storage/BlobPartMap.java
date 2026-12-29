@@ -49,8 +49,12 @@ public sealed class BlobPartMap<K> implements Iterable<K> permits TypedBlobPartM
 
     /** The configuration of the tree containing the parts. */
     public static final class Config<K> extends BlobMap.Config<PartKey<K>> {
+        /** The type of the keys without the part number. */
+        final KeyType<K> mapKeyType;
+
         public Config(Area area, KeyType<K> keyType) {
             super(area, new PartKeyType<>(keyType));
+            mapKeyType = keyType;
         }
     }
 

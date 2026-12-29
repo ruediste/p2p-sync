@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.user;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -21,6 +22,7 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.OperationList;
+import com.github.ruediste.p2psync.sync.StateCheck;
 import com.github.ruediste.p2psync.sync.SyncService;
 import com.github.ruediste.p2psync.sync.SyncUnitType;
 import com.google.protobuf.ByteString;
@@ -126,6 +128,17 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     protected void loadState(StateBlock state) {
         contacts.load(state.contacts);
         messages.load(state.messages);
+    }
+
+    @Override
+    protected void addChecks(List<StateCheck<?>> checks) {
+        contacts.addChecks(checks);
+        messages.addChecks(checks);
+    }
+
+    @Override
+    protected void restoreDerivedValues() {
+        messages.restoreUnreadCount();
     }
 
     // ------------------------------------------------------------------

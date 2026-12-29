@@ -552,6 +552,26 @@ public class BTree<K, V> implements Iterable<BTree.Entry<K, V>> {
         return lowerEntry(serializeKey(key));
     }
 
+    /**
+     * The smallest key greater than the given one, or the first key if {@code key}
+     * is {@code null}. Returns {@code null} if there is none. Allows processing the
+     * keys in ascending order, and modifying the tree in between.
+     */
+    public K higherKey(K key) {
+        if (key == null) {
+            var entries = iterator();
+            return entries.hasNext() ? entries.next().key : null;
+        }
+        byte[] serialized = serializeKey(key);
+        var entries = floorIterator(serialized, true);
+        while (entries.hasNext()) {
+            K result = entries.next().key;
+            if (compare(serializeKey(result), serialized) > 0)
+                return result;
+        }
+        return null;
+    }
+
     /** The entry with the greatest key, or {@code null} if the tree is empty. */
     public Entry<K, V> lastEntry() {
         return lowerEntry((byte[]) null);

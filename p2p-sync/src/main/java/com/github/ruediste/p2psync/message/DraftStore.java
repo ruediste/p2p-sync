@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.message;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.NoSuchElementException;
 
@@ -31,6 +32,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
 import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
+import com.github.ruediste.p2psync.sync.StateCheck;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Empty;
@@ -100,6 +102,49 @@ final class DraftStore {
         slots.drafts.blockOffset = drafts.rootOffset();
         slots.times.blockOffset = times.rootOffset;
         slots.attachments.blockOffset = attachments.rootOffset();
+    }
+
+    /** See {@link UserSyncUnit#addChecks}. */
+    void addChecks(List<StateCheck<?>> checks) {
+        checks.add(new StateCheck<>(drafts, this::isValidDraft));
+        checks.add(new StateCheck<>(times, key -> {
+            DraftProto draft = drafts.readObject(key.messageId());
+            return draft != null && draft.getChangedAtMillis() == key.sentAtMillis();
+        }));
+        checks.add(new StateCheck<>(attachments, this::isValidAttachment));
+    }
+
+    private boolean isValidDraft(ShortGuid id) {
+        FullGuid fullId = shortAuthorIds.toFull(id);
+        DraftProto draft = drafts.readObject(id);
+        if (!drafts.parts(id).equals(List.of(0, CONTENT_PART))
+                || !times.contains(new OutgoingKey(draft.getChangedAtMillis(), id)))
+            return false;
+        if (draft.hasRecipient())
+            UserId.fromProto(draft.getRecipient()); // checks the format
+        for (GuidProto attachmentId : draft.getAttachmentIdsList()) {
+            DraftAttachmentProto attachment = attachment(shortAuthorIds.findShort(FullGuid.fromProto(attachmentId)));
+            if (attachment == null || attachment.getRemoved()
+                    || !attachment.getDraftId().equals(fullId.toProto()))
+                return false;
+        }
+        return new HashSet<>(draft.getAttachmentIdsList()).size() == draft.getAttachmentIdsCount();
+    }
+
+    private boolean isValidAttachment(ShortGuid id) {
+        GuidProto fullId = shortAuthorIds.toFull(id).toProto();
+        DraftAttachmentProto attachment = attachment(id);
+        if (attachment == null)
+            return false;
+        boolean isFile = Attachment.fromProto(attachment.getAttachment(), CONTENT_PART) instanceof FileAttachment;
+        if (!attachments.parts(id).equals(isFile ? List.of(0, CONTENT_PART) : List.of(0))
+                || isFile && attachments.length(id, CONTENT_PART) != attachment.getAttachment().getFile().getSize())
+            return false;
+        ShortGuid draftId = shortAuthorIds.findShort(FullGuid.fromProto(attachment.getDraftId()));
+        if (attachment.getRemoved())
+            return isFile;
+        DraftProto draft = draftId == null ? null : drafts.readObject(draftId);
+        return draft != null && draft.getAttachmentIdsList().contains(fullId);
     }
 
     // ------------------------------------------------------------------

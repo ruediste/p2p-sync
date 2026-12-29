@@ -169,7 +169,10 @@ The node sets to not change frequently. To avoid repeated transfer between nodes
 
 ### Joining
 
-When a user is imported, the node creates an empty unit with a new `AuthorId`, which is marked as _joining_. This is saved, so joining continues after a restart. The operations are then retrieved and merged by the [Sync Protocol](#sync-protocol), in the same way as for units which are available. Importing a user starts this immediately, otherwise it happens as soon as a node hosting the user is available.
+When a user is imported, the node creates an empty unit with a new `AuthorId`, which is marked as _joining_. This is saved, so joining continues after a restart. Importing a user starts joining immediately, otherwise it happens as soon as a node hosting the user is available. There are two steps:
+
+1. The node is added to the unit and receives a snapshot, using the [Join Protocol](#join-protocol).
+2. The operations after the snapshot are retrieved and merged by the [Sync Protocol](#sync-protocol), in the same way as for units which are available.
 
 While joining, the state of the unit is incomplete:
 
@@ -177,19 +180,27 @@ While joining, the state of the unit is incomplete:
 - No operations can be recorded.
 - The node rejects requests for its operations with `SYNC_UNIT_UNAVAILABLE`. Thus nodes which are both joining do not complete each other's units.
 
-The unit becomes available once a transfer has been completed and all operations have been merged. The node then has everything the other node had at the start of the transfer. An interrupted transfer can be continued with another node. It does not matter which node completes it, so joining does not depend on the node it started with.
+The unit becomes available once a transfer of operations has been completed, all of them have been merged, and the node has received the operation adding itself. The node then has everything the other node had at the start of the transfer. The second step can be completed by any node. If all other nodes hosting the user are lost, joining never completes.
 
-The request of a joining node contains its new `AuthorId` and its name. The responding node adds it to the [nodes of the unit](#nodes-of-a-unit) before sending the operations, so the joining node receives this as well. It does not become available without it. If joining is continued with another node, this one adds the node too unless it knows it already. The later operation has no effect then.
+#### Join Protocol
 
-If all other nodes hosting the user are lost, joining never completes.
+The protocol `/p2p-sync/unit-join/1.0.0` uses the same message format, proofs and keep alive messages as the [Sync Protocol](#sync-protocol).
 
-#### Joining Using a Snapshot
+1. **Request.** The `JoinRequestProto` contains the new `AuthorId` and the name of the node, and what it has received already.
+2. **Adding the node.** The responding node adds it to the [nodes of the unit](#nodes-of-a-unit) unless it knows it already. This happens before sending anything else, so no operation the new node needs can be removed. If several nodes add it, the later operations have no effect.
+3. **Start.** The `JoinStartProto` contains the timestamp of the [base snapshot](#snapshots), and for each author up to which clock value its operations are contained in it. These become the `ReceivedClocks` of the new node.
+4. **Snapshot.** The entries of all trees of the state are sent in order, large ones in chunks of up to 64 KiB. They do not depend on how the trees and blobs are stored. The short author ids are sent first, as many keys contain them. The new node takes them over, since its own mapping is still empty.
+5. **End.** The new node checks the snapshot, and uses it as its own base snapshot.
 
-Note: this is not implemented yet. It is needed once logs are truncated, as no node has all operations anymore.
+The base snapshot is used instead of the current state, as operations which are earlier than the current state could still arrive. Before adding the node, the responding one advances its base snapshot as far as possible. Afterwards, the base snapshot does not change until the new node has acknowledged something, since no later operation is stable.
 
-When a node wants to join the network, it first contacts an existing node and requests a the start of a join transaction. The existing node add the new node to it's `ActiveNodeInfo`, using the timestamp of the current causally stable snapshot as `lastSeenTimestamp`. This blocks log truncation for that snapshot.
+**Interrupted transfers.** Up to 1 MiB is written per transaction, together with the position reached. The next request contains the position and the snapshot it belongs to. If the responding node still has this snapshot, it continues there. Otherwise, the transfer starts from the beginning. This is also the case when using another node, even if its snapshot has the same timestamp, as its short author ids can be different.
 
-Then the snapshot is transferred to the joining node. Afterwards the joining node is fully operational and will continue with downloading all available operations.
+**Supplying node lost.** While the unit is joining, the request is repeated before each transfer of operations. If the node has a snapshot already, it only makes sure that the other one has added it. Therefore, joining can be completed by a node which does not know the operation of the lost one.
+
+**Validation.** The format of each entry is checked before storing it. In the end, `StateCheck`s verify that the entries are consistent, for example that each message in the inbox has an entry in the index. An invalid snapshot is discarded, and the peer is not used for some time. Changes which do not affect the consistency cannot be recognized, such as a missing contact. This is not a restriction, as every node hosting the user can author such changes anyway.
+
+The classes involved are `JoinProtocol`, `JoinService` for the new node, and `JoinResponseService` with the `SnapshotReader` for the responding node. The trees are determined by the slots of the state block, see `SlotBlock.trees`. Thus additions to the state are transferred without further changes, but need a `StateCheck`.
 
 ### Leaving
 

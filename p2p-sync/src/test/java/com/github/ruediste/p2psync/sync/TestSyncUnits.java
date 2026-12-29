@@ -3,9 +3,11 @@ package com.github.ruediste.p2psync.sync;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.storage.TestSlotBlocks;
 import com.google.protobuf.MessageLite;
 
 /**
@@ -80,6 +82,27 @@ public final class TestSyncUnits {
     }
 
     /**
+     * Transfers the base snapshot to a joining unit, without adding it to the nodes
+     * of the unit. The later operations are not transferred.
+     *
+     * @return whether the snapshot is valid
+     */
+    public static boolean transferSnapshot(OperationBasedSyncUnit<?> source, OperationBasedSyncUnit<?> target) {
+        try (var reader = source.openBaseSnapshot()) {
+            target.startSnapshot(reader.id);
+            for (var chunk = reader.next(null); chunk != null; chunk = reader
+                    .next(SnapshotReader.positionAfter(chunk)))
+                target.receiveSnapshot(List.of(chunk));
+            for (var check : target.snapshotChecks(reader.clocks)) {
+                if (!check.next(Integer.MAX_VALUE))
+                    return false;
+            }
+            target.completeSnapshot(TimestampP2P.fromProto(reader.id.getTimestamp()), reader.clocks);
+            return true;
+        }
+    }
+
+    /**
      * Merges all complete operations in a single step.
      *
      * @return whether there were operations to merge
@@ -121,6 +144,16 @@ public final class TestSyncUnits {
         } finally {
             unit.setCurrentState(current);
         }
+    }
+
+    /** The values of the current state which are not contained in a tree. */
+    public static List<String> plainStateValues(OperationBasedSyncUnit<?> unit) {
+        return TestSlotBlocks.plainValues(unit.currentState());
+    }
+
+    /** The number of trees of a snapshot, and the number of checks for them. */
+    public static List<Integer> treeAndCheckCount(OperationBasedSyncUnit<?> unit) {
+        return List.of(unit.snapshotTrees().size(), unit.snapshotChecks(Map.of()).size());
     }
 
     /**

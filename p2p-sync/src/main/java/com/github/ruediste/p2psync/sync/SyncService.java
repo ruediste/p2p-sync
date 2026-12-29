@@ -22,13 +22,12 @@ import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Sync.AuthorProgressProto;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
-import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Sync.SignedOperationProto;
-import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
@@ -42,8 +41,9 @@ import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
  * Retrieves the operations this node is missing from other nodes, see
- * {@code doc/core-concepts.md}, and merges them. Also joins the sync units of
- * imported users this way. The operations are verified and stored first.
+ * {@code doc/core-concepts.md}, and merges them. The sync units of imported
+ * users are joined before, using the {@link JoinService}. The operations are
+ * verified and stored first.
  * {@link SyncAppCtrl} decides when this happens. The counterpart on the other
  * node is the {@link SyncResponseService}.
  *
@@ -65,16 +65,18 @@ public final class SyncService {
     private final Node node;
     private final UserProofProtocol userProofs;
     private final SyncProtocol protocol;
+    private final JoinService joinService;
     /**
      * Triggered after operations of a user have been merged, or its sync unit
      * became available, on the merging thread. The listeners must not block.
      */
     public final Event<UserId> merged = new Event<>();
 
-    public SyncService(Node node, UserProofProtocol userProofs, SyncProtocol protocol) {
+    public SyncService(Node node, UserProofProtocol userProofs, SyncProtocol protocol, JoinService joinService) {
         this.node = node;
         this.userProofs = userProofs;
         this.protocol = protocol;
+        this.joinService = joinService;
     }
 
     // ------------------------------------------------------------------
@@ -110,6 +112,13 @@ public final class SyncService {
             return true;
         SyncResult result;
         try {
+            if (node.read(unit::isJoining)) {
+                result = joinService.join(connection, unit, bytes -> observer.received(user, 0, bytes));
+                if (result.status() != Status.COMPLETED) {
+                    observer.finished(user, result);
+                    return result.status() != Status.INVALID;
+                }
+            }
             var lastMerge = new AtomicLong(System.nanoTime());
             result = retrieve(connection, user, (operations, bytes) -> {
                 observer.received(user, operations, bytes);
@@ -136,8 +145,8 @@ public final class SyncService {
     /**
      * Makes the sync unit available if it was being joined. Everything the other
      * node had when the transfer started has been merged, so the state is as
-     * complete as there. This includes the operation adding this node, otherwise
-     * the other node did not adhere to the protocol.
+     * complete as there. This includes the operation adding this node, which the
+     * other node recorded or received before, see {@link JoinService}.
      */
     private void completeJoining(UserSyncUnit unit) {
         boolean completed = node.read(unit::isJoining) && node.modifySilently(() -> {
@@ -303,15 +312,6 @@ public final class SyncService {
                 .setAuthorId(ByteString.copyFrom(key.bytes())));
     }
 
-    /** The other node sent something which does not conform to the protocol. */
-    private static final class InvalidDataException extends Exception {
-        private static final long serialVersionUID = 1L;
-
-        InvalidDataException(String message) {
-            super(message);
-        }
-    }
-
     /** Receives the operations sent in response to a request. */
     private final class Receiver {
         private final UserSyncUnit unit;
@@ -324,7 +324,7 @@ public final class SyncService {
         private final Map<TimestampP2P, OperationReceiveStateProto> incompleteOperations;
         /** No operation up to this one can be merged anymore. */
         private final TimestampP2P baseSnapshot;
-        private SyncProtocol.ResponseReader responseReader;
+        private SyncProtocol.ResponseReader<SyncResponseProto> responseReader;
         /** What the other node has. */
         private Map<AuthorId, Long> available;
         private int count;
@@ -361,19 +361,15 @@ public final class SyncService {
         }
 
         SyncRequestProto request() {
-            var request = SyncService.request(unit.owner, receivedClocks, incompleteOperations);
-            if (!read(unit::isJoining))
-                return request;
-            return request.toBuilder().setJoining(NodeAddOperationProto.newBuilder()
-                    .setAuthorId(ByteString.copyFrom(unit.authorId.bytes())).setNodeName(node.name())).build();
+            return SyncService.request(unit.owner, receivedClocks, incompleteOperations);
         }
 
-        SyncResult receive(SyncProtocol.ResponseReader responseReader) {
+        SyncResult receive(SyncProtocol.ResponseReader<SyncResponseProto> responseReader) {
             this.responseReader = responseReader;
             try {
                 SyncResponseProto first = responseReader.next();
                 if (first.hasRejected())
-                    return new SyncResult(status(first.getRejected()), 0);
+                    return new SyncResult(Status.of(first.getRejected()), 0);
                 if (!first.hasStart())
                     throw new InvalidDataException("The start is missing");
                 available = clocks(first);
@@ -394,15 +390,6 @@ public final class SyncService {
                 write();
                 return new SyncResult(Status.INVALID, count);
             }
-        }
-
-        private static Status status(SyncRejectionProto rejection) throws InvalidDataException {
-            return switch (rejection) {
-                case SYNC_NOT_HOSTED -> Status.NOT_HOSTED;
-                case SYNC_UNIT_UNAVAILABLE -> Status.UNIT_UNAVAILABLE;
-                case SYNC_NOT_PROVEN -> Status.NOT_PROVEN;
-                default -> throw new InvalidDataException("Unknown rejection");
-            };
         }
 
         private static Map<AuthorId, Long> clocks(SyncResponseProto response) throws InvalidDataException {
@@ -446,6 +433,8 @@ public final class SyncService {
             if (!samePart && !nextPart)
                 throw new InvalidDataException("Unexpected position");
             byte[] data = chunk.getData().toByteArray();
+            if (data.length > PartTransferHelper.MAX_CHUNK_BYTES)
+                throw new InvalidDataException("The chunk is too large");
             part = chunk.getPart();
             offset = chunk.getOffset() + data.length;
             if (part == 0 && offset > OperationList.MAX_OBJECT_BYTES)

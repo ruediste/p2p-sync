@@ -38,6 +38,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
 import com.github.ruediste.p2psync.sync.OperationList;
 import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
+import com.github.ruediste.p2psync.sync.StateCheck;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -148,6 +149,60 @@ public final class MessageStore {
         state.inboxIndex.blockOffset = inboxIndex.rootOffset;
         state.unreadCount.value = unreadCount;
         drafts.save(state.drafts);
+    }
+
+    /** See {@link UserSyncUnit#addChecks}. */
+    public void addChecks(List<StateCheck<?>> checks) {
+        checks.add(new StateCheck<>(outbox, key -> isValidOutgoing(outbox, key, false)));
+        checks.add(new StateCheck<>(sent, key -> isValidOutgoing(sent, key, true)));
+        checks.add(new StateCheck<>(outgoingIndex, id -> {
+            shortAuthorIds.toFull(id); // has to exist
+            OutgoingIndexEntryProto entry = outgoingIndex.get(id);
+            return (entry.getDelivered() ? sent : outbox).containsObject(new OutgoingKey(entry.getSentAtMillis(), id));
+        }));
+        checks.add(new StateCheck<>(inbox, key -> {
+            if (!inbox.containsObject(key))
+                return false;
+            Message message = Message.fromProto(inbox.readObject(key), "");
+            InboxIndexEntryProto entry = inboxIndex.get(key.message());
+            return message.key().equals(key.message())
+                    && message.recipient().equals(owner) && hasContent(inbox, key, message)
+                    && entry != null && entry.getState() != InboxStateProto.DELETED
+                    && entry.getReceivedAtMillis() == key.receivedAtMillis();
+        }));
+        checks.add(new StateCheck<>(inboxIndex, key -> {
+            InboxIndexEntryProto entry = inboxIndex.get(key);
+            return switch (entry.getState()) {
+                case UNREAD, READ -> inbox.containsObject(new InboxKey(entry.getReceivedAtMillis(), key));
+                case DELETED -> true;
+                default -> false;
+            };
+        }));
+        drafts.addChecks(checks);
+    }
+
+    private boolean isValidOutgoing(TypedBlobPartMap<OutgoingKey, MessageProto> messages, OutgoingKey key,
+            boolean delivered) {
+        if (!messages.containsObject(key))
+            return false;
+        MessageProto object = messages.readObject(key);
+        Message message = Message.fromProto(object, "");
+        if (object.hasReceipt() && !MessageReceipt.parse(object.getReceipt()).confirms(message))
+            return false;
+        OutgoingIndexEntryProto entry = outgoingIndex.get(key.messageId());
+        return message.key().equals(new MessageKey(owner, shortAuthorIds.toFull(key.messageId())))
+                && message.sentAtMillis() == key.sentAtMillis() && hasContent(messages, key, message)
+                && (delivered || !message.toOneself()) && entry != null && entry.getDelivered() == delivered
+                && entry.getSentAtMillis() == key.sentAtMillis();
+    }
+
+    /** Counts the unread messages again, after receiving a snapshot. */
+    public void restoreUnreadCount() {
+        unreadCount = 0;
+        inboxIndex.forEach((key, entry) -> {
+            if (entry.getState() == InboxStateProto.UNREAD)
+                unreadCount++;
+        });
     }
 
     /**

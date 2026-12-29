@@ -1,0 +1,112 @@
+package com.github.ruediste.p2psync.sync;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.node.PartTransferHelper;
+import com.github.ruediste.p2psync.proto.Sync.SnapshotChunkProto;
+import com.github.ruediste.p2psync.proto.Sync.SnapshotIdProto;
+import com.github.ruediste.p2psync.proto.Sync.SnapshotPositionProto;
+import com.github.ruediste.p2psync.storage.SerializedTree;
+import com.google.protobuf.ByteString;
+
+/**
+ * Splits the base snapshot of a sync unit into the chunks sent to a joining
+ * node, see {@link OperationBasedSyncUnit#openBaseSnapshot()}. The snapshot is
+ * kept until the reader is closed.
+ */
+final class SnapshotReader implements AutoCloseable {
+    final SnapshotIdProto id;
+    /**
+     * For each author, up to where its operations are contained in the snapshot.
+     */
+    final Map<AuthorId, Long> clocks;
+    private final ShortAuthorIdMap shortAuthorIds;
+    /** Later ones are not used by the snapshot. */
+    private final int lastShortAuthorId;
+    private final List<SerializedTree> stateTrees;
+    private final Runnable onClose;
+
+    SnapshotReader(SnapshotIdProto id, Map<AuthorId, Long> clocks, ShortAuthorIdMap shortAuthorIds,
+            List<SerializedTree> stateTrees, Runnable onClose) {
+        this.id = id;
+        this.clocks = clocks;
+        this.shortAuthorIds = shortAuthorIds;
+        lastShortAuthorId = shortAuthorIds.lastShortAuthorId;
+        this.stateTrees = stateTrees;
+        this.onClose = onClose;
+    }
+
+    /** Thread safe, the node lock is not required. Must only be called once. */
+    @Override
+    public void close() {
+        onClose.run();
+    }
+
+    private List<SerializedTree> trees() {
+        var result = new ArrayList<SerializedTree>();
+        // is modified while the snapshot is being read
+        result.add(shortAuthorIds.serializedTree());
+        result.addAll(stateTrees);
+        return result;
+    }
+
+    /** Whether a position received from another node exists in this snapshot. */
+    boolean contains(SnapshotPositionProto position) {
+        var trees = trees();
+        if (position.getTree() < 0 || position.getTree() >= trees.size())
+            return false;
+        var tree = trees.get(position.getTree());
+        byte[] key = position.getKey().toByteArray();
+        return tree.isValidKey(key) && tree.parts(key).contains(position.getPart())
+                && (position.getPartComplete() || position.getOffset() >= 0
+                        && position.getOffset() < tree.length(key, position.getPart()));
+    }
+
+    static SnapshotPositionProto positionAfter(SnapshotChunkProto chunk) {
+        return SnapshotPositionProto.newBuilder().setTree(chunk.getTree()).setKey(chunk.getKey())
+                .setPart(chunk.getPart()).setOffset(chunk.getOffset() + chunk.getData().size())
+                .setPartComplete(chunk.getLastOfPart()).build();
+    }
+
+    /**
+     * The chunk following a position, {@code null} at the end of the snapshot. The
+     * caller holds the node lock.
+     *
+     * @param position {@code null} for the first chunk
+     */
+    SnapshotChunkProto next(SnapshotPositionProto position) {
+        var trees = trees();
+        int index = 0;
+        byte[] key = null;
+        if (position != null) {
+            index = position.getTree();
+            var tree = trees.get(index);
+            key = position.getKey().toByteArray();
+            if (!position.getPartComplete())
+                return chunk(tree, index, key, position.getPart(), position.getOffset());
+            for (int part : tree.parts(key)) {
+                if (part > position.getPart())
+                    return chunk(tree, index, key, part, 0);
+            }
+        }
+        for (; index < trees.size(); index++) {
+            var tree = trees.get(index);
+            key = tree.higherKey(key);
+            if (key != null && (index > 0 || ByteBuffer.wrap(key).getLong() <= lastShortAuthorId))
+                return chunk(tree, index, key, tree.parts(key).getFirst(), 0);
+            key = null;
+        }
+        return null;
+    }
+
+    private static SnapshotChunkProto chunk(SerializedTree tree, int index, byte[] key, int part, long offset) {
+        byte[] data = tree.read(key, part, offset, PartTransferHelper.MAX_CHUNK_BYTES);
+        return SnapshotChunkProto.newBuilder().setTree(index).setKey(ByteString.copyFrom(key)).setPart(part)
+                .setOffset(offset).setData(ByteString.copyFrom(data))
+                .setLastOfPart(offset + data.length == tree.length(key, part)).build();
+    }
+}

@@ -186,8 +186,8 @@ public class Node implements AutoCloseable {
      *
      * <p>
      * The user's USER sync unit already exists on the nodes hosting the user. This
-     * node joins it by retrieving all operations from one of them as soon as the
-     * network is running and such a node is available, see
+     * node joins it by retrieving a snapshot and the later operations from one of
+     * them as soon as the network is running and such a node is available, see
      * {@code doc/core-concepts.md}. Until this has been completed,
      * {@link #hasUserSyncUnit(UserId)} is false and the user's data, such as the
      * contacts, is not available. Must not be called while holding the node lock.

@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.sync;
 
 import java.nio.ByteBuffer;
+import java.util.List;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
@@ -11,6 +12,8 @@ import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.github.ruediste.p2psync.storage.BinarySerializer;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
+import com.github.ruediste.p2psync.storage.SerializedTree;
+import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 
 /**
  * The node-local mapping between {@link AuthorId}s and short author ids of one
@@ -59,7 +62,10 @@ public class ShortAuthorIdMap {
     /** Set whenever an id is allocated. Reset by the owner after saving. */
     public boolean changed;
 
+    private final DataStorage storage;
+
     public ShortAuthorIdMap(DataStorage storage) {
+        this.storage = storage;
         forward = new BTree<>(storage, forwardConfig, 0);
         reverse = new BTree<>(storage, reverseConfig, 0);
     }
@@ -96,5 +102,48 @@ public class ShortAuthorIdMap {
         if (authorId == null)
             throw new IllegalStateException("Unknown short author id " + guid.shortAuthorId());
         return new FullGuid(authorId, guid.counter());
+    }
+
+    // ------------------------------------------------------------------
+    // Snapshot transfer
+    // ------------------------------------------------------------------
+
+    /**
+     * The short author ids to be sent to a joining node, for reading only. Has to
+     * be obtained again after modifying this map.
+     */
+    SerializedTree serializedTree() {
+        var slot = new RefSlot();
+        slot.blockOffset = reverse.rootOffset;
+        return SerializedTree.create(storage, reverseConfig, slot);
+    }
+
+    /** Whether a received entry of the {@link #serializedTree()} can be added. */
+    static boolean canAdd(byte[] key, byte[] data) {
+        long id = ByteBuffer.wrap(key).getLong();
+        return id >= 1 && id <= Integer.MAX_VALUE && data.length == AuthorId.LENGTH;
+    }
+
+    /** Adds an entry accepted by {@link #canAdd}. */
+    void add(byte[] key, byte[] data) {
+        long id = ByteBuffer.wrap(key).getLong();
+        AuthorId author = AuthorId.fromBytes(data);
+        forward.put(author, (int) id);
+        reverse.put(id, author);
+        lastShortAuthorId = (int) id;
+        changed = true;
+    }
+
+    void clear() {
+        forward.rootOffset = 0;
+        reverse.rootOffset = 0;
+        lastShortAuthorId = 0;
+        changed = true;
+    }
+
+    /** Checks that the entries added are consecutive and unique. */
+    void addChecks(List<StateCheck<?>> checks) {
+        checks.add(new StateCheck<>(reverse, id -> (id == 1 || reverse.contains(id - 1))
+                && forward.get(reverse.get(id)) == id.intValue()));
     }
 }

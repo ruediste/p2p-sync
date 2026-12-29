@@ -1,0 +1,474 @@
+package com.github.ruediste.p2psync.sync;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.libp2p.core.Host;
+import com.github.ruediste.p2psync.message.MessageBox;
+import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.node.MessageFraming;
+import com.github.ruediste.p2psync.node.NetworkConfig;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.NodeState;
+import com.github.ruediste.p2psync.node.TestNodes;
+import com.github.ruediste.p2psync.proto.Sync.ContactProto;
+import com.github.ruediste.p2psync.proto.Sync.JoinRequestProto;
+import com.github.ruediste.p2psync.proto.Sync.JoinResponseProto;
+import com.github.ruediste.p2psync.proto.Sync.JoinStateProto;
+import com.github.ruediste.p2psync.proto.Sync.NodeAddOperationProto;
+import com.github.ruediste.p2psync.proto.Sync.SnapshotChunkProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
+import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.google.protobuf.ByteString;
+
+/**
+ * Tests joining the sync unit of a user using a snapshot, over loopback TCP
+ * connections. That a snapshot contains the whole state is also tested by
+ * {@code MergeTest}, using random changes.
+ */
+public class JoinServiceTest {
+    /** After the short author ids, the nodes and their acknowledgments. */
+    private static final int CONTACTS_TREE = 3;
+
+    @TempDir
+    Path tempDir;
+
+    private final Map<String, Node> nodes = new HashMap<>();
+    private final List<Host> hosts = new ArrayList<>();
+    private UserId alice;
+    private byte[] aliceKeyPair;
+
+    @AfterEach
+    void tearDown() throws Exception {
+        for (Node node : nodes.values())
+            node.close();
+        for (Host host : hosts)
+            host.stop().get(10, TimeUnit.SECONDS);
+        // damaged databases would only be noticed later
+        for (String name : nodes.keySet()) {
+            var storage = new DataStorage();
+            new NodeState(storage); // registers the root handles required by the check
+            var report = StorageCheck.check(storage, file(name));
+            assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
+        }
+    }
+
+    private String file(String name) {
+        return tempDir.resolve(name + ".db").toString();
+    }
+
+    /** Starts a node, or restarts it. */
+    private Node start(String name) {
+        Node previous = nodes.get(name);
+        if (previous != null)
+            previous.close();
+        Node node = new Node();
+        nodes.put(name, node);
+        node.start(file(name));
+        node.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        return node;
+    }
+
+    /** Starts the node on which alice is created. */
+    private Node startFirst() {
+        Node node = start("a");
+        alice = node.createUser("Alice");
+        aliceKeyPair = node.exportUserKeyPair(alice);
+        return node;
+    }
+
+    private Node startJoining(String name) {
+        Node node = start(name);
+        node.importUserKeyPair(aliceKeyPair);
+        return node;
+    }
+
+    private static Connection connect(Node node, Node peer) {
+        node.network().peerFound(peer.network().self());
+        return node.network().connect(peer.network().self().getPeerId());
+    }
+
+    /** Retrieves and merges everything, and joins if necessary. */
+    private static void sync(Node target, Node source) {
+        assertTrue(target.network().sync.retrieveAll(connect(target, source), () -> false));
+    }
+
+    private UserSyncUnit unit(Node node) {
+        return node.findAnyUserSyncUnit(alice);
+    }
+
+    private JoinStateProto joinState(Node node) {
+        // only accessible in the base class
+        OperationBasedSyncUnit<?> unit = unit(node);
+        return unit.joinState();
+    }
+
+    private void createContact(Node node, String name) {
+        node.modify(() -> unit(node).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
+    }
+
+    private List<String> contacts(Node node) {
+        return node.read(() -> unit(node).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
+                .toList());
+    }
+
+    private Path randomFile(int size) throws Exception {
+        byte[] content = new byte[size];
+        new Random(size).nextBytes(content);
+        return Files.write(tempDir.resolve("file" + size), content);
+    }
+
+    /**
+     * A node has contacts, drafts with and without files, a message to oneself, one
+     * in the outbox and a deleted one. Another node joins. Verifies that it only
+     * retrieves the operations after the snapshot, that a third node joins through
+     * the second one, and that the content is available and can be changed on each
+     * of them.
+     */
+    @Test
+    void nodesJoinUsingSnapshot() throws Exception {
+        Node a = startFirst();
+        UserId bob = a.createUser("Bob");
+        a.removeUser(bob); // cannot be delivered
+        for (int i = 0; i < 3; i++)
+            createContact(a, "" + i);
+        var draft = a.drafts.create(alice, bob, "x".repeat(300_000));
+        a.drafts.addFile(alice, draft, randomFile(0));
+        a.drafts.addFile(alice, draft, randomFile(3_000_000));
+        a.drafts.create(alice, null, "");
+        var toOneself = TestMessages.send(a, alice, alice, "text", List.of(randomFile(1000)));
+        TestMessages.send(a, alice, bob, "pending", List.of());
+        var deleted = TestMessages.send(a, alice, alice, "deleted", List.of(randomFile(2000)));
+        a.modify(() -> unit(a).messages.deleteInboxMessage(deleted.key()));
+
+        Node b = startJoining("b");
+        sync(b, a);
+        assertTrue(b.hasUserSyncUnit(alice));
+        // only the one adding the node
+        assertEquals(1, TestSyncUnits.operations(unit(b)).size());
+        Node c = startJoining("c");
+        sync(c, b);
+        assertTrue(c.hasUserSyncUnit(alice));
+        sync(a, c);
+        assertEquals(3, unit(a).activeNodes.activeNodes().size());
+        for (Node node : List.of(b, c)) {
+            assertEquals(List.of("0", "1", "2"), contacts(node));
+            assertEquals(1, node.read(() -> unit(node).messages.outbox(null, 10)).size());
+            assertEquals(1, node.read(() -> unit(node).messages.inbox(null, 10)).size());
+            assertEquals(0, unit(node).messages.unreadCount());
+            assertEquals(1000, node.read(
+                    () -> unit(node).messages.contentLength(MessageBox.INBOX, toOneself.key(), 2)));
+        }
+        assertEquals(TestSyncUnits.describeNodes(unit(a)), TestSyncUnits.describeNodes(unit(c)));
+
+        TestMessages.send(c, alice, draft);
+        createContact(b, "3");
+        sync(b, c);
+        sync(a, b);
+        sync(c, b);
+        for (Node node : nodes.values()) {
+            assertEquals(List.of("0", "1", "2", "3"), contacts(node));
+            assertEquals(2, node.read(() -> unit(node).messages.outbox(null, 10)).size());
+            assertNull(node.blockedBy());
+        }
+    }
+
+    /**
+     * Two other nodes create contacts while a node is joining, at each step of
+     * writing the snapshot. In between, the supplying node merges and would replace
+     * its base snapshot. Verifies that this does not happen, and that all nodes
+     * have the same contacts in the end.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void changesWhileJoiningArrive() throws Exception {
+        Node a = startFirst();
+        Node b = startJoining("b");
+        sync(b, a);
+        a.drafts.create(alice, null, "x".repeat(5_000_000));
+        sync(b, a);
+        createContact(b, "first");
+        sync(a, b);
+        Node c = startJoining("c");
+        var steps = new AtomicInteger();
+        var base = new HashSet<TimestampP2P>();
+        Connection connection = connect(a, b);
+        TestNodes.failCommits(c, () -> {
+            if (!joinState(c).hasSnapshot())
+                return false;
+            base.add(a.read(() -> unit(a).baseSnapshot()));
+            createContact(a, "a" + steps.get());
+            createContact(b, "b" + steps.getAndIncrement());
+            a.network().sync.retrieveAll(connection, () -> false);
+            return false;
+        });
+        sync(c, a);
+        assertTrue(steps.get() >= 4, steps + " steps");
+        assertEquals(1, base.size());
+        assertTrue(c.hasUserSyncUnit(alice));
+        sync(b, a);
+        sync(a, b);
+        sync(c, a);
+        assertEquals(1 + 2 * steps.get(), contacts(a).size());
+        assertEquals(contacts(a), contacts(b));
+        assertEquals(contacts(a), contacts(c));
+    }
+
+    /** Joins, but closes the connection once some of the data has been written. */
+    private void interrupt(Node node, Node source) {
+        Connection connection = connect(node, source);
+        var active = new AtomicBoolean(true);
+        TestNodes.failCommits(node, () -> {
+            if (active.get() && joinState(node).getPosition().getOffset() > 1_000_000)
+                connection.close();
+            return false;
+        });
+        assertThrows(RuntimeException.class, () -> node.network().sync.retrieveAll(connection, () -> false));
+        active.set(false);
+        assertFalse(node.hasUserSyncUnit(alice));
+        assertTrue(joinState(node).hasPosition());
+    }
+
+    /**
+     * Interrupts the transfer of a large text and restarts both nodes. In the
+     * meantime, the other nodes have changes and acknowledge them. Verifies that
+     * only the remaining data is sent, as the new node keeps the base snapshot from
+     * advancing. Then does the same with a further node, which continues with
+     * another supplying node having a snapshot at the same operation. Verifies that
+     * the transfer starts again, as the short author ids can differ.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void interruptedTransferContinues() throws Exception {
+        String text = "x".repeat(5_000_000);
+        Node a = startFirst();
+        var draft = a.drafts.create(alice, null, text);
+        Node b = startJoining("b");
+        sync(b, a);
+        sync(a, b);
+        for (String name : List.of("same", "other")) {
+            boolean continued = name.equals("same");
+            interrupt(startJoining(name), a);
+            createContact(a, name);
+            sync(b, a);
+            b.modify(() -> unit(b).acknowledge(1));
+            sync(a, b);
+            a = start("a");
+            Node node = start(name);
+            var state = joinState(node);
+            Node source = continued ? a : b;
+            var responses = respond(source, unit(node).authorId, state);
+            assertEquals(continued, responses.get(0).getStart().getContinued());
+            var first = responses.get(1).getChunk();
+            assertEquals(continued ? state.getPosition().getOffset() : 0, first.getOffset());
+            assertEquals(continued ? state.getPosition().getTree() : 0, first.getTree());
+
+            sync(node, source);
+            assertTrue(node.hasUserSyncUnit(alice));
+            assertEquals(contacts(source), contacts(node));
+            assertEquals(text, node.drafts.text(alice, draft));
+        }
+    }
+
+    /**
+     * The node which supplied the snapshot is lost before the operation adding the
+     * new node was retrieved. Verifies that the unit does not become available yet,
+     * also after a restart, and that joining is completed by another node without
+     * transferring the snapshot again.
+     */
+    @Test
+    void supplyingNodeIsLost() throws Exception {
+        Node a = startFirst();
+        createContact(a, "1");
+        Node b = startJoining("b");
+        sync(b, a);
+        Node c = startJoining("c");
+        var joinService = new JoinService(c, c.network().userProofs, new JoinProtocol(new JoinResponseService(c),
+                c.network().userProofs));
+        Connection connection = connect(c, a);
+        c.network().userProofs.hostedUsers(connection, List.of(alice));
+        assertEquals(SyncResult.Status.COMPLETED, joinService.join(connection, unit(c), bytes -> {
+        }).status());
+        a.close();
+        Node c2 = start("c");
+        assertTrue(joinState(c2).getSnapshotReceived());
+        assertFalse(c2.hasUserSyncUnit(alice));
+        assertEquals(2, respond(b, unit(c2).authorId, joinState(c2)).size());
+
+        createContact(b, "2");
+        sync(c2, b);
+        assertTrue(c2.hasUserSyncUnit(alice));
+        assertEquals(List.of("1", "2"), contacts(c2));
+        createContact(c2, "3");
+        sync(b, c2);
+        assertEquals(List.of("1", "2", "3"), contacts(b));
+    }
+
+    /** The responses of a node, as if the requesting node had proven the user. */
+    private List<JoinResponseProto> respond(Node node, AuthorId author, JoinStateProto state) {
+        var result = new ArrayList<JoinResponseProto>();
+        new JoinResponseService(node).respond(request(author, state), owner -> true, result::add);
+        return result;
+    }
+
+    private JoinRequestProto request(AuthorId author, JoinStateProto state) {
+        return JoinRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto())
+                .setNode(NodeAddOperationProto.newBuilder().setAuthorId(ByteString.copyFrom(author.bytes()))
+                        .setNodeName("name"))
+                .setState(state).build();
+    }
+
+    /**
+     * Requests to join without proving to host the user. Verifies that nothing is
+     * sent, and that the node is not added.
+     */
+    @Test
+    void nodeHasToHostTheUser() {
+        Node a = startFirst();
+        var responses = new ArrayList<JoinResponseProto>();
+        new JoinResponseService(a).respond(
+                request(AuthorId.generate(), JoinStateProto.getDefaultInstance()), owner -> false, responses::add);
+        assertEquals(List.of(
+                JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NOT_PROVEN).build()), responses);
+        assertEquals(1, unit(a).activeNodes.activeNodes().size());
+    }
+
+    /**
+     * A peer hosting the user sends a snapshot which violates the protocol, or has
+     * missing or modified entries: each chunk is removed, repeated, given another
+     * key, and its data is replaced. Verifies that each of them is recognized as
+     * invalid, that nothing is kept, that the node is not blocked, and that it can
+     * join afterwards.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void malformedSnapshotsAreRejected() throws Exception {
+        Node a = startFirst();
+        UserId bob = a.createUser("Bob");
+        a.removeUser(bob);
+        createContact(a, "contact");
+        var draft = a.drafts.create(alice, bob, "draft");
+        a.drafts.addFile(alice, draft, randomFile(1000));
+        TestMessages.send(a, alice, alice, "text", List.of(randomFile(100)));
+        TestMessages.send(a, alice, bob, "text", List.of());
+        Node b = startJoining("b");
+        var valid = respond(a, unit(b).authorId, JoinStateProto.getDefaultInstance());
+        var start = valid.getFirst();
+        var end = valid.getLast();
+        var chunks = valid.subList(1, valid.size() - 1);
+        assertTrue(chunks.size() > 15, chunks.size() + " chunks");
+
+        var cases = new ArrayList<List<JoinResponseProto>>();
+        cases.add(List.of(end));
+        cases.add(valid.subList(1, valid.size())); // no start
+        cases.add(List.of(JoinResponseProto.getDefaultInstance()));
+        cases.add(with(valid, 0, modifiedStart(start, true)));
+        var noSnapshot = start.toBuilder();
+        noSnapshot.getStartBuilder().clearSnapshot();
+        cases.add(with(valid, 0, noSnapshot.build()));
+        var invalidClock = start.toBuilder();
+        invalidClock.getStartBuilder().getClocksBuilder(0).setClock(Long.MAX_VALUE);
+        cases.add(with(valid, 0, invalidClock.build()));
+        for (int i = 1; i <= chunks.size(); i++) {
+            var chunk = valid.get(i);
+            // nothing else refers to a contact, so these changes cannot be recognized
+            boolean isContact = chunk.getChunk().getTree() == CONTACTS_TREE;
+            var without = new ArrayList<>(valid);
+            without.remove(i);
+            if (!isContact)
+                cases.add(without);
+            var repeated = new ArrayList<>(valid);
+            repeated.add(i, chunk);
+            cases.add(repeated);
+            byte[] key = chunk.getChunk().getKey().toByteArray();
+            key[key.length - 1]++;
+            if (!isContact)
+                cases.add(with(valid, i, modified(chunk, c -> c.setKey(ByteString.copyFrom(key)))));
+            cases.add(with(valid, i, modified(chunk, c -> c.setKey(ByteString.EMPTY))));
+            cases.add(with(valid, i, modified(chunk, c -> c.setTree(1000))));
+            cases.add(with(valid, i, modified(chunk, c -> c.setTree(-1))));
+            cases.add(with(valid, i, modified(chunk, c -> c.setPart(-1))));
+            cases.add(with(valid, i, modified(chunk, c -> c.setOffset(1))));
+            cases.add(with(valid, i, modified(chunk, c -> c.setLastOfPart(false))));
+            if (chunk.getChunk().getPart() == 0) // the content of texts and files is not known
+                cases.add(with(valid, i, modified(chunk, c -> c.setData(ByteString.copyFromUtf8("garbage")))));
+        }
+
+        var responses = new ArrayList<JoinResponseProto>();
+        Host malicious = SimulatedPeer.start(a.hostedUserKeys(List.of(alice)).get(0), context -> context,
+                new SimulatedPeer.RawProtocol(JoinProtocol.PROTOCOL, stream -> {
+                    MessageFraming.read(stream.getIn(), JoinRequestProto.parser());
+                    for (var response : responses)
+                        MessageFraming.write(stream.getOut(), response);
+                    // the node closes the stream
+                    assertThrows(RuntimeException.class,
+                            () -> MessageFraming.read(stream.getIn(), JoinRequestProto.parser()));
+                }));
+        hosts.add(malicious);
+        b.network().peerFound(SimulatedPeer.info(malicious));
+        var service = new JoinService(b, b.network().userProofs,
+                new JoinProtocol(new JoinResponseService(b), b.network().userProofs));
+        var connection = b.network().connect(malicious.peerId());
+        b.network().userProofs.hostedUsers(connection, List.of(alice));
+        for (int i = 0; i < cases.size(); i++) {
+            responses.clear();
+            responses.addAll(cases.get(i));
+            int index = i;
+            assertEquals(SyncResult.Status.INVALID, service.join(connection, unit(b), bytes -> {
+            }).status(), () -> "case " + index);
+            assertNull(b.blockedBy());
+            assertEquals(JoinStateProto.getDefaultInstance(), joinState(b));
+        }
+        sync(b, a);
+        assertTrue(b.hasUserSyncUnit(alice));
+        assertEquals(contacts(a), contacts(b));
+        assertNotEquals(unit(a).authorId, unit(b).authorId);
+    }
+
+    private static List<JoinResponseProto> with(List<JoinResponseProto> list, int index, JoinResponseProto value) {
+        var result = new ArrayList<>(list);
+        result.set(index, value);
+        return result;
+    }
+
+    private static JoinResponseProto modifiedStart(JoinResponseProto response, boolean continued) {
+        var builder = response.toBuilder();
+        builder.getStartBuilder().setContinued(continued);
+        return builder.build();
+    }
+
+    private static JoinResponseProto modified(JoinResponseProto response,
+            Consumer<SnapshotChunkProto.Builder> modification) {
+        var builder = response.toBuilder();
+        modification.accept(builder.getChunkBuilder());
+        return builder.build();
+    }
+}

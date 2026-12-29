@@ -1,10 +1,12 @@
 package com.github.ruediste.p2psync.sync;
 
+import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
+
 /**
- * The outcome of retrieving operations from another node.
+ * The outcome of retrieving operations, or a snapshot, from another node.
  *
  * @param operations the number of operations received completely. They are kept
- *                   in any case.
+ *                   in any case. 0 when retrieving a snapshot.
  */
 public record SyncResult(Status status, int operations) {
 
@@ -22,6 +24,15 @@ public record SyncResult(Status status, int operations) {
          */
         INVALID,
         /** Operations are being retrieved from another node already. */
-        BUSY
+        BUSY;
+
+        static Status of(SyncRejectionProto rejection) throws InvalidDataException {
+            return switch (rejection) {
+                case SYNC_NOT_HOSTED -> NOT_HOSTED;
+                case SYNC_UNIT_UNAVAILABLE -> UNIT_UNAVAILABLE;
+                case SYNC_NOT_PROVEN -> NOT_PROVEN;
+                default -> throw new InvalidDataException("Unknown rejection");
+            };
+        }
     }
 }

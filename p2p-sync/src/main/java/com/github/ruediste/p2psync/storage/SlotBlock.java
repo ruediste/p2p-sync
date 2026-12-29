@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.storage;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.storage.BlockType.BlockInstance;
@@ -63,6 +64,8 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
     public static class RefSlot extends Slot {
         public long blockOffset;
         public Supplier<BlockType<?>> type;
+        /** The tree referenced, empty if it is something else. */
+        private Optional<BTreeConfig<?, ?>> treeConfig = Optional.empty();
 
         public RefSlot() {
         }
@@ -357,7 +360,27 @@ public abstract class SlotBlock<TSelf> implements BlockInstance<TSelf> {
      * Adds a slot. Public, so a part of the slots can be defined by another class.
      */
     public RefSlot refSlot(BTreeConfig<?, ?> treeConfig) {
-        return refSlot(treeConfig.blockType);
+        RefSlot slot = refSlot(treeConfig.blockType);
+        slot.treeConfig = Optional.of(treeConfig);
+        return slot;
+    }
+
+    /**
+     * Gives access to the serialized entries of all trees referenced by this block,
+     * in the order of the slots. Modifying a tree changes the slot.
+     *
+     * @throws IllegalStateException if the block also references something else
+     */
+    public final List<SerializedTree> trees(DataStorage storage) {
+        var result = new ArrayList<SerializedTree>();
+        for (Slot slot : slots) {
+            if (slot instanceof RefSlot ref) {
+                BTreeConfig<?, ?> config = ref.treeConfig.orElseThrow(
+                        () -> new IllegalStateException("The block does not only reference trees"));
+                result.add(SerializedTree.create(storage, config, ref));
+            }
+        }
+        return result;
     }
 
     /** Adds a slot, see {@link #refSlot(BTreeConfig)}. */
