@@ -68,6 +68,11 @@ public class EndToEndConnectionTest {
         Multiaddr aAddr = nodeA.network().listenAddresses().get(0);
         conn = nodeB.network().connect(nodeA.peerId(), aAddr)
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        // node A can complete the handshake later than node B
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        while (connectionsOnA.isEmpty() && System.nanoTime() < deadline)
+            Thread.sleep(5);
+        assertEquals(1, connectionsOnA.size(), "nodeA should have 1 connection");
     }
 
     @AfterEach

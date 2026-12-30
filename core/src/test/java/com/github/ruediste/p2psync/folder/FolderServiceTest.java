@@ -161,7 +161,8 @@ class FolderServiceTest {
         b.folders.importFile(alice, second, FolderStore.ROOT, file("2", "content"));
         b.folders.select(second, false);
         waitFor(() -> state(b, alice, second) == FolderInfo.State.NOT_DOWNLOADED);
-        assertEquals(List.of("1", "2"), names(a, second));
+        // the first node has received the file, but might not have merged it yet
+        waitFor(() -> names(a, second).equals(List.of("1", "2")));
         waitFor(() -> !a.folders.list(alice).getLast().otherNodes() || !a.folders.list(alice).getFirst().otherNodes());
         a.folders.importFile(alice, second, FolderStore.ROOT, file("3", "content"));
         b.folders.select(second, true);

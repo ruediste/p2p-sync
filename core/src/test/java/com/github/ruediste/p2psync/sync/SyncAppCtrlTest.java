@@ -573,11 +573,12 @@ public class SyncAppCtrlTest {
     @Test
     @Tag("integration") // takes longer than a second
     void operationsAreAcknowledgedAndRemoved() throws Exception {
-        for (String name : List.of("a", "b"))
-            startOffline(name).startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE)
+        Node a = startOffline("a");
+        Node b = startOffline("b");
+        // not before b has joined, as it needs the operations a would remove
+        for (Node node : nodes)
+            node.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE)
                     .withLogMaintenanceDelay(Duration.ofMillis(500)));
-        Node a = nodes.get(0);
-        Node b = nodes.get(1);
         ParticipantId participantA = a.userSyncUnit(alice).participantId;
         ParticipantId participantB = b.userSyncUnit(alice).participantId;
         introduce(b, a);
