@@ -231,7 +231,7 @@ fun ContactScreen(id: FullGuid?, navigation: NavController) {
             Button(onClick = { save() }, enabled = !saving) { Text(stringResource(R.string.save)) }
             val linked = stored.second?.profileId()
             if (linked != null)
-                OutlinedButton(onClick = { navigation.navigate("compose?to=${linked.hex()}") }) {
+                OutlinedButton(onClick = { navigation.navigate(conversationRoute(linked)) }) {
                     Text(stringResource(R.string.send_message))
                 }
         }

@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,7 +45,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
-import com.github.ruediste.p2psync.message.MessageKey
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.P2pSyncApp.DeviceState
 import io.github.ruediste.p2psync.PhoneDevice
@@ -171,13 +171,14 @@ private fun Main(app: P2pSyncApp, phone: PhoneDevice, shared: SharedContent?, on
 
 @Composable
 private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
-    val ui = LocalUi.current
     val navigation = rememberNavController()
+    // what another app has shared, until the user has chosen a person
+    var pending by remember { mutableStateOf<SharedContent?>(null) }
     LaunchedEffect(shared) {
         if (shared != null) {
-            ComposeModel.shared = shared
+            pending = shared
             onSharedHandled()
-            navigation.navigate("compose")
+            navigation.navigate("newMessage?shared=true")
         }
     }
     val back: () -> Unit = { navigation.popBackStack() }
@@ -187,15 +188,18 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         composable("folders") { TabScreen(navigation) { SharedFoldersScreen(it, navigation) } }
         composable("profiles") { TabScreen(navigation) { ProfilesScreen(it) } }
         composable("sync") { TabScreen(navigation) { SyncScreen(it) } }
-        composable("message/{box}/{sender}/{id}") { entry ->
-            val arguments = entry.arguments!!
-            MessageScreen(Mailbox.valueOf(arguments.getString("box")!!), MessageKey(
-                ProfileId.fromBytes(HexFormat.of().parseHex(arguments.getString("sender"))),
-                FullGuid.fromHex(arguments.getString("id"))), navigation)
+        composable("conversation/{person}") {
+            ConversationScreen(ProfileId.fromBytes(HexFormat.of().parseHex(it.arguments!!.getString("person"))), navigation)
         }
-        composable("compose?draft={draft}&to={to}", listOf(
-            navArgument("draft") { type = NavType.StringType; nullable = true },
-            navArgument("to") { type = NavType.StringType; nullable = true })) { ComposeScreen(ui, back) }
+        composable("newMessage?shared={shared}",
+            listOf(navArgument("shared") { type = NavType.BoolType; defaultValue = false })) { entry ->
+            NewMessageScreen(navigation) { person ->
+                DraftModel.shared = if (entry.arguments!!.getBoolean("shared")) pending else null
+                pending = null
+                navigation.popBackStack()
+                navigation.navigate(conversationRoute(person))
+            }
+        }
         composable("contact?id={id}", listOf(navArgument("id") { type = NavType.StringType; nullable = true })) {
             ContactScreen(it.arguments?.getString("id")?.let(FullGuid::fromHex), navigation)
         }

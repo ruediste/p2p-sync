@@ -56,6 +56,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.device.DeviceBlockedException
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto
+import com.github.ruediste.p2psync.profile.PersonNames.Kind
+import com.github.ruediste.p2psync.profile.PersonNames.PersonName
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.PhoneDevice
@@ -139,6 +141,13 @@ class Ui(val app: P2pSyncApp, val phone: PhoneDevice, val snackbars: SnackbarHos
     fun names(profile: ProfileId): Map<ProfileId, String> =
         read(profile) { it.contacts.list() }.filter { it.profileId() != null }.associate { it.profileId() to it.displayName() } +
                 (profile to text(R.string.myself))
+
+    /** For places with little space. */
+    fun describe(name: PersonName): String = when (name.kind()!!) {
+        Kind.MYSELF -> text(R.string.myself)
+        Kind.CONTACT -> name.name()
+        Kind.NOT_IN_CONTACTS -> text(R.string.not_in_contacts, name.name())
+    }
 }
 
 val LocalUi = staticCompositionLocalOf<Ui> { error("Not provided") }
@@ -247,9 +256,8 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onConfirm:
 fun displayName(ui: Ui, config: DeviceProfileConfigurationProto): String =
     config.profileName.ifBlank { ui.text(R.string.unnamed_profile) }
 
-fun shortName(ui: Ui, names: Map<ProfileId, String>, profile: ProfileId?): String =
-    if (profile == null) ui.text(R.string.no_recipient)
-    else names[profile] ?: ui.text(R.string.unknown_profile, profile.hex().take(8))
+fun shortName(ui: Ui, names: Map<ProfileId, String>, profile: ProfileId): String =
+    names[profile] ?: ui.text(R.string.unknown_profile, profile.hex().take(8))
 
 fun size(context: Context, bytes: Long): String = Formatter.formatShortFileSize(context, bytes)
 

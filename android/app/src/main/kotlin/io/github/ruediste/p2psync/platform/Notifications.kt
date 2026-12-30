@@ -10,6 +10,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.profile.PersonNames
+import com.github.ruediste.p2psync.profile.PersonNames.Kind
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.PhoneDevice
 import io.github.ruediste.p2psync.R
@@ -99,10 +101,13 @@ class MessageNotifier(private val app: P2pSyncApp, private val phone: PhoneDevic
                 val unit = device.findProfileSyncUnit(profile.id()) ?: return@reading null
                 val count = unit.messages.unreadCount()
                 val messages = if (count == 0) emptyList() else unit.messages.inbox(null, 30).filter { !it.read() }
-                val names = unit.contacts.list().filter { it.profileId() != null }
-                    .associate { it.profileId() to it.displayName() }
+                val names = PersonNames(unit)
                 Unread(count, messages.map { it.message().sender() }.distinct().take(3)
-                    .map { names[it] ?: app.getString(R.string.unknown_profile, it.hex().take(8)) },
+                    .map { person ->
+                        val name = names.get(person)
+                        if (name.kind() == Kind.NOT_IN_CONTACTS) app.getString(R.string.not_in_contacts, name.name())
+                        else name.name()
+                    },
                     messages.maxOfOrNull { it.receivedAtMillis() } ?: 0)
             } ?: continue
             val tag = profile.id().hex()

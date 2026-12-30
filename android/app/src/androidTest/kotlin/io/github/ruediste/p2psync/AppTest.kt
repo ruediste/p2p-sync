@@ -75,6 +75,9 @@ class AppTest {
 
     private fun waitForText(text: String) = compose.waitUntilAtLeastOneExists(hasText(text), 10_000)
 
+    /** The only conversation. */
+    private fun conversation() = device.reading { device.profileSyncUnit(profile).messages.conversations(null, 10) }.single()
+
     /**
      * Adds a contact, and writes a message to oneself. Verifies that it is shown, and that no draft
      * remains.
@@ -84,35 +87,37 @@ class AppTest {
         launch()
         compose.waitUntilAtLeastOneExists(hasText("Contacts"), 10_000)
         compose.onNodeWithText("Contacts").press()
-        compose.waitUntilAtLeastOneExists(hasContentDescription("New contact"), 10_000)
-        compose.onNodeWithContentDescription("New contact").press()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Add contact"), 10_000)
+        compose.onNodeWithContentDescription("Add contact").press()
+        waitForText("Enter the details by hand")
+        compose.onNodeWithText("Enter the details by hand").press()
         compose.waitUntilAtLeastOneExists(hasTestTag("contact0"), 10_000)
         compose.onNodeWithTag("contact0").performTextInput("Zoe")
         compose.onNodeWithText("Save").press()
-        compose.waitUntilAtLeastOneExists(hasContentDescription("New contact"), 10_000)
         waitForText("Zoe")
 
         compose.onNodeWithText("Messages").press()
         compose.waitUntilAtLeastOneExists(hasContentDescription("New message"), 10_000)
         compose.onNodeWithContentDescription("New message").press()
-        compose.waitUntilAtLeastOneExists(hasTestTag("recipient"), 10_000)
+        waitForText("Myself (notes)")
+        compose.onNodeWithText("Myself (notes)").press()
+        compose.waitUntilAtLeastOneExists(hasTestTag("text"), 10_000)
         compose.waitUntil(10_000) {
-            runCatching { compose.onNodeWithTag("recipient").performTextInput("Myself") }.isSuccess
+            runCatching { compose.onNodeWithTag("text").performTextInput("Remember the milk") }.isSuccess
         }
-        compose.onNodeWithTag("text").performTextInput("Remember the milk")
         compose.onNodeWithContentDescription("Send").press()
-        compose.waitUntilAtLeastOneExists(hasContentDescription("New message"), 10_000)
+        compose.waitUntilAtLeastOneExists(hasTestTag("messageStatus"), 10_000)
+        compose.onNodeWithContentDescription("Back").press()
+        compose.waitUntilAtLeastOneExists(hasTestTag("conversation"), 10_000)
         waitForText("Remember the milk")
-        compose.onAllNodesWithText("Remember the milk").onFirst().press()
-        waitForText("From Myself")
-        compose.waitUntil(10_000) { device.reading { device.profileSyncUnit(profile).messages.unreadCount() } == 0 }
-        assertEquals(1, device.reading { device.profileSyncUnit(profile).messages.inbox(null, 10) }.size)
-        assertEquals(0, device.reading { device.profileSyncUnit(profile).messages.drafts.list(null, 10) }.size)
+        val conversation = conversation()
+        assertEquals("Remember the milk", conversation.latest().message().textPreview())
+        assertNull(conversation.draft())
     }
 
     /**
-     * Another app shares a text and a file. Verifies that they are stored as a draft, which remains
-     * after the app was closed.
+     * Another app shares a text and a file. Verifies that they are stored as a draft for the chosen
+     * person, which remains after the app was closed.
      */
     @Test
     fun sharedFileBecomesDraft() {
@@ -123,12 +128,13 @@ class AppTest {
             DocumentId(profile, folder, file).toString())
         launch(Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/jpeg")
             .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, "Look at this"))
+        waitForText("Myself (notes)")
+        compose.onNodeWithText("Myself (notes)").press()
         compose.waitUntilAtLeastOneExists(hasText("photo.jpg", substring = true), 15_000)
         scenario!!.close()
         scenario = null
-        compose.waitUntil(10_000) { device.reading { device.profileSyncUnit(profile).messages.drafts.list(null, 10) }.size == 1 }
-        val draft = device.reading { device.profileSyncUnit(profile).messages.drafts.list(null, 10) }.single()
-        assertEquals("Look at this", draft.textPreview())
+        compose.waitUntil(10_000) { conversation().draft().textPreview() == "Look at this" }
+        val draft = conversation().draft()
         val attachment = draft.attachments().single().content() as FileAttachment
         assertEquals("photo.jpg", attachment.name())
         assertEquals("image/jpeg", attachment.mediaType())
