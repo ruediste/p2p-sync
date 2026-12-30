@@ -1,0 +1,155 @@
+package io.github.ruediste.p2psync
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.github.ruediste.p2psync.folder.FolderStore
+import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.message.Message.FileAttachment
+import com.github.ruediste.p2psync.sync.SyncWindowRules
+import io.github.ruediste.p2psync.background.SyncScheduler
+import io.github.ruediste.p2psync.platform.FolderDocumentsProvider
+import io.github.ruediste.p2psync.platform.FolderDocumentsProvider.DocumentId
+import io.github.ruediste.p2psync.ui.MainActivity
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.time.Duration
+import java.time.Instant
+
+/** Uses the app like a user would do. The user is removed afterwards. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class AppTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+    private val app = P2pSyncApp.of(InstrumentationRegistry.getInstrumentation().targetContext)
+    private val node = app.awaitNodeBlocking()!!.node
+    private lateinit var user: UserId
+    private var previousUser: UserId? = null
+    private var scenario: ActivityScenario<MainActivity>? = null
+
+    @Before
+    fun setUp() {
+        PlatformTest.permitLocalNetwork()
+        previousUser = app.settings.currentUser
+        user = node.createUser("App test")
+        app.settings.currentUser = user
+    }
+
+    @After
+    fun tearDown() {
+        scenario?.close()
+        node.removeUser(user)
+        app.settings.currentUser = previousUser
+    }
+
+    private fun launch(intent: Intent = Intent(app, MainActivity::class.java)) {
+        scenario = ActivityScenario.launch(intent)
+    }
+
+    /** Independent of the position, which changes while the keyboard is appearing. */
+    private fun SemanticsNodeInteraction.press() = performSemanticsAction(SemanticsActions.OnClick)
+
+    private fun waitForText(text: String) = compose.waitUntilAtLeastOneExists(hasText(text), 10_000)
+
+    /**
+     * Adds a contact, and writes a message to oneself. Verifies that it is shown, and that no draft
+     * remains.
+     */
+    @Test
+    fun messageIsWrittenAndRead() {
+        launch()
+        compose.waitUntilAtLeastOneExists(hasText("Contacts"), 10_000)
+        compose.onNodeWithText("Contacts").press()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("New contact"), 10_000)
+        compose.onNodeWithContentDescription("New contact").press()
+        compose.waitUntilAtLeastOneExists(hasTestTag("contact0"), 10_000)
+        compose.onNodeWithTag("contact0").performTextInput("Zoe")
+        compose.onNodeWithText("Save").press()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("New contact"), 10_000)
+        waitForText("Zoe")
+
+        compose.onNodeWithText("Messages").press()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("New message"), 10_000)
+        compose.onNodeWithContentDescription("New message").press()
+        compose.waitUntilAtLeastOneExists(hasTestTag("recipient"), 10_000)
+        compose.waitUntil(10_000) {
+            runCatching { compose.onNodeWithTag("recipient").performTextInput("Myself") }.isSuccess
+        }
+        compose.onNodeWithTag("text").performTextInput("Remember the milk")
+        compose.onNodeWithContentDescription("Send").press()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("New message"), 10_000)
+        waitForText("Remember the milk")
+        compose.onAllNodesWithText("Remember the milk").onFirst().press()
+        waitForText("From Myself")
+        compose.waitUntil(10_000) { node.reading { node.userSyncUnit(user).messages.unreadCount() } == 0 }
+        assertEquals(1, node.reading { node.userSyncUnit(user).messages.inbox(null, 10) }.size)
+        assertEquals(0, node.reading { node.userSyncUnit(user).messages.drafts.list(null, 10) }.size)
+    }
+
+    /**
+     * Another app shares a text and a file. Verifies that they are stored as a draft, which remains
+     * after the app was closed.
+     */
+    @Test
+    fun sharedFileBecomesDraft() {
+        val folder = node.folders.create(user, "Source")
+        val file = node.folders.importFile(user, folder, FolderStore.ROOT, "photo.jpg", false, 0,
+            ByteArrayInputStream(ByteArray(300_000) { 5 }))
+        val uri: Uri = android.provider.DocumentsContract.buildDocumentUri(FolderDocumentsProvider.AUTHORITY,
+            DocumentId(user, folder, file).toString())
+        launch(Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/jpeg")
+            .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, "Look at this"))
+        compose.waitUntilAtLeastOneExists(hasText("photo.jpg", substring = true), 15_000)
+        scenario!!.close()
+        scenario = null
+        compose.waitUntil(10_000) { node.reading { node.userSyncUnit(user).messages.drafts.list(null, 10) }.size == 1 }
+        val draft = node.reading { node.userSyncUnit(user).messages.drafts.list(null, 10) }.single()
+        assertEquals("Look at this", draft.textPreview())
+        val attachment = draft.attachments().single().content() as FileAttachment
+        assertEquals("photo.jpg", attachment.name())
+        assertEquals("image/jpeg", attachment.mediaType())
+        assertEquals(300_000, attachment.size())
+    }
+
+    /** Verifies that the next window is on the common grid, and that it can be switched off. */
+    @Test
+    fun windowsAreScheduled() {
+        val previous = app.settings.syncInterval
+        try {
+            app.settings.syncInterval = Duration.ofHours(1)
+            SyncScheduler.schedule(app)
+            assertEquals(SyncWindowRules.next(Instant.now(), Duration.ofHours(1)), SyncScheduler.nextWindow(app))
+            app.settings.syncInterval = null
+            SyncScheduler.schedule(app)
+            assertNull(SyncScheduler.nextWindow(app))
+            assertTrue(app.getSystemService(android.app.job.JobScheduler::class.java).allPendingJobs.isEmpty())
+        } finally {
+            app.settings.syncInterval = previous
+            SyncScheduler.schedule(app)
+        }
+    }
+}

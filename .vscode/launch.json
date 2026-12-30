@@ -6,7 +6,7 @@
       "name": "FSCK",
       "request": "launch",
       "mainClass": "com.github.ruediste.p2psync.tools.StorageCheckMain",
-      "projectName": "p2p-sync",
+      "projectName": "p2p-sync-desktop",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       // "args": ["${input:fuseBackingFile}", "${input:fuseMountDirectory}"]
@@ -18,7 +18,7 @@
       "request": "launch",
       "mainClass": "com.github.ruediste.p2psync.ui.DesktopMain",
       "vmArgs": "--enable-native-access=ALL-UNNAMED",
-      "projectName": "p2p-sync",
+      "projectName": "com.github.ruediste.p2psync-p2p-sync-desktop",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       // "args": ["${input:nodeDataDirectory}", "${input:nodeMountDirectory}"]
@@ -31,11 +31,19 @@
       "request": "launch",
       "mainClass": "com.github.ruediste.p2psync.ui.DesktopMain",
       "vmArgs": "--enable-native-access=ALL-UNNAMED",
-      "projectName": "p2p-sync",
+      "projectName": "com.github.ruediste.p2psync-p2p-sync-desktop",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       // "args": ["${input:nodeDataDirectory}", "${input:nodeMountDirectory}"]
       "args": ["node2.db"]
+    },
+    {
+      // asks for the phone or emulator, then installs and starts the debug version
+      "type": "node-terminal",
+      "name": "p2p-sync Android",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/android",
+      "command": "./device.sh run"
     }
   ],
   "inputs": [

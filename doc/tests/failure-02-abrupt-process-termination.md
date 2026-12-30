@@ -41,7 +41,7 @@ killed abruptly, and that previously committed operations are preserved.
 6. Stop Node A cleanly and run the storage check:
 
    ```bash
-   mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
+   mvn test-compile exec:java \
      -Dexec.mainClass=com.github.ruediste.p2psync.tools.StorageCheckMain \
      -Dexec.args="/absolute/path/node-a.db"
    ```

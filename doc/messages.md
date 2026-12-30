@@ -717,8 +717,8 @@ classDiagram
 ### Protobuf Messages
 
 The messages belonging to the data classes are defined in
-[message.proto](../p2p-sync/src/main/proto/message.proto) and
-[draft.proto](../p2p-sync/src/main/proto/draft.proto):
+[message.proto](../core/src/main/proto/message.proto) and
+[draft.proto](../core/src/main/proto/draft.proto):
 
 ```mermaid
 %%{init: {"themeVariables": {"lineColor": "#e8710a"}, "themeCSS": ".relation { stroke: #e8710a; stroke-width: 2.5px; } .marker { stroke: #e8710a; }"}}%%

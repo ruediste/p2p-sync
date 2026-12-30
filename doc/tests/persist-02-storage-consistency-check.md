@@ -26,7 +26,7 @@ file and metadata operations by running the read-only `StorageCheck` scan.
 2. Run the storage checker against the node database:
 
    ```bash
-   mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
+   mvn test-compile exec:java \
      -Dexec.mainClass=com.github.ruediste.p2psync.tools.StorageCheckMain \
      -Dexec.args="/absolute/path/node-a.db"
    ```

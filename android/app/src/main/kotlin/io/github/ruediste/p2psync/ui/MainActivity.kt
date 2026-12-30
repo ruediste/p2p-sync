@@ -1,0 +1,239 @@
+package io.github.ruediste.p2psync.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.sp
+import androidx.core.content.IntentCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.github.ruediste.p2psync.identity.FullGuid
+import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.message.MessageKey
+import io.github.ruediste.p2psync.P2pSyncApp
+import io.github.ruediste.p2psync.P2pSyncApp.NodeState
+import io.github.ruediste.p2psync.PhoneNode
+import io.github.ruediste.p2psync.R
+import io.github.ruediste.p2psync.background.SyncScheduler
+import java.util.HexFormat
+
+class MainActivity : ComponentActivity() {
+    /** Files shared by another app, which have not been attached to a draft yet. */
+    private val shared = mutableStateOf<SharedContent?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (savedInstanceState == null)
+            handle(intent)
+        val app = P2pSyncApp.of(this)
+        setContent {
+            P2pSyncTheme {
+                val state by app.nodeState.collectAsStateWithLifecycle()
+                when (val current = state) {
+                    NodeState.Opening -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    is NodeState.Failed -> Problem(stringResource(R.string.node_failed), stringResource(R.string.node_failed_text), current.message)
+                    is NodeState.Ready -> Main(app, current.node, shared.value) { shared.value = null }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent) {
+        intent.getStringExtra(EXTRA_USER)?.let {
+            P2pSyncApp.of(this).settings.currentUser = UserId.fromBytes(HexFormat.of().parseHex(it))
+        }
+        val files = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE ->
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
+        }
+        // another app could otherwise make this one send its own database
+        shared.value = SharedContent(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
+            files.filter { it.scheme == "content" })
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isVisible = true
+        // exact alarms could have been permitted in the settings
+        SyncScheduler.schedule(this)
+    }
+
+    override fun onStop() {
+        isVisible = false
+        super.onStop()
+    }
+
+    companion object {
+        const val EXTRA_USER = "user"
+
+        /** Whether the user is looking at the app. */
+        @Volatile
+        var isVisible = false
+            private set
+    }
+}
+
+data class SharedContent(val text: String, val files: List<Uri>)
+
+/** Shown if the node cannot be used anymore. */
+@Composable
+private fun Problem(title: String, explanation: String, message: String) {
+    val context = LocalContext.current
+    Scaffold { padding ->
+        ScrollColumn(padding) {
+            Section(title) {
+                Text(explanation)
+                Muted(message)
+                Button(onClick = {
+                    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+                    context.startActivity(Intent.makeRestartActivityTask(intent.component))
+                    Runtime.getRuntime().exit(0)
+                }) { Text(stringResource(R.string.restart)) }
+            }
+        }
+    }
+}
+
+private class Tab(val route: String, val label: Int, val icon: Int)
+
+private val TABS = listOf(
+    Tab("messages", R.string.messages, R.drawable.ic_mail),
+    Tab("contacts", R.string.contacts, R.drawable.ic_contacts),
+    Tab("folders", R.string.folders, R.drawable.ic_folder),
+    Tab("users", R.string.users, R.drawable.ic_person),
+    Tab("sync", R.string.sync, R.drawable.ic_sync),
+)
+
+@Composable
+private fun Main(app: P2pSyncApp, phone: PhoneNode, shared: SharedContent?, onSharedHandled: () -> Unit) {
+    val ui = remember(phone) { Ui(app, phone, SnackbarHostState()) }
+    CompositionLocalProvider(LocalUi provides ui) {
+        KeepConnected()
+        val blocked by nodeValueUnchecked { node.blockedBy() }
+        val error = blocked
+        if (error != null) {
+            Problem(stringResource(R.string.node_blocked), stringResource(R.string.restart_explanation), error.message ?: error.toString())
+            return@CompositionLocalProvider
+        }
+        // null while reading
+        val hasUser by nodeValue<Boolean?>(initial = null) { currentUser() != null }
+        when (hasUser) {
+            null -> {}
+            false -> SetupScreen()
+            true -> Navigation(shared, onSharedHandled)
+        }
+    }
+}
+
+@Composable
+private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
+    val ui = LocalUi.current
+    val navigation = rememberNavController()
+    LaunchedEffect(shared) {
+        if (shared != null) {
+            ComposeModel.shared = shared
+            onSharedHandled()
+            navigation.navigate("compose")
+        }
+    }
+    val back: () -> Unit = { navigation.popBackStack() }
+    NavHost(navigation, "messages") {
+        composable("messages") { TabScreen(navigation) { MessagesScreen(it, navigation) } }
+        composable("contacts") { TabScreen(navigation) { ContactsScreen(it, navigation) } }
+        composable("folders") { TabScreen(navigation) { FoldersScreen(it, navigation) } }
+        composable("users") { TabScreen(navigation) { UsersScreen(it) } }
+        composable("sync") { TabScreen(navigation) { SyncScreen(it) } }
+        composable("message/{box}/{sender}/{id}") { entry ->
+            val arguments = entry.arguments!!
+            MessageScreen(Mailbox.valueOf(arguments.getString("box")!!), MessageKey(
+                UserId.fromBytes(HexFormat.of().parseHex(arguments.getString("sender"))),
+                FullGuid.fromHex(arguments.getString("id"))), navigation)
+        }
+        composable("compose?draft={draft}&to={to}", listOf(
+            navArgument("draft") { type = NavType.StringType; nullable = true },
+            navArgument("to") { type = NavType.StringType; nullable = true })) { ComposeScreen(ui, back) }
+        composable("contact?id={id}", listOf(navArgument("id") { type = NavType.StringType; nullable = true })) {
+            ContactScreen(it.arguments?.getString("id")?.let(FullGuid::fromHex), navigation)
+        }
+        composable("files/{folder}") { FilesScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), back) }
+        composable("members/{folder}") { MembersScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), back) }
+    }
+}
+
+/** One of the main screens, with the navigation at the bottom. */
+@Composable
+private fun TabScreen(navigation: NavHostController, content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit) {
+    val entry by navigation.currentBackStackEntryAsState()
+    val unread by nodeValue(initial = 0) {
+        val unit = currentUser()?.let { node.findUserSyncUnit(it) }
+        if (unit == null) 0 else read(unit.owner) { it.messages.unreadCount() }
+    }
+    // there is not enough space for five labels with a large font
+    val labelSize = (12 / LocalDensity.current.fontScale.coerceAtLeast(1f)).sp
+    Scaffold(
+        snackbarHost = { SnackbarHost(LocalUi.current.snackbars) },
+        bottomBar = {
+            NavigationBar {
+                for (tab in TABS)
+                    NavigationBarItem(
+                        selected = entry?.destination?.route == tab.route,
+                        onClick = {
+                            navigation.navigate(tab.route) {
+                                popUpTo("messages") { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = {
+                            BadgedBox(badge = {
+                                if (tab.route == "messages" && unread > 0) Badge { Text("$unread") }
+                            }) { Icon(painterResource(tab.icon), null) }
+                        },
+                        label = { Text(stringResource(tab.label), maxLines = 1, softWrap = false, fontSize = labelSize) })
+            }
+        }, content = content)
+}

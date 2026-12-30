@@ -1,0 +1,24 @@
+# Draft of metadata/io.github.ruediste.p2psync.yml in https://gitlab.com/fdroid/fdroiddata
+Categories:
+  - Internet
+License: Apache-2.0
+SourceCode: https://github.com/ruediste/p2p-sync
+IssueTracker: https://github.com/ruediste/p2p-sync/issues
+
+AutoName: P2P Sync
+
+RepoType: git
+Repo: https://github.com/ruediste/p2p-sync.git
+
+Builds:
+  - versionName: 0.1.0
+    versionCode: 1
+    commit: v0.1.0
+    subdir: android/app
+    gradle:
+      - yes
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 0.1.0
+CurrentVersionCode: 1

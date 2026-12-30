@@ -21,6 +21,13 @@ The package `sync` is the common basis of the sync units, `fuse` connects a file
 Java to the operating system, and `ui` contains the frame of the
 application showing the pages of the slices.
 
+The code is divided into the modules `core`, `desktop` and `android`. The slices are part of `core`.
+Only their pages are in `desktop`, using the same packages. The user interface for Android is
+separate, see [Android App](android.md). What differs between the platforms, such as creating
+threads, is an interface in `core`, with the implementation registered as a service. `filesystem`
+is the interface for making files available to other applications, by FUSE or the documents provider
+of Android.
+
 A sync unit can contain the data of several slices. Each slice defines a store for its part of
 the data, such as `MessageStore` and `ContactStore`, and `UserSyncUnit` contains these stores.
 It records the operations and passes them to the store concerned.

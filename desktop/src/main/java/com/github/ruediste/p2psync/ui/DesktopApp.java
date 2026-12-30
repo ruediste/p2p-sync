@@ -1,0 +1,488 @@
+package com.github.ruediste.p2psync.ui;
+
+import java.awt.AWTException;
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.Image;
+import java.awt.MenuItem;
+import java.awt.PopupMenu;
+import java.awt.RenderingHints;
+import java.awt.SystemTray;
+import java.awt.TrayIcon;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.awt.image.BufferedImage;
+import java.lang.reflect.InvocationTargetException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import javax.swing.AbstractButton;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JScrollBar;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.border.EmptyBorder;
+
+import com.github.ruediste.p2psync.contact.ContactsPage;
+import com.github.ruediste.p2psync.folder.FolderMountAppCtrl;
+import com.github.ruediste.p2psync.folder.FoldersPage;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.message.MessagesPage;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.OverviewPage;
+import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.UserActions;
+import com.github.ruediste.p2psync.user.UsersPage;
+
+/**
+ * Single-window desktop application: a sidebar with the current user and the
+ * navigation on the left and the selected page on the right. While the node has
+ * no user, the setup page asks to create or import one and the navigation is
+ * disabled.
+ */
+public final class DesktopApp implements AutoCloseable {
+    private final Runnable shutdown;
+    private final Node node;
+    /** Mounting the shared folders as a file system. */
+    public final FolderMountAppCtrl folderMount;
+    private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean refreshPending = new AtomicBoolean();
+
+    private final JLabel blockedBanner = new JLabel();
+    private final JLabel statusLabel = Theme.muted("Ready");
+    private final CardLayout pageLayout = new CardLayout();
+    private final JPanel pagePanel = new JPanel(pageLayout);
+    private final Map<String, Page> pages = new LinkedHashMap<>();
+    private final Map<String, JButton> navButtons = new LinkedHashMap<>();
+    private final JButton currentUserButton = new JButton();
+    private UserActions actions;
+    private String currentPage;
+    /** The users at the time of the last {@link #usersChanged()}. */
+    private List<UserId> shownUsers = List.of();
+
+    private volatile JFrame frame;
+    private volatile TrayIcon trayIcon;
+
+    public DesktopApp(Node node, Runnable shutdown) {
+        this.node = Objects.requireNonNull(node);
+        this.shutdown = Objects.requireNonNull(shutdown);
+        folderMount = new FolderMountAppCtrl(node);
+        statusLabel.setName("status");
+    }
+
+    public void showWindow() {
+        SwingUtilities.invokeLater(this::createWindow);
+    }
+
+    /** The live application window, or {@code null} before it has been created. */
+    public JFrame frame() {
+        return frame;
+    }
+
+    private void createWindow() {
+        if (closed.get() || frame != null)
+            return;
+        frame = new JFrame("p2p-sync");
+        frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        frame.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent event) {
+                if (trayIcon != null)
+                    frame.setVisible(false);
+                else
+                    close();
+            }
+        });
+        frame.setMinimumSize(new Dimension(720, 480));
+        frame.setSize(960, 640);
+        frame.setLocationByPlatform(true);
+        frame.setContentPane(buildContent());
+        usersChanged();
+        addTrayIcon();
+        frame.setVisible(true);
+    }
+
+    private JPanel buildContent() {
+        actions = new UserActions(node, this::frame, this::status, this::usersChanged);
+        addPage(new SetupPage(actions));
+        addPage(new OverviewPage(actions, () -> showPage(UsersPage.NAME)));
+        var messages = new MessagesPage(actions, this::unreadChanged);
+        var contacts = new ContactsPage(actions, userId -> {
+            showPage(MessagesPage.NAME);
+            messages.compose(userId);
+        });
+        addPage(contacts);
+        addPage(messages);
+        var folders = new FoldersPage(actions, folderMount);
+        addPage(folders);
+        node.changed.addListener(ignored -> {
+            // several changes in a row only cause a single refresh
+            if (refreshPending.compareAndSet(false, true))
+                SwingUtilities.invokeLater(() -> {
+                    refreshPending.set(false);
+                    if (closed.get())
+                        return;
+                    // a user is removed in the background after leaving its unit
+                    if (!shownUsers.equals(users()))
+                        usersChanged();
+                    else {
+                        messages.refresh();
+                        contacts.refresh();
+                        folders.refresh();
+                    }
+                });
+        });
+        addPage(new UsersPage(actions));
+        node.blocked.addListener(ignored -> SwingUtilities.invokeLater(this::showBlocked));
+
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(Theme.PAPER);
+        root.add(buildSidebar(), BorderLayout.WEST);
+        JPanel main = new JPanel(new BorderLayout());
+        main.setBackground(Theme.PAPER);
+        pagePanel.setBackground(Theme.PAPER);
+        main.add(buildBlockedBanner(), BorderLayout.NORTH);
+        main.add(pagePanel, BorderLayout.CENTER);
+        main.add(buildStatusBar(), BorderLayout.SOUTH);
+        root.add(main, BorderLayout.CENTER);
+        return root;
+    }
+
+    private JLabel buildBlockedBanner() {
+        blockedBanner.setName("nodeBlocked");
+        blockedBanner.setOpaque(true);
+        blockedBanner.setBackground(Theme.DANGER);
+        blockedBanner.setForeground(Color.WHITE);
+        blockedBanner.setFont(Theme.BODY);
+        blockedBanner.setBorder(new EmptyBorder(12, 18, 12, 18));
+        blockedBanner.setVisible(false);
+        return blockedBanner;
+    }
+
+    /**
+     * Tells the user to restart the application. The shown page remains visible, so
+     * unsaved input can be copied, but nothing else can be done with it.
+     */
+    private void showBlocked() {
+        Throwable error = node.blockedBy();
+        String detail = error.getMessage() == null ? error.toString() : error.getMessage();
+        blockedBanner.setText("<html><b>An error occurred, please restart p2p-sync.</b><br>"
+                + "Nothing can be changed or saved until then. Copy text you have not saved yet.<br>"
+                + Theme.escape(detail) + "</html>");
+        blockedBanner.setVisible(true);
+        navButtons.values().forEach(button -> button.setEnabled(false));
+        currentUserButton.setEnabled(false);
+        disableActions(pagePanel);
+    }
+
+    private static void disableActions(Container container) {
+        for (Component component : container.getComponents()) {
+            if (component instanceof AbstractButton || component instanceof JList || component instanceof JComboBox)
+                component.setEnabled(false);
+            else if (component instanceof Container child && !(component instanceof JScrollBar))
+                disableActions(child);
+        }
+    }
+
+    private void addPage(Page page) {
+        pages.put(page.getName(), page);
+        pagePanel.add(page, page.getName());
+    }
+
+    private List<UserId> users() {
+        return node.userConfigurations().stream().map(NodeUserConfigs::userId).toList();
+    }
+
+    /** Refreshes all pages and leaves or enters the setup page as needed. */
+    private void usersChanged() {
+        if (node.blockedBy() != null)
+            return;
+        shownUsers = users();
+        pages.values().forEach(Page::refresh);
+        var current = actions.currentUserConfiguration();
+        currentUserButton.setText(current == null ? "No user" : UserActions.displayName(current));
+        currentUserButton.setEnabled(current != null);
+        boolean hasUsers = !node.userConfigurations().isEmpty();
+        navButtons.values().forEach(button -> button.setEnabled(hasUsers));
+        if (!hasUsers)
+            showPage(SetupPage.NAME);
+        else if (currentPage == null || currentPage.equals(SetupPage.NAME))
+            showPage(currentPage == null ? OverviewPage.NAME : UsersPage.NAME);
+    }
+
+    /**
+     * Shows the number of unread messages of the current user in the navigation.
+     */
+    private void unreadChanged(int count) {
+        JButton button = navButtons.get(MessagesPage.NAME);
+        if (button != null)
+            button.setText(count == 0 ? "Messages" : "Messages (" + count + ")");
+    }
+
+    private void showPage(String name) {
+        if (!name.equals(currentPage))
+            saveInput();
+        currentPage = name;
+        pageLayout.show(pagePanel, name);
+        navButtons.forEach((page, button) -> {
+            boolean active = page.equals(name);
+            button.setBackground(active ? Theme.SIDEBAR_ACTIVE : Theme.SIDEBAR);
+            button.setForeground(active ? Color.WHITE : Theme.MUTED_LIGHT);
+        });
+    }
+
+    private JPanel buildSidebar() {
+        JPanel sidebar = new JPanel(new BorderLayout());
+        sidebar.setBackground(Theme.SIDEBAR);
+        sidebar.setPreferredSize(new Dimension(240, 0));
+        JPanel top = new JPanel(new BorderLayout());
+        top.setBackground(Theme.SIDEBAR);
+        top.add(buildBrand(), BorderLayout.NORTH);
+        top.add(buildCurrentUser(), BorderLayout.CENTER);
+        top.add(buildNavigation(), BorderLayout.SOUTH);
+        sidebar.add(top, BorderLayout.NORTH);
+        sidebar.add(buildSidebarBottom(), BorderLayout.SOUTH);
+        return sidebar;
+    }
+
+    private JPanel buildNavigation() {
+        JPanel nav = new JPanel();
+        nav.setName("navigation");
+        nav.setBackground(Theme.SIDEBAR);
+        nav.setLayout(new BoxLayout(nav, BoxLayout.Y_AXIS));
+        nav.setBorder(new EmptyBorder(14, 10, 0, 10));
+        nav.add(navButton(OverviewPage.NAME, "Overview"));
+        nav.add(Box.createVerticalStrut(2));
+        nav.add(navButton(ContactsPage.NAME, "Contacts"));
+        nav.add(Box.createVerticalStrut(2));
+        nav.add(navButton(MessagesPage.NAME, "Messages"));
+        nav.add(Box.createVerticalStrut(2));
+        nav.add(navButton(FoldersPage.NAME, "Folders"));
+        nav.add(Box.createVerticalStrut(2));
+        nav.add(navButton(UsersPage.NAME, "Users"));
+        return nav;
+    }
+
+    /**
+     * Shows the current user; clicking it opens the users page to switch the user.
+     */
+    private JPanel buildCurrentUser() {
+        JPanel panel = new JPanel();
+        panel.setName("currentUserPanel");
+        panel.setBackground(Theme.SIDEBAR);
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBorder(new EmptyBorder(14, 10, 0, 10));
+
+        JLabel caption = new JLabel("CURRENT USER");
+        caption.setFont(Theme.SMALL.deriveFont(Font.BOLD));
+        caption.setForeground(Theme.MUTED_LIGHT);
+        caption.setBorder(new EmptyBorder(0, 12, 4, 12));
+        caption.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(caption);
+
+        currentUserButton.setName("currentUser");
+        currentUserButton.setToolTipText("Switch the current user on the Users page");
+        currentUserButton.setFont(Theme.BODY.deriveFont(Font.BOLD));
+        currentUserButton.setForeground(Color.WHITE);
+        currentUserButton.setBackground(Theme.SIDEBAR_ACTIVE);
+        currentUserButton.setHorizontalAlignment(SwingConstants.LEFT);
+        currentUserButton.setFocusPainted(false);
+        currentUserButton.setBorderPainted(false);
+        currentUserButton.setBorder(new EmptyBorder(9, 12, 9, 12));
+        currentUserButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        currentUserButton.setAlignmentX(Component.LEFT_ALIGNMENT);
+        currentUserButton.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        currentUserButton.addActionListener(event -> showPage(UsersPage.NAME));
+        panel.add(currentUserButton);
+        return panel;
+    }
+
+    private JButton navButton(String page, String text) {
+        JButton button = new JButton(text);
+        button.setName("nav-" + page);
+        button.setFont(Theme.BODY.deriveFont(Font.BOLD));
+        button.setForeground(Theme.MUTED_LIGHT);
+        button.setBackground(Theme.SIDEBAR);
+        button.setHorizontalAlignment(SwingConstants.LEFT);
+        button.setFocusPainted(false);
+        button.setBorderPainted(false);
+        button.setBorder(new EmptyBorder(9, 12, 9, 12));
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.setAlignmentX(Component.LEFT_ALIGNMENT);
+        button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        button.addActionListener(event -> showPage(page));
+        navButtons.put(page, button);
+        return button;
+    }
+
+    private JPanel buildBrand() {
+        JPanel top = new JPanel();
+        top.setBackground(Theme.SIDEBAR);
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+        top.setBorder(new EmptyBorder(22, 18, 8, 18));
+
+        JLabel brand = new JLabel("p2p-sync");
+        brand.setFont(new Font(Font.SERIF, Font.BOLD, 25));
+        brand.setForeground(Color.WHITE);
+        brand.setAlignmentX(Component.LEFT_ALIGNMENT);
+        top.add(brand);
+
+        JLabel caption = new JLabel("Node");
+        caption.setFont(Theme.SMALL);
+        caption.setForeground(Theme.MUTED_LIGHT);
+        caption.setAlignmentX(Component.LEFT_ALIGNMENT);
+        top.add(caption);
+        return top;
+    }
+
+    private JPanel buildSidebarBottom() {
+        JPanel bottom = new JPanel();
+        bottom.setBackground(Theme.SIDEBAR);
+        bottom.setLayout(new BoxLayout(bottom, BoxLayout.Y_AXIS));
+        bottom.setBorder(new EmptyBorder(10, 18, 18, 18));
+
+        JButton quit = new JButton("Quit p2p-sync");
+        quit.setFont(Theme.SMALL.deriveFont(Font.BOLD));
+        quit.setForeground(Color.WHITE);
+        quit.setBackground(Theme.SIDEBAR_ACTIVE);
+        quit.setFocusPainted(false);
+        quit.setBorder(new EmptyBorder(8, 10, 8, 10));
+        quit.setAlignmentX(Component.LEFT_ALIGNMENT);
+        quit.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+        quit.addActionListener(event -> close());
+        bottom.add(quit);
+        return bottom;
+    }
+
+    private JPanel buildStatusBar() {
+        JPanel statusBar = new JPanel(new BorderLayout());
+        statusBar.setBackground(Theme.CARD);
+        statusBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.LINE),
+                new EmptyBorder(7, 18, 7, 18)));
+        statusLabel.setFont(Theme.SMALL);
+        statusLabel.setForeground(Theme.MUTED);
+        statusBar.add(statusLabel, BorderLayout.WEST);
+        return statusBar;
+    }
+
+    private void addTrayIcon() {
+        if (!SystemTray.isSupported()) {
+            System.err.println("System tray unavailable: the desktop does not expose an AWT-compatible tray. "
+                    + "The single-window dashboard remains available.");
+            return;
+        }
+        PopupMenu menu = new PopupMenu();
+        MenuItem open = new MenuItem("Open p2p-sync");
+        open.addActionListener(event -> showFromTray());
+        menu.add(open);
+        menu.addSeparator();
+        MenuItem quit = new MenuItem("Quit p2p-sync");
+        quit.addActionListener(event -> close());
+        menu.add(quit);
+        trayIcon = new TrayIcon(createTrayImage(), "p2p-sync", menu);
+        trayIcon.setImageAutoSize(true);
+        trayIcon.addActionListener(event -> showFromTray());
+        try {
+            SystemTray.getSystemTray().add(trayIcon);
+        } catch (AWTException error) {
+            trayIcon = null;
+            System.err.println("Could not add the p2p-sync system tray icon: " + error.getMessage());
+        }
+    }
+
+    private void showFromTray() {
+        SwingUtilities.invokeLater(() -> {
+            JFrame current = frame;
+            if (current != null) {
+                current.setVisible(true);
+                current.toFront();
+            }
+        });
+    }
+
+    private static Image createTrayImage() {
+        BufferedImage image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = image.createGraphics();
+        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        graphics.setColor(Theme.INK);
+        graphics.fillRoundRect(1, 1, 30, 30, 8, 8);
+        graphics.setColor(new Color(111, 201, 151));
+        graphics.fillOval(8, 8, 16, 16);
+        graphics.setColor(Theme.INK);
+        graphics.fillRect(15, 8, 3, 16);
+        graphics.dispose();
+        return image;
+    }
+
+    private void status(String message) {
+        SwingUtilities.invokeLater(() -> statusLabel.setText(message));
+    }
+
+    /** Shows a non-modal message in the status bar. */
+    public void reportStatus(String message) {
+        status(message);
+    }
+
+    /** Disposes the window and tray icon without invoking the shutdown callback. */
+    void dispose() {
+        TrayIcon icon = trayIcon;
+        trayIcon = null;
+        if (icon != null)
+            SystemTray.getSystemTray().remove(icon);
+        JFrame current = frame;
+        if (current != null)
+            current.dispose();
+    }
+
+    /**
+     * Saves unsaved input of the shown page, such as a draft. Must be called on the
+     * EDT.
+     */
+    public void saveInput() {
+        if (currentPage != null)
+            pages.get(currentPage).saveInput();
+    }
+
+    /** The application can be closed by any thread. */
+    private void saveInputOnClose() {
+        if (SwingUtilities.isEventDispatchThread())
+            saveInput();
+        else {
+            try {
+                SwingUtilities.invokeAndWait(this::saveInput);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (InvocationTargetException e) {
+                System.err.println("Could not save the input: " + e.getCause());
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        if (!closed.compareAndSet(false, true))
+            return;
+        saveInputOnClose();
+        dispose();
+        shutdown.run();
+    }
+}

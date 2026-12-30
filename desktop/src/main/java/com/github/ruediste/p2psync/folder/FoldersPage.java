@@ -1,0 +1,291 @@
+package com.github.ruediste.p2psync.folder;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import javax.swing.Box;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.Timer;
+
+import com.github.ruediste.p2psync.fuse.FuseMount;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.ui.Page;
+import com.github.ruediste.p2psync.ui.Theme;
+import com.github.ruediste.p2psync.user.UnitStatusPanel;
+import com.github.ruediste.p2psync.user.UserActions;
+
+/**
+ * Manages the shared folders of the current user: creates, renames and removes
+ * them, and selects which are downloaded to this node. Shows how the
+ * synchronization is going, and the files of a folder, see
+ * {@link FolderBrowser}.
+ */
+public final class FoldersPage extends Page {
+    public static final String NAME = "folders";
+
+    private static final int STATUS_INTERVAL_MILLIS = 500;
+
+    private final UserActions actions;
+    private final FolderMountAppCtrl folderMount;
+    private final JCheckBox onlySelected = new JCheckBox("Only download the selected folders to this node");
+    private final JTextField newName = Theme.textField(24);
+    private final JTextField mountPath = Theme.textField(32);
+    private final JButton mount = Theme.secondaryButton("");
+    private final JLabel mountStatus = Theme.muted("");
+    private final JPanel foldersPanel = Theme.column();
+    private final FolderBrowser browser;
+    private final FolderMembersPanel membersPanel;
+    private final List<UnitStatusPanel> statusPanels = new ArrayList<>();
+    private final Timer statusTimer = new Timer(STATUS_INTERVAL_MILLIS, event -> {
+        if (isShowing())
+            refreshStatus();
+    });
+    /** What is shown at the moment. */
+    private List<FolderInfo> shownFolders;
+    private UserId shownUser;
+    private boolean shownOnlySelected;
+
+    public FoldersPage(UserActions actions, FolderMountAppCtrl folderMount) {
+        super(NAME, "Folders", "The shared folders of the current user. Their files are the same on all nodes "
+                + "of the user on which they are downloaded.");
+        this.actions = actions;
+        this.folderMount = folderMount;
+        browser = new FolderBrowser(actions);
+        membersPanel = new FolderMembersPanel(actions);
+        onlySelected.setName("onlySelectedFolders");
+        onlySelected.setFont(Theme.BODY);
+        onlySelected.setOpaque(false);
+        onlySelected.addActionListener(event -> run("Could not change the setting",
+                () -> actions.node.folders.setOnlySelected(onlySelected.isSelected())));
+        content.add(left(onlySelected));
+        content.add(Box.createVerticalStrut(12));
+        content.add(left(foldersPanel));
+        content.add(Box.createVerticalStrut(20));
+        content.add(left(browser));
+        content.add(left(membersPanel));
+        content.add(Box.createVerticalStrut(20));
+        content.add(section("Create a folder"));
+        content.add(Box.createVerticalStrut(10));
+        newName.setName("newFolderName");
+        newName.setMaximumSize(newName.getPreferredSize());
+        newName.addActionListener(event -> create());
+        JButton create = Theme.primaryButton("Create folder");
+        create.setName("createFolder");
+        create.addActionListener(event -> create());
+        content.add(left(Theme.formField("Name", UserActions.row(newName, create))));
+        content.add(Box.createVerticalStrut(20));
+        content.add(section("Use the folders in other applications"));
+        content.add(Box.createVerticalStrut(10));
+        mountPath.setName("mountPath");
+        mountPath.setMaximumSize(mountPath.getPreferredSize());
+        mountPath.setText(folderMount.configuredPath()
+                .orElse(Path.of(System.getProperty("user.home"), "p2p-sync")).toString());
+        mount.setName("mountFolders");
+        mount.addActionListener(event -> changeMount());
+        content.add(left(Theme.formField("Empty directory in which the folders of all users of this node appear",
+                UserActions.row(mountPath, mount))));
+        content.add(Box.createVerticalStrut(6));
+        mountStatus.setName("mountStatus");
+        content.add(left(mountStatus));
+    }
+
+    private void changeMount() {
+        run("Could not change the directory", () -> folderMount
+                .configure(folderMount.mountedPath().isPresent() ? null : Path.of(mountPath.getText().strip())));
+    }
+
+    private void refreshMount() {
+        var unavailable = FuseMount.unavailableReason();
+        var mounted = folderMount.mountedPath();
+        mount.setText(mounted.isPresent() ? "Unmount" : "Mount");
+        mount.setEnabled(mounted.isPresent() || unavailable.isEmpty());
+        mountPath.setEnabled(mounted.isEmpty() && unavailable.isEmpty());
+        mountStatus.setText(mounted.map(path -> "Available at " + path).or(() -> unavailable)
+                .or(() -> folderMount.problem().map(problem -> "Could not mount: " + problem))
+                .orElse("Not mounted"));
+    }
+
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        statusTimer.start();
+    }
+
+    /** Called when the window is disposed. */
+    @Override
+    public void removeNotify() {
+        statusTimer.stop();
+        super.removeNotify();
+    }
+
+    private void refreshStatus() {
+        statusPanels.forEach(UnitStatusPanel::refresh);
+        refreshMount();
+    }
+
+    private boolean run(String failure, Runnable action) {
+        try {
+            action.run();
+            refresh();
+            return true;
+        } catch (IllegalArgumentException error) {
+            actions.reportRejection(failure, error.getMessage());
+        } catch (RuntimeException error) {
+            actions.reportError(failure, error);
+        }
+        refresh();
+        return false;
+    }
+
+    private void create() {
+        UserId user = actions.currentUser();
+        String name = newName.getText().strip();
+        if (run("Could not create the folder", () -> browser.show(actions.node.folders.create(user, name)))) {
+            newName.setText("");
+            actions.status("Created the folder \"" + name + "\"");
+        }
+    }
+
+    private void rename(FolderInfo folder) {
+        UserId user = actions.currentUser();
+        Object name = JOptionPane.showInputDialog(actions.frame(), "Name of the folder", "Rename folder",
+                JOptionPane.PLAIN_MESSAGE, null, null, folder.label());
+        if (name != null)
+            run("Could not rename the folder",
+                    () -> actions.node.folders.setLabel(user, folder.id(), name.toString().strip()));
+    }
+
+    private void remove(FolderInfo folder) {
+        UserId user = actions.currentUser();
+        if (confirm("Remove the folder \"" + folder.label() + "\"?",
+                "The folder and its files are removed from <b>all nodes</b> of this user. If there are other<br>"
+                        + "members, they keep it, and this user is not a member anymore. Otherwise, <b>the files are "
+                        + "lost</b>.",
+                "Remove folder"))
+            run("Could not remove the folder", () -> actions.node.folders.remove(user, folder.id()));
+    }
+
+    private void select(FolderInfo folder, boolean selected) {
+        if (!selected && folder.state() == FolderInfo.State.AVAILABLE && !folder.otherNodes()
+                && !confirm("Remove the files of \"" + folder.label() + "\"?",
+                        "No other node has this folder. <b>The files are lost.</b>", "Remove files")) {
+            shownFolders = null; // restores the check box
+            refresh();
+            return;
+        }
+        run("Could not change the selection", () -> actions.node.folders.select(folder.id(), selected));
+    }
+
+    private boolean confirm(String question, String details, String title) {
+        return JOptionPane.showConfirmDialog(actions.frame(),
+                "<html><b>" + Theme.escape(question) + "</b><br><br>" + details + "</html>", title,
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.OK_OPTION;
+    }
+
+    @Override
+    public void refresh() {
+        if (actions.node.blockedBy() != null)
+            return;
+        UserId user = actions.currentUser();
+        List<FolderInfo> folders = user == null ? List.of() : actions.node.folders.list(user);
+        browser.refresh(user, folders);
+        membersPanel.refresh(user, folders);
+        boolean selectable = actions.node.folders.isOnlySelected();
+        onlySelected.setSelected(selectable);
+        refreshMount();
+        // keep the components while the user might be using them
+        if (folders.equals(shownFolders) && user != null && user.equals(shownUser) && selectable == shownOnlySelected)
+            return;
+        shownFolders = folders;
+        shownUser = user;
+        shownOnlySelected = selectable;
+        foldersPanel.removeAll();
+        statusPanels.clear();
+        if (folders.isEmpty())
+            foldersPanel.add(left(Theme.emptyState("No folders", "Create a folder to share files between nodes.")));
+        for (int i = 0; i < folders.size(); i++) {
+            foldersPanel.add(left(buildCard(i, folders.get(i))));
+            foldersPanel.add(Box.createVerticalStrut(12));
+        }
+        refreshStatus();
+        foldersPanel.revalidate();
+        foldersPanel.repaint();
+    }
+
+    private JPanel buildCard(int index, FolderInfo folder) {
+        Theme.RoundedPanel card = Theme.card();
+        card.setName("folder-" + index);
+        JLabel heading = Theme.subheading("");
+        // the label can come from another user
+        heading.putClientProperty("html.disable", true);
+        heading.setText(folder.label());
+        heading.setName("folderHeading-" + index);
+        card.add(heading);
+        card.add(Box.createVerticalStrut(4));
+        var status = new UnitStatusPanel(actions, folder.id(), "folder", String.valueOf(index), () -> switch (folder
+                .state()) {
+            case NOT_DOWNLOADED -> "Not downloaded to this node.<br>";
+            case LEAVING -> "The files are being removed from this node. Waiting until another node has received "
+                    + "the latest changes.<br>";
+            case EXCLUDED -> "You are not a member of this folder anymore. The files on this node are kept, but they "
+                    + "cannot be changed and are not synchronized.<br>";
+            case REPLACEABLE -> "This node was removed from the folder, but can join again. Its copy contains "
+                    + "changes no other node has received. They are lost when it is replaced with the current files, so "
+                    + "export what you need first.<br>";
+            case JOINING, AVAILABLE -> "";
+        });
+        statusPanels.add(status);
+        card.add(status);
+        card.add(Box.createVerticalStrut(12));
+        if (shownOnlySelected) {
+            var selected = new JCheckBox("Download to this node", folder.selected());
+            selected.setName("selectFolder-" + index);
+            selected.setFont(Theme.BODY);
+            selected.setOpaque(false);
+            selected.addActionListener(event -> select(folder, selected.isSelected()));
+            card.add(left(selected));
+            card.add(Box.createVerticalStrut(8));
+        }
+        JButton open = Theme.primaryButton("Show files");
+        open.setName("openFolder-" + index);
+        open.setEnabled(folder.readable());
+        open.addActionListener(event -> {
+            browser.show(folder.id());
+            refresh();
+        });
+        JButton members = Theme
+                .secondaryButton(folder.members() > 1 ? "Members (" + folder.members() + ")" : "Share\u2026");
+        members.setName("folderMembers-" + index);
+        members.setEnabled(folder.state() == FolderInfo.State.AVAILABLE);
+        members.addActionListener(event -> {
+            membersPanel.show(folder.id());
+            refresh();
+        });
+        JButton rename = Theme.secondaryButton("Rename\u2026");
+        rename.setName("renameFolder-" + index);
+        rename.addActionListener(event -> rename(folder));
+        JButton remove = Theme.dangerButton("Remove folder\u2026");
+        remove.setName("removeFolder-" + index);
+        remove.addActionListener(event -> remove(folder));
+        card.add(UserActions.row(open, members, rename, remove));
+        if (folder.state() == FolderInfo.State.REPLACEABLE) {
+            JButton replace = Theme.secondaryButton("Replace copy\u2026");
+            replace.setName("replaceCopy-" + index);
+            replace.addActionListener(event -> replaceCopy(folder));
+            card.add(Box.createVerticalStrut(8));
+            card.add(left(UserActions.row(replace)));
+        }
+        return card;
+    }
+
+    private void replaceCopy(FolderInfo folder) {
+        if (ReplaceCopyDialog.confirm(actions.frame(), folder.label()))
+            run("Could not replace the copy", () -> actions.node.folders.replaceCopy(folder.id()));
+    }
+}

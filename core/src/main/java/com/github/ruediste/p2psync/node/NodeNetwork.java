@@ -1,0 +1,259 @@
+package com.github.ruediste.p2psync.node;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.libp2p.core.Host;
+import com.github.ruediste.p2psync.libp2p.core.PeerId;
+import com.github.ruediste.p2psync.libp2p.core.PeerInfo;
+import com.github.ruediste.p2psync.libp2p.core.PeerListener;
+import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
+import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
+import com.github.ruediste.p2psync.message.MessageDeliveryService;
+import com.github.ruediste.p2psync.message.MessageProtocol;
+import com.github.ruediste.p2psync.sync.JoinProtocol;
+import com.github.ruediste.p2psync.sync.JoinResponseService;
+import com.github.ruediste.p2psync.sync.JoinService;
+import com.github.ruediste.p2psync.sync.LogMaintenanceAppCtrl;
+import com.github.ruediste.p2psync.sync.SyncAppCtrl;
+import com.github.ruediste.p2psync.sync.SyncNotificationAppCtrl;
+import com.github.ruediste.p2psync.sync.SyncProtocol;
+import com.github.ruediste.p2psync.sync.SyncResponseService;
+import com.github.ruediste.p2psync.sync.SyncService;
+import com.github.ruediste.p2psync.sync.UnitChangedProtocol;
+import com.github.ruediste.p2psync.user.UserProofProtocol;
+
+/**
+ * The networking of a running node: the libp2p host, using the node key pair as
+ * its identity, the known peers, and the services exchanging data with them.
+ * None of the methods may be called while holding the node lock.
+ */
+public final class NodeNetwork implements AutoCloseable, PeerListener {
+    private static final Logger LOG = LoggerFactory.getLogger(NodeNetwork.class);
+    private static final long START_TIMEOUT_SECONDS = 30;
+    private static final long STOP_TIMEOUT_SECONDS = 10;
+    private static final long CONNECT_TIMEOUT_SECONDS = 10;
+
+    public final UserProofProtocol userProofs;
+    public final MessageProtocol messageProtocol;
+    /** Retrieving operations from other nodes. */
+    public final SyncService sync;
+    private final UnitChangedProtocol unitChangedProtocol;
+    /** {@code null} if operations are not retrieved automatically. */
+    public final SyncAppCtrl syncCtrl;
+    /** {@code null} if operations are not retrieved automatically. */
+    private final SyncNotificationAppCtrl syncNotification;
+    /** {@code null} if operations are not retrieved automatically. */
+    private final LogMaintenanceAppCtrl logMaintenance;
+    private final Node node;
+    private final Consumer<UserId> userImportedListener = this::userImported;
+    private final Consumer<Node> foldersChangedListener = ignored -> foldersChanged();
+    private final Host host;
+    private final boolean discoverPeers;
+    final MessageDeliveryAppCtrl messageDelivery;
+    /** The peers currently known by discovery. */
+    private final Map<PeerId, PeerInfo> peers = new ConcurrentHashMap<>();
+
+    NodeNetwork(Node node, PrivKey nodeKey, NetworkConfig config) {
+        this.node = node;
+        discoverPeers = config.discoverPeers();
+        userProofs = new UserProofProtocol(node);
+        messageProtocol = new MessageProtocol(node, node.messageReception, userProofs);
+        messageDelivery = new MessageDeliveryAppCtrl(node, node.messages, node.partialMessages,
+                new MessageDeliveryService(node, this, node.messageReception, userProofs, messageProtocol));
+        var syncProtocol = new SyncProtocol(new SyncResponseService(node), userProofs);
+        var joinProtocol = new JoinProtocol(new JoinResponseService(node), userProofs);
+        sync = new SyncService(node, userProofs, syncProtocol, new JoinService(node, userProofs, joinProtocol));
+        sync.merged.addListener(user -> messageDelivery.messagesMerged());
+        if (config.syncInterval() == null) {
+            syncCtrl = null;
+            unitChangedProtocol = null;
+            syncNotification = null;
+            logMaintenance = null;
+        } else {
+            syncCtrl = new SyncAppCtrl(this, sync, config.syncInterval());
+            unitChangedProtocol = new UnitChangedProtocol(syncCtrl);
+            syncNotification = new SyncNotificationAppCtrl(node, this, sync, userProofs, unitChangedProtocol);
+            logMaintenance = new LogMaintenanceAppCtrl(node, sync, config.logMaintenanceDelay());
+        }
+        var builder = new HostBuilder()
+                .privateKey(nodeKey)
+                .listenAddress(config.listenAddress())
+                .protocolHandler(userProofs)
+                .protocolHandler(messageProtocol)
+                .protocolHandler(syncProtocol)
+                .protocolHandler(joinProtocol)
+                .connectionHandler(this::connected)
+                .discoveryListener(this);
+        if (unitChangedProtocol != null)
+            builder.protocolHandler(unitChangedProtocol);
+        if (config.discoverPeers()) {
+            builder.discoverMdns(true);
+            if (config.mdnsAddress() != null)
+                builder.discoverMdnsAddress(config.mdnsAddress());
+        }
+        host = builder.build();
+    }
+
+    void start() {
+        try {
+            await(host.start(), START_TIMEOUT_SECONDS);
+            LOG.info("Network started: peer {} listening on {}, discovery {}", host.peerId(),
+                    host.network().listenAddresses(), discoverPeers ? "enabled" : "disabled");
+            messageDelivery.start();
+            if (syncCtrl != null) {
+                syncNotification.start();
+                logMaintenance.start();
+                syncCtrl.start();
+                node.userImported.addListener(userImportedListener);
+                node.foldersChanged.addListener(foldersChangedListener);
+            }
+        } catch (RuntimeException e) {
+            close();
+            throw e;
+        }
+    }
+
+    /** This node with the addresses it listens on. */
+    public PeerInfo self() {
+        return new PeerInfo(host.peerId(), host.network().listenAddresses());
+    }
+
+    @Override
+    public void peerFound(PeerInfo peer) {
+        if (peer.getPeerId().equals(host.peerId()))
+            return;
+        PeerInfo previous = peers.put(peer.getPeerId(), peer);
+        // known peers are announced repeatedly
+        if (previous == null || !Set.copyOf(previous.getAddresses()).equals(Set.copyOf(peer.getAddresses()))) {
+            LOG.info("{} peer {} at {}", previous == null ? "Discovered" : "Updated addresses of", peer.getPeerId(),
+                    peer.getAddresses());
+            userProofs.forgetNotHosted(peer.getPeerId());
+            peerAvailable(peer.getPeerId());
+        }
+    }
+
+    private void userImported(UserId user) {
+        syncCtrl.userImported(user);
+    }
+
+    private void foldersChanged() {
+        syncCtrl.unitsAdded();
+    }
+
+    private void peerAvailable(PeerId peer) {
+        messageDelivery.peerAvailable();
+        if (syncCtrl != null)
+            syncCtrl.peerAvailable(peer);
+    }
+
+    @Override
+    public void peerLost(PeerInfo peer) {
+        if (peers.remove(peer.getPeerId()) != null)
+            LOG.info("Lost peer {}", peer.getPeerId());
+    }
+
+    private void connected(Connection connection) {
+        boolean outgoing = connection.rawConnection().stream().isInitiator();
+        LOG.info("Connected {} peer {} at {}", outgoing ? "to" : "from", connection.secureSession().getRemoteId(),
+                connection.rawConnection().remoteAddress());
+        // a connection opened by this node does not make a new peer available
+        if (!outgoing)
+            peerAvailable(connection.secureSession().getRemoteId());
+    }
+
+    /**
+     * The peers which can be contacted: those discovered and those connected to
+     * this node.
+     */
+    public Set<PeerId> peers() {
+        var result = new LinkedHashSet<>(peers.keySet());
+        connections().forEach(connection -> result.add(connection.secureSession().getRemoteId()));
+        result.remove(host.peerId());
+        return result;
+    }
+
+    /** The open connections. There can be several to the same peer. */
+    public List<Connection> connections() {
+        return host.network().connections().stream().filter(connection -> !connection.muxerSession().isClosed())
+                .toList();
+    }
+
+    /**
+     * Whether data is exchanged with another node at the moment, in any direction.
+     */
+    public boolean isTransferring() {
+        return connections().stream().anyMatch(connection -> connection.muxerSession().hasStreams());
+    }
+
+    /**
+     * Acknowledges the operations merged now, instead of waiting for further
+     * changes. Does nothing if there are none. Blocks until this is done.
+     */
+    public void maintainLogNow() {
+        if (logMaintenance != null)
+            logMaintenance.runNow();
+    }
+
+    /** Returns an open connection to the peer, connecting to it if necessary. */
+    public Connection connect(PeerId id) {
+        PeerInfo info = peers.get(id);
+        List<Multiaddr> addresses = info == null ? List.of() : info.getAddresses();
+        return await(host.network().connect(id, addresses.toArray(new Multiaddr[0])), CONNECT_TIMEOUT_SECONDS);
+    }
+
+    @Override
+    public void close() {
+        node.userImported.removeListener(userImportedListener);
+        node.foldersChanged.removeListener(foldersChangedListener);
+        messageDelivery.stop();
+        if (syncCtrl != null) {
+            syncNotification.stop();
+            logMaintenance.stop();
+            syncCtrl.stop();
+        }
+        try {
+            await(host.stop(), STOP_TIMEOUT_SECONDS);
+        } catch (RuntimeException e) {
+            // continue with closing the node
+            LOG.warn("Could not stop the network cleanly", e);
+        }
+        messageProtocol.close();
+        userProofs.close();
+        messageDelivery.awaitStopped();
+        if (syncCtrl != null) {
+            unitChangedProtocol.close();
+            syncNotification.awaitStopped();
+            logMaintenance.awaitStopped();
+            syncCtrl.awaitStopped();
+        }
+    }
+
+    private static <T> T await(CompletableFuture<T> future, long timeoutSeconds) {
+        try {
+            return future.get(timeoutSeconds, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted", e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException(e.getCause().getMessage(), e.getCause());
+        } catch (TimeoutException e) {
+            throw new IllegalStateException("Network operation timed out", e);
+        }
+    }
+}

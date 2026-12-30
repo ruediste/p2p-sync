@@ -11,13 +11,12 @@ development and end-to-end checks. It is not an authentication boundary.
 
 ## Starting
 
-Run Maven commands below from the `p2p-sync` module directory.
+Run Maven commands below from the repository root.
 
 Options may appear before or after the positional arguments:
 
 ```bash
-mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
-  -Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
+mvn test-compile exec:java \
   -Dexec.args="--no-network --drive 9222 /absolute/path/node.db"
 ```
 

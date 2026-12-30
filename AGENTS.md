@@ -2,8 +2,9 @@
 
 This is a p2p file storage and synchronization project. It is based on IPFS, but does not use an existing library.
 
-The Maven parent project is at the repository root, with the `p2p-sync` child module.
-The application sources live in `p2p-sync/src`, the documentation in `doc`.
+The Maven parent project is at the repository root, with the child modules `core` (shared) and `desktop` (Swing and FUSE). The Android app lives in `android` and is built by Gradle, see [Android App](doc/android.md). The documentation is in `doc`.
+
+`core` is also used by the Android app: it is compiled for Java 17, and must not use Swing, AWT or the foreign function API. The tests can use the current Java version.
 
 If there is an issue with generating the protobuf java files, a `mvn clean` sometimes helps.
 
@@ -22,6 +23,7 @@ Running maven Tests:
 - `mvn test` runs the fast unit tests only. Integration tests (`*IT.java` and tests tagged `@Tag("integration")`, currently the slow mDNS loopback tests `MDnsDiscoveryIT` and `MDnsWireUpIT` plus any test method taking longer than one second) are excluded by default.
 - `mvn test -Pit` runs only the integration tests. They require working multicast networking and take several seconds each; they skip automatically (JUnit assumptions) when multicast is unavailable. The UI tests (`DraftsUiIT`, `SwingDriveServerIT`) require a display and are skipped without one. Use `xvfb-run -a mvn test -Pit` to avoid windows appearing on the screen, see [Swing Drive](doc/swingdrive.md#ui-tests).
 - When changing test wiring, verify both: `mvn test` and `mvn test -Pit`.
+- After changing `core`, also compile the Android app: `cd android && ./gradlew :app:assembleDebug`. Its tests require a device or emulator: `./gradlew :app:connectedDebugAndroidTest`.
 
 ## Initial Exploration of the Code Base
 

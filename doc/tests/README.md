@@ -8,7 +8,7 @@ interpreting a result.
 
 ## Common Prerequisites
 
-- Run Maven commands in these test cases from the `p2p-sync` module directory.
+- Run Maven commands in these test cases from the repository root.
 - The project builds with `mvn compile` and runs with Java 25.
 - Two application instances are available, referred to below as **Node A** and
   **Node B**. Each instance must own its own `node.db` file; never open the same
@@ -44,8 +44,7 @@ UI, or scripted using SwingDrive as shown here.
    port 9223:
 
    ```bash
-   mvn -q org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
-     -Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
+   mvn -q test-compile exec:java \
      -Dexec.args="--drive 9222 $T/node-a.db"
    ```
 

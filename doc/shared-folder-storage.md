@@ -180,7 +180,7 @@ The `DIR_ITEM` finds an entry by its name. The offset consists of the first 32 b
 
 ### Operations
 
-The operations are stored in the operation list, see [Operation Storage and Synchronization](core-concepts.md#operation-storage-and-synchronization). Each one consists of a `FolderOperationProto`, optionally followed by a data part (see [Operation Parts](core-concepts.md#operation-parts)). They are defined in [folder.proto](../p2p-sync/src/main/proto/folder.proto):
+The operations are stored in the operation list, see [Operation Storage and Synchronization](core-concepts.md#operation-storage-and-synchronization). Each one consists of a `FolderOperationProto`, optionally followed by a data part (see [Operation Parts](core-concepts.md#operation-parts)). They are defined in [folder.proto](../core/src/main/proto/folder.proto):
 
 | Operation      | Effect                                                              | Data part                 |
 | -------------- | ------------------------------------------------------------------- | ------------------------- |

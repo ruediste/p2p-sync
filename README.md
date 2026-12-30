@@ -7,10 +7,17 @@ Java implementation of the p2p-sync peer-to-peer file storage and synchronizatio
 - Java 25
 - Maven
 
+The Android app has other requirements, see [Android App](doc/android.md).
+
 ## Building
 
-The root Maven project, `p2p-sync-parent`, builds the `p2p-sync` module
-(application sources in `p2p-sync/src`). Run the following from the repository root:
+The root Maven project, `p2p-sync-parent`, builds two modules:
+
+- `core`: everything shared between the desktop and Android
+- `desktop`: the user interface using Swing, and mounting folders using FUSE
+
+The Android app in `android` is built by Gradle, see [Android App](doc/android.md). Run the
+following from the repository root:
 
 ```bash
 mvn compile
@@ -26,12 +33,11 @@ shows a sidebar navigation with an overview and a user management page. A new
 node has no user: on first start the application asks to create a new user or to
 import an existing one. On the Users page each user's label can be set, and its
 key pair can be exported to a `.p2pkey` file and imported as an additional user
-on another node. The exported file contains the unencrypted private key.
+on another node. Alternatively, a QR code can be shown and scanned by the
+Android app. The exported file and the QR code contain the unencrypted private key.
 
 ```bash
-mvn -pl p2p-sync compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
-	-Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
-	-Dexec.args="--drive 9222"
+mvn test-compile exec:java -Dexec.args="--drive 9222"
 ```
 
 On Linux, folders can be mounted, so other applications can use the files. This requires

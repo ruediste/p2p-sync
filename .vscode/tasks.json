@@ -1,0 +1,50 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Android: check device",
+      "detail": "Choose a phone or emulator, and check whether the app can be installed",
+      "type": "shell",
+      "command": "./device.sh check",
+      "options": {
+        "cwd": "${workspaceFolder}/android"
+      },
+      "presentation": {
+        "clear": true,
+        "focus": true,
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: install",
+      "detail": "Choose a phone or emulator, then build and install the debug version. Keeps the data of the app",
+      "type": "shell",
+      "command": "./device.sh install",
+      "options": {
+        "cwd": "${workspaceFolder}/android"
+      },
+      "presentation": {
+        "clear": true,
+        "focus": true,
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: install and start",
+      "detail": "Like \"Android: install\", and starts the app",
+      "type": "shell",
+      "command": "./device.sh run",
+      "options": {
+        "cwd": "${workspaceFolder}/android"
+      },
+      "presentation": {
+        "clear": true,
+        "focus": true,
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

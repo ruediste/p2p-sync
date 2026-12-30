@@ -13,17 +13,26 @@
   <name>p2p-sync-parent</name>
 
   <modules>
-    <module>p2p-sync</module>
+    <module>core</module>
+    <module>desktop</module>
   </modules>
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>25</maven.compiler.release>
+    <!-- "mvn test-compile exec:java" starts the desktop application. Skipped for the other modules -->
+    <exec.mainClass>com.github.ruediste.p2psync.ui.DesktopMain</exec.mainClass>
+    <exec.skip>true</exec.skip>
   </properties>
 
   <build>
     <pluginManagement>
       <plugins>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>exec-maven-plugin</artifactId>
+          <version>3.5.0</version>
+        </plugin>
         <plugin>
           <artifactId>maven-clean-plugin</artifactId>
           <version>3.1.0</version>
