@@ -1,0 +1,57 @@
+// Adding a device to a profile using a PIN, see doc/add-device.md
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+message WaitingDeviceRequestProto {
+}
+
+message WaitingDeviceResponseProto {
+  bool   waiting    = 1; // whether the user wants to use an existing profile on the device
+  string deviceName = 2; // only set if waiting
+}
+
+// Exchanged on a single stream. The new device enters the PIN, the existing one shows it.
+message AddDeviceMessageProto {
+  oneof content {
+    AddDeviceEmptyProto    start        = 1; // of the existing device
+    AddDeviceEmptyProto    ready        = 2; // of the new device
+    PinRound1Proto         round1       = 3; // of both devices
+    PinRound2Proto         round2       = 4; // of both devices
+    bytes                  confirmation = 5; // of the new device
+    int32                  wrongPin     = 6; // of the existing device: the number of remaining entries
+    AccessKeyTransferProto accessKey    = 7; // of the existing device, after verifying the confirmation
+    AddDeviceEmptyProto    imported     = 8; // of the new device
+    AddDeviceEndProto      ended        = 9; // of both devices, nothing follows
+  }
+}
+
+message AddDeviceEmptyProto {
+}
+
+enum AddDeviceEndProto {
+  UNKNOWN_END      = 0;
+  CANCELED         = 1;
+  EXPIRED          = 2;
+  TOO_MANY_ENTRIES = 3;
+  NOT_WAITING      = 4; // also if another device is being used
+  NOT_IMPORTED     = 5;
+}
+
+// Numbers are unsigned, big endian
+message PinRound1Proto {
+  bytes          gx1     = 1;
+  bytes          gx2     = 2;
+  repeated bytes proofX1 = 3;
+  repeated bytes proofX2 = 4;
+}
+
+message PinRound2Proto {
+  bytes          a        = 1;
+  repeated bytes proofX2s = 2;
+}
+
+message AccessKeyTransferProto {
+  bytes confirmation = 1;
+  bytes accessKey    = 2; // see Device.exportAccessKey
+}

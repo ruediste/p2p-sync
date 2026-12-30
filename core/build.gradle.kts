@@ -12,6 +12,7 @@ dependencies {
     api(libs.slf4j.api)
     implementation(libs.jmdns)
     implementation(libs.zxing)
+    implementation(libs.bouncycastle)
 }
 
 // The tests are run by Maven

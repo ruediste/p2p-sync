@@ -14,6 +14,8 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.adddevice.AddDeviceProtocol;
+import com.github.ruediste.p2psync.adddevice.WaitingDeviceProtocol;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
@@ -53,6 +55,10 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
     public final MessageProtocol messageProtocol;
     /** Retrieving operations from other devices. */
     public final SyncService sync;
+    /** Finding the devices on which the user wants to use an existing profile. */
+    public final WaitingDeviceProtocol waitingDevices;
+    /** Transferring an access key to one of them. */
+    public final AddDeviceProtocol addDevice;
     private final UnitChangedProtocol unitChangedProtocol;
     /** {@code null} if operations are not retrieved automatically. */
     public final SyncAppCtrl syncCtrl;
@@ -92,6 +98,8 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
             syncNotification = new SyncNotificationAppCtrl(device, this, sync, profileProofs, unitChangedProtocol);
             logMaintenance = new LogMaintenanceAppCtrl(device, sync, config.logMaintenanceDelay());
         }
+        waitingDevices = new WaitingDeviceProtocol(device.newDevice::waitingName);
+        addDevice = new AddDeviceProtocol(PeerId.fromPubKey(deviceKey.publicKey()), device.newDevice::attempt);
         var builder = new HostBuilder()
                 .privateKey(deviceKey)
                 .listenAddress(config.listenAddress())
@@ -99,6 +107,8 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
                 .protocolHandler(messageProtocol)
                 .protocolHandler(syncProtocol)
                 .protocolHandler(joinProtocol)
+                .protocolHandler(waitingDevices)
+                .protocolHandler(addDevice)
                 .connectionHandler(this::connected)
                 .discoveryListener(this);
         if (unitChangedProtocol != null)
@@ -236,6 +246,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
         }
         messageProtocol.close();
         profileProofs.close();
+        waitingDevices.close();
         messageDelivery.awaitStopped();
         if (syncCtrl != null) {
             unitChangedProtocol.close();

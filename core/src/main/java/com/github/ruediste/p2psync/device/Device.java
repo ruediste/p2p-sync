@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.device;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -13,6 +14,8 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.adddevice.AddDeviceAppCtrl;
+import com.github.ruediste.p2psync.adddevice.NewDeviceAppCtrl;
 import com.github.ruediste.p2psync.device.DeviceState.LocalProfile;
 import com.github.ruediste.p2psync.folder.SharedFolderService;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
@@ -31,6 +34,7 @@ import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationsProto;
 import com.github.ruediste.p2psync.proto.Device.SharedFolderSettingsProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.status.StatusService;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.SaveArgs;
 import com.github.ruediste.p2psync.util.AppThreads;
@@ -88,6 +92,12 @@ public class Device implements AutoCloseable {
      * The device can still be used by the listeners.
      */
     public final Event<Device> closing = new Event<>();
+    /** Whether the data of the profiles is safe and up to date. */
+    public final StatusService status = new StatusService(this);
+    /** Adds another device to a profile of this one. */
+    public final AddDeviceAppCtrl addDevice = new AddDeviceAppCtrl(this, Duration.ofMinutes(5));
+    /** Adds this device to a profile of another one. */
+    public final NewDeviceAppCtrl newDevice = new NewDeviceAppCtrl(this);
     /** Triggered after this device has started to join or leave folders. */
     public final Event<Device> foldersChanged = new Event<>();
 
