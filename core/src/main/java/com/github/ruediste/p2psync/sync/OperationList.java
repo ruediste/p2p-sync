@@ -19,7 +19,7 @@ import com.google.protobuf.ByteString;
 /**
  * The operations of a sync unit, ordered by timestamp. Part 0 of an operation
  * is the {@link SignedOperationProto}, the following ones are its data parts.
- * Operations retrieved from other nodes have a receive state until they are
+ * Operations retrieved from other devices have a receive state until they are
  * merged into the current state. See {@code doc/core-concepts.md}.
  *
  * <p>
@@ -34,7 +34,7 @@ public final class OperationList implements Iterable<OperationList.Entry> {
 
     /**
      * The maximum size of part 0 of an operation, as it has to be loaded into
-     * memory. Has to be the same on all nodes: an operation exceeding it is
+     * memory. Has to be the same on all devices: an operation exceeding it is
      * rejected by the others, so it must not be authored either.
      */
     public static final int MAX_OBJECT_BYTES = 4 * 1024 * 1024;
@@ -108,11 +108,11 @@ public final class OperationList implements Iterable<OperationList.Entry> {
     }
 
     // ------------------------------------------------------------------
-    // Operations retrieved from other nodes
+    // Operations retrieved from other devices
     // ------------------------------------------------------------------
 
     /**
-     * Adds data of an operation retrieved from another node. The data has to
+     * Adds data of an operation retrieved from another device. The data has to
      * continue at the position of the receive state: either in the same part, or at
      * the beginning of the next one, which completes the current part.
      *

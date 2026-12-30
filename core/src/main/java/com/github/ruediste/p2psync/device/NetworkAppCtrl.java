@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.device;
 
 import java.time.Duration;
 import java.util.HashSet;
@@ -13,7 +13,7 @@ import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.Event;
 
 /**
- * Runs the network of a node only while it is needed. Everything which needs it
+ * Runs the network of a device only while it is needed. Everything which needs it
  * requests it, and releases it afterwards. The network is started and stopped
  * by
  * a thread of this class, which ends when it is not needed anymore.
@@ -28,7 +28,7 @@ public final class NetworkAppCtrl {
     /** Triggered on any thread when {@link #state()} has changed. */
     public final Event<NetworkAppCtrl> changed = new Event<>();
 
-    private final Node node;
+    private final Device device;
     private final Supplier<NetworkConfig> config;
     private final long lingerNanos;
 
@@ -48,11 +48,11 @@ public final class NetworkAppCtrl {
      * @param linger how long the network keeps running when it is not needed
      *               anymore, so it is not restarted for short interruptions
      */
-    public NetworkAppCtrl(Node node, Supplier<NetworkConfig> config, Duration linger) {
-        this.node = node;
+    public NetworkAppCtrl(Device device, Supplier<NetworkConfig> config, Duration linger) {
+        this.device = device;
         this.config = config;
         lingerNanos = linger.toNanos();
-        node.closing.addListener(ignored -> releaseAll());
+        device.closing.addListener(ignored -> releaseAll());
     }
 
     /**
@@ -61,7 +61,7 @@ public final class NetworkAppCtrl {
      * @param request identifies the request, using {@code equals}
      */
     public synchronized void request(Object request) {
-        if (!requests.add(request) || node.isClosed())
+        if (!requests.add(request) || device.isClosed())
             return;
         if (state == State.FAILED)
             restart = true;
@@ -76,7 +76,7 @@ public final class NetworkAppCtrl {
         }
     }
 
-    /** The node stops the network itself when it is closed. */
+    /** The device stops the network itself when it is closed. */
     private synchronized void releaseAll() {
         requests.clear();
         releasedAt = System.nanoTime() - lingerNanos;
@@ -86,7 +86,7 @@ public final class NetworkAppCtrl {
     /**
      * Starts the network again if it is needed, for example because the addresses
      * of
-     * this node have changed.
+     * this device have changed.
      */
     public synchronized void restart() {
         if (requests.isEmpty() && thread == null)
@@ -118,7 +118,7 @@ public final class NetworkAppCtrl {
                 restart = false;
             }
             // cannot be done while holding the lock, as it takes a while
-            node.stopNetwork();
+            device.stopNetwork();
             if (!start) {
                 synchronized (this) {
                     // could have been requested in the meantime
@@ -137,7 +137,7 @@ public final class NetworkAppCtrl {
             set(State.STARTING, null);
             changed.trigger(this);
             try {
-                node.startNetwork(config.get());
+                device.startNetwork(config.get());
                 set(State.RUNNING, null);
             } catch (RuntimeException e) {
                 LOG.warn("Could not start the network", e);

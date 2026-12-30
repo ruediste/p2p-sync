@@ -7,9 +7,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkAppCtrl;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
-import com.github.ruediste.p2psync.node.NetworkAppCtrl;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.sync.SyncWindowRules.Period;
 
 /**
@@ -38,7 +38,7 @@ public final class SyncWindowAppCtrl {
     }
 
     /**
-     * @param peers   the number of other nodes met
+     * @param peers   the number of other devices met
      * @param problem why nothing could be synchronized, {@code null} if there was
      *                no
      *                problem
@@ -50,7 +50,7 @@ public final class SyncWindowAppCtrl {
     /** For passing on the acknowledgments. */
     private static final long GRACE_NANOS = TimeUnit.SECONDS.toNanos(5);
 
-    private final Node node;
+    private final Device device;
     private final NetworkAppCtrl networkCtrl;
     private final Clock clock;
 
@@ -58,12 +58,12 @@ public final class SyncWindowAppCtrl {
     private boolean open;
     private boolean cancelled;
 
-    public SyncWindowAppCtrl(Node node, NetworkAppCtrl networkCtrl) {
-        this(node, networkCtrl, Clock.SYSTEM);
+    public SyncWindowAppCtrl(Device device, NetworkAppCtrl networkCtrl) {
+        this(device, networkCtrl, Clock.SYSTEM);
     }
 
-    SyncWindowAppCtrl(Node node, NetworkAppCtrl networkCtrl, Clock clock) {
-        this.node = node;
+    SyncWindowAppCtrl(Device device, NetworkAppCtrl networkCtrl, Clock clock) {
+        this.device = device;
         this.networkCtrl = networkCtrl;
         this.clock = clock;
     }
@@ -89,12 +89,12 @@ public final class SyncWindowAppCtrl {
         Set<PeerId> met = new HashSet<>();
         networkCtrl.request(this);
         try {
-            var current = node.network();
+            var current = device.network();
             // when it was running before, peers could be waiting for the next attempt
             if (current != null && current.syncCtrl != null)
                 current.syncCtrl.syncNow();
             awaitIdle(startNanos, limit, met);
-            var network = node.network();
+            var network = device.network();
             if (network != null && !isCancelled()) {
                 network.maintainLogNow();
                 pause(GRACE_NANOS);
@@ -113,9 +113,9 @@ public final class SyncWindowAppCtrl {
 
     private void awaitIdle(long start, Duration limit, Set<PeerId> met) throws InterruptedException {
         long lastTransfer = start;
-        while (!isCancelled() && node.blockedBy() == null) {
+        while (!isCancelled() && device.blockedBy() == null) {
             long now = clock.nanoTime();
-            var network = node.network();
+            var network = device.network();
             if (network != null) {
                 met.addAll(network.peers());
                 if (network.isTransferring())

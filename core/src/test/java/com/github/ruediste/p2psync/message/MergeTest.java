@@ -23,15 +23,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.DeviceState;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.NodeState;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
@@ -44,9 +44,9 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * Tests merging the operations of several nodes hosting the same user. There is
+ * Tests merging the operations of several devices hosting the same user. There is
  * no network: the operations are transferred directly between the sync units.
- * The state of the nodes is compared using a textual description of all
+ * The state of the devices is compared using a textual description of all
  * contacts, drafts and messages.
  */
 public class MergeTest {
@@ -58,13 +58,13 @@ public class MergeTest {
     private final List<Replica> replicas = new ArrayList<>();
     private UserId alice;
     private byte[] aliceKeyPair;
-    /** Messages of bob, which can be received by several nodes. */
+    /** Messages of bob, which can be received by several devices. */
     private final List<SignedMessage> bobsMessages = new ArrayList<>();
 
-    /** A node hosting alice. */
+    /** A device hosting alice. */
     private final class Replica {
         final String path;
-        Node node = new Node();
+        Device device = new Device();
         /** The merge in progress, if any. */
         UserSyncUnit.OperationMerger merger;
 
@@ -73,26 +73,26 @@ public class MergeTest {
         }
 
         /**
-         * @param joining whether the node only applies operations of others. It keeps
+         * @param joining whether the device only applies operations of others. It keeps
          *                all snapshots.
          */
         Replica(String name, boolean joining) {
             path = tempDir.resolve(name + ".db").toString();
-            node.start(path);
+            device.start(path);
             if (alice == null) {
-                alice = node.createUser("Alice");
-                aliceKeyPair = node.exportUserKeyPair(alice);
+                alice = device.createUser("Alice");
+                aliceKeyPair = device.exportUserKeyPair(alice);
                 for (int i = 0; i < 10; i++)
                     bobsMessages.add(SignedMessage.create(bobKey, i, alice, i, "message " + i, new byte[i * 1000]));
             } else if (joining)
-                node.importUserKeyPair(aliceKeyPair);
+                device.importUserKeyPair(aliceKeyPair);
             else
-                TestNodes.importAndJoin(node, aliceKeyPair, replicas.get(0).node);
+                TestDevices.importAndJoin(device, aliceKeyPair, replicas.get(0).device);
             replicas.add(this);
         }
 
         UserSyncUnit unit() {
-            return node.findAnyUserSyncUnit(alice);
+            return device.findAnyUserSyncUnit(alice);
         }
 
         MessageStore messages() {
@@ -100,24 +100,24 @@ public class MergeTest {
         }
 
         void restart() {
-            node.close();
+            device.close();
             merger = null;
-            node = new Node();
-            node.start(path);
+            device = new Device();
+            device.start(path);
         }
 
         /** Retrieves missing operations without merging them. */
         int retrieve(Replica source, int limit) {
-            return node.modify(() -> source.node.read(() -> TestSyncUnits.transfer(source.unit(), unit(), limit)));
+            return device.modify(() -> source.device.read(() -> TestSyncUnits.transfer(source.unit(), unit(), limit)));
         }
 
         void truncate(int maxOperations) {
-            node.modify(() -> unit().truncate(maxOperations));
+            device.modify(() -> unit().truncate(maxOperations));
         }
 
         boolean merge() {
             merger = null;
-            return node.modify(() -> TestSyncUnits.merge(unit()));
+            return device.modify(() -> TestSyncUnits.merge(unit()));
         }
 
         /**
@@ -127,7 +127,7 @@ public class MergeTest {
         boolean mergeNext(int maxOperations) {
             if (merger == null)
                 merger = unit().startMerge();
-            boolean more = node.modify(() -> merger.next(maxOperations));
+            boolean more = device.modify(() -> merger.next(maxOperations));
             if (!more)
                 merger = null;
             return more;
@@ -139,29 +139,29 @@ public class MergeTest {
         }
 
         FullGuid createContact(String firstName) {
-            return node.modify(() -> unit().contacts
+            return device.modify(() -> unit().contacts
                     .create(ContactProto.newBuilder().setFirstName(firstName).build()));
         }
 
         void updateContact(FullGuid id, ContactProto values) {
-            node.modify(() -> unit().contacts.update(id, values));
+            device.modify(() -> unit().contacts.update(id, values));
         }
 
         ContactProto contact(FullGuid id) {
-            return node.read(() -> unit().contacts.get(id).data());
+            return device.read(() -> unit().contacts.get(id).data());
         }
 
         String state() {
-            return node.read(this::describe);
+            return device.read(this::describe);
         }
 
-        /** Also describes the active nodes and their acknowledgments. */
-        String stateWithNodes() {
-            return node.read(() -> describe() + "\n" + TestSyncUnits.describeNodes(unit()));
+        /** Also describes the active devices and their acknowledgments. */
+        String stateWithDevices() {
+            return device.read(() -> describe() + "\n" + TestSyncUnits.describeDevices(unit()));
         }
 
         /**
-         * Describes the state. The order of the lines does not depend on the node-local
+         * Describes the state. The order of the lines does not depend on the device-local
          * short ids.
          */
         private String describe() {
@@ -202,22 +202,22 @@ public class MergeTest {
     }
 
     @AfterEach
-    void closeNodes() {
-        replicas.forEach(replica -> replica.node.close());
+    void closeDevices() {
+        replicas.forEach(replica -> replica.device.close());
     }
 
     private void checkStorage() {
         for (Replica replica : replicas) {
-            replica.node.close();
+            replica.device.close();
             var storage = new DataStorage();
-            new NodeState(storage); // registers the root handles required by the check
+            new DeviceState(storage); // registers the root handles required by the check
             var report = StorageCheck.check(storage, replica.path);
             assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
         }
     }
 
     private void receive(Replica replica, SignedMessage message, long time) {
-        replica.node.modify(() -> {
+        replica.device.modify(() -> {
             MessageStore store = replica.messages();
             if (store.receipt(message.key()) != null)
                 return;
@@ -240,10 +240,10 @@ public class MergeTest {
      * if there are no drafts.
      */
     private void change(Replica replica, Random random) throws Exception {
-        Node node = replica.node;
+        Device device = replica.device;
         MessageStore store = replica.messages();
-        var contacts = node.read(() -> replica.unit().contacts.list());
-        var drafts = node.read(() -> store.drafts.list(null, 1000));
+        var contacts = device.read(() -> replica.unit().contacts.list());
+        var drafts = device.read(() -> store.drafts.list(null, 1000));
         String text = "text " + "x".repeat(random.nextInt(4) == 0 ? 5000 : 10) + random.nextInt(1000);
         switch (random.nextInt(15)) {
             case 0 -> replica.createContact("name " + random.nextInt());
@@ -264,76 +264,76 @@ public class MergeTest {
             }
             case 3 -> {
                 if (contacts.size() > 5)
-                    node.modify(() -> replica.unit().contacts.delete(pick(random, contacts).id()));
+                    device.modify(() -> replica.unit().contacts.delete(pick(random, contacts).id()));
             }
-            case 4 -> node.drafts.create(alice, random.nextBoolean() ? bob : alice, text);
+            case 4 -> device.drafts.create(alice, random.nextBoolean() ? bob : alice, text);
             case 5, 6 -> {
                 if (!drafts.isEmpty())
-                    node.drafts.update(alice, pick(random, drafts).id(), random.nextBoolean() ? bob : alice, text);
+                    device.drafts.update(alice, pick(random, drafts).id(), random.nextBoolean() ? bob : alice, text);
             }
             case 7, 8 -> {
                 if (!drafts.isEmpty()) {
                     byte[] content = new byte[random.nextInt(10) == 0 ? 600_000 : random.nextInt(10_000)];
                     random.nextBytes(content);
                     Path file = Files.write(tempDir.resolve("file" + random.nextInt(3)), content);
-                    node.drafts.addFile(alice, pick(random, drafts).id(), file);
+                    device.drafts.addFile(alice, pick(random, drafts).id(), file);
                 }
             }
             case 9 -> {
                 var withAttachments = drafts.stream().filter(draft -> !draft.attachments().isEmpty()).toList();
                 if (!withAttachments.isEmpty()) {
                     var draft = pick(random, withAttachments);
-                    node.modify(
+                    device.modify(
                             () -> store.drafts.removeAttachment(draft.id(), pick(random, draft.attachments()).id()));
                 }
             }
             case 10 -> {
                 if (!drafts.isEmpty())
-                    node.modify(() -> store.drafts.delete(pick(random, drafts).id()));
+                    device.modify(() -> store.drafts.delete(pick(random, drafts).id()));
             }
             case 11 -> {
                 if (!drafts.isEmpty())
-                    TestMessages.send(node, alice, pick(random, drafts).id());
+                    TestMessages.send(device, alice, pick(random, drafts).id());
             }
-            case 13 -> node.modify(() -> {
+            case 13 -> device.modify(() -> {
                 if (replica.unit().needsAcknowledgment())
                     replica.unit().acknowledge(random.nextInt(1000));
             });
             case 12 -> receive(replica, pick(random, bobsMessages), random.nextInt(1000));
             default -> {
-                var inbox = node.read(() -> store.inbox(null, 1000));
-                var outbox = node.read(() -> store.outbox(null, 1000));
+                var inbox = device.read(() -> store.inbox(null, 1000));
+                var outbox = device.read(() -> store.outbox(null, 1000));
                 if (!inbox.isEmpty()) {
                     var key = pick(random, inbox).message().key();
                     if (random.nextBoolean())
-                        node.modify(() -> store.markRead(key));
+                        device.modify(() -> store.markRead(key));
                     else
-                        node.modify(() -> store.deleteInboxMessage(key));
+                        device.modify(() -> store.deleteInboxMessage(key));
                 }
                 if (!outbox.isEmpty()) {
                     var key = pick(random, outbox).key();
                     if (random.nextInt(3) > 0)
-                        node.modify(
+                        device.modify(
                                 () -> store.markDelivered(MessageReceipt.create(key, random.nextInt(1000), bobKey)));
                     else
-                        node.modify(() -> store.deleteOutgoingMessage(key.messageId()));
+                        device.modify(() -> store.deleteOutgoingMessage(key.messageId()));
                 }
             }
         }
     }
 
     /**
-     * Three nodes perform random changes. In between, they retrieve a random number
+     * Three devices perform random changes. In between, they retrieve a random number
      * of operations from each other, merge all or some of them or continue without
      * merging, and restart. In the end, all operations are exchanged in a different
-     * order for each node.
+     * order for each device.
      *
      * <p>
-     * Verifies that all nodes have the same state. A further node applies all
+     * Verifies that all devices have the same state. A further device applies all
      * operations one by one in their final order, thus without reverting. Its state
-     * after each operation has to match the snapshots of the other nodes: they must
-     * not be affected by later changes. The other nodes have removed their first
-     * snapshots, whereas this one keeps everything. Finally, a node joins using the
+     * after each operation has to match the snapshots of the other devices: they must
+     * not be affected by later changes. The other devices have removed their first
+     * snapshots, whereas this one keeps everything. Finally, a device joins using the
      * base snapshot of each of them, which might not contain all operations yet,
      * and
      * retrieves the remaining ones. It has to arrive at the same state.
@@ -368,49 +368,49 @@ public class MergeTest {
         }
 
         Replica first = replicas.get(0);
-        String expected = first.stateWithNodes();
+        String expected = first.stateWithDevices();
         assertTrue(expected.contains("acknowledged"));
         for (Replica replica : replicas)
-            assertEquals(expected, replica.stateWithNodes());
+            assertEquals(expected, replica.stateWithDevices());
 
         var sequential = new Replica("sequential", true);
         Map<TimestampP2P, String> states = new HashMap<>();
-        states.put(UserSyncUnit.INITIAL_SNAPSHOT, sequential.stateWithNodes());
+        states.put(UserSyncUnit.INITIAL_SNAPSHOT, sequential.stateWithDevices());
         for (var timestamp : TestSyncUnits.operations(first.unit())) {
             assertEquals(1, sequential.retrieve(first, 1));
             assertTrue(sequential.merge());
-            states.put(timestamp, sequential.stateWithNodes());
+            states.put(timestamp, sequential.stateWithDevices());
         }
-        assertEquals(expected, sequential.stateWithNodes());
+        assertEquals(expected, sequential.stateWithDevices());
         for (Replica replica : replicas) {
             var snapshots = TestSyncUnits.snapshots(replica.unit());
             assertEquals(replica == sequential, snapshots.contains(UserSyncUnit.INITIAL_SNAPSHOT));
             assertEquals(snapshots.get(0), replica.unit().baseSnapshot());
             for (var snapshot : snapshots)
                 assertEquals(states.get(snapshot),
-                        TestSyncUnits.readSnapshot(replica.unit(), snapshot, replica::stateWithNodes));
+                        TestSyncUnits.readSnapshot(replica.unit(), snapshot, replica::stateWithDevices));
         }
         for (Replica source : List.copyOf(replicas.subList(0, 3))) {
             var joined = new Replica("joined" + replicas.size(), true);
-            assertTrue(joined.node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joined.unit())));
-            assertEquals(states.get(source.unit().baseSnapshot()), joined.stateWithNodes());
+            assertTrue(joined.device.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joined.unit())));
+            assertEquals(states.get(source.unit().baseSnapshot()), joined.stateWithDevices());
             joined.restart();
-            assertEquals(states.get(source.unit().baseSnapshot()), joined.stateWithNodes());
+            assertEquals(states.get(source.unit().baseSnapshot()), joined.stateWithDevices());
             joined.sync(source);
-            assertEquals(expected, joined.stateWithNodes());
+            assertEquals(expected, joined.stateWithDevices());
             assertEquals(source.unit().receivedClocks(), joined.unit().receivedClocks());
         }
         checkStorage();
     }
 
     /**
-     * The same as {@link #randomConcurrentChangesConverge}, but the nodes also
+     * The same as {@link #randomConcurrentChangesConverge}, but the devices also
      * remove operations at random points, in steps of random size. Two further
-     * nodes
-     * join in the meantime, each using a single node. Verifies that a
-     * node never misses an operation which another one has removed, that all have
+     * devices
+     * join in the meantime, each using a single device. Verifies that a
+     * device never misses an operation which another one has removed, that all have
      * the
-     * same state in the end, and that a node can join using each of them.
+     * same state in the end, and that a device can join using each of them.
      */
     @Tag("integration")
     @ParameterizedTest
@@ -424,11 +424,11 @@ public class MergeTest {
             if (i == 200 || i == 400) {
                 Replica source = pick(random, replicas);
                 var joining = new Replica("joining" + i, true);
-                source.node.modify(() -> source.unit().addParticipant(joining.unit().participantId, "joining", alice));
-                assertTrue(joining.node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joining.unit())));
+                source.device.modify(() -> source.unit().addParticipant(joining.unit().participantId, "joining", alice));
+                assertTrue(joining.device.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joining.unit())));
                 assertFalse(source.unit().isTruncatedAfter(joining.unit().receivedClocks()));
                 joining.sync(source);
-                joining.node.modify(() -> joining.unit().completeJoining());
+                joining.device.modify(() -> joining.unit().completeJoining());
             }
             Replica replica = pick(random, replicas);
             switch (random.nextInt(20)) {
@@ -457,16 +457,16 @@ public class MergeTest {
             for (int i = 0; i < replicas.size(); i++)
                 target.sync(replicas.get((replicas.indexOf(target) + i) % replicas.size()));
         }
-        String expected = replicas.get(0).stateWithNodes();
+        String expected = replicas.get(0).stateWithDevices();
         for (Replica source : List.copyOf(replicas)) {
-            assertEquals(expected, source.stateWithNodes());
+            assertEquals(expected, source.stateWithDevices());
             source.truncate(Integer.MAX_VALUE);
-            assertEquals(expected, source.stateWithNodes());
+            assertEquals(expected, source.stateWithDevices());
             var joined = new Replica("joined" + replicas.size(), true);
-            assertTrue(joined.node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joined.unit())));
+            assertTrue(joined.device.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joined.unit())));
             assertFalse(source.unit().isTruncatedAfter(joined.unit().receivedClocks()));
             joined.sync(source);
-            assertEquals(expected, joined.stateWithNodes());
+            assertEquals(expected, joined.stateWithDevices());
         }
         checkStorage();
     }
@@ -476,9 +476,9 @@ public class MergeTest {
     // ------------------------------------------------------------------
 
     /**
-     * Two nodes change different fields and the same field of a contact, and link
+     * Two devices change different fields and the same field of a contact, and link
      * two contacts to the same user. Verifies that the changes of different fields
-     * survive, and that the same one of the conflicting changes wins on both nodes.
+     * survive, and that the same one of the conflicting changes wins on both devices.
      */
     @Test
     void concurrentContactChangesAreMerged() {
@@ -496,7 +496,7 @@ public class MergeTest {
         b.sync(a);
 
         assertEquals(a.state(), b.state());
-        // the first change of both nodes has the same clock value, so the participant id
+        // the first change of both devices has the same clock value, so the participant id
         // decides
         String notes = a.unit().participantId.compareTo(b.unit().participantId) > 0 ? "a" : "b";
         assertEquals(
@@ -507,8 +507,8 @@ public class MergeTest {
     }
 
     /**
-     * A draft with a file is sent on one node, while the other one removes the
-     * file, or deletes the draft, or sends it too. The other node performs more
+     * A draft with a file is sent on one device, while the other one removes the
+     * file, or deletes the draft, or sends it too. The other device performs more
      * changes before, so its operation is later, or the other way round. Verifies
      * that the message is sent exactly once with the file, and that the draft is
      * gone.
@@ -519,36 +519,36 @@ public class MergeTest {
         var b = new Replica("b");
         for (boolean sentLater : new boolean[] { false, true }) {
             for (String change : List.of("remove", "delete", "send")) {
-                FullGuid draft = a.node.drafts.create(alice, bob, "text");
-                FullGuid file = a.node.drafts.addFile(alice, draft,
+                FullGuid draft = a.device.drafts.create(alice, bob, "text");
+                FullGuid file = a.device.drafts.addFile(alice, draft,
                         Files.write(tempDir.resolve("file"), new byte[5000]));
                 b.sync(a);
                 (sentLater ? a : b).createContact("advances the clock");
 
-                Message message = TestMessages.send(a.node, alice, draft);
+                Message message = TestMessages.send(a.device, alice, draft);
                 switch (change) {
-                    case "remove" -> b.node.modify(() -> b.messages().drafts.removeAttachment(draft, file));
-                    case "delete" -> b.node.modify(() -> b.messages().drafts.delete(draft));
-                    default -> TestMessages.send(b.node, alice, draft);
+                    case "remove" -> b.device.modify(() -> b.messages().drafts.removeAttachment(draft, file));
+                    case "delete" -> b.device.modify(() -> b.messages().drafts.delete(draft));
+                    default -> TestMessages.send(b.device, alice, draft);
                 }
                 a.sync(b);
                 b.sync(a);
 
                 assertEquals(a.state(), b.state());
-                assertEquals(List.of(), b.node.read(() -> b.messages().drafts.list(null, 10)));
-                var outbox = b.node.read(() -> b.messages().outbox(null, 10));
+                assertEquals(List.of(), b.device.read(() -> b.messages().drafts.list(null, 10)));
+                var outbox = b.device.read(() -> b.messages().outbox(null, 10));
                 assertEquals(List.of(draft), outbox.stream().map(m -> m.key().messageId()).toList());
                 assertEquals(message.attachments(), outbox.get(0).attachments());
                 assertEquals(5000,
-                        b.node.read(() -> b.messages().contentLength(MessageBox.OUTGOING, message.key(), 2)));
-                b.node.modify(() -> b.messages().deleteOutgoingMessage(draft));
+                        b.device.read(() -> b.messages().contentLength(MessageBox.OUTGOING, message.key(), 2)));
+                b.device.modify(() -> b.messages().deleteOutgoingMessage(draft));
                 a.sync(b);
             }
         }
     }
 
     private int storedAttachments(Replica replica) {
-        return replica.node.read(() -> {
+        return replica.device.read(() -> {
             int[] count = { 0 };
             replica.messages().drafts.attachments.forEach(key -> count[0]++);
             return count[0];
@@ -556,14 +556,14 @@ public class MergeTest {
     }
 
     private void acknowledge(Replica replica) {
-        replica.node.modify(() -> replica.unit().acknowledge(0));
+        replica.device.modify(() -> replica.unit().acknowledge(0));
     }
 
     /**
-     * One of three nodes removes a file from a draft or deletes the draft, and
+     * One of three devices removes a file from a draft or deletes the draft, and
      * another one acknowledges this. The third one does not know it yet, adds
      * another file and sends the draft or not. Verifies that the content remains
-     * available for the message, and that it is removed from all nodes once the
+     * available for the message, and that it is removed from all devices once the
      * third one has acknowledged the removal too.
      */
     @Test
@@ -576,11 +576,11 @@ public class MergeTest {
         Path path = Files.write(tempDir.resolve("file"), new byte[5000]);
         for (boolean send : new boolean[] { false, true }) {
             for (boolean delete : new boolean[] { false, true }) {
-                FullGuid draft = a.node.drafts.create(alice, bob, "text");
-                FullGuid file = a.node.drafts.addFile(alice, draft, path);
+                FullGuid draft = a.device.drafts.create(alice, bob, "text");
+                FullGuid file = a.device.drafts.addFile(alice, draft, path);
                 b.sync(a);
                 c.sync(a);
-                a.node.modify(() -> {
+                a.device.modify(() -> {
                     if (delete)
                         a.messages().drafts.delete(draft);
                     else
@@ -591,13 +591,13 @@ public class MergeTest {
                 a.sync(b);
                 assertEquals(1, storedAttachments(a));
 
-                c.node.drafts.addFile(alice, draft, path);
+                c.device.drafts.addFile(alice, draft, path);
                 if (send)
-                    TestMessages.send(c.node, alice, draft);
+                    TestMessages.send(c.device, alice, draft);
                 b.sync(c);
                 a.sync(b);
                 assertEquals(send ? 0 : 2, storedAttachments(a));
-                assertEquals(send ? 1 : 0, a.node.read(() -> a.messages().outbox(null, 10)).size());
+                assertEquals(send ? 1 : 0, a.device.read(() -> a.messages().outbox(null, 10)).size());
 
                 c.sync(b);
                 acknowledge(c);
@@ -605,12 +605,12 @@ public class MergeTest {
                 b.sync(c);
                 // the file added to the existing draft remains
                 assertEquals(send || delete ? 0 : 1, storedAttachments(a));
-                assertFalse(a.node.read(() -> a.messages().drafts.removals.iterator().hasNext()));
-                assertFalse(a.node.read(() -> a.messages().drafts.deleted.iterator().hasNext()));
+                assertFalse(a.device.read(() -> a.messages().drafts.removals.iterator().hasNext()));
+                assertFalse(a.device.read(() -> a.messages().drafts.deleted.iterator().hasNext()));
                 assertEquals(a.state(), b.state());
                 assertEquals(a.state(), c.state());
 
-                a.node.modify(() -> {
+                a.device.modify(() -> {
                     a.messages().drafts.delete(draft);
                     a.messages().deleteOutgoingMessage(draft);
                 });
@@ -629,7 +629,7 @@ public class MergeTest {
     }
 
     /**
-     * The same message is received by two nodes, and read or deleted by one of
+     * The same message is received by two devices, and read or deleted by one of
      * them. Verifies that it is in the inbox once with the time of the earlier
      * operation, and that the change is applied on both.
      */
@@ -644,11 +644,11 @@ public class MergeTest {
         a.sync(b);
         b.sync(a);
         assertEquals(List.of(100L),
-                b.node.read(() -> b.messages().inbox(null, 10).stream().map(InboxMessage::receivedAtMillis).toList()));
+                b.device.read(() -> b.messages().inbox(null, 10).stream().map(InboxMessage::receivedAtMillis).toList()));
         assertEquals(1, b.messages().unreadCount());
 
-        b.node.modify(() -> b.messages().markRead(key));
-        a.node.modify(() -> a.messages().deleteInboxMessage(key));
+        b.device.modify(() -> b.messages().markRead(key));
+        a.device.modify(() -> a.messages().deleteInboxMessage(key));
         a.sync(b);
         b.sync(a);
         assertEquals(a.state(), b.state());
@@ -661,7 +661,7 @@ public class MergeTest {
     // ------------------------------------------------------------------
 
     /**
-     * Restarts a node after receiving a part of an operation, after completing it,
+     * Restarts a device after receiving a part of an operation, after completing it,
      * and after merging it. Verifies that the state only changes by merging, that
      * an incomplete operation is not merged, and that a local operation recorded in
      * between is later than the received one.
@@ -671,18 +671,18 @@ public class MergeTest {
         var a = new Replica("a");
         var b = new Replica("b");
         int known = TestSyncUnits.operations(a.unit()).size();
-        a.node.drafts.create(alice, bob, "x".repeat(10_000));
+        a.device.drafts.create(alice, bob, "x".repeat(10_000));
         a.createContact("Contact");
         b.createContact("Local");
         String before = b.state();
         var operations = TestSyncUnits.operations(a.unit());
         var timestamps = operations.subList(known, operations.size());
 
-        b.node.modify(() -> TestSyncUnits.transfer(a.unit(), b.unit(), timestamps.get(0)));
+        b.device.modify(() -> TestSyncUnits.transfer(a.unit(), b.unit(), timestamps.get(0)));
         b.restart();
         assertFalse(b.merge());
         assertEquals(before, b.state());
-        b.node.modify(() -> TestSyncUnits.completeReceive(b.unit(), timestamps.get(0)));
+        b.device.modify(() -> TestSyncUnits.completeReceive(b.unit(), timestamps.get(0)));
         b.retrieve(a, Integer.MAX_VALUE);
         b.restart();
         assertEquals(before, b.state());
@@ -705,7 +705,7 @@ public class MergeTest {
 
     /**
      * Records and receives operations exceeding the maximum size. Verifies that
-     * both are rejected before anything is changed, as the nodes are not blocked,
+     * both are rejected before anything is changed, as the devices are not blocked,
      * and that a slightly smaller operation is accepted by both.
      */
     @Test
@@ -714,12 +714,12 @@ public class MergeTest {
         var b = new Replica("b");
         // malformed operations have no effect, but are part of the log
         var tooLarge = operation(OperationList.MAX_OBJECT_BYTES);
-        assertThrows(IllegalArgumentException.class, () -> a.node.modify(() -> a.unit().record(tooLarge)));
-        assertThrows(IllegalArgumentException.class, () -> b.node.modify(() -> b.unit()
+        assertThrows(IllegalArgumentException.class, () -> a.device.modify(() -> a.unit().record(tooLarge)));
+        assertThrows(IllegalArgumentException.class, () -> b.device.modify(() -> b.unit()
                 .receive(new TimestampP2P(100, a.unit().participantId), 0, 0, tooLarge.toByteArray())));
-        assertEquals(2, TestSyncUnits.operations(a.unit()).size()); // adding the nodes
+        assertEquals(2, TestSyncUnits.operations(a.unit()).size()); // adding the devices
 
-        a.node.modify(() -> a.unit().record(operation(OperationList.MAX_OBJECT_BYTES - 2000)));
+        a.device.modify(() -> a.unit().record(operation(OperationList.MAX_OBJECT_BYTES - 2000)));
         assertEquals(1, b.retrieve(a, Integer.MAX_VALUE));
         assertTrue(b.merge());
     }
@@ -746,14 +746,14 @@ public class MergeTest {
         byte[] data = a.unit().operations.log.read(timestamp, 0, 0, Integer.MAX_VALUE);
 
         for (long clock : new long[] { -1, 0, Long.MAX_VALUE })
-            assertThrows(IllegalArgumentException.class, () -> b.node.modify(
+            assertThrows(IllegalArgumentException.class, () -> b.device.modify(
                     () -> b.unit().receive(new TimestampP2P(clock, timestamp.participantId()), 0, 0, data)));
         assertThrows(IllegalArgumentException.class,
-                () -> a.node.modify(() -> a.unit().receive(timestamp, 0, 0, data)));
+                () -> a.device.modify(() -> a.unit().receive(timestamp, 0, 0, data)));
 
         var moved = new TimestampP2P(timestamp.counter(), ParticipantId.generate());
         byte[] garbage = "garbage".getBytes(StandardCharsets.UTF_8);
-        b.node.modify(() -> {
+        b.device.modify(() -> {
             b.unit().receive(moved, 0, 0, data);
             assertFalse(TestSyncUnits.completeReceive(b.unit(), moved));
             b.unit().receive(timestamp, 0, 0, garbage);
@@ -770,8 +770,8 @@ public class MergeTest {
     }
 
     /**
-     * Creates contacts on one node in a single modification, which creates several
-     * snapshots. Then merges a contact created early on another node, which reverts
+     * Creates contacts on one device in a single modification, which creates several
+     * snapshots. Then merges a contact created early on another device, which reverts
      * to the initial snapshot, and one created later, which reverts to another one.
      * Verifies that each snapshot contains exactly the contacts created up to its
      * timestamp, thus is not modified by the following operations, and that the
@@ -783,7 +783,7 @@ public class MergeTest {
         var b = new Replica("b");
         String notes = "n".repeat(1000); // so the snapshots consist of several blocks
         b.createContact("early");
-        a.node.modify(() -> {
+        a.device.modify(() -> {
             for (int i = 0; i < 250; i++)
                 a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).setNotes(notes).build());
         });
@@ -806,7 +806,7 @@ public class MergeTest {
     /**
      * Merges an operation from far back in several steps. In between, further
      * contacts are created locally, an even earlier operation is received, and the
-     * node is restarted. Verifies that only the local changes are visible until the
+     * device is restarted. Verifies that only the local changes are visible until the
      * last step, that all contacts are present afterwards, and that the snapshots
      * and the storage are consistent.
      */
@@ -816,11 +816,11 @@ public class MergeTest {
         var b = new Replica("b");
         var c = new Replica("c");
         c.createContact("c1");
-        b.node.modify(() -> {
+        b.device.modify(() -> {
             for (int i = 0; i < 150; i++)
                 b.unit().contacts.create(ContactProto.newBuilder().setFirstName("b" + i).build());
         });
-        a.node.modify(() -> {
+        a.device.modify(() -> {
             for (int i = 0; i < 450; i++)
                 a.unit().contacts.create(ContactProto.newBuilder().setFirstName("a" + i).build());
         });
@@ -835,7 +835,7 @@ public class MergeTest {
         a.retrieve(c, Integer.MAX_VALUE);
         assertTrue(a.mergeNext(1));
         // creates a snapshot of the state before the merge, which must not be kept
-        a.node.modify(() -> {
+        a.device.modify(() -> {
             for (int i = 0; i < 120; i++)
                 a.unit().contacts.create(ContactProto.newBuilder().setFirstName("d" + i).build());
         });
@@ -864,7 +864,7 @@ public class MergeTest {
 
     /**
      * Starts another merge while operations are being replayed. Verifies that the
-     * first one cannot be continued without blocking the node, that the second one
+     * first one cannot be continued without blocking the device, that the second one
      * includes all operations, and that it cannot be continued after it has been
      * completed.
      */
@@ -873,17 +873,17 @@ public class MergeTest {
         var a = new Replica("a");
         var b = new Replica("b");
         b.createContact("early");
-        a.node.modify(() -> {
+        a.device.modify(() -> {
             for (int i = 0; i < 250; i++)
                 a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
         });
         a.retrieve(b, 1);
         var first = a.unit().startMerge();
-        assertTrue(a.node.modify(() -> first.next(100)));
+        assertTrue(a.device.modify(() -> first.next(100)));
         var second = a.unit().startMerge();
-        assertThrows(IllegalStateException.class, () -> a.node.modify(() -> first.next(100)));
-        assertFalse(a.node.modify(() -> second.next(1000)));
-        assertThrows(IllegalStateException.class, () -> a.node.modify(() -> second.next(100)));
+        assertThrows(IllegalStateException.class, () -> a.device.modify(() -> first.next(100)));
+        assertFalse(a.device.modify(() -> second.next(1000)));
+        assertThrows(IllegalStateException.class, () -> a.device.modify(() -> second.next(100)));
         checkSnapshots(a, 251);
         checkStorage();
     }
@@ -906,11 +906,11 @@ public class MergeTest {
     // ------------------------------------------------------------------
 
     /**
-     * A node creates contacts which are received and acknowledged by another one.
-     * Verifies that the base snapshot of each node contains all operations, without
-     * any earlier snapshots, as soon as the node knows that the other one has them,
-     * but not before. Then a third node joins through the second one. Verifies that
-     * the first node still accepts its operations, although the third node has not
+     * A device creates contacts which are received and acknowledged by another one.
+     * Verifies that the base snapshot of each device contains all operations, without
+     * any earlier snapshots, as soon as the device knows that the other one has them,
+     * but not before. Then a third device joins through the second one. Verifies that
+     * the first device still accepts its operations, although the third device has not
      * acknowledged anything.
      */
     @Test
@@ -927,7 +927,7 @@ public class MergeTest {
         a.sync(b);
         assertEquals(initial, a.unit().baseSnapshot());
 
-        b.node.modify(() -> b.unit().acknowledge(1));
+        b.device.modify(() -> b.unit().acknowledge(1));
         var acknowledgment = TestSyncUnits.operations(b.unit()).getLast();
         a.sync(b);
         assertEquals(List.of(acknowledgment), TestSyncUnits.snapshots(a.unit()));
@@ -936,9 +936,9 @@ public class MergeTest {
         checkSnapshots(a, 5);
 
         var c = new Replica("c", true);
-        b.node.modify(() -> b.unit().addParticipant(c.unit().participantId, "c", alice));
+        b.device.modify(() -> b.unit().addParticipant(c.unit().participantId, "c", alice));
         c.sync(b);
-        c.node.modify(() -> c.unit().completeJoining());
+        c.device.modify(() -> c.unit().completeJoining());
         for (int i = 0; i < 120; i++)
             a.createContact("concurrent");
         c.createContact("c");
@@ -948,19 +948,19 @@ public class MergeTest {
         checkSnapshots(a, 126);
         b.sync(a);
         c.sync(a);
-        assertEquals(a.stateWithNodes(), b.stateWithNodes());
-        assertEquals(a.stateWithNodes(), c.stateWithNodes());
+        assertEquals(a.stateWithDevices(), b.stateWithDevices());
+        assertEquals(a.stateWithDevices(), c.stateWithDevices());
         checkStorage();
     }
 
     /**
-     * A single node records many operations. Verifies that the base snapshot
-     * advances with each snapshot, as no other node can author earlier operations.
+     * A single device records many operations. Verifies that the base snapshot
+     * advances with each snapshot, as no other device can author earlier operations.
      */
     @Test
-    void singleNodeKeepsOnlyLatestSnapshot() {
+    void singleDeviceKeepsOnlyLatestSnapshot() {
         var a = new Replica("a");
-        a.node.modify(() -> {
+        a.device.modify(() -> {
             for (int i = 0; i < 250; i++)
                 a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
         });
@@ -973,7 +973,7 @@ public class MergeTest {
     /**
      * Receives operations of an unknown author which are not after the base
      * snapshot, or partially before the base snapshot has advanced. Verifies that
-     * they are rejected or removed, and that the node is not blocked and continues
+     * they are rejected or removed, and that the device is not blocked and continues
      * to merge.
      */
     @Test
@@ -981,7 +981,7 @@ public class MergeTest {
         var a = new Replica("a");
         var b = new Replica("b");
         var early = new TimestampP2P(b.unit().baseSnapshot().counter() + 1, ParticipantId.generate());
-        b.node.modify(() -> b.unit().receive(early, 0, 0, new byte[10]));
+        b.device.modify(() -> b.unit().receive(early, 0, 0, new byte[10]));
         assertEquals(1, b.unit().incompleteOperations().size());
         for (int i = 0; i < 5; i++)
             a.createContact("" + i);
@@ -990,7 +990,7 @@ public class MergeTest {
         assertEquals(Map.of(), b.unit().incompleteOperations());
         assertFalse(b.unit().canReceive(early));
         assertThrows(IllegalArgumentException.class,
-                () -> b.node.modify(() -> b.unit().receive(early, 0, 0, new byte[10])));
+                () -> b.device.modify(() -> b.unit().receive(early, 0, 0, new byte[10])));
 
         a.createContact("later");
         b.sync(a);
@@ -1018,7 +1018,7 @@ public class MergeTest {
         new Replica("b"); // has not acknowledged anything, so the base snapshot is kept
         long base = a.unit().baseSnapshot().counter();
         var id = a.createContact("Contact");
-        a.node.modify(() -> {
+        a.device.modify(() -> {
             for (int i = 0; i < 1000; i++)
                 a.unit().contacts.update(id, ContactProto.newBuilder().setFirstName("" + i).build());
         });
@@ -1036,9 +1036,9 @@ public class MergeTest {
     // ------------------------------------------------------------------
 
     /**
-     * Transfers a snapshot to a joining node. Verifies that all values of the state
+     * Transfers a snapshot to a joining device. Verifies that all values of the state
      * which are not contained in a tree are restored. Each of them has to be set on
-     * the supplying node, so this fails if a value is added which is neither
+     * the supplying device, so this fails if a value is added which is neither
      * covered
      * by this test nor restored.
      */
@@ -1051,8 +1051,8 @@ public class MergeTest {
         assertTrue(values.stream().allMatch(value -> value.matches(".*[^0].*")), "Not set: " + values);
 
         var b = new Replica("b", true);
-        a.node.modify(() -> a.unit().addParticipant(b.unit().participantId, "b", alice));
-        assertTrue(b.node.modify(() -> TestSyncUnits.transferSnapshot(a.unit(), b.unit())));
+        a.device.modify(() -> a.unit().addParticipant(b.unit().participantId, "b", alice));
+        assertTrue(b.device.modify(() -> TestSyncUnits.transferSnapshot(a.unit(), b.unit())));
         assertEquals(values, TestSyncUnits.plainStateValues(b.unit()));
     }
 

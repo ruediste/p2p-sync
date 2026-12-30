@@ -21,7 +21,7 @@ import com.github.ruediste.p2psync.sync.DataPart;
 final class FolderOperations {
     /**
      * Limits the size of an operation object, and the time needed to apply it while
-     * holding the node lock.
+     * holding the device lock.
      */
     static final int MAX_RANGES = 10_000;
 

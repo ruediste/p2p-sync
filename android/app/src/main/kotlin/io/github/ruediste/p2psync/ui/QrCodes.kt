@@ -68,7 +68,7 @@ fun UserCodeDialog(user: UserId, name: String, onDismiss: () -> Unit) {
     var code by remember { mutableStateOf<Array<BooleanArray>?>(null) }
     LaunchedEffect(user) {
         try {
-            code = withContext(Dispatchers.IO) { UserQrCode.create(ui.node.exportUserKeyPair(user)) }
+            code = withContext(Dispatchers.IO) { UserQrCode.create(ui.device.exportUserKeyPair(user)) }
         } catch (e: RuntimeException) {
             ui.message(ui.text(R.string.show_code_failed) + ": " + e.message)
             onDismiss()

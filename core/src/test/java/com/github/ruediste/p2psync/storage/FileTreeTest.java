@@ -168,7 +168,7 @@ class FileTreeTest {
     }
 
     /**
-     * Removes each entry of the tree in turn, as if another node had not transferred
+     * Removes each entry of the tree in turn, as if another device had not transferred
      * it. The check of the other entries has to notice it.
      */
     @Test

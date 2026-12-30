@@ -10,18 +10,18 @@ import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.DeviceNetwork;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.NodeNetwork;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
- * Delivers pending messages to nodes hosting the recipients, see
+ * Delivers pending messages to devices hosting the recipients, see
  * {@code doc/messages.md}. {@link MessageDeliveryAppCtrl} decides when this
- * happens. None of the methods may be called while holding the node lock.
+ * happens. None of the methods may be called while holding the device lock.
  */
 public final class MessageDeliveryService {
     private static final Logger LOG = LoggerFactory.getLogger(MessageDeliveryService.class);
@@ -34,19 +34,19 @@ public final class MessageDeliveryService {
 
         void delivered(Message message);
 
-        /** The message could not be handed over to a node hosting the recipient. */
+        /** The message could not be handed over to a device hosting the recipient. */
         void failed(Message message, String reason);
     }
 
-    private final Node node;
-    private final NodeNetwork network;
+    private final Device device;
+    private final DeviceNetwork network;
     private final MessageReceptionService reception;
     private final UserProofProtocol userProofs;
     private final MessageProtocol protocol;
 
-    public MessageDeliveryService(Node node, NodeNetwork network, MessageReceptionService reception,
+    public MessageDeliveryService(Device device, DeviceNetwork network, MessageReceptionService reception,
             UserProofProtocol userProofs, MessageProtocol protocol) {
-        this.node = node;
+        this.device = device;
         this.network = network;
         this.reception = reception;
         this.userProofs = userProofs;
@@ -54,9 +54,9 @@ public final class MessageDeliveryService {
     }
 
     /**
-     * The recipients of the pending messages of all users of the node. Only they
+     * The recipients of the pending messages of all users of the device. Only they
      * are kept in memory, the messages are processed one by one. Messages to users
-     * of this node are delivered at once instead.
+     * of this device are delivered at once instead.
      */
     Set<UserId> pendingRecipients(Progress progress) {
         var result = new HashSet<UserId>();
@@ -153,27 +153,27 @@ public final class MessageDeliveryService {
     }
 
     /**
-     * Processes the messages which have to be delivered to other nodes, of all
+     * Processes the messages which have to be delivered to other devices, of all
      * users. The oldest messages of each user come first. Those to users of this
-     * node are delivered at once instead. The node lock is not held while calling
+     * device are delivered at once instead. The device lock is not held while calling
      * the action, so messages can be modified, and might have been deleted already.
      *
      * @param action returns false to stop
      */
     void forEachPendingMessage(Predicate<Message> action) {
-        for (UserId user : node.read(() -> node.userSyncUnits().map(unit -> unit.owner).toList())) {
+        for (UserId user : device.read(() -> device.userSyncUnits().map(unit -> unit.owner).toList())) {
             MessageCursor last = null;
             List<Message> page;
             do {
                 MessageCursor after = last;
-                page = node.read(() -> {
-                    UserSyncUnit unit = node.findUserSyncUnit(user);
+                page = device.read(() -> {
+                    UserSyncUnit unit = device.findUserSyncUnit(user);
                     // the user might have been removed
                     return unit == null ? List.of() : unit.messages.oldestOutbox(after, PENDING_PAGE_SIZE);
                 });
                 for (Message message : page) {
                     last = MessageCursor.of(message);
-                    if (node.read(() -> node.findUserSyncUnit(message.recipient()) == null)) {
+                    if (device.read(() -> device.findUserSyncUnit(message.recipient()) == null)) {
                         if (!action.test(message))
                             return;
                         continue;
@@ -184,10 +184,10 @@ public final class MessageDeliveryService {
         }
     }
 
-    /** Records the receipt for a message sent by a user of this node. */
+    /** Records the receipt for a message sent by a user of this device. */
     private void markDelivered(MessageReceipt receipt) {
-        node.modify(() -> {
-            UserSyncUnit unit = node.findUserSyncUnit(receipt.key().sender());
+        device.modify(() -> {
+            UserSyncUnit unit = device.findUserSyncUnit(receipt.key().sender());
             if (unit != null)
                 unit.messages.markDelivered(receipt);
         });

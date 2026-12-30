@@ -11,12 +11,12 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.function.Function;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.folder.FolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
 
@@ -24,14 +24,14 @@ import com.google.protobuf.ByteString;
  * Writes the texts and files of drafts, see {@code doc/messages.md}. Changes
  * without such content are made by the methods of {@link DraftStore}. Drafts
  * are sent by {@link MessageService#sendDraft}. None of the methods may be
- * called while holding the node lock.
+ * called while holding the device lock.
  */
 public final class DraftService {
-    private final Node node;
+    private final Device device;
     private final PartialMessageService partialMessages;
 
-    public DraftService(Node node, PartialMessageService partialMessages) {
-        this.node = node;
+    public DraftService(Device device, PartialMessageService partialMessages) {
+        this.device = device;
         this.partialMessages = partialMessages;
     }
 
@@ -59,9 +59,9 @@ public final class DraftService {
         if (!draft.text().equals(DataPart.of(text.getBytes(StandardCharsets.UTF_8))))
             record(owner, id, content -> DraftOperations.update(id, recipientChanged, recipient, content), text);
         else if (recipientChanged)
-            node.modify(() -> {
-                node.userSyncUnit(owner).messages.drafts.require(id);
-                node.userSyncUnit(owner).messages.drafts
+            device.modify(() -> {
+                device.userSyncUnit(owner).messages.drafts.require(id);
+                device.userSyncUnit(owner).messages.drafts
                         .record(DraftOperations.update(id, true, recipient, null), null);
             });
     }
@@ -129,7 +129,7 @@ public final class DraftService {
      * @throws IllegalArgumentException if the draft has too many attachments
      */
     public FullGuid addInvite(UserId owner, FullGuid draftId, FolderInvite invite) {
-        return node.modify(() -> node.userSyncUnit(owner).messages.drafts.addAttachment(draftId,
+        return device.modify(() -> device.userSyncUnit(owner).messages.drafts.addAttachment(draftId,
                 new InviteAttachment(invite)));
     }
 
@@ -155,8 +155,8 @@ public final class DraftService {
         MessageKey partial = partialMessages.nextKey(owner);
         try {
             DataPart content = partialMessages.copy(owner, partial, 1, data, length, name);
-            node.modify(() -> {
-                DraftStore drafts = node.userSyncUnit(owner).messages.drafts;
+            device.modify(() -> {
+                DraftStore drafts = device.userSyncUnit(owner).messages.drafts;
                 if (draftId != null)
                     drafts.require(draftId);
                 drafts.record(operation.apply(content), partial);
@@ -171,10 +171,10 @@ public final class DraftService {
     }
 
     private <T> T read(UserId owner, Function<MessageStore, T> reader) {
-        return node.read(() -> reader.apply(node.userSyncUnit(owner).messages));
+        return device.read(() -> reader.apply(device.userSyncUnit(owner).messages));
     }
 
     private <T> T modify(UserId owner, Function<MessageStore, T> modification) {
-        return node.modifySilently(() -> modification.apply(node.userSyncUnit(owner).messages));
+        return device.modifySilently(() -> modification.apply(device.userSyncUnit(owner).messages));
     }
 }

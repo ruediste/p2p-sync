@@ -22,7 +22,7 @@ import com.github.ruediste.p2psync.user.UserActions;
 
 /**
  * Manages the shared folders of the current user: creates, renames and removes
- * them, and selects which are downloaded to this node. Shows how the
+ * them, and selects which are downloaded to this device. Shows how the
  * synchronization is going, and the files of a folder, see
  * {@link FolderBrowser}.
  */
@@ -33,7 +33,7 @@ public final class FoldersPage extends Page {
 
     private final UserActions actions;
     private final FolderMountAppCtrl folderMount;
-    private final JCheckBox onlySelected = new JCheckBox("Only download the selected folders to this node");
+    private final JCheckBox onlySelected = new JCheckBox("Only download the selected folders to this device");
     private final JTextField newName = Theme.textField(24);
     private final JTextField mountPath = Theme.textField(32);
     private final JButton mount = Theme.secondaryButton("");
@@ -52,7 +52,7 @@ public final class FoldersPage extends Page {
     private boolean shownOnlySelected;
 
     public FoldersPage(UserActions actions, FolderMountAppCtrl folderMount) {
-        super(NAME, "Folders", "The shared folders of the current user. Their files are the same on all nodes "
+        super(NAME, "Folders", "The shared folders of the current user. Their files are the same on all devices "
                 + "of the user on which they are downloaded.");
         this.actions = actions;
         this.folderMount = folderMount;
@@ -62,7 +62,7 @@ public final class FoldersPage extends Page {
         onlySelected.setFont(Theme.BODY);
         onlySelected.setOpaque(false);
         onlySelected.addActionListener(event -> run("Could not change the setting",
-                () -> actions.node.folders.setOnlySelected(onlySelected.isSelected())));
+                () -> actions.device.folders.setOnlySelected(onlySelected.isSelected())));
         content.add(left(onlySelected));
         content.add(Box.createVerticalStrut(12));
         content.add(left(foldersPanel));
@@ -88,7 +88,7 @@ public final class FoldersPage extends Page {
                 .orElse(Path.of(System.getProperty("user.home"), "p2p-sync")).toString());
         mount.setName("mountFolders");
         mount.addActionListener(event -> changeMount());
-        content.add(left(Theme.formField("Empty directory in which the folders of all users of this node appear",
+        content.add(left(Theme.formField("Empty directory in which the folders of all users of this device appear",
                 UserActions.row(mountPath, mount))));
         content.add(Box.createVerticalStrut(6));
         mountStatus.setName("mountStatus");
@@ -146,7 +146,7 @@ public final class FoldersPage extends Page {
     private void create() {
         UserId user = actions.currentUser();
         String name = newName.getText().strip();
-        if (run("Could not create the folder", () -> browser.show(actions.node.folders.create(user, name)))) {
+        if (run("Could not create the folder", () -> browser.show(actions.device.folders.create(user, name)))) {
             newName.setText("");
             actions.status("Created the folder \"" + name + "\"");
         }
@@ -158,28 +158,28 @@ public final class FoldersPage extends Page {
                 JOptionPane.PLAIN_MESSAGE, null, null, folder.label());
         if (name != null)
             run("Could not rename the folder",
-                    () -> actions.node.folders.setLabel(user, folder.id(), name.toString().strip()));
+                    () -> actions.device.folders.setLabel(user, folder.id(), name.toString().strip()));
     }
 
     private void remove(FolderInfo folder) {
         UserId user = actions.currentUser();
         if (confirm("Remove the folder \"" + folder.label() + "\"?",
-                "The folder and its files are removed from <b>all nodes</b> of this user. If there are other<br>"
+                "The folder and its files are removed from <b>all devices</b> of this user. If there are other<br>"
                         + "members, they keep it, and this user is not a member anymore. Otherwise, <b>the files are "
                         + "lost</b>.",
                 "Remove folder"))
-            run("Could not remove the folder", () -> actions.node.folders.remove(user, folder.id()));
+            run("Could not remove the folder", () -> actions.device.folders.remove(user, folder.id()));
     }
 
     private void select(FolderInfo folder, boolean selected) {
-        if (!selected && folder.state() == FolderInfo.State.AVAILABLE && !folder.otherNodes()
+        if (!selected && folder.state() == FolderInfo.State.AVAILABLE && !folder.otherDevices()
                 && !confirm("Remove the files of \"" + folder.label() + "\"?",
-                        "No other node has this folder. <b>The files are lost.</b>", "Remove files")) {
+                        "No other device has this folder. <b>The files are lost.</b>", "Remove files")) {
             shownFolders = null; // restores the check box
             refresh();
             return;
         }
-        run("Could not change the selection", () -> actions.node.folders.select(folder.id(), selected));
+        run("Could not change the selection", () -> actions.device.folders.select(folder.id(), selected));
     }
 
     private boolean confirm(String question, String details, String title) {
@@ -190,13 +190,13 @@ public final class FoldersPage extends Page {
 
     @Override
     public void refresh() {
-        if (actions.node.blockedBy() != null)
+        if (actions.device.blockedBy() != null)
             return;
         UserId user = actions.currentUser();
-        List<FolderInfo> folders = user == null ? List.of() : actions.node.folders.list(user);
+        List<FolderInfo> folders = user == null ? List.of() : actions.device.folders.list(user);
         browser.refresh(user, folders);
         membersPanel.refresh(user, folders);
-        boolean selectable = actions.node.folders.isOnlySelected();
+        boolean selectable = actions.device.folders.isOnlySelected();
         onlySelected.setSelected(selectable);
         refreshMount();
         // keep the components while the user might be using them
@@ -208,7 +208,7 @@ public final class FoldersPage extends Page {
         foldersPanel.removeAll();
         statusPanels.clear();
         if (folders.isEmpty())
-            foldersPanel.add(left(Theme.emptyState("No folders", "Create a folder to share files between nodes.")));
+            foldersPanel.add(left(Theme.emptyState("No folders", "Create a folder to share files between devices.")));
         for (int i = 0; i < folders.size(); i++) {
             foldersPanel.add(left(buildCard(i, folders.get(i))));
             foldersPanel.add(Box.createVerticalStrut(12));
@@ -230,13 +230,13 @@ public final class FoldersPage extends Page {
         card.add(Box.createVerticalStrut(4));
         var status = new UnitStatusPanel(actions, folder.id(), "folder", String.valueOf(index), () -> switch (folder
                 .state()) {
-            case NOT_DOWNLOADED -> "Not downloaded to this node.<br>";
-            case LEAVING -> "The files are being removed from this node. Waiting until another node has received "
+            case NOT_DOWNLOADED -> "Not downloaded to this device.<br>";
+            case LEAVING -> "The files are being removed from this device. Waiting until another device has received "
                     + "the latest changes.<br>";
-            case EXCLUDED -> "You are not a member of this folder anymore. The files on this node are kept, but they "
+            case EXCLUDED -> "You are not a member of this folder anymore. The files on this device are kept, but they "
                     + "cannot be changed and are not synchronized.<br>";
-            case REPLACEABLE -> "This node was removed from the folder, but can join again. Its copy contains "
-                    + "changes no other node has received. They are lost when it is replaced with the current files, so "
+            case REPLACEABLE -> "This device was removed from the folder, but can join again. Its copy contains "
+                    + "changes no other device has received. They are lost when it is replaced with the current files, so "
                     + "export what you need first.<br>";
             case JOINING, AVAILABLE -> "";
         });
@@ -244,7 +244,7 @@ public final class FoldersPage extends Page {
         card.add(status);
         card.add(Box.createVerticalStrut(12));
         if (shownOnlySelected) {
-            var selected = new JCheckBox("Download to this node", folder.selected());
+            var selected = new JCheckBox("Download to this device", folder.selected());
             selected.setName("selectFolder-" + index);
             selected.setFont(Theme.BODY);
             selected.setOpaque(false);
@@ -286,6 +286,6 @@ public final class FoldersPage extends Page {
 
     private void replaceCopy(FolderInfo folder) {
         if (ReplaceCopyDialog.confirm(actions.frame(), folder.label()))
-            run("Could not replace the copy", () -> actions.node.folders.replaceCopy(folder.id()));
+            run("Could not replace the copy", () -> actions.device.folders.replaceCopy(folder.id()));
     }
 }

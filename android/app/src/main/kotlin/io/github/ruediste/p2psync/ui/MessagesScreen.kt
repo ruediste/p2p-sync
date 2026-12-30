@@ -117,14 +117,14 @@ private class Page(val rows: List<Entry>, val hasOlder: Boolean, val names: Map<
 fun MessagesScreen(padding: PaddingValues, navigation: NavController) {
     val ui = LocalUi.current
     var box by rememberSaveable { mutableStateOf(Mailbox.INBOX) }
-    val user by nodeValue<UserId?>(initial = null) { currentUser() }
-    val available by nodeValue(user, initial = true) { user?.let { node.hasUserSyncUnit(it) } ?: true }
+    val user by deviceValue<UserId?>(initial = null) { currentUser() }
+    val available by deviceValue(user, initial = true) { user?.let { device.hasUserSyncUnit(it) } ?: true }
     // where the pages up to the shown one start, the latest page first. Only one page is loaded
     var starts by remember(box, user) { mutableStateOf(listOf<MessageCursor>()) }
-    val page by nodeValue<Page?>(box, user, starts, initial = null) {
-        val owner = user ?: return@nodeValue null
-        if (!node.hasUserSyncUnit(owner))
-            return@nodeValue null
+    val page by deviceValue<Page?>(box, user, starts, initial = null) {
+        val owner = user ?: return@deviceValue null
+        if (!device.hasUserSyncUnit(owner))
+            return@deviceValue null
         val rows = read(owner) { rows(it, box, starts.lastOrNull()) }
         Page(rows.take(PAGE_SIZE), rows.size > PAGE_SIZE, names(owner))
     }
@@ -205,7 +205,7 @@ private class ShownMessage(val message: Message, val status: String, val text: S
 /** `null` if the message is not in the list anymore. */
 private fun Ui.load(user: UserId, box: Mailbox, key: MessageKey): ShownMessage? {
     val names = names(user)
-    val delivery = node.messageDelivery()
+    val delivery = device.messageDelivery()
     return read(user) { unit ->
         val messages = unit.messages
         if (!messages.contains(box.messageBox, key))
@@ -226,7 +226,7 @@ private fun Ui.load(user: UserId, box: Mailbox, key: MessageKey): ShownMessage? 
         ShownMessage(message, status, String(bytes, StandardCharsets.UTF_8),
             messages.contentLength(box.messageBox, key, Message.TEXT_PART), names)
     }?.let { shown ->
-        // must not be read while holding the node lock
+        // must not be read while holding the device lock
         val pending = if (box != Mailbox.INBOX) delivery?.status(shown.message) else null
         if (pending == null) shown
         else ShownMessage(shown.message, shown.status + "\n" + text(R.string.delivery_error, pending.lastError(),
@@ -240,13 +240,13 @@ fun MessageScreen(box: Mailbox, key: MessageKey, navigation: NavController) {
     val ui = LocalUi.current
     val user = remember { ui.currentUser() }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    val state by nodeValue<Pair<Boolean, ShownMessage?>>(key, initial = false to null) {
+    val state by deviceValue<Pair<Boolean, ShownMessage?>>(key, initial = false to null) {
         true to user?.let { load(it, box, key) }
     }
     val (loaded, shown) = state
     LaunchedEffect(loaded, shown == null) {
         if (loaded && shown == null)
-            navigation.popBackStack() // deleted, possibly on another node
+            navigation.popBackStack() // deleted, possibly on another device
         else if (shown != null && box == Mailbox.INBOX)
             ui.run(R.string.action_failed) { ui.modify(user!!) { it.messages.markRead(key) } }
     }
@@ -305,7 +305,7 @@ private fun SaveButton(user: UserId, box: Mailbox, key: MessageKey, part: Int, n
         if (uri != null)
             ui.run(R.string.save_failed, { ui.message(ui.text(R.string.saved, name)) }) {
                 (ui.app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(ui.text(R.string.file_unavailable)))
-                    .use { ui.node.messages.writeContent(user, box.messageBox, key, part, it) }
+                    .use { ui.device.messages.writeContent(user, box.messageBox, key, part, it) }
             }
     }
     OutlinedButton(onClick = { launcher.launch(name) }) { Text(stringResource(R.string.save)) }
@@ -315,7 +315,7 @@ private fun SaveButton(user: UserId, box: Mailbox, key: MessageKey, part: Int, n
 private fun SaveToFolderButton(user: UserId, box: Mailbox, key: MessageKey, file: FileAttachment) {
     val ui = LocalUi.current
     var choosing by remember { mutableStateOf(false) }
-    val folders by nodeValue(initial = emptyList<FolderInfo>()) { node.folders.list(user).filter { it.writable() } }
+    val folders by deviceValue(initial = emptyList<FolderInfo>()) { device.folders.list(user).filter { it.writable() } }
     if (folders.isEmpty())
         return
     OutlinedButton(onClick = { choosing = true }) { Text(stringResource(R.string.save_to_folder)) }
@@ -327,7 +327,7 @@ private fun SaveToFolderButton(user: UserId, box: Mailbox, key: MessageKey, file
                         ListItem({ Text(folder.label()) }, Modifier.clickable {
                             choosing = false
                             ui.run(R.string.save_failed, { ui.message(ui.text(R.string.saved, file.safeName())) }) {
-                                ui.node.folders.saveAttachment(user, box.messageBox, key, file, folder.id(), FolderStore.ROOT)
+                                ui.device.folders.saveAttachment(user, box.messageBox, key, file, folder.id(), FolderStore.ROOT)
                             }
                         })
                     }
@@ -340,15 +340,15 @@ private fun SaveToFolderButton(user: UserId, box: Mailbox, key: MessageKey, file
 private fun Invite(user: UserId, invite: FolderInvite, received: Boolean) {
     val ui = LocalUi.current
     var confirm by remember { mutableStateOf(false) }
-    val accepted by nodeValue(initial = true) { node.folders.isAccepted(user, invite) }
-    val replaces by nodeValue(initial = false) { node.folders.needsReplacementConfirmation(invite.folder()) }
+    val accepted by deviceValue(initial = true) { device.folders.isAccepted(user, invite) }
+    val replaces by deviceValue(initial = false) { device.folders.needsReplacementConfirmation(invite.folder()) }
     fun accept() = ui.run(R.string.action_failed, { ui.message(ui.text(R.string.joining_folder, invite.safeLabel())) }) {
         if (replaces)
-            ui.node.folders.replaceCopy(invite.folder())
-        ui.node.folders.accept(user, invite)
+            ui.device.folders.replaceCopy(invite.folder())
+        ui.device.folders.accept(user, invite)
         // accepting it means that the user wants to have the files here
-        if (ui.node.folders.isOnlySelected)
-            ui.node.folders.select(invite.folder(), true)
+        if (ui.device.folders.isOnlySelected)
+            ui.device.folders.select(invite.folder(), true)
     }
     Section(stringResource(R.string.invitation_to, invite.safeLabel())) {
         Muted(roleName(ui, invite.role()))

@@ -26,6 +26,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.MessageFraming;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
@@ -34,10 +38,6 @@ import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.TestMessages;
-import com.github.ruediste.p2psync.node.MessageFraming;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
@@ -52,7 +52,7 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
- * Tests when operations are retrieved from other nodes, and that these are
+ * Tests when operations are retrieved from other devices, and that these are
  * notified of changes, over loopback TCP connections. Unless stated otherwise,
  * the pause between two cycles is so long that changes only arrive due to a
  * notification. The transfer itself is tested by {@link SyncServiceTest}.
@@ -64,61 +64,61 @@ public class SyncAppCtrlTest {
     @TempDir
     Path tempDir;
 
-    private final List<Node> nodes = new ArrayList<>();
+    private final List<Device> devices = new ArrayList<>();
     private final List<Host> hosts = new ArrayList<>();
     private UserId alice;
     private byte[] aliceKeyPair;
 
     @AfterEach
     void tearDown() throws Exception {
-        for (Node node : nodes)
-            node.close();
+        for (Device device : devices)
+            device.close();
         for (Host host : hosts)
             host.stop().get(10, TimeUnit.SECONDS);
     }
 
-    /** Starts a node hosting alice, without starting its network. */
-    private Node startOffline(String name) {
+    /** Starts a device hosting alice, without starting its network. */
+    private Device startOffline(String name) {
         return startOffline(name, true);
     }
 
     /** @param join whether the unit of alice has to be available */
-    private Node startOffline(String name, boolean join) {
-        Node node = new Node();
-        nodes.add(node);
-        node.start(tempDir.resolve(name + ".db").toString());
+    private Device startOffline(String name, boolean join) {
+        Device device = new Device();
+        devices.add(device);
+        device.start(tempDir.resolve(name + ".db").toString());
         if (alice == null) {
-            alice = node.createUser("Alice");
-            aliceKeyPair = node.exportUserKeyPair(alice);
+            alice = device.createUser("Alice");
+            aliceKeyPair = device.exportUserKeyPair(alice);
         } else if (join)
-            TestNodes.importAndJoin(node, aliceKeyPair, nodes.get(0));
+            TestDevices.importAndJoin(device, aliceKeyPair, devices.get(0));
         else
-            node.importUserKeyPair(aliceKeyPair);
-        return node;
+            device.importUserKeyPair(aliceKeyPair);
+        return device;
     }
 
-    private Node start(String name, Duration syncInterval) {
-        Node node = startOffline(name);
-        node.startNetwork(NetworkConfig.loopback().withSyncInterval(syncInterval));
-        return node;
+    private Device start(String name, Duration syncInterval) {
+        Device device = startOffline(name);
+        device.startNetwork(NetworkConfig.loopback().withSyncInterval(syncInterval));
+        return device;
     }
 
-    private Node start(String name) {
+    private Device start(String name) {
         return start(name, NO_CYCLE);
     }
 
-    /** Makes a node known to another one, as discovery would do. */
-    private static void introduce(Node node, Node peer) {
-        node.network().peerFound(peer.network().self());
+    /** Makes a device known to another one, as discovery would do. */
+    private static void introduce(Device device, Device peer) {
+        device.network().peerFound(peer.network().self());
     }
 
     /**
-     * Starts a peer hosting alice which is not a node.
+     * Starts a peer hosting alice which is not a device.
      *
      * @param changed called for each notification
      */
     private Host startPeer(Consumer<P2PStream> syncResponder, Consumer<UnitChangedProto> changed) throws Exception {
-        PrivKey key = nodes.get(0).hostedUserKeys(List.of(alice)).get(0);
+        PrivKey key = devices.get(0).hostedUserKeys(List.of(alice)).get(0);
         Host host = SimulatedPeer.start(key, context -> context,
                 new RawProtocol(SyncProtocol.PROTOCOL, stream -> {
                     MessageFraming.read(stream.getIn(), SyncRequestProto.parser());
@@ -141,7 +141,7 @@ public class SyncAppCtrlTest {
                 SyncResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
     }
 
-    private static void sendNotification(Host from, Node to, UserId user, Map<ParticipantId, Long> clocks)
+    private static void sendNotification(Host from, Device to, UserId user, Map<ParticipantId, Long> clocks)
             throws Exception {
         var peer = to.network().self();
         var connection = from.network().connect(peer.getPeerId()).get(10, TimeUnit.SECONDS);
@@ -162,44 +162,44 @@ public class SyncAppCtrlTest {
         }
     }
 
-    private void createContact(Node node, String name) {
-        node.modify(() -> node.userSyncUnit(alice).contacts
+    private void createContact(Device device, String name) {
+        device.modify(() -> device.userSyncUnit(alice).contacts
                 .create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
-    private List<String> contacts(Node node) {
-        return node.read(() -> node.userSyncUnit(alice).contacts.list().stream().map(c -> c.data().getFirstName())
+    private List<String> contacts(Device device) {
+        return device.read(() -> device.userSyncUnit(alice).contacts.list().stream().map(c -> c.data().getFirstName())
                 .sorted().toList());
     }
 
-    private void waitForContacts(Node node, String... names) throws InterruptedException {
-        waitFor("contacts " + List.of(names), () -> contacts(node).equals(List.of(names)));
+    private void waitForContacts(Device device, String... names) throws InterruptedException {
+        waitFor("contacts " + List.of(names), () -> contacts(device).equals(List.of(names)));
     }
 
     /**
-     * Three nodes in a chain, of which the first and the last one do not know each
+     * Three devices in a chain, of which the first and the last one do not know each
      * other. Verifies that contacts created before connecting, and at both ends
-     * afterwards, arrive at all nodes. Then sends a message to a user hosted by the
-     * last node only, which has to be delivered by the node in the middle. Verifies
-     * that the sending node learns that it was delivered.
+     * afterwards, arrive at all devices. Then sends a message to a user hosted by the
+     * last device only, which has to be delivered by the device in the middle. Verifies
+     * that the sending device learns that it was delivered.
      */
     @Test
     @Tag("integration") // takes longer than a second
-    void changesSpreadThroughOtherNodes() throws Exception {
-        Node a = start("a");
-        Node b = start("b");
-        Node c = start("c");
+    void changesSpreadThroughOtherDevices() throws Exception {
+        Device a = start("a");
+        Device b = start("b");
+        Device c = start("c");
         UserId bob = c.createUser("Bob");
         createContact(a, "1");
         createContact(c, "2");
         introduce(a, b);
         introduce(b, c);
-        for (Node node : nodes)
-            waitForContacts(node, "1", "2");
+        for (Device device : devices)
+            waitForContacts(device, "1", "2");
         createContact(a, "3");
         createContact(c, "4");
-        for (Node node : nodes)
-            waitForContacts(node, "1", "2", "3", "4");
+        for (Device device : devices)
+            waitForContacts(device, "1", "2", "3", "4");
 
         TestMessages.send(a, alice, bob, "hello");
         waitFor("the message is delivered",
@@ -208,15 +208,15 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Node a retrieves from a peer which never sends the end. Verifies that a
+     * Device a retrieves from a peer which never sends the end. Verifies that a
      * change of a arrives at b meanwhile, and that the running transfer does not
      * delay closing a.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void slowTransferDoesNotDelayNotifications() throws Exception {
-        Node a = start("a");
-        Node b = start("b");
+        Device a = start("a");
+        Device b = start("b");
         createContact(a, "1");
         introduce(b, a);
         waitForContacts(b, "1");
@@ -227,7 +227,7 @@ public class SyncAppCtrlTest {
             try {
                 MessageFraming.read(stream.getIn(), SyncRequestProto.parser());
             } catch (RuntimeException e) {
-                // closed by the node
+                // closed by the device
             }
         }, notification -> {
         });
@@ -243,16 +243,16 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Creates many contacts on a node which is connected to another node and to a
+     * Creates many contacts on a device which is connected to another device and to a
      * peer counting the notifications. Verifies that these are combined, that the
-     * last one contains the latest clock, and that they end once the nodes are up
+     * last one contains the latest clock, and that they end once the devices are up
      * to date.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void notificationsAreCombinedAndEnd() throws Exception {
-        Node a = start("a");
-        Node b = start("b");
+        Device a = start("a");
+        Device b = start("b");
         introduce(b, a);
         var requested = new CountDownLatch(1);
         var notifications = new CopyOnWriteArrayList<UnitChangedProto>();
@@ -279,13 +279,13 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Changes a node which does not send notifications. Verifies that the change
+     * Changes a device which does not send notifications. Verifies that the change
      * arrives in the next cycle, repeatedly on the same connection.
      */
     @Test
     void changesArriveWithoutNotification() throws Exception {
-        Node a = start("a", null);
-        Node b = start("b", Duration.ofMillis(50));
+        Device a = start("a", null);
+        Device b = start("b", Duration.ofMillis(50));
         introduce(b, a);
         createContact(a, "1");
         waitForContacts(b, "1");
@@ -294,7 +294,7 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * A node knows a peer which cannot be reached and one which sends invalid data,
+     * A device knows a peer which cannot be reached and one which sends invalid data,
      * in addition to a working one. Verifies that changes of the latter arrive, and
      * that the invalid one is not asked again, neither in the following cycles nor
      * after a notification, whereas a notification of a working peer has this
@@ -302,8 +302,8 @@ public class SyncAppCtrlTest {
      */
     @Test
     void failingPeersDoNotPreventSynchronization() throws Exception {
-        Node a = start("a", null);
-        Node b = start("b", Duration.ofMillis(50));
+        Device a = start("a", null);
+        Device b = start("b", Duration.ofMillis(50));
         Host stopped = startPeer(SyncAppCtrlTest::respondEmpty, notification -> {
         });
         var stoppedInfo = SimulatedPeer.info(stopped);
@@ -330,13 +330,13 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Sends notifications to a node. Verifies that it only retrieves operations if
+     * Sends notifications to a device. Verifies that it only retrieves operations if
      * the notification contains a clock which is higher than its own, and not for
      * unknown users.
      */
     @Test
     void onlyUsefulNotificationsCauseARequest() throws Exception {
-        Node a = start("a");
+        Device a = start("a");
         createContact(a, "1");
         var requests = new AtomicInteger();
         Host peer = startPeer(stream -> {
@@ -359,12 +359,12 @@ public class SyncAppCtrlTest {
 
     /**
      * Removes the user while its operations are being retrieved. Verifies that this
-     * is not considered to be a failure of the peer, and that the node keeps
+     * is not considered to be a failure of the peer, and that the device keeps
      * working.
      */
     @Test
     void userCanBeRemovedDuringTransfer() throws Exception {
-        Node a = start("a", null);
+        Device a = start("a", null);
         Host peer = startPeer(stream -> {
             a.removeUser(alice);
             respondEmpty(stream);
@@ -385,8 +385,8 @@ public class SyncAppCtrlTest {
      */
     @Test
     void receivedOperationsAreMergedAtStart() throws Exception {
-        Node a = startOffline("a");
-        Node b = startOffline("b");
+        Device a = startOffline("a");
+        Device b = startOffline("b");
         createContact(a, "1");
         b.modify(() -> TestSyncUnits.transfer(a.userSyncUnit(alice), b.userSyncUnit(alice), Integer.MAX_VALUE));
         assertEquals(List.of(), contacts(b));
@@ -398,34 +398,34 @@ public class SyncAppCtrlTest {
     // Joining
     // ------------------------------------------------------------------
 
-    /** Starts a node without users, which knows another one. */
-    private Node startEmpty(String name, Node peer) {
-        Node node = new Node();
-        nodes.add(node);
-        node.start(tempDir.resolve(name + ".db").toString());
-        node.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
-        introduce(node, peer);
-        return node;
+    /** Starts a device without users, which knows another one. */
+    private Device startEmpty(String name, Device peer) {
+        Device device = new Device();
+        devices.add(device);
+        device.start(tempDir.resolve(name + ".db").toString());
+        device.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
+        introduce(device, peer);
+        return device;
     }
 
-    private void waitForUnit(Node node) throws InterruptedException {
-        waitFor("the unit is available", () -> node.hasUserSyncUnit(alice));
+    private void waitForUnit(Device device) throws InterruptedException {
+        waitFor("the unit is available", () -> device.hasUserSyncUnit(alice));
     }
 
     /**
-     * Imports a user on a running node which is connected already. Verifies that
-     * its unit only becomes available with all contacts, and that both nodes
+     * Imports a user on a running device which is connected already. Verifies that
+     * its unit only becomes available with all contacts, and that both devices
      * receive the changes of the other one afterwards. Then removes the user from
-     * the second node and imports it again. Verifies that it is joined again with a
-     * new participant id, and that new contacts of both nodes still arrive.
+     * the second device and imports it again. Verifies that it is joined again with a
+     * new participant id, and that new contacts of both devices still arrive.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void importedUserIsJoined() throws Exception {
-        Node a = start("a");
+        Device a = start("a");
         for (String name : List.of("1", "2", "3"))
             createContact(a, name);
-        Node b = startEmpty("b", a);
+        Device b = startEmpty("b", a);
         b.importUserKeyPair(aliceKeyPair);
         waitForUnit(b);
         assertEquals(List.of("1", "2", "3"), contacts(b));
@@ -447,15 +447,15 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Imports a user without any operations on a node which is connected to another
+     * Imports a user without any operations on a device which is connected to another
      * one and idle. Verifies that its unit becomes available. As there are no
      * changes and no further cycles, only the import can have started this.
      */
     @Test
     void importStartsJoining() throws Exception {
-        Node a = start("a");
-        Node b = startEmpty("b", a);
-        waitFor("the nodes are connected", () -> !b.network().connections().isEmpty());
+        Device a = start("a");
+        Device b = startEmpty("b", a);
+        waitFor("the devices are connected", () -> !b.network().connections().isEmpty());
         Thread.sleep(300); // the first request has been completed
         b.importUserKeyPair(aliceKeyPair);
         waitForUnit(b);
@@ -463,23 +463,23 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * A node starts joining using another one which is joining itself, and thus
+     * A device starts joining using another one which is joining itself, and thus
      * cannot supply the unit. Verifies that it neither becomes available nor is
-     * supplied by the first one, and that both join once a complete node is known.
-     * This node also has a message, which is delivered by one of the joined nodes.
+     * supplied by the first one, and that both join once a complete device is known.
+     * This device also has a message, which is delivered by one of the joined devices.
      */
     @Test
     @Tag("integration") // takes longer than a second
-    void joiningNodesWaitForACompleteOne() throws Exception {
-        Node a = startOffline("a");
+    void joiningDevicesWaitForACompleteOne() throws Exception {
+        Device a = startOffline("a");
         createContact(a, "1");
-        Node b = new Node();
-        nodes.add(b);
+        Device b = new Device();
+        devices.add(b);
         b.start(tempDir.resolve("b.db").toString());
         b.importUserKeyPair(aliceKeyPair);
         b.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
         assertEquals(Map.of(), b.network().sync.receivedClocks());
-        Node c = startEmpty("c", b);
+        Device c = startEmpty("c", b);
         c.importUserKeyPair(aliceKeyPair);
         assertEquals(SyncResult.Status.UNIT_UNAVAILABLE, c.network().sync
                 .retrieve(c.network().connect(b.network().self().getPeerId()), UserSyncUnit.syncUnitId(alice))
@@ -500,18 +500,18 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * A node has received a snapshot from another one, which cannot be reached
-     * anymore, while a third one is available. Verifies that the lost node and the
-     * alternative are reported, that joining does not continue with the third node,
+     * A device has received a snapshot from another one, which cannot be reached
+     * anymore, while a third one is available. Verifies that the lost device and the
+     * alternative are reported, that joining does not continue with the third device,
      * and that it is completed once the lost one returns.
      */
     @Test
     void joiningWaitsForSupplier() throws Exception {
-        Node a = start("a");
+        Device a = start("a");
         createContact(a, "1");
-        Node b = start("b");
-        Node c = startOffline("c", false);
-        var supplier = JoinSupplierProto.newBuilder().setNodeName("laptop")
+        Device b = start("b");
+        Device c = startOffline("c", false);
+        var supplier = JoinSupplierProto.newBuilder().setDeviceName("laptop")
                 .setPeerId(ByteString.copyFrom(a.network().self().getPeerId().getBytes())).build();
         a.modify(() -> a.userSyncUnit(alice).addParticipant(c.findAnyUserSyncUnit(alice).participantId, "c", alice));
         assertTrue(c.modify(() -> a.read(() -> TestSyncUnits.transferSnapshot(a.userSyncUnit(alice),
@@ -531,17 +531,17 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * The whole synchronization including discovery: two nodes find each other
+     * The whole synchronization including discovery: two devices find each other
      * using mDNS on the loopback interface. Verifies that contacts created before
      * and afterwards arrive.
      */
     @Test
     @Tag("integration")
-    void discoveredNodesAreSynchronized() throws Exception {
-        TestNodes.assumeMulticastAvailable();
+    void discoveredDevicesAreSynchronized() throws Exception {
+        TestDevices.assumeMulticastAvailable();
         var config = new NetworkConfig("/ip4/127.0.0.1/tcp/0", true, InetAddress.getByName("127.0.0.1"), NO_CYCLE);
-        Node a = startOffline("a");
-        Node b = startOffline("b");
+        Device a = startOffline("a");
+        Device b = startOffline("b");
         createContact(a, "1");
         a.startNetwork(config);
         b.startNetwork(config);
@@ -554,30 +554,30 @@ public class SyncAppCtrlTest {
     // Acknowledgments
     // ------------------------------------------------------------------
 
-    private long highestClock(Node node) {
-        return node.read(() -> node.userSyncUnit(alice).receivedClocks().values().stream().mapToLong(c -> c).max()
+    private long highestClock(Device device) {
+        return device.read(() -> device.userSyncUnit(alice).receivedClocks().values().stream().mapToLong(c -> c).max()
                 .getAsLong());
     }
 
-    private int operationCount(Node node) {
-        return node.read(() -> TestSyncUnits.operations(node.userSyncUnit(alice)).size());
+    private int operationCount(Device device) {
+        return device.read(() -> TestSyncUnits.operations(device.userSyncUnit(alice)).size());
     }
 
     /**
-     * Two nodes acknowledge the operations of each other after a short delay, and
-     * both create contacts. Verifies that each node acknowledges the last change of
+     * Two devices acknowledge the operations of each other after a short delay, and
+     * both create contacts. Verifies that each device acknowledges the last change of
      * the other one, that both remove the operations from their logs, that many
      * changes are combined, and that no further operations are authored once the
-     * nodes are up to date.
+     * devices are up to date.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void operationsAreAcknowledgedAndRemoved() throws Exception {
-        Node a = startOffline("a");
-        Node b = startOffline("b");
+        Device a = startOffline("a");
+        Device b = startOffline("b");
         // not before b has joined, as it needs the operations a would remove
-        for (Node node : nodes)
-            node.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE)
+        for (Device device : devices)
+            device.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE)
                     .withLogMaintenanceDelay(Duration.ofMillis(500)));
         ParticipantId participantA = a.userSyncUnit(alice).participantId;
         ParticipantId participantB = b.userSyncUnit(alice).participantId;
@@ -587,21 +587,21 @@ public class SyncAppCtrlTest {
         createContact(b, "b");
         long lastChange = a.read(() -> a.userSyncUnit(alice).receivedClock(participantA));
 
-        for (Node node : nodes) {
-            waitFor("the acknowledgments arrive", () -> node.read(() -> {
-                var active = node.userSyncUnit(alice).participantStore;
+        for (Device device : devices) {
+            waitFor("the acknowledgments arrive", () -> device.read(() -> {
+                var active = device.userSyncUnit(alice).participantStore;
                 return active.acknowledged(participantB, participantA) >= lastChange
                         && active.acknowledged(participantA, participantB) > 0;
             }));
             // only the latest acknowledgments remain
-            waitFor("the operations are removed", () -> operationCount(node) < 10);
+            waitFor("the operations are removed", () -> operationCount(device) < 10);
         }
         Thread.sleep(2000);
         long clock = highestClock(a);
         assertEquals(clock, highestClock(b));
         // Each operation increases the clock by one, unless authored concurrently.
         // There
-        // are two nodes added and 51 contacts.
+        // are two devices added and 51 contacts.
         assertTrue(clock <= 53 + 9, "clock " + clock);
         Thread.sleep(1500);
         assertEquals(clock, highestClock(a));
@@ -614,15 +614,15 @@ public class SyncAppCtrlTest {
     // ------------------------------------------------------------------
 
     /**
-     * A node knows a peer which sends invalid data, one which rejects the request
-     * and another node. Verifies the number of nodes and the problem reported for
+     * A device knows a peer which sends invalid data, one which rejects the request
+     * and another device. Verifies the number of devices and the problem reported for
      * each of them, that a peer known to not host the user is not counted, and that
      * synchronizing on request also uses the invalid peer again, which works this
      * time.
      */
     @Test
     void statusIsReported() throws Exception {
-        Node a = start("a");
+        Device a = start("a");
         var status = a.network().syncCtrl.status(alice);
         assertEquals(new SyncStatus(0, null, null, null, null), status);
 
@@ -638,7 +638,7 @@ public class SyncAppCtrlTest {
         a.network().peerFound(SimulatedPeer.info(invalid));
         waitFor("the problem is reported", () -> problem(a).endsWith("It sent invalid data"));
         assertTrue(problem(a).contains(invalid.peerId().toBase58()));
-        assertEquals(1, a.network().syncCtrl.status(alice).nodes());
+        assertEquals(1, a.network().syncCtrl.status(alice).devices());
         assertNull(a.network().syncCtrl.status(alice).lastCompleted());
 
         valid.set(true);
@@ -651,19 +651,19 @@ public class SyncAppCtrlTest {
                 });
         a.network().peerFound(SimulatedPeer.info(joining));
         waitFor("the rejection is reported", () -> problem(a).contains("not available there"));
-        assertEquals(2, a.network().syncCtrl.status(alice).nodes());
+        assertEquals(2, a.network().syncCtrl.status(alice).devices());
 
-        Node other = new Node();
-        nodes.add(other);
+        Device other = new Device();
+        devices.add(other);
         other.start(tempDir.resolve("other.db").toString());
         other.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
         introduce(a, other);
-        waitFor("the node is connected", () -> !other.network().connections().isEmpty());
-        assertEquals(2, a.network().syncCtrl.status(alice).nodes());
+        waitFor("the device is connected", () -> !other.network().connections().isEmpty());
+        assertEquals(2, a.network().syncCtrl.status(alice).devices());
     }
 
-    private String problem(Node node) {
-        String problem = node.network().syncCtrl.status(alice).problem();
+    private String problem(Device device) {
+        String problem = device.network().syncCtrl.status(alice).problem();
         return problem == null ? "" : problem;
     }
 
@@ -673,7 +673,7 @@ public class SyncAppCtrlTest {
      */
     @Test
     void unreachablePeerIsReported() throws Exception {
-        Node a = start("a");
+        Device a = start("a");
         Host stopped = startPeer(SyncAppCtrlTest::respondEmpty, notification -> {
         });
         var info = SimulatedPeer.info(stopped);
@@ -681,21 +681,21 @@ public class SyncAppCtrlTest {
         stopped.stop().get(10, TimeUnit.SECONDS);
         a.network().peerFound(info);
         waitFor("the problem is reported", () -> problem(a).contains(info.getPeerId().toBase58()));
-        assertEquals(0, a.network().syncCtrl.status(alice).nodes());
+        assertEquals(0, a.network().syncCtrl.status(alice).devices());
     }
 
     /**
-     * Retrieves several MiB from a node whose connection is closed when the first
+     * Retrieves several MiB from a device whose connection is closed when the first
      * data has been written. Verifies that the progress of the transfer is reported
      * until then, and not anymore after it has failed.
      */
     @Test
     void progressIsReported() throws Exception {
-        Node a = start("a", null);
-        Node b = start("b");
+        Device a = start("a", null);
+        Device b = start("b");
         a.drafts.create(alice, null, "x".repeat(5_000_000));
         var reported = new AtomicReference<SyncStatus.Transfer>();
-        TestNodes.failCommits(b, () -> {
+        TestDevices.failCommits(b, () -> {
             var transfer = b.network().syncCtrl.status(alice).transfer();
             if (transfer != null && reported.compareAndSet(null, transfer))
                 b.network().connections().forEach(Connection::close);

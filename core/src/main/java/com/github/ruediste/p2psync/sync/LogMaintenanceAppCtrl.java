@@ -7,18 +7,18 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.util.AppThreads;
 
 /**
- * Decides when the operations of other nodes are acknowledged, and when old
+ * Decides when the operations of other devices are acknowledged, and when old
  * operations are removed from the log, see {@code doc/core-concepts.md}. After
  * a change, it waits for some time, so many changes are handled at once. The
  * {@link SyncService} determines what has to be done.
  *
  * <p>
- * An acknowledgment tells the other nodes which operations this node has
- * received. Once all active nodes have acknowledged an operation, nobody has to
+ * An acknowledgment tells the other devices which operations this device has
+ * received. Once all active devices have acknowledged an operation, nobody has to
  * retrieve it anymore, and no operation authored without knowing it can arrive.
  * Therefore it can be removed, which also frees the content of deleted messages
  * and drafts.
@@ -28,41 +28,41 @@ public final class LogMaintenanceAppCtrl {
 
     private final SyncService service;
     private final long delayNanos;
-    private final Node node;
-    private final Consumer<Node> changedListener = ignored -> changed();
+    private final Device device;
+    private final Consumer<Device> changedListener = ignored -> changed();
     private final Thread thread;
 
     // guarded by this
     /**
      * Whether there were changes since the last maintenance, local ones or those of
-     * other nodes. Initially true, as the application could have been closed before
+     * other devices. Initially true, as the application could have been closed before
      * handling them.
      */
     private boolean changed = true;
     private boolean stopped;
 
     /** @param delay between a change and the maintenance */
-    public LogMaintenanceAppCtrl(Node node, SyncService service, Duration delay) {
-        this.node = node;
+    public LogMaintenanceAppCtrl(Device device, SyncService service, Duration delay) {
+        this.device = device;
         this.service = service;
         delayNanos = delay.toNanos();
         thread = AppThreads.unstarted("log-maintenance", this::run);
     }
 
     public void start() {
-        node.changed.addListener(changedListener);
+        device.changed.addListener(changedListener);
         thread.start();
     }
 
     public synchronized void stop() {
-        node.changed.removeListener(changedListener);
+        device.changed.removeListener(changedListener);
         stopped = true;
         notifyAll();
     }
 
     /**
-     * Waits a moment for the thread to end. It does not access the node after the
-     * node was closed.
+     * Waits a moment for the thread to end. It does not access the device after the
+     * device was closed.
      */
     public void awaitStopped() {
         try {

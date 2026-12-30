@@ -33,11 +33,11 @@ import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
  * The sync unit of a shared folder. The state consists of the files and the
- * members. Must only be accessed while holding the node lock, as all node
+ * members. Must only be accessed while holding the device lock, as all device
  * state.
  *
  * <p>
- * Several users of this node can take part in a folder. The operations contain
+ * Several users of this device can take part in a folder. The operations contain
  * the user who made the change, and are signed by this user. They are only
  * applied if the user has the necessary role, see {@link FolderRole}.
  */
@@ -51,7 +51,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     private final FolderUsers users;
     /**
      * Data of local changes which is collected before recording the operation. Not
-     * part of the replicated state, and discarded when the node is restarted.
+     * part of the replicated state, and discarded when the device is restarted.
      */
     private final BlobPartMap<Long> pending;
 
@@ -81,15 +81,15 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     /**
      * Creates an empty unit with a new participant id.
      *
-     * @param joining  whether the folder exists on other nodes already
-     * @param nodeName the name of this node shown to the user
+     * @param joining  whether the folder exists on other devices already
+     * @param deviceName the name of this device shown to the user
      */
     public static SharedFolderSyncUnit create(DataStorage storage, FullGuid id, FolderUsers users, boolean joining,
-            String nodeName) {
+            String deviceName) {
         var unit = new SharedFolderSyncUnit(storage, id, ParticipantId.generate(), users);
         if (!joining)
             unit.members.initialize(creator(id));
-        unit.initialize(joining, nodeName);
+        unit.initialize(joining, deviceName);
         return unit;
     }
 
@@ -146,24 +146,24 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
         return true;
     }
 
-    /** Nodes can be changed by their own users and by managers. */
-    private boolean canChange(ByteString node, UserId user) {
+    /** Devices can be changed by their own users and by managers. */
+    private boolean canChange(ByteString device, UserId user) {
         return members.role(user) == FolderRole.MANAGER
-                || participantUsers(ParticipantId.fromBytes(node.toByteArray())).contains(user);
+                || participantUsers(ParticipantId.fromBytes(device.toByteArray())).contains(user);
     }
 
-    /** Whether this node can make changes at the moment. */
+    /** Whether this device can make changes at the moment. */
     boolean canRecord() {
         return !isJoining() && !hasLeft() && !isExcluded() && !isRemoved();
     }
 
-    /** Whether a user of this node can change files at the moment. */
+    /** Whether a user of this device can change files at the moment. */
     public boolean canWrite(UserId user) {
         return isParticipating(user) && members.canWrite(user);
     }
 
     /**
-     * Whether operations of a user of this node have an effect at the moment. It
+     * Whether operations of a user of this device have an effect at the moment. It
      * can take a moment after the user has added the folder to the list, see
      * {@link FolderService#update()}.
      */
@@ -171,7 +171,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
         return canRecord() && participantUsers(participantId).contains(user);
     }
 
-    /** Whether a user can see the files on this node. */
+    /** Whether a user can see the files on this device. */
     public boolean canRead(UserId user) {
         return isExcluded() || isRemoved() || members.role(user) != null;
     }
@@ -180,19 +180,19 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     // Members
     // ------------------------------------------------------------------
 
-    /** Whether a user of this node may add members and change their roles. */
+    /** Whether a user of this device may add members and change their roles. */
     public boolean canManage(UserId user) {
         return isParticipating(user) && members.role(user) == FolderRole.MANAGER;
     }
 
-    /** Whether a user of this node may do this. */
+    /** Whether a user of this device may do this. */
     boolean canSetMember(UserId user, UserId member, FolderRole role) {
         return isParticipating(user) && members.canSet(user, member, role);
     }
 
     /**
-     * Whether a user of this node may remove a member, or leave. There have to be
-     * another manager and a node of another member, otherwise the files would be
+     * Whether a user of this device may remove a member, or leave. There have to be
+     * another manager and a device of another member, otherwise the files would be
      * lost.
      */
     public boolean canRemoveMember(UserId user, UserId member) {
@@ -212,16 +212,16 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     }
 
     /**
-     * Removes a member. The nodes without any other member are removed as well.
+     * Removes a member. The devices without any other member are removed as well.
      * They keep their files, see {@link #isExcluded()}. If the user leaves, this
-     * also applies to this node, see {@link #leave()}.
+     * also applies to this device, see {@link #leave()}.
      *
      * @throws IllegalArgumentException if the user may not do this
      */
     void removeMember(UserId user, UserId member) {
         if (!canRemoveMember(user, member))
             throw new IllegalArgumentException(
-                    "Only a manager can remove other members, and a manager with a node has to remain");
+                    "Only a manager can remove other members, and a manager with a device has to remain");
         record(FolderOperations.removeMember(member), user, null);
     }
 
@@ -251,7 +251,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
         return users.localUsers(id).stream().filter(user -> members.role(user) != null).sorted().findFirst()
                 // while the folder is being created
                 .or(() -> members.users().stream().filter(user -> users.userKey(user) != null).sorted().findFirst())
-                .orElseThrow(() -> new IllegalStateException("No user of this node is a member of the folder"));
+                .orElseThrow(() -> new IllegalStateException("No user of this device is a member of the folder"));
     }
 
     @Override
@@ -260,8 +260,8 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     }
 
     @Override
-    public SharedFolderSyncUnit createSuccessor(String nodeName) {
-        return create(storage, id, users, true, nodeName);
+    public SharedFolderSyncUnit createSuccessor(String deviceName) {
+        return create(storage, id, users, true, deviceName);
     }
 
     // ------------------------------------------------------------------
@@ -298,7 +298,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
             markChanged();
     }
 
-    /** Has to be called when the node is started. */
+    /** Has to be called when the device is started. */
     public void removeAllPending() {
         for (Long key = pending.higherKey(null); key != null; key = pending.higherKey(null))
             removePending(key);

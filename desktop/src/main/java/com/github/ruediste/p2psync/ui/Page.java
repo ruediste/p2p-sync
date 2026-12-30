@@ -48,7 +48,7 @@ public abstract class Page extends JPanel {
         add(scroll, BorderLayout.CENTER);
     }
 
-    /** Rebuilds the page from the current node state. Called on the EDT. */
+    /** Rebuilds the page from the current device state. Called on the EDT. */
     public abstract void refresh();
 
     /**

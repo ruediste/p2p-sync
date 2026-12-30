@@ -19,19 +19,19 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.folder.FolderInfo.State;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 
 /**
- * Tests sharing a folder with other users. Each has a node of its own, which
+ * Tests sharing a folder with other users. Each has a device of its own, which
  * synchronize automatically while they are connected.
  */
 @Tag("integration") // takes longer than a second
@@ -39,10 +39,10 @@ class FolderMembersTest {
     @TempDir
     Path tempDir;
 
-    private final List<Node> nodes = new ArrayList<>();
-    private Node a;
-    private Node b;
-    private Node c;
+    private final List<Device> devices = new ArrayList<>();
+    private Device a;
+    private Device b;
+    private Device c;
     private UserId alice;
     private UserId bob;
     private UserId carol;
@@ -62,45 +62,45 @@ class FolderMembersTest {
 
     @AfterEach
     void tearDown() {
-        for (Node node : nodes) {
-            assertNull(node.blockedBy());
-            String path = node.databaseFile().toString();
-            node.close();
+        for (Device device : devices) {
+            assertNull(device.blockedBy());
+            String path = device.databaseFile().toString();
+            device.close();
             var storage = new DataStorage();
-            TestNodes.registerRoots(storage);
+            TestDevices.registerRoots(storage);
             var report = StorageCheck.check(storage, path);
             assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
         }
     }
 
-    private Node start(String name) {
-        var node = new Node();
-        nodes.add(node);
-        node.start(tempDir.resolve(name + ".db").toString());
-        startNetwork(node);
-        return node;
+    private Device start(String name) {
+        var device = new Device();
+        devices.add(device);
+        device.start(tempDir.resolve(name + ".db").toString());
+        startNetwork(device);
+        return device;
     }
 
-    private static void startNetwork(Node node) {
-        node.startNetwork(NetworkConfig.loopback().withLogMaintenanceDelay(Duration.ofMillis(100)));
+    private static void startNetwork(Device device) {
+        device.startNetwork(NetworkConfig.loopback().withLogMaintenanceDelay(Duration.ofMillis(100)));
     }
 
     private void connect() {
-        for (Node node : nodes) {
-            for (Node other : nodes) {
-                if (node != other && node.network() != null && other.network() != null)
-                    node.network().peerFound(other.network().self());
+        for (Device device : devices) {
+            for (Device other : devices) {
+                if (device != other && device.network() != null && other.network() != null)
+                    device.network().peerFound(other.network().self());
             }
         }
     }
 
     private void disconnect() {
-        nodes.forEach(Node::stopNetwork);
+        devices.forEach(Device::stopNetwork);
     }
 
-    private void reconnect(Node... connected) {
-        for (Node node : connected)
-            startNetwork(node);
+    private void reconnect(Device... connected) {
+        for (Device device : connected)
+            startNetwork(device);
         connect();
     }
 
@@ -112,47 +112,47 @@ class FolderMembersTest {
         }
     }
 
-    private void accept(Node node, UserId user) throws InterruptedException {
-        waitFor(() -> invite(node, user) != null);
-        node.folders.accept(user, invite(node, user));
+    private void accept(Device device, UserId user) throws InterruptedException {
+        waitFor(() -> invite(device, user) != null);
+        device.folders.accept(user, invite(device, user));
     }
 
     /** The latest invitation received, {@code null} if there is none. */
-    private static FolderInvite invite(Node node, UserId user) {
-        return node.read(() -> node.userSyncUnit(user).messages.inbox(null, 10)).stream()
+    private static FolderInvite invite(Device device, UserId user) {
+        return device.read(() -> device.userSyncUnit(user).messages.inbox(null, 10)).stream()
                 .flatMap(message -> message.message().attachments().stream())
                 .filter(InviteAttachment.class::isInstance).map(attachment -> ((InviteAttachment) attachment).invite())
                 .findFirst().orElse(null);
     }
 
-    private void join(Node node, UserId user, FolderRole role) throws InterruptedException {
+    private void join(Device device, UserId user, FolderRole role) throws InterruptedException {
         a.folders.invite(alice, folder, user, role, "");
-        accept(node, user);
-        waitFor(() -> state(node, user) == State.AVAILABLE);
+        accept(device, user);
+        waitFor(() -> state(device, user) == State.AVAILABLE);
     }
 
-    private State state(Node node, UserId user) {
-        return node.folders.list(user).stream().filter(info -> info.id().equals(folder)).findFirst()
+    private State state(Device device, UserId user) {
+        return device.folders.list(user).stream().filter(info -> info.id().equals(folder)).findFirst()
                 .map(FolderInfo::state).orElse(null);
     }
 
-    private FolderRole role(Node node, UserId user) {
-        return node.read(() -> {
-            var unit = node.findFolder(folder);
+    private FolderRole role(Device device, UserId user) {
+        return device.read(() -> {
+            var unit = device.findFolder(folder);
             return unit == null ? null : unit.members.role(user);
         });
     }
 
-    private List<String> names(Node node) {
-        return node.read(() -> {
-            var unit = node.findFolder(folder);
+    private List<String> names(Device device) {
+        return device.read(() -> {
+            var unit = device.findFolder(folder);
             return unit == null ? List.of()
                     : unit.files.list(FolderStore.ROOT, -1, 100).stream().map(FolderEntry::name).sorted().toList();
         });
     }
 
-    private void createDirectory(Node node, UserId user, String name) {
-        node.modify(() -> node.findFolder(folder).files.createDirectory(user, FolderStore.ROOT, name));
+    private void createDirectory(Device device, UserId user, String name) {
+        device.modify(() -> device.findFolder(folder).files.createDirectory(user, FolderStore.ROOT, name));
     }
 
     /**
@@ -172,8 +172,8 @@ class FolderMembersTest {
         assertEquals("Documents", c.folders.list(carol).getFirst().label());
         assertEquals(List.of("1"), names(c));
         createDirectory(b, bob, "2");
-        for (Node node : nodes)
-            waitFor(() -> names(node).equals(List.of("1", "2")));
+        for (Device device : devices)
+            waitFor(() -> names(device).equals(List.of("1", "2")));
         waitUntilKnown();
         assertThrows(IllegalStateException.class, () -> createDirectory(c, carol, "3"));
         assertThrows(IllegalArgumentException.class, () -> c.folders.setRole(carol, folder, carol, FolderRole.WRITER));
@@ -196,15 +196,15 @@ class FolderMembersTest {
         waitFor(() -> role(c, carol) == FolderRole.WRITER && role(b, bob) == FolderRole.READER);
         assertThrows(IllegalStateException.class, () -> createDirectory(b, bob, "4"));
         createDirectory(c, carol, "5");
-        for (Node node : nodes)
-            waitFor(() -> names(node).equals(List.of("1", "2", "5")));
+        for (Device device : devices)
+            waitFor(() -> names(device).equals(List.of("1", "2", "5")));
         assertEquals(3, a.folders.members(alice, folder).size());
         for (var member : a.folders.members(alice, folder))
-            assertEquals(1, member.nodes().size());
+            assertEquals(1, member.devices().size());
     }
 
     /**
-     * Joins while the node of the inviting user is not available. Verifies that the
+     * Joins while the device of the inviting user is not available. Verifies that the
      * folder is retrieved from another member.
      */
     @Test
@@ -223,13 +223,13 @@ class FolderMembersTest {
     }
 
     /**
-     * Two nodes of the same user accept the same invitation. Verifies that the
+     * Two devices of the same user accept the same invitation. Verifies that the
      * folder
      * is available on both, and that it is only in the list once.
      */
     @Test
-    void acceptingOnTwoNodes() throws Exception {
-        Node b2 = start("b2");
+    void acceptingOnTwoDevices() throws Exception {
+        Device b2 = start("b2");
         b2.importUserKeyPair(b.exportUserKeyPair(bob));
         connect();
         waitFor(() -> b2.hasUserSyncUnit(bob));
@@ -241,16 +241,16 @@ class FolderMembersTest {
         createDirectory(b2, bob, "1");
         waitFor(() -> names(a).equals(List.of("1")));
         waitFor(() -> a.folders.members(alice, folder).stream()
-                .anyMatch(member -> member.user().equals(bob) && member.nodes().size() == 2));
+                .anyMatch(member -> member.user().equals(bob) && member.devices().size() == 2));
     }
 
     /**
-     * Removes a member while its node is offline and changes files. Verifies that
+     * Removes a member while its device is offline and changes files. Verifies that
      * the
-     * node keeps its files read-only, and does not get further changes, and that
+     * device keeps its files read-only, and does not get further changes, and that
      * the
      * others do not wait for it. After being invited again, the copy is only
-     * replaced once the user agrees, also after a restart. Then the node has the
+     * replaced once the user agrees, also after a restart. Then the device has the
      * current files, and the changes made while offline are lost.
      */
     @Test
@@ -279,9 +279,9 @@ class FolderMembersTest {
         assertTrue(b.folders.needsReplacementConfirmation(folder));
         String path = b.databaseFile().toString();
         b.close();
-        nodes.remove(b);
-        b = new Node();
-        nodes.add(b);
+        devices.remove(b);
+        b = new Device();
+        devices.add(b);
         b.start(path);
         assertEquals(State.REPLACEABLE, state(b, bob));
         assertEquals(List.of("1", "offline"), names(b));
@@ -290,23 +290,23 @@ class FolderMembersTest {
         b.folders.replaceCopy(folder);
         syncUntil(b, () -> state(b, bob) == State.AVAILABLE);
         createDirectory(b, bob, "3");
-        for (Node node : nodes)
-            waitFor(() -> names(node).equals(List.of("1", "2", "3")));
+        for (Device device : devices)
+            waitFor(() -> names(device).equals(List.of("1", "2", "3")));
     }
 
     /**
-     * Removes a node, but not its user, twice. Verifies that it joins again without
+     * Removes a device, but not its user, twice. Verifies that it joins again without
      * asking if its changes have been received. Otherwise, it keeps its files
      * read-only until the user agrees, also if it contacts the others several times
      * and after the removal has been completed.
      */
     @Test
-    void removedNodeAsksBeforeLosingChanges() throws Exception {
+    void removedDeviceAsksBeforeLosingChanges() throws Exception {
         join(b, bob, FolderRole.WRITER);
         join(c, carol, FolderRole.WRITER);
         createDirectory(b, bob, "1");
-        for (Node node : nodes)
-            waitFor(() -> names(node).equals(List.of("1")));
+        for (Device device : devices)
+            waitFor(() -> names(device).equals(List.of("1")));
         waitUntilKnown();
         var first = participantId(b);
         disconnect();
@@ -339,29 +339,29 @@ class FolderMembersTest {
         b.folders.replaceCopy(folder);
         syncUntil(b, () -> state(b, bob) == State.AVAILABLE);
         createDirectory(b, bob, "3");
-        for (Node node : nodes)
-            waitFor(() -> names(node).equals(List.of("1", "2", "3")));
+        for (Device device : devices)
+            waitFor(() -> names(device).equals(List.of("1", "2", "3")));
     }
 
     /**
-     * Removes a node which can afterwards only reach a member who did not invite
-     * its user. Verifies that it joins again using the node of this member, which it
+     * Removes a device which can afterwards only reach a member who did not invite
+     * its user. Verifies that it joins again using the device of this member, which it
      * only knows from its previous copy of the folder.
      */
     @Test
-    void removedNodeJoinsAgainUsingOtherMember() throws Exception {
+    void removedDeviceJoinsAgainUsingOtherMember() throws Exception {
         join(b, bob, FolderRole.WRITER);
         join(c, carol, FolderRole.WRITER);
         createDirectory(b, bob, "1");
-        for (Node node : nodes)
-            waitFor(() -> names(node).equals(List.of("1")));
+        for (Device device : devices)
+            waitFor(() -> names(device).equals(List.of("1")));
         waitUntilKnown();
         var previous = participantId(b);
         disconnect();
         removeParticipant(previous);
         reconnect(a, c);
         waitFor(() -> c.read(() -> c.findFolder(folder).participants().stream()
-                .noneMatch(node -> node.id().equals(previous) && !node.removing())));
+                .noneMatch(device -> device.id().equals(previous) && !device.removing())));
         a.stopNetwork();
         reconnect(b);
         syncUntil(b, () -> {
@@ -372,12 +372,12 @@ class FolderMembersTest {
     }
 
     /**
-     * Removes a member and adds the user again while the node is offline, so it
+     * Removes a member and adds the user again while the device is offline, so it
      * never learns that the user was not a member. Verifies that it still asks
      * before its changes are lost.
      */
     @Test
-    void nodeOfflineDuringRemovalAndInvitationAsks() throws Exception {
+    void deviceOfflineDuringRemovalAndInvitationAsks() throws Exception {
         join(b, bob, FolderRole.WRITER);
         waitFor(() -> a.read(() -> a.findFolder(folder).participants().size()) == 2);
         disconnect();
@@ -393,9 +393,9 @@ class FolderMembersTest {
     }
 
     /** {@code null} while the folder is not available, also while joining it again. */
-    private ParticipantId participantId(Node node) {
-        return node.read(() -> {
-            var unit = node.findFolder(folder);
+    private ParticipantId participantId(Device device) {
+        return device.read(() -> {
+            var unit = device.findFolder(folder);
             return unit == null ? null : unit.participantId;
         });
     }
@@ -404,30 +404,30 @@ class FolderMembersTest {
         a.modify(() -> a.findFolder(folder).removeParticipant(author, alice));
     }
 
-    /** Synchronizes repeatedly, as an excluded node is not notified. */
-    private static void syncUntil(Node node, BooleanSupplier condition) throws InterruptedException {
+    /** Synchronizes repeatedly, as an excluded device is not notified. */
+    private static void syncUntil(Device device, BooleanSupplier condition) throws InterruptedException {
         waitFor(() -> {
-            node.network().syncCtrl.syncNow();
+            device.network().syncCtrl.syncNow();
             return condition.getAsBoolean();
         });
     }
 
     /**
-     * Waits until each node knows all others. A removal does not have to be
+     * Waits until each device knows all others. A removal does not have to be
      * confirmed by those which are not known.
      */
     private void waitUntilKnown() throws InterruptedException {
-        for (Node node : nodes)
-            waitFor(() -> node.read(() -> node.findFolder(folder).participants().size()) == nodes.size());
+        for (Device device : devices)
+            waitFor(() -> device.read(() -> device.findFolder(folder).participants().size()) == devices.size());
     }
 
-    private boolean hasOperations(Node node) {
-        return node.read(() -> node.findFolder(folder).operations.log.higherKey(null) != null);
+    private boolean hasOperations(Device device) {
+        return device.read(() -> device.findFolder(folder).operations.log.higherKey(null) != null);
     }
 
     /**
      * Removes a member while another one is offline. Verifies that the excluded
-     * node
+     * device
      * keeps its operations until all others have confirmed the removal, and only
      * the current state afterwards. As all its changes have been published, it
      * joins again without asking after the next invitation.
@@ -437,8 +437,8 @@ class FolderMembersTest {
         join(b, bob, FolderRole.WRITER);
         join(c, carol, FolderRole.WRITER);
         createDirectory(b, bob, "1");
-        for (Node node : nodes)
-            waitFor(() -> names(node).equals(List.of("1")));
+        for (Device device : devices)
+            waitFor(() -> names(device).equals(List.of("1")));
         waitUntilKnown();
         c.stopNetwork();
         a.folders.removeMember(alice, folder, bob);
@@ -462,7 +462,7 @@ class FolderMembersTest {
 
     /**
      * A manager removes a member after having been removed by a third one, without
-     * knowing it. Verifies that the node of the member is excluded at first, but
+     * knowing it. Verifies that the device of the member is excluded at first, but
      * takes part again after it has received the earlier removal, including its
      * change nobody has received.
      */
@@ -491,7 +491,7 @@ class FolderMembersTest {
     /**
      * Two managers remove each other while they are not connected. Verifies that
      * only
-     * the first removal has an effect, on all nodes.
+     * the first removal has an effect, on all devices.
      */
     @Test
     void managersRemoveEachOther() throws Exception {
@@ -509,18 +509,18 @@ class FolderMembersTest {
             return state(a, alice) == State.EXCLUDED || state(b, bob) == State.EXCLUDED;
         });
         boolean aliceRemains = state(b, bob) == State.EXCLUDED;
-        Node remaining = aliceRemains ? a : b;
+        Device remaining = aliceRemains ? a : b;
         UserId manager = aliceRemains ? alice : bob;
         UserId removed = aliceRemains ? bob : alice;
-        for (Node node : List.of(remaining, c))
-            waitFor(() -> role(node, removed) == null && role(node, manager) == FolderRole.MANAGER);
+        for (Device device : List.of(remaining, c))
+            waitFor(() -> role(device, removed) == null && role(device, manager) == FolderRole.MANAGER);
         createDirectory(remaining, manager, "1");
         waitFor(() -> names(c).equals(List.of("1")));
         assertEquals(State.AVAILABLE, state(remaining, manager));
     }
 
     /**
-     * A member removes the folder. Verifies that it disappears from the node, and
+     * A member removes the folder. Verifies that it disappears from the device, and
      * that the user is not a member anymore. The only manager cannot do so while
      * there are others.
      */
@@ -531,8 +531,8 @@ class FolderMembersTest {
         assertThrows(IllegalArgumentException.class, () -> a.folders.remove(alice, folder));
         b.folders.remove(bob, folder);
         waitFor(() -> b.read(() -> b.allFolders().findAny().isEmpty()));
-        for (Node node : List.of(a, c))
-            waitFor(() -> role(node, bob) == null);
+        for (Device device : List.of(a, c))
+            waitFor(() -> role(device, bob) == null);
         a.folders.setRole(alice, folder, carol, FolderRole.MANAGER);
         waitFor(() -> role(c, carol) == FolderRole.MANAGER);
         a.folders.remove(alice, folder);
@@ -543,13 +543,13 @@ class FolderMembersTest {
     }
 
     /**
-     * Two members use the same node. Verifies that both can change files there.
+     * Two members use the same device. Verifies that both can change files there.
      * After
      * one of them has been removed, the other one still gets changes, and only the
      * removed one does not see the folder anymore.
      */
     @Test
-    void twoMembersOnOneNode() throws Exception {
+    void twoMembersOnOneDevice() throws Exception {
         join(b, bob, FolderRole.WRITER);
         var dave = b.createUser("Dave");
         a.folders.invite(alice, folder, dave, FolderRole.WRITER, "");

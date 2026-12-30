@@ -19,10 +19,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
 /** Tests collecting changes of a file. */
@@ -30,31 +30,31 @@ class FileChangeTest {
     @TempDir
     Path tempDir;
 
-    private final Node node = new Node();
+    private final Device device = new Device();
     private UserId alice;
     private FullGuid folder;
     private FullGuid file;
 
     @BeforeEach
     void setUp() {
-        node.start(tempDir.resolve("node.db").toString());
-        alice = node.createUser("Alice");
-        folder = node.folders.create(alice, "folder");
-        file = node.modify(() -> TestFolders.createFile(unit(), alice, FolderStore.ROOT, "file", new byte[0]));
+        device.start(tempDir.resolve("device.db").toString());
+        alice = device.createUser("Alice");
+        folder = device.folders.create(alice, "folder");
+        file = device.modify(() -> TestFolders.createFile(unit(), alice, FolderStore.ROOT, "file", new byte[0]));
     }
 
     @AfterEach
     void tearDown() {
-        assertNull(node.blockedBy());
-        node.close();
+        assertNull(device.blockedBy());
+        device.close();
     }
 
     private SharedFolderSyncUnit unit() {
-        return node.findFolder(folder);
+        return device.findFolder(folder);
     }
 
     private byte[] content() {
-        return node.read(() -> unit().files.read(file, 0, Integer.MAX_VALUE));
+        return device.read(() -> unit().files.read(file, 0, Integer.MAX_VALUE));
     }
 
     /**
@@ -67,7 +67,7 @@ class FileChangeTest {
     void randomChanges() {
         var random = new Random(1);
         var limit = new FileChange.MemoryLimit(300_000);
-        var change = new FileChange(node, folder, limit);
+        var change = new FileChange(device, folder, limit);
         byte[] expected = new byte[0];
         for (int i = 0; i < 2000; i++) {
             int offset = random.nextInt(random.nextInt(5) == 0 ? 500_000 : expected.length + 1);
@@ -116,21 +116,21 @@ class FileChangeTest {
         byte[] content = new byte[9_000_000];
         new Random(2).nextBytes(content);
         var commits = new AtomicInteger();
-        TestNodes.failCommits(node, () -> {
+        TestDevices.failCommits(device, () -> {
             commits.incrementAndGet();
             return false;
         });
-        int before = node.read(() -> TestSyncUnits.operations(unit()).size());
-        var change = node.folders.newChange(folder);
+        int before = device.read(() -> TestSyncUnits.operations(unit()).size());
+        var change = device.folders.newChange(folder);
         for (int offset = 0; offset < content.length; offset += 4096)
             change.write(offset, Arrays.copyOfRange(content, offset, Math.min(content.length, offset + 4096)));
         assertArrayEquals(new byte[0], content());
         change.record(alice, file);
         assertArrayEquals(content, content());
         assertTrue(commits.get() <= 6, commits + " transactions");
-        var operations = node.read(() -> TestSyncUnits.operations(unit()));
+        var operations = device.read(() -> TestSyncUnits.operations(unit()));
         assertEquals(before + 1, operations.size());
-        assertTrue(node.read(() -> TestSyncUnits.isValid(unit(), operations.getLast())));
+        assertTrue(device.read(() -> TestSyncUnits.isValid(unit(), operations.getLast())));
     }
 
     /**
@@ -140,7 +140,7 @@ class FileChangeTest {
     @Test
     @Tag("integration") // takes longer than a second
     void numberOfRangesIsLimited() {
-        var change = node.folders.newChange(folder);
+        var change = device.folders.newChange(folder);
         for (int i = 0; i < FolderOperations.MAX_RANGES; i++)
             change.write(2L * i, new byte[] { 1 });
         long next = 2L * FolderOperations.MAX_RANGES;
@@ -148,16 +148,16 @@ class FileChangeTest {
         assertTrue(change.canWrite(next - 1)); // continues the last range
         change.record(alice, file);
         assertTrue(change.canWrite(next));
-        assertArrayEquals(new byte[] { 1, 0, 1, 0 }, node.read(() -> unit().files.read(file, 0, 4)));
+        assertArrayEquals(new byte[] { 1, 0, 1, 0 }, device.read(() -> unit().files.read(file, 0, 4)));
         assertEquals(next - 1, content().length);
     }
 
     /** Deletes the file while data is collected. The data is kept until discarded. */
     @Test
     void fileIsDeleted() {
-        var change = node.folders.newChange(folder);
+        var change = device.folders.newChange(folder);
         change.write(0, new byte[3_000_000]);
-        node.modify(() -> unit().files.delete(alice, file));
+        device.modify(() -> unit().files.delete(alice, file));
         assertThrows(NoSuchElementException.class, () -> change.record(alice, file));
         assertFalse(change.isEmpty());
         change.discard();

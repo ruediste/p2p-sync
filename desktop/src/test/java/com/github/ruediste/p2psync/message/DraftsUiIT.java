@@ -19,16 +19,16 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.ui.DesktopApp;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
-import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.DeviceUserConfigs;
 
 /**
  * Tests writing and sending drafts using the UI of the running application,
@@ -39,7 +39,7 @@ public class DraftsUiIT {
     @TempDir
     Path tempDir;
 
-    private Node node;
+    private Device device;
     private DesktopApp app;
     private SwingDriveServer server;
     private SwingDriveClient ui;
@@ -48,8 +48,8 @@ public class DraftsUiIT {
     @BeforeEach
     void setUp() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
-        try (Node prepared = new Node()) {
-            prepared.start(tempDir.resolve("node.db").toString());
+        try (Device prepared = new Device()) {
+            prepared.start(tempDir.resolve("device.db").toString());
             prepared.createUser("Alice");
         }
     }
@@ -63,14 +63,14 @@ public class DraftsUiIT {
 
     /** Starts the application and shows the drafts. */
     private void start() throws Exception {
-        start(new Node());
+        start(new Device());
     }
 
-    private void start(Node newNode) throws Exception {
-        node = newNode;
-        node.start(tempDir.resolve("node.db").toString());
+    private void start(Device newDevice) throws Exception {
+        device = newDevice;
+        device.start(tempDir.resolve("device.db").toString());
         closed = new CountDownLatch(1);
-        app = new DesktopApp(node, closed::countDown);
+        app = new DesktopApp(device, closed::countDown);
         app.showWindow();
         server = SwingDriveServer.start(0, app::frame, app::saveInput);
         ui = new SwingDriveClient(server.port());
@@ -89,7 +89,7 @@ public class DraftsUiIT {
         assertTrue(closed.await(10, TimeUnit.SECONDS));
         app = null;
         server.close();
-        node.close();
+        device.close();
     }
 
     /**
@@ -180,8 +180,8 @@ public class DraftsUiIT {
         ui.clickText("OK");
         ui.waitForEnabled("attachFiles");
 
-        var draft = node.read(() -> node.userSyncUnit(alice()).messages.drafts.list(null, 10)).getFirst().id();
-        node.drafts.addInvite(alice(), draft, TestMessages.invite("join us").invite());
+        var draft = device.read(() -> device.userSyncUnit(alice()).messages.drafts.list(null, 10)).getFirst().id();
+        device.drafts.addInvite(alice(), draft, TestMessages.invite("join us").invite());
         ui.waitForText("attachment", "join us");
         ui.send("POST", "/ui/click", Map.of("name", "removeAttachment", "matchIndex", 0));
         ui.waitForNoText("attachment", "a.txt");
@@ -206,12 +206,12 @@ public class DraftsUiIT {
      */
     @Test
     void contentIsKeptIfSavingFails() throws Exception {
-        try (Node prepared = new Node()) {
-            prepared.start(tempDir.resolve("node.db").toString());
+        try (Device prepared = new Device()) {
+            prepared.start(tempDir.resolve("device.db").toString());
             prepared.createUser("Bob");
         }
         var failing = new AtomicBoolean();
-        start(new Node() {
+        start(new Device() {
             @Override
             public synchronized <T> T modifySilently(Supplier<T> modification) {
                 if (failing.get())
@@ -250,22 +250,22 @@ public class DraftsUiIT {
     }
 
     /**
-     * Lets the node fail while saving a draft. Verifies that the user is told to
+     * Lets the device fail while saving a draft. Verifies that the user is told to
      * restart the application, that the text remains visible while all actions are
      * disabled, and that the application can be closed and started again.
      */
     @Test
-    void blockedNodeIsReported() throws Exception {
+    void blockedDeviceIsReported() throws Exception {
         start();
         ui.click("newMessage");
         ui.type("composeText", "saved");
         ui.save();
-        TestNodes.failCommits(node, () -> true);
+        TestDevices.failCommits(device, () -> true);
         ui.type("composeText", "important");
         ui.click("messages-inbox");
         ui.waitForDialog("Simulated failure");
         ui.clickText("OK");
-        ui.waitForText("nodeBlocked", "please restart p2p-sync");
+        ui.waitForText("deviceBlocked", "please restart p2p-sync");
         assertEquals(List.of("important"), ui.texts("composeText"));
         for (String button : List.of("messages-inbox", "sendMessage", "nav-overview"))
             assertEquals(false, ui.query(button).get(0).get("enabled"), button);
@@ -297,17 +297,17 @@ public class DraftsUiIT {
     }
 
     // ------------------------------------------------------------------
-    // Changes of other nodes
+    // Changes of other devices
     // ------------------------------------------------------------------
 
     private UserId alice() {
-        return NodeUserConfigs.userId(node.userConfigurations().get(0));
+        return DeviceUserConfigs.userId(device.userConfigurations().get(0));
     }
 
     /** Shows a draft to oneself in the form, and returns its id. */
     private FullGuid openDraft(String text) throws Exception {
         start();
-        FullGuid id = node.drafts.create(alice(), alice(), text);
+        FullGuid id = device.drafts.create(alice(), alice(), text);
         ui.waitForText("messageList", text);
         ui.select("messageList", text);
         assertEquals(List.of(text), ui.texts("composeText"));
@@ -315,53 +315,53 @@ public class DraftsUiIT {
     }
 
     /**
-     * Changes the draft in the form like another node would do, first while nothing
+     * Changes the draft in the form like another device would do, first while nothing
      * has been entered and then while there is an unsaved change. Verifies that the
      * new text is shown in the first case, that the entered text is kept and saved
      * in the second case, and that the user is told in both cases.
      */
     @Test
-    void draftIsChangedByAnotherNode() throws Exception {
+    void draftIsChangedByAnotherDevice() throws Exception {
         FullGuid id = openDraft("first");
-        node.drafts.update(alice(), id, alice(), "theirs");
+        device.drafts.update(alice(), id, alice(), "theirs");
         ui.waitForText("draftNotice", "The text was changed");
         assertEquals(List.of("theirs"), ui.texts("composeText"));
 
         ui.type("composeText", "mine");
-        node.drafts.update(alice(), id, alice(), "theirs 2");
+        device.drafts.update(alice(), id, alice(), "theirs 2");
         ui.waitForText("draftNotice", "The text was also changed");
         assertEquals(List.of("mine"), ui.texts("composeText"));
         ui.save();
-        assertEquals("mine", node.drafts.text(alice(), id));
+        assertEquals("mine", device.drafts.text(alice(), id));
         ui.click("messages-drafts");
         ui.click("newMessage");
         assertEquals(List.of(), ui.texts("draftNotice"));
     }
 
     /**
-     * Sends the draft in the form like another node would do, while there is an
+     * Sends the draft in the form like another device would do, while there is an
      * unsaved change. Verifies that the entered text is kept in a new draft without
      * the attachment, which is not shown anymore. Then deletes this draft while
      * nothing has been entered. Verifies that the form is closed. The user has to
      * be told both times.
      */
     @Test
-    void draftIsRemovedByAnotherNode() throws Exception {
+    void draftIsRemovedByAnotherDevice() throws Exception {
         FullGuid id = openDraft("first");
-        node.modify(() -> node.userSyncUnit(alice()).messages.drafts.addAttachment(id, TestMessages.invite("join us")));
+        device.modify(() -> device.userSyncUnit(alice()).messages.drafts.addAttachment(id, TestMessages.invite("join us")));
         ui.waitForText("attachment", "join us");
         ui.type("composeText", "mine");
-        node.messages.sendDraft(alice(), id);
-        ui.waitForText("draftNotice", "sent on another node");
+        device.messages.sendDraft(alice(), id);
+        ui.waitForText("draftNotice", "sent on another device");
         assertEquals(List.of("mine"), ui.texts("composeText"));
         assertEquals(List.of(), ui.texts("attachment"));
         ui.save();
-        var drafts = node.read(() -> node.userSyncUnit(alice()).messages.drafts.list(null, 10));
+        var drafts = device.read(() -> device.userSyncUnit(alice()).messages.drafts.list(null, 10));
         assertEquals(List.of("mine"), drafts.stream().map(Draft::textPreview).toList());
         assertNotEquals(id, drafts.get(0).id());
 
-        node.modify(() -> node.userSyncUnit(alice()).messages.drafts.delete(drafts.get(0).id()));
-        ui.waitForText("status", "The draft was deleted on another node");
+        device.modify(() -> device.userSyncUnit(alice()).messages.drafts.delete(drafts.get(0).id()));
+        ui.waitForText("status", "The draft was deleted on another device");
         assertEquals(List.of(), ui.texts("composeText"));
         assertEquals(List.of(), ui.items("messageList"));
     }

@@ -4,14 +4,14 @@ import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
 /** Starts the single-window desktop application and the SwingDrive bridge. */
 public final class DesktopMain {
     private static final int DEFAULT_DRIVE_PORT = 9222;
-    private static final String DEFAULT_NODE_DB = "node.db";
+    private static final String DEFAULT_DEVICE_DB = "device.db";
 
     private DesktopMain() {
     }
@@ -29,12 +29,12 @@ public final class DesktopMain {
         if (options == null)
             return;
 
-        Node node = new Node();
+        Device device = new Device();
         try {
-            node.start(options.nodeDb());
+            device.start(options.deviceDb());
         } catch (RuntimeException error) {
-            System.err.println("Could not open the node database " + options.nodeDb() + ": " + error);
-            node.close();
+            System.err.println("Could not open the device database " + options.deviceDb() + ": " + error);
+            device.close();
             System.exit(1);
             return;
         }
@@ -57,14 +57,14 @@ public final class DesktopMain {
             if (app != null)
                 app.dispose();
             try {
-                node.close();
+                device.close();
             } catch (RuntimeException error) {
-                System.err.println("Could not close the node: " + error.getMessage());
+                System.err.println("Could not close the device: " + error.getMessage());
             }
         };
         Runtime.getRuntime().addShutdownHook(new Thread(cleanup, "p2p-sync-shutdown-hook"));
 
-        DesktopApp app = new DesktopApp(node, () -> {
+        DesktopApp app = new DesktopApp(device, () -> {
             Thread shutdown = new Thread(() -> {
                 try {
                     cleanup.run();
@@ -108,7 +108,7 @@ public final class DesktopMain {
             // starting the discovery takes a moment
             Thread.ofPlatform().daemon().name("p2p-sync-network-start").start(() -> {
                 try {
-                    node.startNetwork(NetworkConfig.localNetwork());
+                    device.startNetwork(NetworkConfig.localNetwork());
                 } catch (RuntimeException error) {
                     if (!stopping.get()) {
                         System.err.println("Could not start the network: " + error.getMessage());
@@ -119,12 +119,12 @@ public final class DesktopMain {
         }
     }
 
-    private record Options(Integer drivePort, String nodeDb, boolean network) {
+    private record Options(Integer drivePort, String deviceDb, boolean network) {
     }
 
     private static Options parse(String[] args) {
         Integer drivePort = null;
-        String nodeDb = null;
+        String deviceDb = null;
         boolean network = true;
         for (int index = 0; index < args.length; index++) {
             String argument = args[index];
@@ -146,13 +146,13 @@ public final class DesktopMain {
                 network = false;
             } else if (argument.startsWith("-")) {
                 throw new IllegalArgumentException("Unknown option " + argument);
-            } else if (nodeDb == null) {
-                nodeDb = argument;
+            } else if (deviceDb == null) {
+                deviceDb = argument;
             } else {
                 throw new IllegalArgumentException("Unexpected argument " + argument);
             }
         }
-        return new Options(drivePort, nodeDb == null ? DEFAULT_NODE_DB : nodeDb, network);
+        return new Options(drivePort, deviceDb == null ? DEFAULT_DEVICE_DB : deviceDb, network);
     }
 
     private static boolean isPort(String value) {
@@ -177,11 +177,11 @@ public final class DesktopMain {
 
     private static void printUsage() {
         System.out.println("""
-                Usage: p2p-sync [options] [NODE_DB]
+                Usage: p2p-sync [options] [DEVICE_DB]
 
-                NODE_DB                Node database file (default node.db)
+                DEVICE_DB                Device database file (default device.db)
 
-                --no-network           Do not connect to other nodes
+                --no-network           Do not connect to other devices
 
                 Development server options:
                   --drive[=PORT]       Start the SwingDrive UI/web bridge (default 9222)

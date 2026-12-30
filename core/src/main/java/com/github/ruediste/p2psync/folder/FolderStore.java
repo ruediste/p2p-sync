@@ -29,12 +29,12 @@ import com.github.ruediste.p2psync.sync.StateCheck;
  * operation on behalf of a user, who has to be allowed to write.
  *
  * <p>
- * The changes of other nodes can remove or move a file at any time. The methods
+ * The changes of other devices can remove or move a file at any time. The methods
  * throw a {@link NoSuchElementException} in this case, before changing
  * anything.
  */
 public final class FolderStore {
-    /** The root directory. Not used as id by any node. */
+    /** The root directory. Not used as id by any device. */
     public static final FullGuid ROOT = new FullGuid(ParticipantId.fromBytes(new byte[ParticipantId.LENGTH]), 0);
     private static final int CONTENT_PART = 1;
 
@@ -234,7 +234,7 @@ public final class FolderStore {
 
     /**
      * Replaces a file by another one, as if it were deleted and the other one were
-     * renamed. But the file keeps its id: if several nodes do this concurrently,
+     * renamed. But the file keeps its id: if several devices do this concurrently,
      * there is a single file afterwards.
      *
      * @param id the file with the new content, which does not exist afterwards

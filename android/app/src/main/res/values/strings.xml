@@ -13,7 +13,7 @@
     <string name="save_failed">Could not save</string>
     <string name="delete">Delete</string>
     <string name="delete_failed">Could not delete</string>
-    <string name="delete_everywhere">It is deleted on all your nodes and cannot be restored.</string>
+    <string name="delete_everywhere">It is deleted on all your devices and cannot be restored.</string>
     <string name="remove">Remove</string>
     <string name="remove_failed">Could not remove</string>
     <string name="rename">Rename</string>
@@ -27,13 +27,13 @@
     <string name="unknown_user">User %1$s</string>
     <string name="unnamed_user">Unnamed user</string>
     <string name="myself">Myself</string>
-    <string name="data_unavailable">The data of this user is not available on this phone yet. It appears once another node of the user has been found and everything is downloaded.</string>
+    <string name="data_unavailable">The data of this user is not available on this phone yet. It appears once another device of the user has been found and everything is downloaded.</string>
     <string name="unit_unavailable">The data is not available on this phone anymore</string>
 
-    <!-- node -->
-    <string name="node_failed">The data could not be opened</string>
-    <string name="node_failed_text">Restart the app. If this does not help, the storage of this phone could be full or damaged. Your data is still available on your other nodes.</string>
-    <string name="node_blocked">Something went wrong</string>
+    <!-- device -->
+    <string name="device_failed">The data could not be opened</string>
+    <string name="device_failed_text">Restart the app. If this does not help, the storage of this phone could be full or damaged. Your data is still available on your other devices.</string>
+    <string name="device_blocked">Something went wrong</string>
     <string name="restart_explanation">What you did last could not be saved. Everything saved before is still there. Restart the app to continue.</string>
     <string name="restart">Restart</string>
 
@@ -64,38 +64,38 @@
     <string name="select_user">Switch to</string>
     <string name="user_id">User ID</string>
     <string name="copy_id">Copy ID</string>
-    <string name="user_removing">This user is being removed. Waiting until another node has received the latest changes.</string>
+    <string name="user_removing">This user is being removed. Waiting until another device has received the latest changes.</string>
     <string name="remove_user_title">Remove %1$s from this phone?</string>
-    <string name="remove_user_only">No other node has this user. Unless you have exported the key pair, the user and all its data are lost.</string>
-    <string name="remove_user_reachable">The user remains on the other nodes. The latest changes are passed on to them first.</string>
-    <string name="remove_user_unreachable">No other node of this user can be reached at the moment. You can wait until one has received the latest changes. If you remove the user now, changes no other node has received are lost, and you have to remove this phone on another node as well.</string>
-    <string name="folders_lost">No other node has some of the folders. Their files are lost.</string>
+    <string name="remove_user_only">No other device has this user. Unless you have exported the key pair, the user and all its data are lost.</string>
+    <string name="remove_user_reachable">The user remains on the other devices. The latest changes are passed on to them first.</string>
+    <string name="remove_user_unreachable">No other device of this user can be reached at the moment. You can wait until one has received the latest changes. If you remove the user now, changes no other device has received are lost, and you have to remove this phone on another device as well.</string>
+    <string name="folders_lost">No other device has some of the folders. Their files are lost.</string>
     <string name="wait">Wait</string>
     <string name="remove_now">Remove now</string>
 
     <!-- status of a unit -->
     <string name="unit_user">user</string>
     <string name="unit_folder">folder</string>
-    <string name="unit_joining">The data of this %1$s is being downloaded from another node.</string>
+    <string name="unit_joining">The data of this %1$s is being downloaded from another device.</string>
     <string name="not_connected">Not connected</string>
-    <string name="no_other_node">No other node found</string>
-    <plurals name="other_nodes">
-        <item quantity="one">%1$d other node found</item>
-        <item quantity="other">%1$d other nodes found</item>
+    <string name="no_other_device">No other device found</string>
+    <plurals name="other_devices">
+        <item quantity="one">%1$d other device found</item>
+        <item quantity="other">%1$d other devices found</item>
     </plurals>
     <string name="receiving">Receiving: %1$d changes, %2$s</string>
     <string name="last_synchronized">Last synchronized: %1$s</string>
-    <string name="lost_supplier">Waiting for the node %1$s, which has supplied the data so far. If another node is used, what has been received is discarded.</string>
-    <string name="use_other_node">Use another node</string>
-    <plurals name="nodes">
-        <item quantity="one">%1$d node</item>
-        <item quantity="other">%1$d nodes</item>
+    <string name="lost_supplier">Waiting for the device %1$s, which has supplied the data so far. If another device is used, what has been received is discarded.</string>
+    <string name="use_other_device">Use another device</string>
+    <plurals name="devices">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
     </plurals>
-    <string name="this_node">%1$s (this phone)</string>
+    <string name="this_device">%1$s (this phone)</string>
     <string name="last_confirmed">Last confirmed changes: %1$s</string>
-    <string name="node_removing">Is being removed. Waiting until the other nodes have confirmed it.</string>
-    <string name="remove_node_title">Remove the node %1$s?</string>
-    <string name="remove_node_text">Only do this if the node is lost or not used anymore. Changes it has not passed on are lost, even if it returns. If it is still available, remove the %1$s there instead.</string>
+    <string name="device_removing">Is being removed. Waiting until the other devices have confirmed it.</string>
+    <string name="remove_device_title">Remove the device %1$s?</string>
+    <string name="remove_device_text">Only do this if the device is lost or not used anymore. Changes it has not passed on are lost, even if it returns. If it is still available, remove the %1$s there instead.</string>
 
     <!-- contacts -->
     <string name="contacts">Contacts</string>
@@ -109,7 +109,7 @@
     <string name="user_id_help">Required to send messages. Ask your contact for it.</string>
     <string name="notes">Notes</string>
     <string name="send_message">Send message</string>
-    <string name="contact_deleted">This contact was deleted on another node. Save it to keep what you have entered.</string>
+    <string name="contact_deleted">This contact was deleted on another device. Save it to keep what you have entered.</string>
     <string name="delete_contact">Delete this contact?</string>
     <string name="invalid_user_id">This is neither the name of a contact with a user ID nor a user ID, which has %1$d digits from 0 to 9 and a to f</string>
 
@@ -134,7 +134,7 @@
     <string name="received_status">Received %1$s, sent %2$s</string>
     <string name="sent_status">Sent %1$s and delivered</string>
     <string name="pending_status">Written %1$s, not delivered yet</string>
-    <string name="delivery_error">%1$s. Next attempt at %2$s, or when another node is found.</string>
+    <string name="delivery_error">%1$s. Next attempt at %2$s, or when another device is found.</string>
     <string name="text_shortened">The text is shortened (%1$s)</string>
     <string name="reply">Reply</string>
     <string name="write_again">Write again</string>
@@ -149,13 +149,13 @@
     <string name="send">Send</string>
     <string name="sending">Sending…</string>
     <string name="send_failed">Could not send the message</string>
-    <string name="put_into_outbox">The message is sent when a node of the recipient is found</string>
+    <string name="put_into_outbox">The message is sent when a device of the recipient is found</string>
     <string name="delivered">The message has been delivered</string>
     <string name="delete_draft">Delete draft</string>
-    <string name="draft_removed">The draft was sent or deleted on another node</string>
-    <string name="draft_removed_kept">This draft was sent or deleted on another node. What you have written since is kept as a new draft, without the attachments.</string>
-    <string name="draft_changed">The text was changed on another node.</string>
-    <string name="draft_changed_too">The text was also changed on another node. Yours replaces it when the draft is saved.</string>
+    <string name="draft_removed">The draft was sent or deleted on another device</string>
+    <string name="draft_removed_kept">This draft was sent or deleted on another device. What you have written since is kept as a new draft, without the attachments.</string>
+    <string name="draft_changed">The text was changed on another device.</string>
+    <string name="draft_changed_too">The text was also changed on another device. Yours replaces it when the draft is saved.</string>
     <string name="channel_messages">New messages</string>
     <plurals name="new_messages">
         <item quantity="one">%1$d new message</item>
@@ -174,15 +174,15 @@
     <string name="download_folder">Download to this phone</string>
     <string name="free_space">Free space: %1$s</string>
     <string name="folder_not_downloaded">Not on this phone</string>
-    <string name="folder_leaving">The files are being removed from this phone. Waiting until another node has received the latest changes.</string>
+    <string name="folder_leaving">The files are being removed from this phone. Waiting until another device has received the latest changes.</string>
     <string name="folder_excluded">You are not a member of this folder anymore. The files on this phone are kept, but are not synchronized.</string>
-    <string name="folder_replaceable">This phone was removed from the folder, but can join again. Its files contain changes no other node has received. Export what you need before replacing them.</string>
+    <string name="folder_replaceable">This phone was removed from the folder, but can join again. Its files contain changes no other device has received. Export what you need before replacing them.</string>
     <string name="replace_copy">Replace the files</string>
-    <string name="replace_copy_text">The files on this phone contain changes no other node has received. They are lost when the current files are downloaded.</string>
+    <string name="replace_copy_text">The files on this phone contain changes no other device has received. They are lost when the current files are downloaded.</string>
     <string name="remove_folder_title">Remove the folder %1$s?</string>
-    <string name="remove_folder_text">It is removed from all your nodes. If there are other members, they keep it. Otherwise, the files are lost.</string>
+    <string name="remove_folder_text">It is removed from all your devices. If there are other members, they keep it. Otherwise, the files are lost.</string>
     <string name="remove_files_title">Remove the files of %1$s?</string>
-    <string name="remove_files_text">No other node has this folder. The files are lost.</string>
+    <string name="remove_files_text">No other device has this folder. The files are lost.</string>
     <string name="files">Files</string>
     <string name="members">Members</string>
     <string name="directory">Directory</string>
@@ -200,7 +200,7 @@
     <string name="role_writer">Writer: can change the files</string>
     <string name="role_manager">Manager: can change files and members</string>
     <string name="not_accepted">Has not accepted the invitation yet</string>
-    <string name="member_nodes">Nodes: %1$s</string>
+    <string name="member_devices">Devices: %1$s</string>
     <string name="remove_member_title">Remove %1$s from the folder?</string>
     <string name="remove_member_text">The files already on the devices of this member remain there, but further changes are not exchanged.</string>
     <string name="invite">Invite</string>
@@ -217,8 +217,8 @@
     <string name="sync">Sync</string>
     <string name="now">Now</string>
     <string name="connecting">Connecting…</string>
-    <string name="no_node_found">Connected. No other device found yet.</string>
-    <plurals name="nodes_found">
+    <string name="no_device_found">Connected. No other device found yet.</string>
+    <plurals name="devices_found">
         <item quantity="one">Connected. %1$d device found.</item>
         <item quantity="other">Connected. %1$d devices found.</item>
     </plurals>
@@ -251,7 +251,7 @@
         <item quantity="other">%1$d devices found, %2$d seconds</item>
     </plurals>
     <string name="window_battery_saver">Skipped, as the battery saver is on</string>
-    <string name="window_no_node">The data could not be opened</string>
+    <string name="window_no_device">The data could not be opened</string>
     <string name="channel_sync">Synchronization</string>
     <string name="sync_running">Synchronizing</string>
     <string name="about">About</string>

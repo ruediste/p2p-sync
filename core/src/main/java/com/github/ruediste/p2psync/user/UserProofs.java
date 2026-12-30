@@ -2,8 +2,8 @@ package com.github.ruediste.p2psync.user;
 
 import java.util.Objects;
 
+import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.DomainSignatures;
-import com.github.ruediste.p2psync.identity.NodeId;
 import com.github.ruediste.p2psync.identity.SignatureDomain;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
@@ -12,7 +12,7 @@ import com.github.ruediste.p2psync.proto.User.UserProofProto;
 import com.google.protobuf.ByteString;
 
 /**
- * Creation and verification of the proofs by which a node shows that it hosts a
+ * Creation and verification of the proofs by which a device shows that it hosts a
  * user, see {@code doc/core-concepts.md}. They are exchanged by the
  * {@link UserProofProtocol}.
  */
@@ -24,11 +24,11 @@ public final class UserProofs {
 
     /**
      * What a user proof is bound to, besides the user: the connection, the two
-     * nodes and the challenge. Each side has to fill in the channel binding
-     * and the node ids from its own end of the connection, never from received
+     * devices and the challenge. Each side has to fill in the channel binding
+     * and the device ids from its own end of the connection, never from received
      * data: this is what makes a proof worthless on any other connection.
      */
-    public record Context(byte[] channelBinding, NodeId verifier, NodeId prover, byte[] nonce) {
+    public record Context(byte[] channelBinding, DeviceId verifier, DeviceId prover, byte[] nonce) {
         public Context {
             Objects.requireNonNull(verifier, "verifier");
             Objects.requireNonNull(prover, "prover");

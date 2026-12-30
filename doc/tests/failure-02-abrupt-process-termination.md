@@ -8,20 +8,20 @@
 
 ## Test Case Description
 
-Verify that a node recovers without structural corruption when its process is
+Verify that a device recovers without structural corruption when its process is
 killed abruptly, and that previously committed operations are preserved.
 
 ## Prerequisites
 
 - Common prerequisites from [README.md](README.md) are met.
-- Node A is running with a user `alice`.
+- Device A is running with a user `alice`.
 - A folder `Documents` has been created and mounted, see the
-  [two-node setup](README.md#two-node-setup).
+  [two-device setup](README.md#two-device-setup).
 - The tester can kill the Java process abruptly (for example `kill -9`).
 
 ## Steps
 
-1. On Node A, write a file, and start writing another one:
+1. On Device A, write a file, and start writing another one:
 
    ```bash
    echo 'Committed before crash' > $FA/crash.txt
@@ -30,26 +30,26 @@ killed abruptly, and that previously committed operations are preserved.
 
 2. Confirm that the content of `crash.txt` is readable.
 
-3. While the second file is being written, kill the Node A process abruptly with `kill -9` (or the platform
+3. While the second file is being written, kill the Device A process abruptly with `kill -9` (or the platform
    equivalent), without closing the window and without a graceful shutdown.
 
-4. Restart Node A with the same `node.db` path.
+4. Restart Device A with the same `device.db` path.
 
-5. Verify that the node opens, the user list is present, and the file is
+5. Verify that the device opens, the user list is present, and the file is
    readable.
 
-6. Stop Node A cleanly and run the storage check:
+6. Stop Device A cleanly and run the storage check:
 
    ```bash
    mvn test-compile exec:java \
      -Dexec.mainClass=com.github.ruediste.p2psync.tools.StorageCheckMain \
-     -Dexec.args="/absolute/path/node-a.db"
+     -Dexec.args="/absolute/path/device-a.db"
    ```
 
 ## Expected Result
 
-- Node A opens without a storage-format, root-block, or reference-count error.
-- User `alice` is still configured and the node peer ID is unchanged.
+- Device A opens without a storage-format, root-block, or reference-count error.
+- User `alice` is still configured and the device peer ID is unchanged.
 - The folders are mounted again. The remains of the previous mount do not have to be removed
   manually.
 - `crash.txt` contains `Committed before crash`, because the change is recorded when the file

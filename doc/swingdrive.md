@@ -17,13 +17,13 @@ Options may appear before or after the positional arguments:
 
 ```bash
 mvn test-compile exec:java \
-  -Dexec.args="--no-network --drive 9222 /absolute/path/node.db"
+  -Dexec.args="--no-network --drive 9222 /absolute/path/device.db"
 ```
 
 Set `MAVEN_OPTS=--enable-native-access=ALL-UNNAMED` to avoid a warning when mounting the
 shared folders.
 
-- `--no-network` does not connect to other nodes.
+- `--no-network` does not connect to other devices.
 - `--drive PORT` or `--drive=PORT` starts SwingDrive on `PORT`.
 - `--drive` without a port uses `9222`.
 - `--drive-port PORT` is equivalent to `--drive PORT`.
@@ -37,7 +37,7 @@ The window appears as usual. Requests made before the window exists return
 ## UI model
 
 `GET /ui` returns `{"windows":[...]}` with the component tree of each open window. The
-first one is the application window, followed by the open dialogs and popups. Each node
+first one is the application window, followed by the open dialogs and popups. Each device
 contains:
 
 - `id`: stable path for the current tree, such as `0/0/1/2`. The first number is the

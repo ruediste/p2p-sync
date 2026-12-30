@@ -21,9 +21,9 @@ class MessageReceptionsTest {
     @Test
     void messageIsOnlyReceivedOnceAtATime() {
         var sender = UserId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
-        var node = ParticipantId.fromBytes(new byte[ParticipantId.LENGTH]);
-        var first = new MessageKey(sender, new FullGuid(node, 1));
-        var second = new MessageKey(sender, new FullGuid(node, 2));
+        var device = ParticipantId.fromBytes(new byte[ParticipantId.LENGTH]);
+        var first = new MessageKey(sender, new FullGuid(device, 1));
+        var second = new MessageKey(sender, new FullGuid(device, 2));
         var receptions = new MessageReceptions();
 
         assertTrue(receptions.start(first));

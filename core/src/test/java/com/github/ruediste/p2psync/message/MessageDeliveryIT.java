@@ -11,14 +11,14 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.device.TestDevices;
 
 /**
- * Verifies the whole message delivery including discovery: two nodes find each
+ * Verifies the whole message delivery including discovery: two devices find each
  * other using mDNS on the loopback interface, and a message sent before the
- * other node was known arrives. Runs only in the {@code it} profile.
+ * other device was known arrives. Runs only in the {@code it} profile.
  */
 @Tag("integration")
 public class MessageDeliveryIT {
@@ -26,11 +26,11 @@ public class MessageDeliveryIT {
     Path tempDir;
 
     @Test
-    void messageIsDeliveredToDiscoveredNode() throws Exception {
-        TestNodes.assumeMulticastAvailable();
+    void messageIsDeliveredToDiscoveredDevice() throws Exception {
+        TestDevices.assumeMulticastAvailable();
         var config = new NetworkConfig("/ip4/127.0.0.1/tcp/0", true, InetAddress.getByName("127.0.0.1"),
                 Duration.ofMinutes(1));
-        try (Node a = new Node(); Node b = new Node()) {
+        try (Device a = new Device(); Device b = new Device()) {
             a.start(tempDir.resolve("a.db").toString());
             b.start(tempDir.resolve("b.db").toString());
             var alice = a.createUser("Alice");

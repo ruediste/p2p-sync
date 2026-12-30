@@ -18,7 +18,7 @@ public final class SyncWindowRules {
     public static final List<Duration> INTERVALS = List.of(Duration.ofMinutes(30), Duration.ofHours(1),
             Duration.ofHours(2), Duration.ofHours(4));
 
-    /** Allows for alarms which are late, and for finding the other nodes. */
+    /** Allows for alarms which are late, and for finding the other devices. */
     public static final Duration MIN_DURATION = Duration.ofSeconds(90);
     /** A window ends if no data has been exchanged for this time. */
     public static final Duration IDLE = Duration.ofSeconds(30);

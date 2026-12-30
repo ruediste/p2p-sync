@@ -48,7 +48,7 @@ message FolderInviteProto {
   GuidProto       folderId = 1;
   string          label    = 2; // the name the sender uses
   FolderRoleProto role     = 3; // informational
-  // some of the members, from whose nodes the folder can be joined
+  // some of the members, from whose devices the folder can be joined
   repeated UserIdProto members = 4;
 }
 

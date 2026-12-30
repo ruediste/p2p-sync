@@ -18,8 +18,8 @@ public final class ReplaceCopyDialog {
     public static boolean confirm(Component parent, String label) {
         Object[] options = { "Replace copy", "Cancel" };
         return JOptionPane.showOptionDialog(parent,
-                "<html><b>" + Theme.escape("Replace the copy of \"" + label + "\" on this node?") + "</b><br><br>"
-                        + "It contains changes made on this node which no other node has received.<br>"
+                "<html><b>" + Theme.escape("Replace the copy of \"" + label + "\" on this device?") + "</b><br><br>"
+                        + "It contains changes made on this device which no other device has received.<br>"
                         + "<b>They are lost</b> when the current files are downloaded. To keep them, cancel, and<br>"
                         + "export the files on the folders page first.</html>",
                 "Replace copy", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options,

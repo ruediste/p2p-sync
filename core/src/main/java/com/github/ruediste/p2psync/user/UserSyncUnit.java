@@ -14,7 +14,7 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.MessageStore;
 import com.github.ruediste.p2psync.message.PartialMessageStore;
-import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.BlockType;
@@ -42,9 +42,9 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * <p>
  * Local changes are recorded as operations signed by the user and appended to
  * the operation list; they are applied to the current state immediately. Like
- * all node state, a sync unit must only be accessed while holding the node
- * lock: use {@link Node#read} and {@link Node#modify}, the latter also saves
- * the changes. The operations of other nodes are retrieved and merged by the
+ * all device state, a sync unit must only be accessed while holding the device
+ * lock: use {@link Device#read} and {@link Device#modify}, the latter also saves
+ * the changes. The operations of other devices are retrieved and merged by the
  * {@link SyncService}.
  */
 public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock> {
@@ -74,7 +74,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
 
     /**
      * The id of the USER sync unit of a user. It is derived from the user id, so
-     * every node hosting the user arrives at the same id without coordination:
+     * every device hosting the user arrives at the same id without coordination:
      * the 32 bytes of the {@link UserId} take the place of the participant id of the
      * {@link FullGuid}, and the counter is 0.
      */
@@ -93,14 +93,14 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
      * Creates an empty sync unit with a new participant id.
      *
      * @param userKey  the private key of the owner
-     * @param joining  whether the unit exists on other nodes already, see
+     * @param joining  whether the unit exists on other devices already, see
      *                 {@link #isJoining()}
-     * @param nodeName the name of this node shown to the user
+     * @param deviceName the name of this device shown to the user
      */
     public static UserSyncUnit create(DataStorage storage, UserId owner, PrivKey userKey, boolean joining,
-            String nodeName) {
+            String deviceName) {
         var unit = new UserSyncUnit(storage, owner, ParticipantId.generate(), userKey);
-        unit.initialize(joining, nodeName);
+        unit.initialize(joining, deviceName);
         return unit;
     }
 
@@ -123,8 +123,8 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     }
 
     @Override
-    public UserSyncUnit createSuccessor(String nodeName) {
-        return create(storage, owner, userKey, true, nodeName);
+    public UserSyncUnit createSuccessor(String deviceName) {
+        return create(storage, owner, userKey, true, deviceName);
     }
 
     @Override

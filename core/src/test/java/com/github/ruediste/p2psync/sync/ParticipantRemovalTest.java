@@ -24,14 +24,14 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.DeviceState;
+import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.TestMessages;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.NodeState;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -39,23 +39,23 @@ import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
- * Tests nodes leaving a sync unit, and removing lost ones, with nodes connected
+ * Tests devices leaving a sync unit, and removing lost ones, with devices connected
  * over loopback TCP.
  */
 public class ParticipantRemovalTest {
     @TempDir
     Path tempDir;
 
-    private final Map<String, Node> nodes = new LinkedHashMap<>();
+    private final Map<String, Device> devices = new LinkedHashMap<>();
     private UserId alice;
     private byte[] aliceKeyPair;
 
     @AfterEach
     void tearDown() {
-        nodes.values().forEach(Node::close);
-        for (String name : nodes.keySet()) {
+        devices.values().forEach(Device::close);
+        for (String name : devices.keySet()) {
             var storage = new DataStorage();
-            new NodeState(storage); // registers the root handles required by the check
+            new DeviceState(storage); // registers the root handles required by the check
             var report = StorageCheck.check(storage, file(name));
             assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
         }
@@ -65,110 +65,110 @@ public class ParticipantRemovalTest {
         return tempDir.resolve(name + ".db").toString();
     }
 
-    /** Starts a node, or restarts it. */
-    private Node restart(String name) {
-        Node previous = nodes.get(name);
+    /** Starts a device, or restarts it. */
+    private Device restart(String name) {
+        Device previous = devices.get(name);
         if (previous != null)
             previous.close();
-        Node node = new Node();
-        nodes.put(name, node);
-        node.start(file(name));
-        node.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
-        return node;
+        Device device = new Device();
+        devices.put(name, device);
+        device.start(file(name));
+        device.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        return device;
     }
 
     /**
-     * Starts a node hosting alice, which joins using the source. The first one
+     * Starts a device hosting alice, which joins using the source. The first one
      * creates the user.
      */
-    private Node start(String name, Node source) {
-        Node node = restart(name);
+    private Device start(String name, Device source) {
+        Device device = restart(name);
         if (source == null) {
-            alice = node.createUser("Alice");
-            aliceKeyPair = node.exportUserKeyPair(alice);
+            alice = device.createUser("Alice");
+            aliceKeyPair = device.exportUserKeyPair(alice);
         } else {
-            node.importUserKeyPair(aliceKeyPair);
-            sync(node, source);
-            assertTrue(node.hasUserSyncUnit(alice));
+            device.importUserKeyPair(aliceKeyPair);
+            sync(device, source);
+            assertTrue(device.hasUserSyncUnit(alice));
         }
-        return node;
+        return device;
     }
 
-    private static Connection connect(Node node, Node peer) {
-        node.network().peerFound(peer.network().self());
-        return node.network().connect(peer.network().self().getPeerId());
+    private static Connection connect(Device device, Device peer) {
+        device.network().peerFound(peer.network().self());
+        return device.network().connect(peer.network().self().getPeerId());
     }
 
-    private static void sync(Node target, Node source) {
+    private static void sync(Device target, Device source) {
         assertTrue(target.network().sync.retrieveAll(connect(target, source), () -> false));
         assertNull(target.blockedBy());
     }
 
-    private static void acknowledge(Node node) {
-        node.network().sync.acknowledgeAll();
+    private static void acknowledge(Device device) {
+        device.network().sync.acknowledgeAll();
     }
 
     /**
-     * Exchanges operations and acknowledgments between all nodes until nothing
+     * Exchanges operations and acknowledgments between all devices until nothing
      * changes anymore.
      */
-    private void settle(Node... nodes) {
+    private void settle(Device... devices) {
         for (int i = 0; i < 20; i++) {
-            var before = clocks(nodes);
-            for (Node target : nodes) {
-                for (Node source : nodes) {
+            var before = clocks(devices);
+            for (Device target : devices) {
+                for (Device source : devices) {
                     if (source != target)
                         sync(target, source);
                 }
                 acknowledge(target);
             }
-            if (before.equals(clocks(nodes)))
+            if (before.equals(clocks(devices)))
                 return;
         }
-        throw new AssertionError("The nodes still exchange operations");
+        throw new AssertionError("The devices still exchange operations");
     }
 
-    private Map<ParticipantId, Map<ParticipantId, Long>> clocks(Node... nodes) {
+    private Map<ParticipantId, Map<ParticipantId, Long>> clocks(Device... devices) {
         var result = new HashMap<ParticipantId, Map<ParticipantId, Long>>();
-        for (Node node : nodes)
-            node.read(() -> result.put(participantId(node), unit(node).receivedClocks()));
+        for (Device device : devices)
+            device.read(() -> result.put(participantId(device), unit(device).receivedClocks()));
         return result;
     }
 
-    private UserSyncUnit unit(Node node) {
-        return node.findAnyUserSyncUnit(alice);
+    private UserSyncUnit unit(Device device) {
+        return device.findAnyUserSyncUnit(alice);
     }
 
-    private ParticipantId participantId(Node node) {
-        return unit(node).participantId;
+    private ParticipantId participantId(Device device) {
+        return unit(device).participantId;
     }
 
-    private void remove(Node node, ParticipantId removed) {
-        node.modify(() -> unit(node).removeParticipant(removed, alice));
+    private void remove(Device device, ParticipantId removed) {
+        device.modify(() -> unit(device).removeParticipant(removed, alice));
     }
 
-    private void createContact(Node node, String name) {
-        node.modify(() -> unit(node).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
+    private void createContact(Device device, String name) {
+        device.modify(() -> unit(device).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
-    private List<String> contacts(Node node) {
-        return node.read(() -> unit(node).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
+    private List<String> contacts(Device device) {
+        return device.read(() -> unit(device).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
                 .toList());
     }
 
-    private List<ParticipantId> activeParticipants(Node node) {
-        return node.read(() -> unit(node).participantStore.active());
+    private List<ParticipantId> activeParticipants(Device device) {
+        return device.read(() -> unit(device).participantStore.active());
     }
 
-    private String describeNodes(Node node) {
-        return node.read(() -> TestSyncUnits.describeNodes(unit(node)));
+    private String describeDevices(Device device) {
+        return device.read(() -> TestSyncUnits.describeDevices(unit(device)));
     }
 
-    private void assertSame(Node... nodes) {
-        for (Node node : nodes) {
-            assertEquals(contacts(nodes[0]), contacts(node));
-            assertEquals(describeNodes(nodes[0]), describeNodes(node));
-            assertEquals(nodes.length, activeParticipants(node).size());
+    private void assertSame(Device... devices) {
+        for (Device device : devices) {
+            assertEquals(contacts(devices[0]), contacts(device));
+            assertEquals(describeDevices(devices[0]), describeDevices(device));
+            assertEquals(devices.length, activeParticipants(device).size());
         }
     }
 
@@ -177,18 +177,18 @@ public class ParticipantRemovalTest {
     // ------------------------------------------------------------------
 
     /**
-     * A node leaves after creating a contact. Verifies that it cannot record
+     * A device leaves after creating a contact. Verifies that it cannot record
      * anything anymore, that the user is only removed once a notification shows
      * that
-     * another node has received everything, also after a restart, that the others
+     * another device has received everything, also after a restart, that the others
      * do
      * not wait for it anymore, and that it can join again.
      */
     @Test
-    void leavingNodePassesOnItsChanges() {
-        Node a = start("a", null);
-        Node b = start("b", a);
-        Node c = start("c", a);
+    void leavingDevicePassesOnItsChanges() {
+        Device a = start("a", null);
+        Device b = start("b", a);
+        Device c = start("c", a);
         createContact(c, "last");
         c.modify(() -> unit(c).leave());
         assertFalse(c.hasUserSyncUnit(alice));
@@ -196,7 +196,7 @@ public class ParticipantRemovalTest {
         notifyClocks(c, a);
         assertTrue(c.findAnyUserSyncUnit(alice) != null);
 
-        Node c2 = restart("c");
+        Device c2 = restart("c");
         sync(a, c2);
         notifyClocks(c2, a);
         assertNull(c2.findAnyUserSyncUnit(alice));
@@ -213,10 +213,10 @@ public class ParticipantRemovalTest {
         assertSame(a, b, c2);
     }
 
-    /** Tells a node what another one has received. */
-    private void notifyClocks(Node node, Node peer) {
+    /** Tells a device what another one has received. */
+    private void notifyClocks(Device device, Device peer) {
         var clocks = peer.read(() -> unit(peer).receivedClocks());
-        node.network().sync.removeAfterLeaving(UnitChangedProto.newBuilder()
+        device.network().sync.removeAfterLeaving(UnitChangedProto.newBuilder()
                 .setUnitId(UserSyncUnit.syncUnitId(alice).toProto())
                 .addAllClocks(AuthorClocksHelper.toProto(clocks)).build());
     }
@@ -226,17 +226,17 @@ public class ParticipantRemovalTest {
     // ------------------------------------------------------------------
 
     /**
-     * A lost node has sent an operation to one of the others only. Verifies that
+     * A lost device has sent an operation to one of the others only. Verifies that
      * the
      * removal is completed once both others have confirmed it, that both have the
      * operation then, and that operations are removed from the log without waiting
-     * for the lost node.
+     * for the lost device.
      */
     @Test
-    void operationsOfRemovedNodeReachAllOthers() {
-        Node a = start("a", null);
-        Node b = start("b", a);
-        Node lost = start("lost", a);
+    void operationsOfRemovedDeviceReachAllOthers() {
+        Device a = start("a", null);
+        Device b = start("b", a);
+        Device lost = start("lost", a);
         settle(a, b, lost);
         createContact(lost, "1");
         sync(a, lost);
@@ -257,25 +257,25 @@ public class ParticipantRemovalTest {
         assertEquals(List.of(), a.read(() -> unit(a).participantStore.removing()));
         assertEquals(List.of("1", "2", "a"), contacts(a));
         assertSame(a, b);
-        for (Node node : List.of(a, b)) {
-            node.network().sync.truncateAll();
-            assertTrue(node.read(() -> TestSyncUnits.operations(unit(node)).size()) < 5);
+        for (Device device : List.of(a, b)) {
+            device.network().sync.truncateAll();
+            assertTrue(device.read(() -> TestSyncUnits.operations(unit(device)).size()) < 5);
         }
     }
 
     /**
-     * A removed node returns with changes nobody has received, among them a message
+     * A removed device returns with changes nobody has received, among them a message
      * with a file, and one which only one of the others has received. Verifies that
-     * it neither passes on operations to a node knowing the removal, nor receives
+     * it neither passes on operations to a device knowing the removal, nor receives
      * any, but joins again with a new participant id, also if it is restarted before
-     * this has been completed. In the end, all nodes have the change another node
+     * this has been completed. In the end, all devices have the change another device
      * has received and the one made after joining, but not the others.
      */
     @Test
-    void newChangesOfReturningNodeAreDropped() throws Exception {
-        Node a = start("a", null);
-        Node b = start("b", a);
-        Node c = start("c", a);
+    void newChangesOfReturningDeviceAreDropped() throws Exception {
+        Device a = start("a", null);
+        Device b = start("b", a);
+        Device c = start("c", a);
         createContact(c, "received");
         sync(b, c);
         createContact(c, "new");
@@ -288,25 +288,25 @@ public class ParticipantRemovalTest {
 
         c.network().sync.retrieveAll(connect(c, a), () -> false);
         assertNotEquals(previous, participantId(c));
-        Node c2 = restart("c");
+        Device c2 = restart("c");
         settle(a, b, c2);
         assertEquals(List.of("received"), contacts(a));
         createContact(c2, "after");
         settle(a, b, c2);
         assertEquals(List.of("after", "received"), contacts(a));
         assertSame(a, b, c2);
-        for (Node node : List.of(a, b, c2))
-            assertFalse(node.read(() -> unit(node).messages.contains(MessageBox.INBOX, message.key())));
+        for (Device device : List.of(a, b, c2))
+            assertFalse(device.read(() -> unit(device).messages.contains(MessageBox.INBOX, message.key())));
     }
 
     /**
-     * Two nodes remove each other without being connected. Verifies that only the
+     * Two devices remove each other without being connected. Verifies that only the
      * one whose removal is later joins again, and that only its changes are lost.
      */
     @Test
-    void nodesRemoveEachOther() {
-        Node a = start("a", null);
-        Node b = start("b", a);
+    void devicesRemoveEachOther() {
+        Device a = start("a", null);
+        Device b = start("b", a);
         settle(a, b);
         ParticipantId participantA = participantId(a);
         ParticipantId participantB = participantId(b);
@@ -327,14 +327,14 @@ public class ParticipantRemovalTest {
     }
 
     /**
-     * Two nodes remove each other, and a third one receives both operations.
+     * Two devices remove each other, and a third one receives both operations.
      * Verifies that only the first one takes effect.
      */
     @Test
     void onlyFirstOfMutualRemovalsTakesEffect() {
-        Node a = start("a", null);
-        Node b = start("b", a);
-        Node c = start("c", a);
+        Device a = start("a", null);
+        Device b = start("b", a);
+        Device c = start("c", a);
         settle(a, b, c);
         ParticipantId participantA = participantId(a);
         ParticipantId participantB = participantId(b);
@@ -352,18 +352,18 @@ public class ParticipantRemovalTest {
     }
 
     /**
-     * While a node is being removed, a second one is lost, which has confirmed the
+     * While a device is being removed, a second one is lost, which has confirmed the
      * removal and received an operation of the first one nobody else has. Verifies
      * that the first removal is only completed after removing the second one too,
      * and
-     * that the remaining nodes have the same state.
+     * that the remaining devices have the same state.
      */
     @Test
-    void secondNodeIsLostDuringRemoval() {
-        Node a = start("a", null);
-        Node b = start("b", a);
-        Node c = start("c", a);
-        Node d = start("d", a);
+    void secondDeviceIsLostDuringRemoval() {
+        Device a = start("a", null);
+        Device b = start("b", a);
+        Device c = start("c", a);
+        Device d = start("d", a);
         settle(a, b, c, d);
         createContact(d, "only c");
         sync(c, d);
@@ -384,17 +384,17 @@ public class ParticipantRemovalTest {
     }
 
     /**
-     * A node which does not know about its removal adds another one. Verifies that
-     * both join again, and that changes made afterwards reach all nodes.
+     * A device which does not know about its removal adds another one. Verifies that
+     * both join again, and that changes made afterwards reach all devices.
      */
     @Test
-    void nodeAddedByRemovedOneJoinsAgain() {
-        Node a = start("a", null);
-        Node b = start("b", a);
+    void deviceAddedByRemovedOneJoinsAgain() {
+        Device a = start("a", null);
+        Device b = start("b", a);
         settle(a, b);
         remove(a, participantId(b));
         acknowledge(a);
-        Node c = start("c", b);
+        Device c = start("c", b);
         ParticipantId previous = participantId(c);
         createContact(c, "c");
         sync(a, c);
@@ -410,10 +410,10 @@ public class ParticipantRemovalTest {
     }
 
     /**
-     * Four nodes randomly create contacts, exchange operations, acknowledge them,
-     * remove each other and restart. Verifies that in the end all nodes are active
+     * Four devices randomly create contacts, exchange operations, acknowledge them,
+     * remove each other and restart. Verifies that in the end all devices are active
      * and have the same state, that no contact exists twice, and that contacts
-     * created afterwards on each node reach all others.
+     * created afterwards on each device reach all others.
      */
     @Tag("integration") // takes longer than a second
     @ParameterizedTest
@@ -422,58 +422,58 @@ public class ParticipantRemovalTest {
         long seed = Long.getLong("seed", 0) + seedOffset;
         var random = new Random(seed);
         var names = List.of("a", "b", "c", "d");
-        Node first = start("a", null);
+        Device first = start("a", null);
         for (String name : names.subList(1, names.size()))
             start(name, first);
-        settle(nodes.values().toArray(Node[]::new));
+        settle(devices.values().toArray(Device[]::new));
         var created = new ArrayList<String>();
         for (int i = 0; i < 120; i++) {
             String name = names.get(random.nextInt(names.size()));
-            Node node = nodes.get(name);
+            Device device = devices.get(name);
             switch (random.nextInt(12)) {
                 case 0, 1, 2, 3, 4 -> {
-                    Node source = nodes.get(names.get(random.nextInt(names.size())));
-                    if (source != node)
-                        sync(node, source);
+                    Device source = devices.get(names.get(random.nextInt(names.size())));
+                    if (source != device)
+                        sync(device, source);
                 }
-                case 5, 6 -> acknowledge(node);
+                case 5, 6 -> acknowledge(device);
                 case 7 -> {
                     if (random.nextInt(4) == 0)
                         restart(name);
                 }
                 case 8 -> {
-                    if (random.nextInt(3) > 0 || !node.hasUserSyncUnit(alice))
+                    if (random.nextInt(3) > 0 || !device.hasUserSyncUnit(alice))
                         continue;
-                    var others = activeParticipants(node).stream()
-                            .filter(author -> !author.equals(participantId(node))).toList();
-                    if (!others.isEmpty() && activeParticipants(node).contains(participantId(node))) {
-                        remove(node, others.get(random.nextInt(others.size())));
+                    var others = activeParticipants(device).stream()
+                            .filter(author -> !author.equals(participantId(device))).toList();
+                    if (!others.isEmpty() && activeParticipants(device).contains(participantId(device))) {
+                        remove(device, others.get(random.nextInt(others.size())));
                     }
                 }
                 default -> {
-                    if (node.hasUserSyncUnit(alice)) {
-                        createContact(node, "" + i);
+                    if (device.hasUserSyncUnit(alice)) {
+                        createContact(device, "" + i);
                         created.add("" + i);
                     }
                 }
             }
         }
-        var all = nodes.values().toArray(Node[]::new);
+        var all = devices.values().toArray(Device[]::new);
         settle(all);
         // changes nobody has received before a removal are lost
         var remaining = contacts(all[0]);
         assertEquals(remaining.stream().distinct().toList(), remaining);
         assertTrue(created.containsAll(remaining));
         for (String name : names)
-            createContact(nodes.get(name), "after " + name);
+            createContact(devices.get(name), "after " + name);
         settle(all);
         assertEquals(Stream.concat(remaining.stream(), names.stream().map(name -> "after " + name)).sorted().toList(),
                 contacts(all[0]));
-        // nodes which have joined again remain listed, but are not active
-        for (Node node : all) {
-            assertEquals(contacts(all[0]), contacts(node));
-            assertEquals(describeNodes(all[0]), describeNodes(node));
-            assertTrue(activeParticipants(node).contains(participantId(node)));
+        // devices which have joined again remain listed, but are not active
+        for (Device device : all) {
+            assertEquals(contacts(all[0]), contacts(device));
+            assertEquals(describeDevices(all[0]), describeDevices(device));
+            assertTrue(activeParticipants(device).contains(participantId(device)));
         }
     }
 }

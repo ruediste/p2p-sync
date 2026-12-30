@@ -8,14 +8,14 @@ import "common.proto";
 import "sync.proto";
 import "unit.proto";
 
-// Asks to be added to the active nodes, and for a snapshot
+// Asks to be added to the active devices, and for a snapshot
 message JoinRequestProto {
   GuidProto                    unitId      = 1;
   ParticipantAddOperationProto participant = 2;
   JoinStateProto               state       = 3;
 }
 
-// What a joining node has received so far. Also stored in the sync unit
+// What a joining device has received so far. Also stored in the sync unit
 message JoinStateProto {
   // no snapshot is needed anymore. The other fields are not set in this case
   bool snapshotReceived = 1;
@@ -24,10 +24,10 @@ message JoinStateProto {
   optional SnapshotPositionProto position = 3;
 }
 
-// Two nodes can have a snapshot with the same timestamp, but use different short participant ids
+// Two devices can have a snapshot with the same timestamp, but use different short participant ids
 message SnapshotIdProto {
   P2PTimestampProto timestamp     = 1; // of the last operation contained in the snapshot
-  bytes             participantId = 2; // of the node supplying it
+  bytes             participantId = 2; // of the device supplying it
 }
 
 // Either a rejection, or the start followed by the snapshot and the end
@@ -41,24 +41,24 @@ message JoinResponseProto {
 }
 
 message JoinStartProto {
-  // absent if the requesting node has a snapshot already
+  // absent if the requesting device has a snapshot already
   optional SnapshotIdProto snapshot = 1;
   // whether the chunks start at the requested position, instead of the beginning
   bool continued = 2;
   // for each author, up to where its operations are contained in the snapshot
   repeated AuthorClockProto clocks = 3;
-  // name of the responding node, shown to the user
-  string nodeName = 4;
+  // name of the responding device, shown to the user
+  string deviceName = 4;
 }
 
-// Stored in a sync unit which is being joined: the node supplying the snapshot and the
-// operations. Not sent to other nodes
+// Stored in a sync unit which is being joined: the device supplying the snapshot and the
+// operations. Not sent to other devices
 message JoinSupplierProto {
-  bytes  peerId   = 1; // empty if there is none yet
-  string nodeName = 2;
-  // the user agreed to start again with another node
+  bytes  peerId     = 1; // empty if there is none yet
+  string deviceName = 2;
+  // the user agreed to start again with another device
   bool switchAllowed = 3;
-  // the users who had access before this node was removed and joins again. Kept when
+  // the users who had access before this device was removed and joins again. Kept when
   // the supplier changes
   repeated UserIdProto previousUsers = 4;
 }

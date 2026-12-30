@@ -12,10 +12,10 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.message.TestMessages;
-import com.github.ruediste.p2psync.node.Node;
 
-/** Verifies the command line tool checking a node database. */
+/** Verifies the command line tool checking a device database. */
 public class StorageCheckMainTest {
     @TempDir
     Path tempDir;
@@ -28,19 +28,19 @@ public class StorageCheckMainTest {
     }
 
     /**
-     * Checks the database of a node containing users and a message with a file.
+     * Checks the database of a device containing users and a message with a file.
      * Verifies that the check passes, and that all root handles are known, as their
      * blocks would be reported as unreferenced otherwise.
      */
     @Test
-    void nodeDatabasePasses() throws Exception {
-        Path db = tempDir.resolve("node.db");
+    void deviceDatabasePasses() throws Exception {
+        Path db = tempDir.resolve("device.db");
         Path file = Files.write(tempDir.resolve("file"), new byte[1_000_000]);
-        try (Node node = new Node()) {
-            node.start(db.toString());
-            var alice = node.createUser("Alice");
-            var bob = node.createUser("Bob");
-            TestMessages.send(node, alice, bob, "hello", List.of(file));
+        try (Device device = new Device()) {
+            device.start(db.toString());
+            var alice = device.createUser("Alice");
+            var bob = device.createUser("Bob");
+            TestMessages.send(device, alice, bob, "hello", List.of(file));
         }
         assertEquals(0, run(db), output::toString);
         assertFalse(output.toString().contains("not registered"), output::toString);

@@ -5,8 +5,8 @@ import java.io.InputStream;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
 
@@ -29,30 +29,30 @@ import com.google.protobuf.ByteString;
  * partial messages which are not going to be completed.
  *
  * <p>
- * The node lock is only held for one chunk of data at a time, so the node
+ * The device lock is only held for one chunk of data at a time, so the device
  * remains usable while large files are processed. The methods must therefore
- * not be called while holding the node lock.
+ * not be called while holding the device lock.
  */
 public final class PartialMessageService {
-    /** The amount of data read or written while holding the node lock. */
+    /** The amount of data read or written while holding the device lock. */
     static final int CHUNK_SIZE = 1024 * 1024;
     private static final long PARTIAL_MESSAGE_TTL_MILLIS = TimeUnit.DAYS.toMillis(7);
 
-    private final Node node;
+    private final Device device;
 
-    public PartialMessageService(Node node) {
-        this.node = node;
+    public PartialMessageService(Device device) {
+        this.device = device;
     }
 
     /**
      * Removes the partial messages which are not going to be completed.
      *
-     * @param starting whether the node is starting, so no message can be in
+     * @param starting whether the device is starting, so no message can be in
      *                 progress
      */
     public void removeAbandoned(boolean starting) {
-        node.modifySilently(() -> {
-            node.userSyncUnits().forEach(unit -> unit.messages.partialMessages.removeAbandoned(
+        device.modifySilently(() -> {
+            device.userSyncUnits().forEach(unit -> unit.messages.partialMessages.removeAbandoned(
                     System.currentTimeMillis() - PARTIAL_MESSAGE_TTL_MILLIS, starting));
             return null;
         });
@@ -104,12 +104,12 @@ public final class PartialMessageService {
         try {
             discard(owner, key);
         } catch (RuntimeException e) {
-            // for example if the node has been closed. It is removed later.
+            // for example if the device has been closed. It is removed later.
             reason.addSuppressed(e);
         }
     }
 
     private <T> T modify(UserId owner, Function<MessageStore, T> modification) {
-        return node.modifySilently(() -> modification.apply(node.userSyncUnit(owner).messages));
+        return device.modifySilently(() -> modification.apply(device.userSyncUnit(owner).messages));
     }
 }

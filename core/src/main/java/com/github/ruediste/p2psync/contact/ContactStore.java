@@ -136,7 +136,7 @@ public final class ContactStore {
     /**
      * Like {@link #update(FullGuid, ContactProto)}, but only changes the fields in
      * which the values differ from those shown when the user started editing. The
-     * others could have been changed by another node in the meantime.
+     * others could have been changed by another device in the meantime.
      */
     public void update(FullGuid id, ContactProto shown, ContactProto values) {
         Contact existing = get(id);

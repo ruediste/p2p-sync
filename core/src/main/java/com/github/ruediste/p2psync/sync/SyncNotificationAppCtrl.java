@@ -8,19 +8,19 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.DeviceNetwork;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.NodeNetwork;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.util.AppThreads;
 
 /**
- * Notifies the other nodes hosting a sync unit when it has changed, so
+ * Notifies the other devices hosting a sync unit when it has changed, so
  * they retrieve the changes at once instead of in their next cycle. Applies to
- * local changes and to those merged from other nodes. Independent of
+ * local changes and to those merged from other devices. Independent of
  * {@link SyncAppCtrl}, so a running transfer does not delay the notifications.
  */
 public final class SyncNotificationAppCtrl {
@@ -28,15 +28,15 @@ public final class SyncNotificationAppCtrl {
     /** Changes within this time are combined. */
     private static final long DELAY_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
 
-    private final Node node;
-    private final NodeNetwork network;
+    private final Device device;
+    private final DeviceNetwork network;
     private final SyncService service;
     private final UserProofProtocol userProofs;
     private final UnitChangedProtocol protocol;
-    private final Consumer<Node> changedListener = ignored -> changed();
+    private final Consumer<Device> changedListener = ignored -> changed();
     private final Thread thread;
     /**
-     * The clocks of all sync units when the other nodes were notified. Only used by
+     * The clocks of all sync units when the other devices were notified. Only used by
      * the thread.
      */
     private Map<FullGuid, Map<ParticipantId, Long>> notified;
@@ -50,9 +50,9 @@ public final class SyncNotificationAppCtrl {
      */
     private final Map<PeerId, Map<FullGuid, Connection>> pending = new HashMap<>();
 
-    public SyncNotificationAppCtrl(Node node, NodeNetwork network, SyncService service, UserProofProtocol userProofs,
+    public SyncNotificationAppCtrl(Device device, DeviceNetwork network, SyncService service, UserProofProtocol userProofs,
             UnitChangedProtocol protocol) {
-        this.node = node;
+        this.device = device;
         this.network = network;
         this.service = service;
         this.userProofs = userProofs;
@@ -61,20 +61,20 @@ public final class SyncNotificationAppCtrl {
     }
 
     public void start() {
-        node.changed.addListener(changedListener);
+        device.changed.addListener(changedListener);
         notified = service.receivedClocks();
         thread.start();
     }
 
     public synchronized void stop() {
-        node.changed.removeListener(changedListener);
+        device.changed.removeListener(changedListener);
         stopped = true;
         notifyAll();
     }
 
     /**
-     * Waits a moment for the thread to end. It does not access the node after the
-     * node was closed.
+     * Waits a moment for the thread to end. It does not access the device after the
+     * device was closed.
      */
     public void awaitStopped() {
         try {
@@ -99,7 +99,7 @@ public final class SyncNotificationAppCtrl {
                 notifyPeers();
             } catch (RuntimeException e) {
                 if (!isStopped())
-                    LOG.warn("Notifying other nodes failed", e);
+                    LOG.warn("Notifying other devices failed", e);
             }
         }
     }
@@ -125,7 +125,7 @@ public final class SyncNotificationAppCtrl {
 
     private void notifyPeers() {
         var current = service.receivedClocks();
-        // not every change of the node adds an operation
+        // not every change of the device adds an operation
         var changedUnits = current.keySet().stream()
                 .filter(unit -> !current.get(unit).equals(notified.get(unit))).toList();
         notified = current;

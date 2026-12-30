@@ -16,7 +16,7 @@ import com.github.ruediste.p2psync.storage.SerializedTree;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 
 /**
- * The node-local mapping between {@link ParticipantId}s and short participant ids of one
+ * The device-local mapping between {@link ParticipantId}s and short participant ids of one
  * sync unit, used to convert between {@link FullGuid} and {@link ShortGuid}.
  * Short participant ids are allocated on demand, starting at 1, and are never
  * removed. See {@code doc/core-concepts.md}.
@@ -84,7 +84,7 @@ public class ShortParticipantIdMap {
 
     /**
      * The short guid of the given guid, or {@code null} if no short participant id has
-     * been allocated for its node (in which case no entity with this guid can be
+     * been allocated for its device (in which case no entity with this guid can be
      * stored).
      */
     public ShortGuid findShort(FullGuid guid) {
@@ -109,7 +109,7 @@ public class ShortParticipantIdMap {
     // ------------------------------------------------------------------
 
     /**
-     * The short participant ids to be sent to a joining node, for reading only. Has to
+     * The short participant ids to be sent to a joining device, for reading only. Has to
      * be obtained again after modifying this map.
      */
     SerializedTree serializedTree() {

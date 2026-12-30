@@ -5,7 +5,7 @@ import javax.swing.Box;
 import com.github.ruediste.p2psync.user.UserActions;
 
 /**
- * Shown while the node has no user: asks whether to create a new user or to
+ * Shown while the device has no user: asks whether to create a new user or to
  * import an existing one.
  */
 final class SetupPage extends Page {
@@ -13,8 +13,8 @@ final class SetupPage extends Page {
 
     SetupPage(UserActions actions) {
         super(NAME, "Welcome to p2p-sync",
-                "This node does not have a user yet. Create a new user, or import the key pair of a user "
-                        + "you already use on another node.");
+                "This device does not have a user yet. Create a new user, or import the key pair of a user "
+                        + "you already use on another device.");
         content.add(Box.createVerticalStrut(4));
         content.add(left(actions.addUserCard("setup-")));
     }

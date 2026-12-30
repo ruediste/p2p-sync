@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.device;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -29,18 +29,18 @@ import com.github.ruediste.p2psync.libp2p.core.multiaddr.Protocol;
 class NetworkAppCtrlTest {
     @TempDir
     Path tempDir;
-    private final Node node = new Node();
+    private final Device device = new Device();
     private final AtomicReference<NetworkConfig> config = new AtomicReference<>(NetworkConfig.loopback());
 
     @BeforeEach
     void setUp() {
-        node.start(tempDir.resolve("node.db").toString());
-        node.createUser("Alice");
+        device.start(tempDir.resolve("device.db").toString());
+        device.createUser("Alice");
     }
 
     @AfterEach
     void tearDown() {
-        node.close();
+        device.close();
     }
 
     private static void waitFor(BooleanSupplier condition) throws InterruptedException {
@@ -52,7 +52,7 @@ class NetworkAppCtrlTest {
     }
 
     private NetworkAppCtrl controller(Duration linger) {
-        return new NetworkAppCtrl(node, config::get, linger);
+        return new NetworkAppCtrl(device, config::get, linger);
     }
 
     /**
@@ -66,15 +66,15 @@ class NetworkAppCtrlTest {
         ctrl.request("a");
         ctrl.request("b");
         waitFor(() -> ctrl.state() == NetworkAppCtrl.State.RUNNING);
-        var network = node.network();
+        var network = device.network();
         ctrl.release("a");
         ctrl.release("b");
         ctrl.request("c");
         Thread.sleep(500);
-        assertEquals(network, node.network());
+        assertEquals(network, device.network());
         ctrl.release("c");
         waitFor(() -> ctrl.state() == NetworkAppCtrl.State.STOPPED);
-        assertNull(node.network());
+        assertNull(device.network());
     }
 
     /**
@@ -92,10 +92,10 @@ class NetworkAppCtrlTest {
         ctrl.restart();
         waitFor(() -> ctrl.state() == NetworkAppCtrl.State.RUNNING);
         assertNull(ctrl.problem());
-        var network = node.network();
+        var network = device.network();
         ctrl.restart();
-        waitFor(() -> node.network() != null && node.network() != network);
-        assertNotEquals(network, node.network());
+        waitFor(() -> device.network() != null && device.network() != network);
+        assertNotEquals(network, device.network());
     }
 
     /**
@@ -108,9 +108,9 @@ class NetworkAppCtrlTest {
         var before = threads();
         int port = 0;
         for (int i = 0; i < 20; i++) {
-            node.startNetwork(NetworkConfig.loopback());
-            port = node.network().self().getAddresses().get(0).getFirstComponent(Protocol.TCP).getIntValue();
-            node.stopNetwork();
+            device.startNetwork(NetworkConfig.loopback());
+            port = device.network().self().getAddresses().get(0).getFirstComponent(Protocol.TCP).getIntValue();
+            device.stopNetwork();
         }
         int last = port;
         Assertions.assertThrows(ConnectException.class,

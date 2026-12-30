@@ -5,8 +5,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.ParticipantId;
-import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Join.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Join.SnapshotIdProto;
 import com.github.ruediste.p2psync.proto.Join.SnapshotPositionProto;
@@ -15,7 +15,7 @@ import com.google.protobuf.ByteString;
 
 /**
  * Splits the base snapshot of a sync unit into the chunks sent to a joining
- * node, see {@link OperationBasedSyncUnit#openBaseSnapshot()}. The snapshot is
+ * device, see {@link OperationBasedSyncUnit#openBaseSnapshot()}. The snapshot is
  * kept until the reader is closed.
  */
 final class SnapshotReader implements AutoCloseable {
@@ -40,7 +40,7 @@ final class SnapshotReader implements AutoCloseable {
         this.onClose = onClose;
     }
 
-    /** Thread safe, the node lock is not required. Must only be called once. */
+    /** Thread safe, the device lock is not required. Must only be called once. */
     @Override
     public void close() {
         onClose.run();
@@ -54,7 +54,7 @@ final class SnapshotReader implements AutoCloseable {
         return result;
     }
 
-    /** Whether a position received from another node exists in this snapshot. */
+    /** Whether a position received from another device exists in this snapshot. */
     boolean contains(SnapshotPositionProto position) {
         var trees = trees();
         if (position.getTree() < 0 || position.getTree() >= trees.size())
@@ -74,7 +74,7 @@ final class SnapshotReader implements AutoCloseable {
 
     /**
      * The chunk following a position, {@code null} at the end of the snapshot. The
-     * caller holds the node lock.
+     * caller holds the device lock.
      *
      * @param position {@code null} for the first chunk
      */

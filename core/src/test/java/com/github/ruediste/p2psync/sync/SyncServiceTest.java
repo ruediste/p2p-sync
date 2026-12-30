@@ -22,6 +22,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.MessageFraming;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
@@ -32,10 +36,6 @@ import com.github.ruediste.p2psync.libp2p.core.PeerInfo;
 import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.TestMessages;
-import com.github.ruediste.p2psync.node.MessageFraming;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
@@ -49,74 +49,74 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
- * Tests retrieving the operations of a user from other nodes, over loopback TCP
- * connections. The logs of the nodes are compared byte by byte. How operations
+ * Tests retrieving the operations of a user from other devices, over loopback TCP
+ * connections. The logs of the devices are compared byte by byte. How operations
  * are merged is tested by {@code MergeTest}.
  */
 public class SyncServiceTest {
     @TempDir
     Path tempDir;
 
-    private final List<Node> nodes = new ArrayList<>();
+    private final List<Device> devices = new ArrayList<>();
     private final List<Host> hosts = new ArrayList<>();
     private UserId alice;
     private byte[] aliceKeyPair;
 
     @AfterEach
     void tearDown() throws Exception {
-        for (Node node : nodes)
-            node.close();
+        for (Device device : devices)
+            device.close();
         for (Host host : hosts)
             host.stop().get(10, TimeUnit.SECONDS);
     }
 
-    /** Starts a node without users. */
-    private Node startEmpty(String name) {
-        Node node = new Node();
-        node.start(tempDir.resolve(name + ".db").toString());
-        nodes.add(node);
-        node.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
-        return node;
+    /** Starts a device without users. */
+    private Device startEmpty(String name) {
+        Device device = new Device();
+        device.start(tempDir.resolve(name + ".db").toString());
+        devices.add(device);
+        device.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        return device;
     }
 
     /**
-     * Starts a node hosting alice. All nodes started this way have the operations
+     * Starts a device hosting alice. All devices started this way have the operations
      * adding them, so only those authored later are transferred.
      */
-    private Node start(String name) {
-        Node node = startEmpty(name);
+    private Device start(String name) {
+        Device device = startEmpty(name);
         if (alice == null) {
-            alice = node.createUser("Alice");
-            aliceKeyPair = node.exportUserKeyPair(alice);
+            alice = device.createUser("Alice");
+            aliceKeyPair = device.exportUserKeyPair(alice);
         } else {
-            Node source = nodes.stream().filter(other -> other != node && unit(other) != null).findFirst().get();
-            TestNodes.importAndJoin(node, aliceKeyPair, source);
-            for (Node other : nodes) {
-                if (other == node || unit(other) == null)
+            Device source = devices.stream().filter(other -> other != device && unit(other) != null).findFirst().get();
+            TestDevices.importAndJoin(device, aliceKeyPair, source);
+            for (Device other : devices) {
+                if (other == device || unit(other) == null)
                     continue;
-                exchange(node, other);
+                exchange(device, other);
             }
         }
-        return node;
+        return device;
     }
 
-    private void exchange(Node source, Node target) {
+    private void exchange(Device source, Device target) {
         target.modify(() -> {
             TestSyncUnits.transfer(unit(source), unit(target), Integer.MAX_VALUE);
             TestSyncUnits.merge(unit(target));
         });
     }
 
-    private UserSyncUnit unit(Node node) {
-        return node.findAnyUserSyncUnit(alice);
+    private UserSyncUnit unit(Device device) {
+        return device.findAnyUserSyncUnit(alice);
     }
 
-    private static Connection connect(Node node, Node peer) {
-        node.network().peerFound(peer.network().self());
-        return node.network().connect(peer.network().self().getPeerId());
+    private static Connection connect(Device device, Device peer) {
+        device.network().peerFound(peer.network().self());
+        return device.network().connect(peer.network().self().getPeerId());
     }
 
-    private SyncResult retrieve(Node target, Node source) {
+    private SyncResult retrieve(Device target, Device source) {
         return target.network().sync.retrieve(connect(target, source), UserSyncUnit.syncUnitId(alice));
     }
 
@@ -124,12 +124,12 @@ public class SyncServiceTest {
         return new SyncResult(status, operations);
     }
 
-    private void createContact(Node node, String name) {
-        node.modify(() -> unit(node).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
+    private void createContact(Device device, String name) {
+        device.modify(() -> unit(device).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
-    private List<String> contacts(Node node) {
-        return node.read(() -> unit(node).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
+    private List<String> contacts(Device device) {
+        return device.read(() -> unit(device).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
                 .toList());
     }
 
@@ -139,7 +139,7 @@ public class SyncServiceTest {
         return Files.write(tempDir.resolve("file" + size), content);
     }
 
-    private void assertSameOperations(Node expected, Node actual) {
+    private void assertSameOperations(Device expected, Device actual) {
         var timestamps = TestSyncUnits.operations(unit(expected));
         assertEquals(timestamps, TestSyncUnits.operations(unit(actual)));
         var expectedParts = unit(expected).operations.log;
@@ -161,14 +161,14 @@ public class SyncServiceTest {
      * Retrieves contacts, drafts with an empty text, an empty file and a large
      * file, and a message which was sent. Verifies that the logs are identical and
      * the operations are only applied by merging, that a second transfer is empty,
-     * and that a third node can retrieve the operations from the second one,
+     * and that a third device can retrieve the operations from the second one,
      * together with those of the second one.
      */
     @Test
     void operationsArriveAndAreForwarded() throws Exception {
-        Node a = start("a");
-        Node b = start("b");
-        Node c = start("c");
+        Device a = start("a");
+        Device b = start("b");
+        Device c = start("c");
         int initial = TestSyncUnits.operations(unit(a)).size();
         createContact(a, "Bob");
         a.modify(() -> unit(a).contacts.delete(unit(a).contacts.list().get(0).id()));
@@ -195,15 +195,15 @@ public class SyncServiceTest {
 
     /**
      * Closes the connection while a file is being transferred, and restarts the
-     * retrieving node. Verifies that the data received so far is kept, that a
-     * responding node is asked for the remaining data only, and that the operation
-     * is completed by another node.
+     * retrieving device. Verifies that the data received so far is kept, that a
+     * responding device is asked for the remaining data only, and that the operation
+     * is completed by another device.
      */
     @Test
-    void interruptedTransferContinuesWithAnotherNode() throws Exception {
-        Node a = start("a");
-        Node b = start("b");
-        Node c = start("c");
+    void interruptedTransferContinuesWithAnotherDevice() throws Exception {
+        Device a = start("a");
+        Device b = start("b");
+        Device c = start("c");
         createContact(a, "Bob");
         TestMessages.send(a, alice, alice, "text", List.of(randomFile(4_000_000)));
         createContact(a, "Carol");
@@ -212,7 +212,7 @@ public class SyncServiceTest {
 
         Connection connection = connect(b, a);
         var commits = new AtomicInteger();
-        TestNodes.failCommits(b, () -> {
+        TestDevices.failCommits(b, () -> {
             if (commits.incrementAndGet() == 2)
                 connection.close();
             return false;
@@ -220,7 +220,7 @@ public class SyncServiceTest {
         assertThrows(RuntimeException.class,
                 () -> b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
         b.close();
-        Node b2 = startEmpty("b");
+        Device b2 = startEmpty("b");
         var incomplete = b2.read(() -> unit(b2).incompleteOperations());
         assertEquals(1, incomplete.size());
         var entry = incomplete.entrySet().iterator().next();
@@ -238,22 +238,22 @@ public class SyncServiceTest {
         assertSameOperations(a, b2);
     }
 
-    /** The responses of a node, as if the requesting node had proven the user. */
-    private static List<SyncResponseProto> respond(Node node, SyncRequestProto request) {
+    /** The responses of a device, as if the requesting device had proven the user. */
+    private static List<SyncResponseProto> respond(Device device, SyncRequestProto request) {
         var result = new ArrayList<SyncResponseProto>();
-        new SyncResponseService(node).respond(request, users -> users, result::add);
+        new SyncResponseService(device).respond(request, users -> users, result::add);
         return result;
     }
 
     /**
-     * Retrieves an operation of which the node already has more data than the
+     * Retrieves an operation of which the device already has more data than the
      * operation contains. Verifies that the data is discarded and the operation
      * transferred from the beginning, instead of failing each time.
      */
     @Test
     void impossiblePositionRestartsOperation() {
-        Node a = start("a");
-        Node b = start("b");
+        Device a = start("a");
+        Device b = start("b");
         createContact(a, "Bob");
         var timestamp = TestSyncUnits.operations(unit(a)).getLast();
         b.modify(() -> unit(b).receive(timestamp, 0, 0, new byte[10_000]));
@@ -268,7 +268,7 @@ public class SyncServiceTest {
      */
     @Test
     void onlyAnnouncedOperationsAreSent() {
-        Node a = start("a");
+        Device a = start("a");
         createContact(a, "Bob");
         var expected = TestSyncUnits.operations(unit(a)).stream().map(TimestampP2P::toProto).toList();
         var responses = new ArrayList<SyncResponseProto>();
@@ -287,15 +287,15 @@ public class SyncServiceTest {
 
     /**
      * The example of the section "Avoiding Gaps" in {@code doc/core-concepts.md}:
-     * while node b is sending its operations, it retrieves two operations of c, one
+     * while device b is sending its operations, it retrieves two operations of c, one
      * of which is inserted before the position reached. Verifies that neither of
      * them is sent, and that both are sent in response to the next request.
      */
     @Test
     void operationsInsertedWhileSendingLeaveNoGap() {
-        Node b = start("b");
-        Node c = start("c");
-        Node d = start("d");
+        Device b = start("b");
+        Device c = start("c");
+        Device d = start("d");
         createContact(c, "c1");
         retrieve(b, c);
         for (int i = 0; i < 4; i++)
@@ -328,14 +328,14 @@ public class SyncServiceTest {
     }
 
     /**
-     * Retrieves more operations than are examined at once by the responding node,
+     * Retrieves more operations than are examined at once by the responding device,
      * of which the first ones are known already. Verifies that all are received
      * exactly once.
      */
     @Test
     void largeLogIsSentInPages() {
-        Node a = start("a");
-        Node b = start("b");
+        Device a = start("a");
+        Device b = start("b");
         createContact(a, "first");
         retrieve(b, a);
         int count = SyncResponseService.PAGE_SIZE + 10;
@@ -352,7 +352,7 @@ public class SyncServiceTest {
     // ------------------------------------------------------------------
 
     /**
-     * Damages operations in the log of the responding node: a small one, and one
+     * Damages operations in the log of the responding device: a small one, and one
      * which is written in several steps before it can be verified. Verifies that
      * only the operations before it are kept, and that all are retrieved once the
      * log has been repaired.
@@ -361,14 +361,14 @@ public class SyncServiceTest {
     void invalidSignatureEndsTransfer() throws Exception {
         for (int size : new int[] { 1000, 3_000_000 }) {
             alice = null;
-            Node a = start("a" + size);
-            Node b = start("b" + size);
+            Device a = start("a" + size);
+            Device b = start("b" + size);
             int initial = TestSyncUnits.operations(unit(b)).size();
             createContact(a, "Bob");
             TestMessages.send(a, alice, alice, "text", List.of(randomFile(size)));
             var timestamps = a.read(() -> TestSyncUnits.operations(unit(a)));
             var log = unit(a).operations.log;
-            // other threads use the node as well
+            // other threads use the device as well
             var damaged = a.read(() -> timestamps.stream()
                     .filter(t -> log.contains(t, 1) && log.length(t, 1) == size).findFirst().get());
             int valid = timestamps.indexOf(damaged);
@@ -388,14 +388,14 @@ public class SyncServiceTest {
 
     /**
      * A peer sends a correctly signed operation of an unknown author which is
-     * before the base snapshot of the retrieving node. Verifies that the response
+     * before the base snapshot of the retrieving device. Verifies that the response
      * is considered to be invalid, and that the operation is not stored.
      */
     @Test
     void operationBeforeBaseSnapshotEndsTransfer() throws Exception {
-        Node a = start("a");
+        Device a = start("a");
         createContact(a, "Bob");
-        Node b = start("b");
+        Device b = start("b");
         var early = new TimestampP2P(1, ParticipantId.generate());
         assertTrue(unit(b).baseSnapshot().compareTo(early) > 0);
         byte[] data = a.modify(() -> {
@@ -423,25 +423,25 @@ public class SyncServiceTest {
     }
 
     /** Changes a byte of part 1 of an operation in the log. */
-    private void write(Node node, TimestampP2P timestamp, long offset, byte data) {
-        node.modify(() -> {
-            unit(node).markChanged();
-            unit(node).operations.log.write(timestamp, 1, offset, new byte[] { data });
+    private void write(Device device, TimestampP2P timestamp, long offset, byte data) {
+        device.modify(() -> {
+            unit(device).markChanged();
+            unit(device).operations.log.write(timestamp, 1, offset, new byte[] { data });
         });
     }
 
     /**
      * Retrieves operations from a peer which hosts the user, but violates the
      * protocol. Verifies that each response is recognized as invalid, that nothing
-     * is stored, and that the node continues to work.
+     * is stored, and that the device continues to work.
      */
     @Test
     void protocolViolationsAreRejected() throws Exception {
-        Node a = start("a");
-        Node b = startEmpty("b");
+        Device a = start("a");
+        Device b = startEmpty("b");
         b.importUserKeyPair(aliceKeyPair); // joining, thus without own operations
         createContact(a, "Bob");
-        // adding node a, and the contact
+        // adding device a, and the contact
         var valid = respond(a,
                 SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build());
         assertEquals(4, valid.size());
@@ -474,7 +474,7 @@ public class SyncServiceTest {
             MessageFraming.read(stream.getIn(), SyncRequestProto.parser());
             for (var response : responses)
                 MessageFraming.write(stream.getOut(), response);
-            // the node closes the stream
+            // the device closes the stream
             assertThrows(RuntimeException.class,
                     () -> MessageFraming.read(stream.getIn(), SyncRequestProto.parser()));
         });
@@ -494,7 +494,7 @@ public class SyncServiceTest {
             }
         }
         assertNull(b.blockedBy());
-        // adding node a, and the contact
+        // adding device a, and the contact
         assertEquals(result(Status.COMPLETED, 2), retrieve(b, a));
         assertSameOperations(a, b);
     }
@@ -522,8 +522,8 @@ public class SyncServiceTest {
      * data.
      */
     @Test
-    void operationsAreOnlySentToNodesHostingTheUser() throws Exception {
-        Node a = start("a");
+    void operationsAreOnlySentToDevicesHostingTheUser() throws Exception {
+        Device a = start("a");
         createContact(a, "Bob");
         var notProven = SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NOT_PROVEN).build();
         assertEquals(notProven, request(a, startHost(null, context -> context, P2PStream::close)));
@@ -535,8 +535,8 @@ public class SyncServiceTest {
     }
 
     /** The first response to a request of all operations of alice. */
-    private SyncResponseProto request(Node node, Host host) throws Exception {
-        PeerInfo peer = node.network().self();
+    private SyncResponseProto request(Device device, Host host) throws Exception {
+        PeerInfo peer = device.network().self();
         Connection connection = host.network()
                 .connect(peer.getPeerId(), peer.getAddresses().toArray(new Multiaddr[0])).get(10, TimeUnit.SECONDS);
         try (P2PStream stream = connection.muxerSession()
@@ -548,24 +548,24 @@ public class SyncServiceTest {
     }
 
     /**
-     * Requests operations from nodes which do not host the user, or do not have its
-     * data. Verifies the results. Then the user is imported on a node which was
+     * Requests operations from devices which do not host the user, or do not have its
+     * data. Verifies the results. Then the user is imported on a device which was
      * asked for it just before on the same connection. Verifies that its request is
      * accepted at once.
      */
     @Test
     void userImportedAfterChallengeIsAccepted() {
-        Node a = start("a");
-        Node b = startEmpty("b");
+        Device a = start("a");
+        Device b = startEmpty("b");
         createContact(a, "Bob");
         Connection connection = connect(a, b);
         assertEquals(result(Status.NOT_HOSTED, 0),
                 a.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
         b.importUserKeyPair(aliceKeyPair);
         assertEquals(Set.of(), a.network().userProofs.hostedUsers(connection, List.of(alice)));
-        assertEquals(result(Status.COMPLETED, 2), retrieve(b, a)); // adding node a, and the contact
+        assertEquals(result(Status.COMPLETED, 2), retrieve(b, a)); // adding device a, and the contact
 
-        Node c = startEmpty("c");
+        Device c = startEmpty("c");
         c.importUserKeyPair(aliceKeyPair);
         assertEquals(result(Status.UNIT_UNAVAILABLE, 0), retrieve(a, c));
         assertThrows(IllegalArgumentException.class,
@@ -578,12 +578,12 @@ public class SyncServiceTest {
      */
     @Test
     void onlyOneTransferAtATime() {
-        Node a = start("a");
-        Node b = start("b");
+        Device a = start("a");
+        Device b = start("b");
         createContact(a, "Bob");
         Connection connection = connect(b, a);
         var concurrent = new ArrayList<SyncResult>();
-        TestNodes.failCommits(b, () -> {
+        TestDevices.failCommits(b, () -> {
             concurrent.add(b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
             return false;
         });
@@ -595,7 +595,7 @@ public class SyncServiceTest {
     }
 
     private PrivKey aliceKey() {
-        return nodes.get(0).hostedUserKeys(List.of(alice)).get(0);
+        return devices.get(0).hostedUserKeys(List.of(alice)).get(0);
     }
 
     /** See {@link SimulatedPeer#start}, for synchronization requests only. */

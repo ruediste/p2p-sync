@@ -6,16 +6,16 @@ import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 
 /**
- * A node taking part in a sync unit, as shown to the user.
+ * A device taking part in a sync unit, as shown to the user.
  *
- * @param name               the name of the node
- * @param users              the users of the node who take part in the unit
- * @param local              whether it is this node
- * @param removing           whether it has been removed, but not all nodes have
+ * @param name               the name of the device
+ * @param users              the users of the device who take part in the unit
+ * @param local              whether it is this device
+ * @param removing           whether it has been removed, but not all devices have
  *                           confirmed it yet
- * @param acknowledgedMillis when the node last acknowledged changes of others,
+ * @param acknowledgedMillis when the device last acknowledged changes of others,
  *                           0 if never
- * @param behind             whether the node has not acknowledged the latest
+ * @param behind             whether the device has not acknowledged the latest
  *                           changes yet. The space of deleted content cannot be
  *                           reused before.
  */

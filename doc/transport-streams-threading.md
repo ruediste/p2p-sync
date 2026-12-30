@@ -14,7 +14,7 @@ programming model: handlers react to events (`channelRead`, `userEventTriggered`
 of just calling `read()`/`write()` in a straight line, and any logic that spans multiple network
 round-trips (a handshake, a negotiation) has to be written as an explicit state machine.
 
-Java 21's virtual threads make that trade-off unnecessary for this project's scale (a node
+Java 21's virtual threads make that trade-off unnecessary for this project's scale (a device
 talks to at most a few hundred peers, each peer connection carrying a modest number of
 multiplexed streams): a virtual thread blocked on a socket read consumes no OS thread while
 parked, so "one thread per connection, one thread per stream" scales to the numbers this system

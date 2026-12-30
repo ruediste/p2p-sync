@@ -1,10 +1,10 @@
 # STORAGE-02 — Concurrent File Access and Synchronization
 
-| Field        | Value                        |
-| ------------ | ---------------------------- |
-| **Test ID**  | STORAGE-02                   |
-| **Feature**  | Storage / node state locking |
-| **Priority** | High                         |
+| Field        | Value                          |
+| ------------ | ------------------------------ |
+| **Test ID**  | STORAGE-02                     |
+| **Feature**  | Storage / device state locking |
+| **Priority** | High                           |
 
 ## Test Case Description
 
@@ -12,11 +12,11 @@ Verify that using files while synchronizing neither blocks nor fails.
 
 ## Prerequisites
 
-- The [two-node setup](README.md#two-node-setup) including the folder has been performed.
+- The [two-device setup](README.md#two-device-setup) including the folder has been performed.
 
 ## Steps
 
-1. Copy enough data into the folder on Node A that the transfer takes several seconds, both a
+1. Copy enough data into the folder on Device A that the transfer takes several seconds, both a
    large file and many small ones:
 
    ```bash
@@ -24,7 +24,7 @@ Verify that using files while synchronizing neither blocks nor fails.
    mkdir $FA/small; for i in $(seq 300); do echo $i > $FA/small/$i; done
    ```
 
-2. Meanwhile, use files on Node B for at least 10 seconds:
+2. Meanwhile, use files on Device B for at least 10 seconds:
 
    ```bash
    mkdir $FB/work
@@ -36,7 +36,7 @@ Verify that using files while synchronizing neither blocks nor fails.
 
 3. Wait for the synchronization to finish and compare the folders with `diff -r $FA $FB`.
 
-4. Stop both nodes and [check the storage](persist-02-storage-consistency-check.md).
+4. Stop both devices and [check the storage](persist-02-storage-consistency-check.md).
 
 ## Expected Result
 

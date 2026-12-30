@@ -28,12 +28,12 @@ If protobuf code generation misbehaves, a `mvn clean` usually helps.
 ## Desktop application
 
 `com.github.ruediste.p2psync.ui.DesktopMain` starts the single-window desktop
-application with an optional system-tray icon. It opens the node database and
+application with an optional system-tray icon. It opens the device database and
 shows a sidebar navigation with an overview and a user management page. A new
-node has no user: on first start the application asks to create a new user or to
+device has no user: on first start the application asks to create a new user or to
 import an existing one. On the Users page each user's label can be set, and its
 key pair can be exported to a `.p2pkey` file and imported as an additional user
-on another node. Alternatively, a QR code can be shown and scanned by the
+on another device. Alternatively, a QR code can be shown and scanned by the
 Android app. The exported file and the QR code contain the unencrypted private key.
 
 ```bash
@@ -47,7 +47,7 @@ On Linux, folders can be mounted, so other applications can use the files. This 
 
 Arguments and options:
 
-- `NODE_DB` (optional) is the node database file; it defaults to `node.db` in the
+- `DEVICE_DB` (optional) is the device database file; it defaults to `device.db` in the
   working directory and is created if missing.
 - `--drive[=PORT]` / `--drive-port PORT` starts the local
   [SwingDrive](doc/swingdrive.md) development server, which inspects, drives,

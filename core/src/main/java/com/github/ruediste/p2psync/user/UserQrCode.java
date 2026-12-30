@@ -18,7 +18,7 @@ import com.google.zxing.qrcode.QRCodeWriter;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 
 /**
- * Transfers an exported user to another node by a QR code. Like the exported
+ * Transfers an exported user to another device by a QR code. Like the exported
  * file, it contains the unencrypted private key.
  */
 public final class UserQrCode {
@@ -36,7 +36,7 @@ public final class UserQrCode {
      * Creates the code, including the empty border.
      *
      * @param exported see
-     *                 {@link com.github.ruediste.p2psync.node.Node#exportUserKeyPair}
+     *                 {@link com.github.ruediste.p2psync.device.Device#exportUserKeyPair}
      * @return the modules of the square code by row and column, true if dark
      * @throws IllegalArgumentException if the label of the user is too long
      */
@@ -80,7 +80,7 @@ public final class UserQrCode {
 
     /**
      * Returns the exported user contained in a scanned code, which can be passed to
-     * {@link com.github.ruediste.p2psync.node.Node#importUserKeyPair}. Empty if it
+     * {@link com.github.ruediste.p2psync.device.Device#importUserKeyPair}. Empty if it
      * is another kind of code.
      */
     public static Optional<byte[]> parse(String content) {

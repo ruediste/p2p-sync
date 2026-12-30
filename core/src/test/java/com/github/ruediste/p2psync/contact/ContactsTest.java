@@ -15,12 +15,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.DeviceState;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.NodeState;
 import com.github.ruediste.p2psync.proto.Common.GuidProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
@@ -32,14 +32,14 @@ import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.SignedOperations;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
-import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.DeviceUserConfigs;
 import com.github.ruediste.p2psync.user.UserSignatures;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
  * Verifies the contact list of a user: local mutations through
- * {@link UserSyncUnit} within {@link Node#modify}, the signed operations they
+ * {@link UserSyncUnit} within {@link Device#modify}, the signed operations they
  * record, persistence, and the replay semantics of {@link TestSyncUnits#apply}.
  */
 public class ContactsTest {
@@ -54,57 +54,57 @@ public class ContactsTest {
     Path tempDir;
 
     private String dbPath;
-    private Node node;
+    private Device device;
     private UserId alice;
 
     @BeforeEach
     void setUp() {
-        dbPath = tempDir.resolve("node.db").toString();
-        node = new Node();
-        node.start(dbPath);
-        alice = node.createUser("Alice");
+        dbPath = tempDir.resolve("device.db").toString();
+        device = new Device();
+        device.start(dbPath);
+        alice = device.createUser("Alice");
     }
 
     @AfterEach
     void tearDown() {
-        node.close();
+        device.close();
     }
 
-    private void restartNode() {
-        node.close();
-        node = new Node();
-        node.start(dbPath);
+    private void restartDevice() {
+        device.close();
+        device = new Device();
+        device.start(dbPath);
     }
 
     private void assertStorageConsistent() {
-        node.close();
-        // creating a node state registers the root handles required by the check
+        device.close();
+        // creating a device state registers the root handles required by the check
         var storage = new DataStorage();
-        new NodeState(storage);
+        new DeviceState(storage);
         var report = StorageCheck.check(storage, dbPath);
-        node = new Node();
-        node.start(dbPath);
+        device = new Device();
+        device.start(dbPath);
         assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
     }
 
     private ParticipantId participantId() {
-        return node.userSyncUnit(alice).participantId;
+        return device.userSyncUnit(alice).participantId;
     }
 
     private List<Contact> contacts() {
-        return node.read(() -> node.userSyncUnit(alice).contacts.list());
+        return device.read(() -> device.userSyncUnit(alice).contacts.list());
     }
 
     private FullGuid create(ContactProto contact) {
-        return node.modify(() -> node.userSyncUnit(alice).contacts.create(contact));
+        return device.modify(() -> device.userSyncUnit(alice).contacts.create(contact));
     }
 
     private void update(FullGuid id, ContactProto values) {
-        node.modify(() -> node.userSyncUnit(alice).contacts.update(id, values));
+        device.modify(() -> device.userSyncUnit(alice).contacts.update(id, values));
     }
 
     private void delete(FullGuid id) {
-        node.modify(() -> node.userSyncUnit(alice).contacts.delete(id));
+        device.modify(() -> device.userSyncUnit(alice).contacts.delete(id));
     }
 
     private static ContactProto contact(String firstName, String lastName) {
@@ -112,13 +112,13 @@ public class ContactsTest {
     }
 
     private static UserId randomUser() {
-        return NodeUserConfigs.userId(NodeUserConfigs.generate(""));
+        return DeviceUserConfigs.userId(DeviceUserConfigs.generate(""));
     }
 
-    /** All operations but the first one, which adds the node to the unit. */
+    /** All operations but the first one, which adds the device to the unit. */
     private List<SignedEntry> operations() {
         var result = new ArrayList<SignedEntry>();
-        for (var entry : node.userSyncUnit(alice).operations)
+        for (var entry : device.userSyncUnit(alice).operations)
             result.add(new SignedEntry(entry.timestamp(), entry.operation()));
         return result.subList(1, result.size());
     }
@@ -130,7 +130,7 @@ public class ContactsTest {
     }
 
     /**
-     * Creates, updates and deletes contacts, restarting the node in between.
+     * Creates, updates and deletes contacts, restarting the device in between.
      * Verifies the contact list reflects every change after the restart, that
      * text fields are trimmed, that the contact ids are built from the participant id,
      * and that the storage stays consistent.
@@ -141,7 +141,7 @@ public class ContactsTest {
         var carol = create(ContactProto.newBuilder().setEmail("carol@example.com").build());
         assertEquals(participantId(), bob.participantId());
 
-        restartNode();
+        restartDevice();
         var contacts = contacts();
         assertEquals(List.of("Bob Builder", "carol@example.com"),
                 contacts.stream().map(Contact::displayName).toList());
@@ -149,7 +149,7 @@ public class ContactsTest {
 
         update(bob, contacts.get(0).data().toBuilder().setPhone("123").build());
         delete(carol);
-        restartNode();
+        restartDevice();
 
         contacts = contacts();
         assertEquals(1, contacts.size());
@@ -173,7 +173,7 @@ public class ContactsTest {
 
         var ops = operations();
         assertEquals(3, ops.size());
-        var otherKey = NodeUserConfigs.publicKey(NodeUserConfigs.generate(""));
+        var otherKey = DeviceUserConfigs.publicKey(DeviceUserConfigs.generate(""));
         for (int i = 0; i < ops.size(); i++) {
             var op = ops.get(i);
             assertEquals(participantId(), op.timestamp().participantId());
@@ -229,13 +229,13 @@ public class ContactsTest {
         var bob = create(contact("Bob", "Old").toBuilder().setEmail("old").build());
         var shown = contacts().get(0).data();
         update(bob, shown.toBuilder().setLastName("New").setEmail("theirs").build());
-        node.modify(() -> node.userSyncUnit(alice).contacts.update(bob, shown,
+        device.modify(() -> device.userSyncUnit(alice).contacts.update(bob, shown,
                 shown.toBuilder().setFirstName(" Robert ").setEmail("mine").build()));
         assertEquals(contact("Robert", "New").toBuilder().setEmail("mine").build(), contacts().get(0).data());
 
         delete(bob);
-        assertThrows(IllegalArgumentException.class, () -> node.modify(
-                () -> node.userSyncUnit(alice).contacts.update(bob, shown, contact("Robert", ""))));
+        assertThrows(IllegalArgumentException.class, () -> device.modify(
+                () -> device.userSyncUnit(alice).contacts.update(bob, shown, contact("Robert", ""))));
     }
 
     /**
@@ -247,7 +247,7 @@ public class ContactsTest {
      */
     @Test
     void replayResolvesConflicts() {
-        var unit = node.userSyncUnit(alice);
+        var unit = device.userSyncUnit(alice);
         var dave = randomUser();
         var participantId = participantId();
         var bob = new FullGuid(participantId, 101);
@@ -355,7 +355,7 @@ public class ContactsTest {
 
     /**
      * Applies updates which set each field of a contact to its maximum size, as if
-     * they were authored concurrently by several nodes, once in the reverse order.
+     * they were authored concurrently by several devices, once in the reverse order.
      * Verifies that all of them survive. Then applies creates and updates with a
      * field which is too long, and verifies that they are ignored, including the
      * other changes they contain.
@@ -373,8 +373,8 @@ public class ContactsTest {
         var carol = new FullGuid(participantId(), 102);
         var unknown = new FullGuid(participantId(), 103);
 
-        node.modify(() -> {
-            var unit = node.userSyncUnit(alice);
+        device.modify(() -> {
+            var unit = device.userSyncUnit(alice);
             TestSyncUnits.apply(unit, OPERATION_TIME, createOp(bob, contact("Bob", "")));
             TestSyncUnits.apply(unit, OPERATION_TIME, createOp(carol, contact("Carol", "")));
             updates.forEach(update -> TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, update)));

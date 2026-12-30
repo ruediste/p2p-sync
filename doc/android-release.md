@@ -237,4 +237,4 @@ For the page _App content_ of the Play Console. Check that they are still correc
 
 If the stores use the same key, users can install the version of the other one over the existing app.
 
-Otherwise, the app has to be uninstalled first, which deletes the node with all its data. Before, users have to export their key pairs, and make sure that another node has all the data, including the folders.
+Otherwise, the app has to be uninstalled first, which deletes the device with all its data. Before, users have to export their key pairs, and make sure that another device has all the data, including the folders.

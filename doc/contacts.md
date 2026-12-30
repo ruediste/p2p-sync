@@ -6,8 +6,8 @@ replication, conflict handling, API, and desktop UI integration.
 ## Overview
 
 Each user has a contact list that is replicated with the user's User SyncUnit.
-Contacts are not node-local and are not shared with other users on the same
-node. They are used to identify recipients for mail and direct chat, to invite
+Contacts are not device-local and are not shared with other users on the same
+device. They are used to identify recipients for mail and direct chat, to invite
 users to SyncUnits, and to display user names throughout the desktop UI.
 
 A contact may be linked to a network user through a user ID or may exist only as
@@ -34,8 +34,8 @@ an unset user ID is stored as `null`.
 
 A contact must have at least one non-empty field. Empty local creates and
 updates that would clear the last field are rejected. An update replayed from a
-remote node that leaves a contact empty removes that contact, preserving the
-same invariant on every node.
+remote device that leaves a contact empty removes that contact, preserving the
+same invariant on every device.
 
 The first name, last name, email and phone number can each have at most 500 bytes in
 UTF-8, the notes 5000 bytes. Local creates and updates exceeding a limit are rejected,
@@ -87,7 +87,7 @@ operation kinds are:
 - `CONTACT_DELETE`: deletes the contact with the given contact ID. Deleting a
   missing contact is a no-op.
 
-Using per-field updates avoids replacing unrelated fields when two nodes edit
+Using per-field updates avoids replacing unrelated fields when two devices edit
 the same contact concurrently.
 
 # Snapshot Data Format
@@ -111,14 +111,14 @@ Malformed contact operations are ignored during replay so that they cannot break
 processing of the rest of the user's history. A replayed contact that references
 the owner's own user ID is treated as unlinked.
 
-The operations are exchanged between the nodes as described in
+The operations are exchanged between the devices as described in
 [Operation Storage and Synchronization](core-concepts.md#operation-storage-and-synchronization).
 
 ## Desktop UI
 
 The desktop application has the concept of a **current user**. It is shown in
 the sidebar above the navigation and is selected on the Users page ("Make
-current"). It defaults to the first user of the node and is not persisted.
+current"). It defaults to the first user of the device and is not persisted.
 
 The Contacts page shows the contact list of the current user as a
 master-detail view. The list on the left shows the contacts ordered by display

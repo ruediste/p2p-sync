@@ -11,7 +11,7 @@ import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import com.github.ruediste.p2psync.identity.UserId
 import io.github.ruediste.p2psync.P2pSyncApp
-import io.github.ruediste.p2psync.PhoneNode
+import io.github.ruediste.p2psync.PhoneDevice
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.reading
 import io.github.ruediste.p2psync.ui.MainActivity
@@ -71,15 +71,15 @@ object Notifications {
 
 /**
  * Tells the user about unread messages, one notification per user. It disappears when the messages
- * are read, also on another node.
+ * are read, also on another device.
  */
-class MessageNotifier(private val app: P2pSyncApp, private val phone: PhoneNode) {
+class MessageNotifier(private val app: P2pSyncApp, private val phone: PhoneDevice) {
     private val manager = app.getSystemService(NotificationManager::class.java)
 
     fun start() {
         app.scope.launch(Dispatchers.IO) {
             phone.version.collect {
-                if (phone.node.blockedBy() == null)
+                if (phone.device.blockedBy() == null)
                     try {
                         update()
                     } catch (e: RuntimeException) {
@@ -93,10 +93,10 @@ class MessageNotifier(private val app: P2pSyncApp, private val phone: PhoneNode)
     private class Unread(val count: Int, val senders: List<String>, val latest: Long)
 
     private fun update() {
-        val node = phone.node
-        for (user in node.localUsers()) {
-            val unread = node.reading {
-                val unit = node.findUserSyncUnit(user.id()) ?: return@reading null
+        val device = phone.device
+        for (user in device.localUsers()) {
+            val unread = device.reading {
+                val unit = device.findUserSyncUnit(user.id()) ?: return@reading null
                 val count = unit.messages.unreadCount()
                 val messages = if (count == 0) emptyList() else unit.messages.inbox(null, 30).filter { !it.read() }
                 val names = unit.contacts.list().filter { it.userId() != null }

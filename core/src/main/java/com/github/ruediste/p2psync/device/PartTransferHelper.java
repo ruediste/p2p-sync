@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.device;
 
 import java.util.function.LongFunction;
 
@@ -6,7 +6,7 @@ import com.google.protobuf.ByteString;
 
 /**
  * Splits the parts of messages and operations into the chunks sent by the
- * protocols. More data is read at once than sent, as reading requires the node
+ * protocols. More data is read at once than sent, as reading requires the device
  * lock.
  */
 public final class PartTransferHelper {

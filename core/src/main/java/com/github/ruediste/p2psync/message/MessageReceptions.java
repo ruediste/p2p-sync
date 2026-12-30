@@ -6,7 +6,7 @@ import java.util.Set;
 /**
  * The messages a user is receiving at the moment. Ensures that the partial
  * message of each is only written by one thread at a time. Kept in memory only.
- * Thread safe, the node lock is not required.
+ * Thread safe, the device lock is not required.
  */
 final class MessageReceptions {
     private final Set<MessageKey> active = new HashSet<>();

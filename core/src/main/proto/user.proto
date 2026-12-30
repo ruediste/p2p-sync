@@ -48,7 +48,7 @@ message UserProofResponseProto {
 
 message UserProofProto {
   UserPublicKeyProto userPublicKey = 1;
-  // over "p2p-sync:user-proof:v1:" || channelBinding || verifierNodeId ||
-  // proverNodeId || nonce || userId
+  // over "p2p-sync:user-proof:v1:" || channelBinding || verifierDeviceId ||
+  // proverDeviceId || nonce || userId
   SignatureProto signature = 2;
 }

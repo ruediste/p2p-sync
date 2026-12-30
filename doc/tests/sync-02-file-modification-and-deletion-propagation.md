@@ -8,30 +8,30 @@
 
 ## Test Case Description
 
-Verify that changing, renaming and deleting a file propagates between the nodes.
+Verify that changing, renaming and deleting a file propagates between the devices.
 
 ## Prerequisites
 
-- The [two-node setup](README.md#two-node-setup) including the folder has been performed.
-- SYNC-01 is complete: `hello.txt` exists on both nodes.
+- The [two-device setup](README.md#two-device-setup) including the folder has been performed.
+- SYNC-01 is complete: `hello.txt` exists on both devices.
 
 ## Steps
 
-1. Replace the content on Node A, and wait until Node B has it:
+1. Replace the content on Device A, and wait until Device B has it:
 
    ```bash
    echo 'Hello P2P Updated' > $FA/hello.txt
    timeout 30 sh -c "until cmp -s $FA/hello.txt $FB/hello.txt; do sleep 0.2; done"; cat $FB/hello.txt
    ```
 
-2. Move the file to a new directory on Node B, and wait until this is visible on Node A:
+2. Move the file to a new directory on Device B, and wait until this is visible on Device A:
 
    ```bash
    mkdir $FB/dir; mv $FB/hello.txt $FB/dir/renamed.txt
    timeout 30 sh -c "until [ -e $FA/dir/renamed.txt ]; do sleep 0.2; done"; ls -lR $FA
    ```
 
-3. Delete the directory on Node B, and wait until it has disappeared on Node A:
+3. Delete the directory on Device B, and wait until it has disappeared on Device A:
 
    ```bash
    rm -r $FB/dir
@@ -40,6 +40,6 @@ Verify that changing, renaming and deleting a file propagates between the nodes.
 
 ## Expected Result
 
-- Each change arrives at the other node within a few seconds.
-- After the last step, the file does not exist on any node, neither with its old nor with its
+- Each change arrives at the other device within a few seconds.
+- After the last step, the file does not exist on any device, neither with its old nor with its
   new name.

@@ -26,6 +26,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.DeviceState;
+import com.github.ruediste.p2psync.device.MessageFraming;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
@@ -33,11 +38,6 @@ import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.TestMessages;
-import com.github.ruediste.p2psync.node.MessageFraming;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.NodeState;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Join.JoinRequestProto;
 import com.github.ruediste.p2psync.proto.Join.JoinResponseProto;
@@ -56,27 +56,27 @@ import com.google.protobuf.ByteString;
  * {@code MergeTest}, using random changes.
  */
 public class JoinServiceTest {
-    /** After the short participant ids, the nodes and their acknowledgments. */
+    /** After the short participant ids, the devices and their acknowledgments. */
     private static final int CONTACTS_TREE = 3;
 
     @TempDir
     Path tempDir;
 
-    private final Map<String, Node> nodes = new HashMap<>();
+    private final Map<String, Device> devices = new HashMap<>();
     private final List<Host> hosts = new ArrayList<>();
     private UserId alice;
     private byte[] aliceKeyPair;
 
     @AfterEach
     void tearDown() throws Exception {
-        for (Node node : nodes.values())
-            node.close();
+        for (Device device : devices.values())
+            device.close();
         for (Host host : hosts)
             host.stop().get(10, TimeUnit.SECONDS);
         // damaged databases would only be noticed later
-        for (String name : nodes.keySet()) {
+        for (String name : devices.keySet()) {
             var storage = new DataStorage();
-            new NodeState(storage); // registers the root handles required by the check
+            new DeviceState(storage); // registers the root handles required by the check
             var report = StorageCheck.check(storage, file(name));
             assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
         }
@@ -86,58 +86,58 @@ public class JoinServiceTest {
         return tempDir.resolve(name + ".db").toString();
     }
 
-    /** Starts a node, or restarts it. */
-    private Node start(String name) {
-        Node previous = nodes.get(name);
+    /** Starts a device, or restarts it. */
+    private Device start(String name) {
+        Device previous = devices.get(name);
         if (previous != null)
             previous.close();
-        Node node = new Node();
-        nodes.put(name, node);
-        node.start(file(name));
-        node.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
-        return node;
+        Device device = new Device();
+        devices.put(name, device);
+        device.start(file(name));
+        device.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        return device;
     }
 
-    /** Starts the node on which alice is created. */
-    private Node startFirst() {
-        Node node = start("a");
-        alice = node.createUser("Alice");
-        aliceKeyPair = node.exportUserKeyPair(alice);
-        return node;
+    /** Starts the device on which alice is created. */
+    private Device startFirst() {
+        Device device = start("a");
+        alice = device.createUser("Alice");
+        aliceKeyPair = device.exportUserKeyPair(alice);
+        return device;
     }
 
-    private Node startJoining(String name) {
-        Node node = start(name);
-        node.importUserKeyPair(aliceKeyPair);
-        return node;
+    private Device startJoining(String name) {
+        Device device = start(name);
+        device.importUserKeyPair(aliceKeyPair);
+        return device;
     }
 
-    private static Connection connect(Node node, Node peer) {
-        node.network().peerFound(peer.network().self());
-        return node.network().connect(peer.network().self().getPeerId());
+    private static Connection connect(Device device, Device peer) {
+        device.network().peerFound(peer.network().self());
+        return device.network().connect(peer.network().self().getPeerId());
     }
 
     /** Retrieves and merges everything, and joins if necessary. */
-    private static void sync(Node target, Node source) {
+    private static void sync(Device target, Device source) {
         assertTrue(target.network().sync.retrieveAll(connect(target, source), () -> false));
     }
 
-    private UserSyncUnit unit(Node node) {
-        return node.findAnyUserSyncUnit(alice);
+    private UserSyncUnit unit(Device device) {
+        return device.findAnyUserSyncUnit(alice);
     }
 
-    private JoinStateProto joinState(Node node) {
+    private JoinStateProto joinState(Device device) {
         // only accessible in the base class
-        OperationBasedSyncUnit<?> unit = unit(node);
+        OperationBasedSyncUnit<?> unit = unit(device);
         return unit.joinState();
     }
 
-    private void createContact(Node node, String name) {
-        node.modify(() -> unit(node).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
+    private void createContact(Device device, String name) {
+        device.modify(() -> unit(device).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
-    private List<String> contacts(Node node) {
-        return node.read(() -> unit(node).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
+    private List<String> contacts(Device device) {
+        return device.read(() -> unit(device).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
                 .toList());
     }
 
@@ -148,15 +148,15 @@ public class JoinServiceTest {
     }
 
     /**
-     * A node has contacts, drafts with and without files, a message to oneself, one
-     * in the outbox and a deleted one. Another node joins. Verifies that it only
-     * retrieves the operations after the snapshot, that a third node joins through
+     * A device has contacts, drafts with and without files, a message to oneself, one
+     * in the outbox and a deleted one. Another device joins. Verifies that it only
+     * retrieves the operations after the snapshot, that a third device joins through
      * the second one, and that the content is available and can be changed on each
      * of them.
      */
     @Test
-    void nodesJoinUsingSnapshot() throws Exception {
-        Node a = startFirst();
+    void devicesJoinUsingSnapshot() throws Exception {
+        Device a = startFirst();
         UserId bob = a.createUser("Bob");
         a.removeUser(bob); // cannot be delivered
         for (int i = 0; i < 3; i++)
@@ -170,59 +170,59 @@ public class JoinServiceTest {
         var deleted = TestMessages.send(a, alice, alice, "deleted", List.of(randomFile(2000)));
         a.modify(() -> unit(a).messages.deleteInboxMessage(deleted.key()));
 
-        Node b = startJoining("b");
+        Device b = startJoining("b");
         sync(b, a);
         assertTrue(b.hasUserSyncUnit(alice));
-        // only the one adding the node
+        // only the one adding the device
         assertEquals(1, TestSyncUnits.operations(unit(b)).size());
-        Node c = startJoining("c");
+        Device c = startJoining("c");
         sync(c, b);
         assertTrue(c.hasUserSyncUnit(alice));
         sync(a, c);
         assertEquals(3, unit(a).participantStore.active().size());
-        for (Node node : List.of(b, c)) {
-            assertEquals(List.of("0", "1", "2"), contacts(node));
-            assertEquals(1, node.read(() -> unit(node).messages.outbox(null, 10)).size());
-            assertEquals(1, node.read(() -> unit(node).messages.inbox(null, 10)).size());
-            assertEquals(0, unit(node).messages.unreadCount());
-            assertEquals(1000, node.read(
-                    () -> unit(node).messages.contentLength(MessageBox.INBOX, toOneself.key(), 2)));
+        for (Device device : List.of(b, c)) {
+            assertEquals(List.of("0", "1", "2"), contacts(device));
+            assertEquals(1, device.read(() -> unit(device).messages.outbox(null, 10)).size());
+            assertEquals(1, device.read(() -> unit(device).messages.inbox(null, 10)).size());
+            assertEquals(0, unit(device).messages.unreadCount());
+            assertEquals(1000, device.read(
+                    () -> unit(device).messages.contentLength(MessageBox.INBOX, toOneself.key(), 2)));
         }
-        assertEquals(TestSyncUnits.describeNodes(unit(a)), TestSyncUnits.describeNodes(unit(c)));
+        assertEquals(TestSyncUnits.describeDevices(unit(a)), TestSyncUnits.describeDevices(unit(c)));
 
         TestMessages.send(c, alice, draft);
         createContact(b, "3");
         sync(b, c);
         sync(a, b);
         sync(c, b);
-        for (Node node : nodes.values()) {
-            assertEquals(List.of("0", "1", "2", "3"), contacts(node));
-            assertEquals(2, node.read(() -> unit(node).messages.outbox(null, 10)).size());
-            assertNull(node.blockedBy());
+        for (Device device : devices.values()) {
+            assertEquals(List.of("0", "1", "2", "3"), contacts(device));
+            assertEquals(2, device.read(() -> unit(device).messages.outbox(null, 10)).size());
+            assertNull(device.blockedBy());
         }
     }
 
     /**
-     * Two other nodes create contacts while a node is joining, at each step of
-     * writing the snapshot. In between, the supplying node merges and would replace
-     * its base snapshot. Verifies that this does not happen, and that all nodes
+     * Two other devices create contacts while a device is joining, at each step of
+     * writing the snapshot. In between, the supplying device merges and would replace
+     * its base snapshot. Verifies that this does not happen, and that all devices
      * have the same contacts in the end.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void changesWhileJoiningArrive() throws Exception {
-        Node a = startFirst();
-        Node b = startJoining("b");
+        Device a = startFirst();
+        Device b = startJoining("b");
         sync(b, a);
         a.drafts.create(alice, null, "x".repeat(5_000_000));
         sync(b, a);
         createContact(b, "first");
         sync(a, b);
-        Node c = startJoining("c");
+        Device c = startJoining("c");
         var steps = new AtomicInteger();
         var base = new HashSet<TimestampP2P>();
         Connection connection = connect(a, b);
-        TestNodes.failCommits(c, () -> {
+        TestDevices.failCommits(c, () -> {
             if (!joinState(c).hasSnapshot())
                 return false;
             base.add(a.read(() -> unit(a).baseSnapshot()));
@@ -244,26 +244,26 @@ public class JoinServiceTest {
     }
 
     /** Joins, but closes the connection once some of the data has been written. */
-    private void interrupt(Node node, Node source) {
-        Connection connection = connect(node, source);
+    private void interrupt(Device device, Device source) {
+        Connection connection = connect(device, source);
         var active = new AtomicBoolean(true);
-        TestNodes.failCommits(node, () -> {
-            if (active.get() && joinState(node).getPosition().getOffset() > 1_000_000)
+        TestDevices.failCommits(device, () -> {
+            if (active.get() && joinState(device).getPosition().getOffset() > 1_000_000)
                 connection.close();
             return false;
         });
-        assertThrows(RuntimeException.class, () -> node.network().sync.retrieveAll(connection, () -> false));
+        assertThrows(RuntimeException.class, () -> device.network().sync.retrieveAll(connection, () -> false));
         active.set(false);
-        assertFalse(node.hasUserSyncUnit(alice));
-        assertTrue(joinState(node).hasPosition());
+        assertFalse(device.hasUserSyncUnit(alice));
+        assertTrue(joinState(device).hasPosition());
     }
 
     /**
-     * Interrupts the transfer of a large text and restarts both nodes. In the
-     * meantime, the other nodes have changes and acknowledge them. Verifies that
-     * only the remaining data is sent, as the new node keeps the base snapshot from
-     * advancing. Then does the same with a further node, which continues with
-     * another supplying node having a snapshot at the same operation, as agreed by
+     * Interrupts the transfer of a large text and restarts both devices. In the
+     * meantime, the other devices have changes and acknowledge them. Verifies that
+     * only the remaining data is sent, as the new device keeps the base snapshot from
+     * advancing. Then does the same with a further device, which continues with
+     * another supplying device having a snapshot at the same operation, as agreed by
      * the user. Verifies that
      * the transfer starts again, as the short participant ids can differ.
      */
@@ -271,9 +271,9 @@ public class JoinServiceTest {
     @Tag("integration") // takes longer than a second
     void interruptedTransferContinues() throws Exception {
         String text = "x".repeat(5_000_000);
-        Node a = startFirst();
+        Device a = startFirst();
         var draft = a.drafts.create(alice, null, text);
-        Node b = startJoining("b");
+        Device b = startJoining("b");
         sync(b, a);
         sync(a, b);
         for (String name : List.of("same", "other")) {
@@ -284,53 +284,53 @@ public class JoinServiceTest {
             b.modify(() -> unit(b).acknowledge(1));
             sync(a, b);
             a = start("a");
-            Node node = start(name);
-            var state = joinState(node);
-            Node source = continued ? a : b;
-            var responses = respond(source, unit(node).participantId, state);
+            Device device = start(name);
+            var state = joinState(device);
+            Device source = continued ? a : b;
+            var responses = respond(source, unit(device).participantId, state);
             assertEquals(continued, responses.get(0).getStart().getContinued());
             var first = responses.get(1).getChunk();
             assertEquals(continued ? state.getPosition().getOffset() : 0, first.getOffset());
             assertEquals(continued ? state.getPosition().getTree() : 0, first.getTree());
 
             if (!continued)
-                node.modify(() -> unit(node).allowOtherSupplier());
-            sync(node, source);
-            assertTrue(node.hasUserSyncUnit(alice));
-            assertEquals(contacts(source), contacts(node));
-            assertEquals(text, node.drafts.text(alice, draft));
+                device.modify(() -> unit(device).allowOtherSupplier());
+            sync(device, source);
+            assertTrue(device.hasUserSyncUnit(alice));
+            assertEquals(contacts(source), contacts(device));
+            assertEquals(text, device.drafts.text(alice, draft));
         }
     }
 
-    /** Lets a node receive the snapshot, but not the later operations. */
-    private void receiveSnapshot(Node node, Node source) {
-        var joinService = new JoinService(node, node.network().userProofs,
-                new JoinProtocol(new JoinResponseService(node), node.network().userProofs));
-        Connection connection = connect(node, source);
-        node.network().userProofs.hostedUsers(connection, List.of(alice));
-        assertEquals(SyncResult.Status.COMPLETED, joinService.join(connection, unit(node), bytes -> {
+    /** Lets a device receive the snapshot, but not the later operations. */
+    private void receiveSnapshot(Device device, Device source) {
+        var joinService = new JoinService(device, device.network().userProofs,
+                new JoinProtocol(new JoinResponseService(device), device.network().userProofs));
+        Connection connection = connect(device, source);
+        device.network().userProofs.hostedUsers(connection, List.of(alice));
+        assertEquals(SyncResult.Status.COMPLETED, joinService.join(connection, unit(device), bytes -> {
         }).status());
-        assertTrue(joinState(node).getSnapshotReceived());
+        assertTrue(joinState(device).getSnapshotReceived());
     }
 
     /**
-     * The node which supplied the snapshot is lost before the later operations have
-     * been retrieved. Verifies that another node is not used, also after a restart,
-     * until the user agrees to it, and that the new node then has the state of the
-     * other one, without the contact which only the lost node had.
+     * The device which supplied the snapshot is lost before the later operations have
+     * been retrieved. Verifies that another device is not used, also after a restart,
+     * until the user agrees to it, and that the new device then has the state of the
+     * other one, without the contact which only the lost device had.
      */
     @Test
     void userCanSwitchToAnotherSupplier() throws Exception {
-        Node a = startFirst();
+        Device a = startFirst();
         createContact(a, "1");
-        Node b = startJoining("b");
+        Device b = startJoining("b");
         sync(b, a);
         createContact(a, "lost");
-        Node c = startJoining("c");
+        Device c = startJoining("c");
         receiveSnapshot(c, a);
         a.close();
-        Node c2 = start("c");
-        assertEquals(a.name(), unit(c2).joinSupplier().getNodeName());
+        Device c2 = start("c");
+        assertEquals(a.name(), unit(c2).joinSupplier().getDeviceName());
         createContact(b, "2");
         sync(c2, b);
         assertFalse(c2.hasUserSyncUnit(alice));
@@ -347,17 +347,17 @@ public class JoinServiceTest {
     }
 
     /**
-     * The user agrees to use another node, but the one which supplied the snapshot
+     * The user agrees to use another device, but the one which supplied the snapshot
      * returns first. Verifies that joining is completed using the snapshot received
-     * before, and that the other nodes accept the changes of the new one.
+     * before, and that the other devices accept the changes of the new one.
      */
     @Test
     void joiningContinuesIfSupplierReturnsFirst() {
-        Node a = startFirst();
+        Device a = startFirst();
         createContact(a, "1");
-        Node b = startJoining("b");
+        Device b = startJoining("b");
         sync(b, a);
-        Node c = startJoining("c");
+        Device c = startJoining("c");
         receiveSnapshot(c, a);
         var snapshots = c.read(() -> TestSyncUnits.snapshots(unit(c)));
         c.modify(() -> unit(c).allowOtherSupplier());
@@ -371,10 +371,10 @@ public class JoinServiceTest {
         assertEquals(List.of("1", "2", "3"), contacts(b));
     }
 
-    /** The responses of a node, as if the requesting node had proven the user. */
-    private List<JoinResponseProto> respond(Node node, ParticipantId author, JoinStateProto state) {
+    /** The responses of a device, as if the requesting device had proven the user. */
+    private List<JoinResponseProto> respond(Device device, ParticipantId author, JoinStateProto state) {
         var result = new ArrayList<JoinResponseProto>();
-        new JoinResponseService(node).respond(request(author, state), users -> users, result::add);
+        new JoinResponseService(device).respond(request(author, state), users -> users, result::add);
         return result;
     }
 
@@ -382,17 +382,17 @@ public class JoinServiceTest {
         return JoinRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto())
                 .setParticipant(ParticipantAddOperationProto.newBuilder()
                         .setParticipantId(ByteString.copyFrom(author.bytes()))
-                        .setNodeName("name"))
+                        .setDeviceName("name"))
                 .setState(state).build();
     }
 
     /**
      * Requests to join without proving to host the user. Verifies that nothing is
-     * sent, and that the node is not added.
+     * sent, and that the device is not added.
      */
     @Test
-    void nodeHasToHostTheUser() {
-        Node a = startFirst();
+    void deviceHasToHostTheUser() {
+        Device a = startFirst();
         var responses = new ArrayList<JoinResponseProto>();
         new JoinResponseService(a).respond(
                 request(ParticipantId.generate(), JoinStateProto.getDefaultInstance()),
@@ -406,13 +406,13 @@ public class JoinServiceTest {
      * A peer hosting the user sends a snapshot which violates the protocol, or has
      * missing or modified entries: each chunk is removed, repeated, given another
      * key, and its data is replaced. Verifies that each of them is recognized as
-     * invalid, that nothing is kept, that the node is not blocked, and that it can
+     * invalid, that nothing is kept, that the device is not blocked, and that it can
      * join afterwards.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void malformedSnapshotsAreRejected() throws Exception {
-        Node a = startFirst();
+        Device a = startFirst();
         UserId bob = a.createUser("Bob");
         a.removeUser(bob);
         createContact(a, "contact");
@@ -420,7 +420,7 @@ public class JoinServiceTest {
         a.drafts.addFile(alice, draft, randomFile(1000));
         TestMessages.send(a, alice, alice, "text", List.of(randomFile(100)));
         TestMessages.send(a, alice, bob, "text", List.of());
-        Node b = startJoining("b");
+        Device b = startJoining("b");
         var valid = respond(a, unit(b).participantId, JoinStateProto.getDefaultInstance());
         var start = valid.getFirst();
         var end = valid.getLast();
@@ -469,7 +469,7 @@ public class JoinServiceTest {
                     MessageFraming.read(stream.getIn(), JoinRequestProto.parser());
                     for (var response : responses)
                         MessageFraming.write(stream.getOut(), response);
-                    // the node closes the stream
+                    // the device closes the stream
                     assertThrows(RuntimeException.class,
                             () -> MessageFraming.read(stream.getIn(), JoinRequestProto.parser()));
                 }));

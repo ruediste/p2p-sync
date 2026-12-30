@@ -21,11 +21,11 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Folder.FileMoveOperationProto;
 import com.github.ruediste.p2psync.proto.Folder.FolderOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -35,7 +35,7 @@ import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
 /**
- * Tests changing a shared folder on several nodes of a user, and merging the
+ * Tests changing a shared folder on several devices of a user, and merging the
  * operations. There is no network: they are transferred directly between the
  * sync units.
  */
@@ -48,59 +48,59 @@ class FolderMergeTest {
     private byte[] aliceKeyPair;
     private FullGuid folder;
 
-    /** A node of alice. */
+    /** A device of alice. */
     private final class Replica {
         final String path;
-        Node node = new Node();
+        Device device = new Device();
         SharedFolderSyncUnit.OperationMerger merger;
 
         Replica(String name) {
             path = tempDir.resolve(name + ".db").toString();
-            node.start(path);
+            device.start(path);
             if (replicas.isEmpty()) {
-                alice = node.createUser("Alice");
-                aliceKeyPair = node.exportUserKeyPair(alice);
-                folder = TestFolders.create(node, alice, "folder");
+                alice = device.createUser("Alice");
+                aliceKeyPair = device.exportUserKeyPair(alice);
+                folder = TestFolders.create(device, alice, "folder");
             } else {
                 var source = replicas.getFirst();
-                TestNodes.importAndJoin(node, aliceKeyPair, source.node);
+                TestDevices.importAndJoin(device, aliceKeyPair, source.device);
                 join(source);
             }
             replicas.add(this);
         }
 
         private void join(Replica source) {
-            node.modify(() -> node.joinFolder(folder));
-            source.node.modify(() -> source.unit().addParticipant(unit().participantId, "node", alice));
-            assertTrue(node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), unit())));
+            device.modify(() -> device.joinFolder(folder));
+            source.device.modify(() -> source.unit().addParticipant(unit().participantId, "device", alice));
+            assertTrue(device.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), unit())));
             sync(source);
-            node.modify(() -> unit().completeJoining());
+            device.modify(() -> unit().completeJoining());
         }
 
         SharedFolderSyncUnit unit() {
-            return (SharedFolderSyncUnit) node.findAnyUnit(folder);
+            return (SharedFolderSyncUnit) device.findAnyUnit(folder);
         }
 
         void restart() {
-            node.close();
+            device.close();
             merger = null;
-            node = new Node();
-            node.start(path);
+            device = new Device();
+            device.start(path);
         }
 
         void retrieve(Replica source, int limit) {
-            node.modify(() -> source.node.read(() -> TestSyncUnits.transfer(source.unit(), unit(), limit)));
+            device.modify(() -> source.device.read(() -> TestSyncUnits.transfer(source.unit(), unit(), limit)));
         }
 
         void merge() {
             merger = null;
-            node.modify(() -> TestSyncUnits.merge(unit()));
+            device.modify(() -> TestSyncUnits.merge(unit()));
         }
 
         void mergeNext(int maxOperations) {
             if (merger == null)
                 merger = unit().startMerge();
-            if (!node.modify(() -> merger.next(maxOperations)))
+            if (!device.modify(() -> merger.next(maxOperations)))
                 merger = null;
         }
 
@@ -110,50 +110,50 @@ class FolderMergeTest {
         }
 
         FullGuid directory(FullGuid parent, String name) {
-            return node.modify(() -> unit().files.createDirectory(alice, parent, name));
+            return device.modify(() -> unit().files.createDirectory(alice, parent, name));
         }
 
         FullGuid file(FullGuid parent, String name, String content) {
-            return node.modify(() -> TestFolders.createFile(unit(), alice, parent, name, content.getBytes()));
+            return device.modify(() -> TestFolders.createFile(unit(), alice, parent, name, content.getBytes()));
         }
 
         void write(FullGuid file, Long truncateTo, long offset, String data) {
-            node.modify(() -> TestFolders.write(unit(), alice, file, truncateTo,
+            device.modify(() -> TestFolders.write(unit(), alice, file, truncateTo,
                     List.of(new FileRange(offset, data.length())), data.getBytes()));
         }
 
         void move(FullGuid id, FullGuid parent, String name) {
-            node.modify(() -> unit().files.move(alice, id, parent, name));
+            device.modify(() -> unit().files.move(alice, id, parent, name));
         }
 
         void delete(FullGuid id) {
-            node.modify(() -> unit().files.delete(alice, id));
+            device.modify(() -> unit().files.delete(alice, id));
         }
 
         FolderEntry get(FullGuid id) {
-            return node.read(() -> unit().files.get(id));
+            return device.read(() -> unit().files.get(id));
         }
 
         String content(FullGuid file) {
-            return node.read(() -> new String(unit().files.read(file, 0, 1000)));
+            return device.read(() -> new String(unit().files.read(file, 0, 1000)));
         }
 
         List<String> names(FullGuid directory) {
-            return node.read(() -> unit().files.list(directory, -1, 1000).stream().map(FolderEntry::name).toList());
+            return device.read(() -> unit().files.list(directory, -1, 1000).stream().map(FolderEntry::name).toList());
         }
 
         String state() {
-            return node.read(() -> TestFolders.describe(unit()));
+            return device.read(() -> TestFolders.describe(unit()));
         }
     }
 
     @AfterEach
     void checkStorage() {
         for (Replica replica : replicas) {
-            assertNull(replica.node.blockedBy());
-            replica.node.close();
+            assertNull(replica.device.blockedBy());
+            replica.device.close();
             var storage = new DataStorage();
-            TestNodes.registerRoots(storage);
+            TestDevices.registerRoots(storage);
             var report = StorageCheck.check(storage, replica.path);
             assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
         }
@@ -180,7 +180,7 @@ class FolderMergeTest {
     /** Performs a random change as a user would do, which can be impossible. */
     private void change(Replica replica, Random random, List<FullGuid> ids) {
         var unit = replica.unit();
-        var existing = replica.node.read(() -> ids.stream().map(unit.files::get).filter(Objects::nonNull).toList());
+        var existing = replica.device.read(() -> ids.stream().map(unit.files::get).filter(Objects::nonNull).toList());
         var directories = new ArrayList<FullGuid>(
                 existing.stream().filter(FolderEntry::directory).map(FolderEntry::id).toList());
         directories.add(FolderStore.ROOT);
@@ -190,7 +190,7 @@ class FolderMergeTest {
         random.nextBytes(data);
         switch (random.nextInt(10)) {
             case 0 -> ids.add(replica.directory(pick(random, directories), name));
-            case 1, 2 -> ids.add(replica.node
+            case 1, 2 -> ids.add(replica.device
                     .modify(() -> TestFolders.createFile(unit, alice, pick(random, directories), name, data)));
             case 3, 4, 5 -> {
                 if (files.isEmpty())
@@ -203,7 +203,7 @@ class FolderMergeTest {
                     position += length;
                 }
                 Long truncate = random.nextBoolean() ? null : random.nextLong(file.size() + 10_000);
-                replica.node.modify(() -> TestFolders.write(unit, alice, file.id(), truncate, ranges, data));
+                replica.device.modify(() -> TestFolders.write(unit, alice, file.id(), truncate, ranges, data));
             }
             case 6, 7 -> {
                 if (!existing.isEmpty())
@@ -219,19 +219,19 @@ class FolderMergeTest {
             }
             default -> {
                 if (random.nextInt(3) > 0 && !existing.isEmpty())
-                    replica.node.modify(() -> unit.files.modify(alice, pick(random, existing).id(),
+                    replica.device.modify(() -> unit.files.modify(alice, pick(random, existing).id(),
                             random.nextBoolean() ? null : random.nextLong(1000),
                             random.nextBoolean() ? null : random.nextBoolean()));
-                else if (replica.node.read(unit::needsAcknowledgment))
-                    replica.node.modify(() -> unit.acknowledge(1));
+                else if (replica.device.read(unit::needsAcknowledgment))
+                    replica.device.modify(() -> unit.acknowledge(1));
             }
         }
     }
 
     /**
-     * Three nodes make random changes, exchange some of the operations, merge them
+     * Three devices make random changes, exchange some of the operations, merge them
      * partially, remove old ones, and restart. In the end, all have to show the same
-     * files. The same applies to further nodes, which join using the snapshot of
+     * files. The same applies to further devices, which join using the snapshot of
      * each of them, and to one of them after a restart.
      */
     @Tag("integration")
@@ -249,7 +249,7 @@ class FolderMergeTest {
                 case 0, 1 -> replica.retrieve(pick(random, replicas), 1 + random.nextInt(60));
                 case 2 -> replica.mergeNext(1 + random.nextInt(50));
                 case 3 -> replica.merge();
-                case 4 -> replica.node.modify(() -> replica.unit().truncate(1 + random.nextInt(50)));
+                case 4 -> replica.device.modify(() -> replica.unit().truncate(1 + random.nextInt(50)));
                 case 5 -> {
                     if (random.nextInt(4) == 0)
                         replica.restart();
@@ -270,7 +270,7 @@ class FolderMergeTest {
     }
 
     /**
-     * Two nodes create entries with the same name. Both are kept, the later one has
+     * Two devices create entries with the same name. Both are kept, the later one has
      * a number. It gets its own name back once the other one is renamed.
      */
     @Test
@@ -284,14 +284,14 @@ class FolderMergeTest {
         assertEquals(Set.of("file.txt", "file (2).txt", "other"), Set.copyOf(a.names(FolderStore.ROOT)));
         assertEquals("file.txt", a.get(first).name());
         assertEquals("file (2).txt", a.get(second).name());
-        assertEquals(second, a.node.read(() -> a.unit().files.lookup(FolderStore.ROOT, "file (2).txt")).id());
+        assertEquals(second, a.device.read(() -> a.unit().files.lookup(FolderStore.ROOT, "file (2).txt")).id());
         a.move(first, FolderStore.ROOT, "renamed");
         syncAll();
         assertEquals("file.txt", b.get(second).name());
     }
 
     /**
-     * Two nodes move two directories into each other. Only the first move has an
+     * Two devices move two directories into each other. Only the first move has an
      * effect, so there is no cycle.
      */
     @Test
@@ -311,7 +311,7 @@ class FolderMergeTest {
     }
 
     /**
-     * A node deletes a directory. Another one concurrently changes a file in it,
+     * A device deletes a directory. Another one concurrently changes a file in it,
      * adds one, and moves one out of it and another one into it. Whatever is in the
      * directory when it is deleted is lost, and entries cannot be moved into a
      * deleted directory.
@@ -340,7 +340,7 @@ class FolderMergeTest {
     }
 
     /**
-     * Two nodes write to the same file. Different ranges are both kept. A later
+     * Two devices write to the same file. Different ranges are both kept. A later
      * write of the whole file replaces the earlier one. The ranges of a single
      * operation are applied in order.
      */
@@ -360,17 +360,17 @@ class FolderMergeTest {
         syncAll();
         assertEquals("later", a.content(file));
 
-        a.node.modify(() -> TestFolders.write(a.unit(), alice, file, null,
+        a.device.modify(() -> TestFolders.write(a.unit(), alice, file, null,
                 List.of(new FileRange(0, 4), new FileRange(2, 3)), "abcdefg".getBytes()));
         syncAll();
         assertEquals("abefg", b.content(file));
     }
 
-    /** The size of all blocks with data. Restarts the node. */
+    /** The size of all blocks with data. Restarts the device. */
     private long dataSize(Replica replica) {
-        replica.node.close();
+        replica.device.close();
         var storage = new DataStorage();
-        TestNodes.registerRoots(storage);
+        TestDevices.registerRoots(storage);
         var report = StorageCheck.check(storage, replica.path);
         assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
         replica.restart();
@@ -378,7 +378,7 @@ class FolderMergeTest {
     }
 
     /**
-     * Creates and overwrites a large file, and transfers it to another node. The
+     * Creates and overwrites a large file, and transfers it to another device. The
      * number of blocks in use shows that the content is stored only once, although
      * it is part of the operation, the state and the collected data.
      */
@@ -389,21 +389,21 @@ class FolderMergeTest {
         byte[] content = new byte[size];
         new Random(1).nextBytes(content);
         var a = new Replica("a");
-        var file = a.node.modify(
+        var file = a.device.modify(
                 () -> TestFolders.createFile(a.unit(), alice, FolderStore.ROOT, "large", content));
         assertEquals(1, dataSize(a) / (double) size, 0.1);
         var b = new Replica("b");
-        assertArrayEquals(content, b.node.read(() -> b.unit().files.read(file, 0, size)));
+        assertArrayEquals(content, b.device.read(() -> b.unit().files.read(file, 0, size)));
         assertEquals(1, dataSize(b) / (double) size, 0.1);
-        a.node.modify(() -> TestFolders.write(a.unit(), alice, file, 0L, List.of(new FileRange(0, size)), content));
+        a.device.modify(() -> TestFolders.write(a.unit(), alice, file, 0L, List.of(new FileRange(0, size)), content));
         // the previous content is still part of an operation
         assertEquals(2, dataSize(a) / (double) size, 0.1);
         syncAll();
     }
 
     /**
-     * Applies operations which other nodes could have authored, but which are not
-     * possible or malformed. They have no effect, and the node keeps working. Those
+     * Applies operations which other devices could have authored, but which are not
+     * possible or malformed. They have no effect, and the device keeps working. Those
      * whose data does not match are already refused when receiving them.
      */
     @Test
@@ -416,7 +416,7 @@ class FolderMergeTest {
         var data = DataPart.of(new byte[10]);
         var malformed = FolderOperationProto.newBuilder().setMove(FileMoveOperationProto.newBuilder().setName("x"))
                 .build();
-        a.node.modify(() -> {
+        a.device.modify(() -> {
             long counter = 1000;
             for (var operation : List.of(
                     FolderOperationProto.getDefaultInstance(), malformed,
@@ -449,12 +449,12 @@ class FolderMergeTest {
     }
 
     /**
-     * Three users use each of the nodes. They change their roles, two of them are
+     * Three users use each of the devices. They change their roles, two of them are
      * removed and return, and create directories, whenever this is possible according to the
-     * state of the node. The operations are only exchanged partially, so many of
+     * state of the device. The operations are only exchanged partially, so many of
      * them turn out to be without the necessary role after merging. Verifies that
-     * the files, members and users of the nodes are the same on all nodes in the
-     * end, that a manager is left, and that a further node joining gets them too.
+     * the files, members and users of the devices are the same on all devices in the
+     * end, that a manager is left, and that a further device joining gets them too.
      */
     @Tag("integration")
     @ParameterizedTest
@@ -464,15 +464,15 @@ class FolderMergeTest {
         for (String name : List.of("a", "b", "c"))
             new Replica(name);
         syncAll();
-        var first = replicas.getFirst().node;
+        var first = replicas.getFirst().device;
         var users = new ArrayList<UserId>(List.of(alice));
         for (String name : List.of("Bob", "Carol")) {
             var user = first.createUser(name);
             users.add(user);
             for (Replica replica : replicas) {
-                if (replica.node != first)
-                    TestNodes.importAndJoin(replica.node, first.exportUserKeyPair(user), first);
-                replica.node.modify(() -> replica.node.userSyncUnit(user).folders.set(folder, "folder"));
+                if (replica.device != first)
+                    TestDevices.importAndJoin(replica.device, first.exportUserKeyPair(user), first);
+                replica.device.modify(() -> replica.device.userSyncUnit(user).folders.set(folder, "folder"));
             }
         }
         int refused = 0;
@@ -486,25 +486,26 @@ class FolderMergeTest {
                 switch (random.nextInt(12)) {
                     case 0, 1 -> replica.retrieve(pick(random, replicas), 1 + random.nextInt(20));
                     case 2 -> replica.merge();
-                    case 3 -> replica.node.modify(() -> unit.truncate(1 + random.nextInt(20)));
-                    case 4, 5, 6 -> replica.node.modify(
+                    case 3 -> replica.device.modify(() -> unit.truncate(1 + random.nextInt(20)));
+                    case 4, 5, 6 -> replica.device.modify(
                             () -> unit.setMember(user, member, pick(random, List.of(FolderRole.values()))));
                     case 7 -> {
-                        // otherwise, nodes could be left without users. These are not synchronized
-                        // anymore, which is not checked when transferring the operations directly
+                        // otherwise, devices could be left without users. These are not
+                        // synchronized anymore, which is not checked when transferring the
+                        // operations directly
                         if (!member.equals(alice))
-                            replica.node.modify(() -> unit.removeMember(user, member));
+                            replica.device.modify(() -> unit.removeMember(user, member));
                     }
-                    case 8 -> replica.node.modify(() -> {
+                    case 8 -> replica.device.modify(() -> {
                         if (unit.members.role(user) != null
                                 && !unit.participantUsers(unit.participantId).contains(user))
                             unit.addParticipantUser(user);
                     });
-                    case 9 -> replica.node.modify(() -> {
+                    case 9 -> replica.device.modify(() -> {
                         if (unit.needsAcknowledgment())
                             unit.acknowledge(1);
                     });
-                    default -> replica.node.modify(
+                    default -> replica.device.modify(
                             () -> unit.files.createDirectory(user, FolderStore.ROOT, name));
                 }
             } catch (IllegalArgumentException | IllegalStateException e) {
@@ -524,17 +525,17 @@ class FolderMergeTest {
     }
 
     /**
-     * A user who is not a member of the folder changes it, on the same node. The
-     * node refuses it. If such an operation is received from another node, it has no
+     * A user who is not a member of the folder changes it, on the same device. The
+     * device refuses it. If such an operation is received from another device, it has no
      * effect.
      */
     @Test
     void onlyMembersCanWrite() {
         var a = new Replica("a");
-        var bob = a.node.createUser("Bob");
+        var bob = a.device.createUser("Bob");
         assertThrows(IllegalStateException.class,
-                () -> a.node.modify(() -> a.unit().files.createDirectory(bob, FolderStore.ROOT, "x")));
-        a.node.modify(() -> a.unit().record(FolderOperations.create(a.unit().nextGuid(), FolderStore.ROOT, "x", true,
+                () -> a.device.modify(() -> a.unit().files.createDirectory(bob, FolderStore.ROOT, "x")));
+        a.device.modify(() -> a.unit().record(FolderOperations.create(a.unit().nextGuid(), FolderStore.ROOT, "x", true,
                 false, 1, null, null), bob, null));
         assertEquals(List.of(), a.names(FolderStore.ROOT));
         var b = new Replica("b");
@@ -543,15 +544,15 @@ class FolderMergeTest {
     }
 
     /**
-     * Collects data for a change, and restarts the node before the change was
+     * Collects data for a change, and restarts the device before the change was
      * recorded. The data is removed.
      */
     @Test
     void pendingDataIsDiscarded() {
         var a = new Replica("a");
-        long key = a.node.modify(() -> TestFolders.pending(a.unit(), new byte[1000]));
-        assertEquals(1000, a.node.read(() -> a.unit().readPending(key, 0, 2000)).length);
+        long key = a.device.modify(() -> TestFolders.pending(a.unit(), new byte[1000]));
+        assertEquals(1000, a.device.read(() -> a.unit().readPending(key, 0, 2000)).length);
         a.restart();
-        assertThrows(NoSuchElementException.class, () -> a.node.read(() -> a.unit().readPending(key, 0, 2000)));
+        assertThrows(NoSuchElementException.class, () -> a.device.read(() -> a.unit().readPending(key, 0, 2000)));
     }
 }

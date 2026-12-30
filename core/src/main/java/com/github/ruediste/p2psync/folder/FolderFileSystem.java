@@ -18,24 +18,24 @@ import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.filesystem.VirtualFileSystem;
 import com.github.ruediste.p2psync.filesystem.VirtualFileSystemException;
 import com.github.ruediste.p2psync.filesystem.VirtualFileSystemException.Error;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.storage.FileTree;
 import com.github.ruediste.p2psync.sync.DataPart;
 
 /**
- * Shows the shared folders of all users of this node as a file system. The root
+ * Shows the shared folders of all users of this device as a file system. The root
  * contains a directory for each user, with a directory for each folder. Changes
  * are made on behalf of the user whose directory is used.
  *
  * <p>
  * The content written to a file is collected, and recorded when the file is
  * closed. All others opening the file in the directory of the same user see it
- * already before. If another node changes a file while it is open, the current
+ * already before. If another device changes a file while it is open, the current
  * content is shown, as if another application had written to it.
  */
 public final class FolderFileSystem implements VirtualFileSystem {
@@ -45,15 +45,15 @@ public final class FolderFileSystem implements VirtualFileSystem {
     private static final int FIXED_ENTRIES = 2;
     private static final int EXECUTABLE_BIT = 0100;
 
-    private final Node node;
+    private final Device device;
     private final AtomicLong nextHandle = new AtomicLong(1);
     /** The files opened by applications. */
     private final Map<Long, Handle> handles = new ConcurrentHashMap<>();
     /** The same files, each once. Guarded by itself. */
     private final Map<Location, OpenFile> openFiles = new HashMap<>();
 
-    public FolderFileSystem(Node node) {
-        this.node = node;
+    public FolderFileSystem(Device device) {
+        this.device = device;
     }
 
     // ------------------------------------------------------------------
@@ -113,21 +113,21 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     private List<Named<UserId>> users() {
         var labels = new LinkedHashMap<UserId, String>();
-        for (var user : node.localUsers()) {
+        for (var user : device.localUsers()) {
             String label = user.config().getUserLabel().replace('/', '_').replace('\0', '_').strip();
             labels.put(user.id(), FolderListStore.isValidLabel(label) ? label : "user");
         }
         return named(List.copyOf(labels.keySet()), labels::get);
     }
 
-    /** The folders of a user which are available on this node. */
+    /** The folders of a user which are available on this device. */
     private List<Named<SharedFolderSyncUnit>> folders(UserId user) {
-        var unit = node.findUserSyncUnit(user);
+        var unit = device.findUserSyncUnit(user);
         if (unit == null)
             return List.of();
         var labels = new LinkedHashMap<SharedFolderSyncUnit, String>();
         for (var folder : unit.folders.list()) {
-            var folderUnit = node.findFolder(folder.id());
+            var folderUnit = device.findFolder(folder.id());
             if (folderUnit != null && folderUnit.canRead(user))
                 labels.put(folderUnit, folder.label());
         }
@@ -138,7 +138,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         return Arrays.stream(path.split("/")).filter(name -> !name.isEmpty()).toList();
     }
 
-    /** Has to be called while holding the node lock. */
+    /** Has to be called while holding the device lock. */
     private Target resolve(String path) {
         return resolve(split(path));
     }
@@ -214,7 +214,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     @Override
     public Attributes attributes(String path) {
-        return node.read(() -> attributes(resolve(path)));
+        return device.read(() -> attributes(resolve(path)));
     }
 
     private Attributes attributes(Target target) {
@@ -240,7 +240,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     /**
      * The attributes of an entry, including changes of open files which have not
-     * been recorded yet. Has to be called while holding the node lock.
+     * been recorded yet. Has to be called while holding the device lock.
      */
     public Attributes attributes(UserId user, SharedFolderSyncUnit folder, FolderEntry entry) {
         return attributes(new Target(user, folder, entry));
@@ -249,9 +249,9 @@ public final class FolderFileSystem implements VirtualFileSystem {
     @Override
     public Attributes attributes(long handle) {
         var open = handle(handle);
-        return node.read(() -> {
+        return device.read(() -> {
             var location = open.location;
-            var folder = node.findFolder(location.folder);
+            var folder = device.findFolder(location.folder);
             var entry = folder == null ? null : folder.files.get(location.id);
             if (entry == null)
                 throw error(Error.STALE);
@@ -268,7 +268,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         long next = Math.max(offset, FIXED_ENTRIES);
         while (true) {
             long after = next - FIXED_ENTRIES - 1;
-            var page = node.read(() -> page(resolve(path), after));
+            var page = device.read(() -> page(resolve(path), after));
             for (var entry : page) {
                 next = entry.value.position + FIXED_ENTRIES + 1;
                 if (!filler.add(entry.name, entry.value.inode, entry.value.directory, next))
@@ -305,7 +305,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     @Override
     public void createDirectory(String path) {
-        node.modify(() -> {
+        device.modify(() -> {
             var target = resolveNew(path);
             if (target.existing() != null)
                 throw error(Error.EXISTS);
@@ -315,7 +315,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     @Override
     public void deleteDirectory(String path) {
-        node.modify(() -> {
+        device.modify(() -> {
             var target = resolveChangeable(path);
             if (!target.entry.directory())
                 throw error(Error.NOT_A_DIRECTORY);
@@ -331,7 +331,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     @Override
     public void deleteFile(String path) {
-        node.modify(() -> {
+        device.modify(() -> {
             var target = resolveChangeable(path);
             if (target.entry.directory())
                 throw error(Error.IS_A_DIRECTORY);
@@ -345,7 +345,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         OpenFile open = findOpen(from);
         if (open != null)
             record(open);
-        var replaced = node.modify(() -> {
+        var replaced = device.modify(() -> {
             var source = resolveChangeable(from);
             var target = resolveNew(to);
             if (!target.folder.id.equals(source.folder.id) || !target.user.equals(source.user))
@@ -406,7 +406,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
     @Override
     public void setMode(String path, int mode) {
         boolean executable = (mode & EXECUTABLE_BIT) != 0;
-        node.modify(() -> {
+        device.modify(() -> {
             var target = resolveChangeable(path);
             if (!target.entry.directory() && target.entry.executable() != executable)
                 target.folder.files.modify(target.user, target.entry.id(), null, executable);
@@ -418,7 +418,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         OpenFile open = findOpen(path);
         if (open != null)
             record(open); // would replace the time otherwise
-        node.modify(() -> {
+        device.modify(() -> {
             var target = resolveChangeable(path);
             if (target.entry.modificationNanos() != nanos)
                 target.folder.files.modify(target.user, target.entry.id(), nanos, null);
@@ -427,7 +427,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     @Override
     public Space space() {
-        var file = node.databaseFile().toFile();
+        var file = device.databaseFile().toFile();
         return new Space(file.getTotalSpace(), file.getUsableSpace());
     }
 
@@ -468,7 +468,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
     }
 
     private OpenFile findOpen(String path) {
-        var location = node.read(() -> {
+        var location = device.read(() -> {
             var target = resolve(path);
             return target.folder == null ? null : target.location();
         });
@@ -481,7 +481,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         long handle = nextHandle.getAndIncrement();
         synchronized (openFiles) {
             var open = openFiles.computeIfAbsent(target.location(),
-                    location -> new OpenFile(location, path, node.folders.newChange(location.folder)));
+                    location -> new OpenFile(location, path, device.folders.newChange(location.folder)));
             open.handles++;
             open.path = path;
             open.shownModification = target.entry.modificationNanos();
@@ -492,7 +492,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     @Override
     public long open(String path, boolean write, boolean truncate) {
-        long handle = node.read(() -> {
+        long handle = device.read(() -> {
             var target = write ? resolveChangeable(path) : resolve(path);
             if (target.folder == null || target.entry.directory())
                 throw error(Error.IS_A_DIRECTORY);
@@ -508,8 +508,8 @@ public final class FolderFileSystem implements VirtualFileSystem {
      * instead of its path.
      */
     public long open(UserId user, FullGuid folder, FullGuid file, boolean write, boolean truncate) {
-        long handle = node.read(() -> {
-            var unit = node.findFolder(folder);
+        long handle = device.read(() -> {
+            var unit = device.findFolder(folder);
             var entry = unit == null || !unit.canRead(user) ? null : unit.files.get(file);
             if (entry == null)
                 throw error(Error.NOT_FOUND);
@@ -531,7 +531,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     @Override
     public long create(String path, int mode) {
-        return node.modify(() -> {
+        return device.modify(() -> {
             var target = resolveNew(path);
             var files = target.folder.files;
             if (target.existing() != null)
@@ -575,8 +575,8 @@ public final class FolderFileSystem implements VirtualFileSystem {
         if (size > FileTree.MAX_FILE_SIZE)
             throw error(Error.FILE_TOO_LARGE);
         synchronized (open) {
-            long current = node.read(() -> {
-                var folder = node.findFolder(open.location.folder);
+            long current = device.read(() -> {
+                var folder = device.findFolder(open.location.folder);
                 var entry = folder == null ? null : folder.files.get(open.location.id);
                 if (entry == null)
                     throw error(Error.STALE);
@@ -619,7 +619,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
             try {
                 open.change.record(open.location.user, open.location.id);
             } catch (NoSuchElementException e) {
-                // Deleted by another node, or the folder has been removed. Deleting wins
+                // Deleted by another device, or the folder has been removed. Deleting wins
                 open.change.discard();
                 throw error(Error.STALE);
             }
@@ -682,10 +682,10 @@ public final class FolderFileSystem implements VirtualFileSystem {
      * call, so the operating system can have outdated content.
      */
     List<String> changedOpenFiles() {
-        return node.read(() -> {
+        return device.read(() -> {
             var result = new ArrayList<String>();
             for (var open : openFiles()) {
-                var folder = node.findFolder(open.location.folder);
+                var folder = device.findFolder(open.location.folder);
                 var entry = folder == null ? null : folder.files.get(open.location.id);
                 if (entry != null && entry.modificationNanos() != open.shownModification) {
                     open.shownModification = entry.modificationNanos();

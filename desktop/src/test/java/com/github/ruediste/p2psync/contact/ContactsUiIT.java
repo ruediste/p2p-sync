@@ -14,25 +14,25 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.DesktopApp;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
 /**
- * Tests that the contacts page shows the changes of other nodes, using the UI
+ * Tests that the contacts page shows the changes of other devices, using the UI
  * of the running application without a network. The changes are made directly
- * in the node, which has the same effect as merging them. Requires a display.
+ * in the device, which has the same effect as merging them. Requires a display.
  */
 @Tag("integration")
 public class ContactsUiIT {
     @TempDir
     Path tempDir;
 
-    private Node node;
+    private Device device;
     private UserId alice;
     private FullGuid bob;
     private DesktopApp app;
@@ -43,11 +43,11 @@ public class ContactsUiIT {
     @BeforeEach
     void setUp() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
-        node = new Node();
-        node.start(tempDir.resolve("node.db").toString());
-        alice = node.createUser("Alice");
+        device = new Device();
+        device.start(tempDir.resolve("device.db").toString());
+        alice = device.createUser("Alice");
         bob = create("Bob");
-        app = new DesktopApp(node, closed::countDown);
+        app = new DesktopApp(device, closed::countDown);
         app.showWindow();
         server = SwingDriveServer.start(0, app::frame, app::saveInput);
         ui = new SwingDriveClient(server.port());
@@ -67,16 +67,16 @@ public class ContactsUiIT {
         app.close();
         assertTrue(closed.await(10, TimeUnit.SECONDS));
         server.close();
-        node.close();
+        device.close();
     }
 
     private FullGuid create(String name) {
-        return node.modify(() -> node.userSyncUnit(alice).contacts
+        return device.modify(() -> device.userSyncUnit(alice).contacts
                 .create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
     private ContactProto stored(FullGuid id) {
-        return node.read(() -> node.userSyncUnit(alice).contacts.get(id).data());
+        return device.read(() -> device.userSyncUnit(alice).contacts.get(id).data());
     }
 
     /**
@@ -90,7 +90,7 @@ public class ContactsUiIT {
         ui.waitForText("contactList", "Carol");
         ui.type("contactFirstName", "Robert");
         ContactProto theirs = ContactProto.newBuilder().setFirstName("Bobby").setEmail("bob@example.org").build();
-        node.modify(() -> node.userSyncUnit(alice).contacts.update(bob, theirs));
+        device.modify(() -> device.userSyncUnit(alice).contacts.update(bob, theirs));
         ui.waitForText("contactEmail", "bob@example.org");
         assertEquals(List.of("Robert"), ui.texts("contactFirstName"));
 
@@ -109,7 +109,7 @@ public class ContactsUiIT {
     @Test
     void contactIsDeletedWhileEditing() {
         ui.type("contactNotes", "important");
-        node.modify(() -> node.userSyncUnit(alice).contacts.delete(bob));
+        device.modify(() -> device.userSyncUnit(alice).contacts.delete(bob));
         ui.waitForText("contactDeletedNotice", "This contact was deleted");
         create("Carol"); // refreshes the page again
         ui.waitForText("contactList", "Carol");
@@ -118,10 +118,10 @@ public class ContactsUiIT {
 
         ui.click("saveContact");
         assertEquals(List.of(), ui.texts("contactDeletedNotice"));
-        var added = node.read(() -> node.userSyncUnit(alice).contacts.list()).get(0);
+        var added = device.read(() -> device.userSyncUnit(alice).contacts.list()).get(0);
         assertEquals("important", added.data().getNotes());
 
-        node.modify(() -> node.userSyncUnit(alice).contacts.delete(added.id()));
+        device.modify(() -> device.userSyncUnit(alice).contacts.delete(added.id()));
         ui.waitForText("contactHeading", "Carol");
         assertEquals(List.of(), ui.texts("contactDeletedNotice"));
     }

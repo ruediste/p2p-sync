@@ -10,12 +10,12 @@ import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.libp2p.security.CryptoUtils;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 
-public final class NodeId implements Comparable<NodeId> {
+public final class DeviceId implements Comparable<DeviceId> {
     public static final int LENGTH = 32;
 
     /**
      * Domain separation prefix prepended to the public key bytes before hashing to
-     * derive a NodeId.
+     * derive a DeviceId.
      *
      * <p>
      * The same public key may be hashed in other protocols or contexts (e.g. peer
@@ -24,17 +24,17 @@ public final class NodeId implements Comparable<NodeId> {
      * contexts, and allows the derivation scheme to be changed in the future by
      * bumping the version suffix.
      */
-    private static final byte[] DOMAIN = "p2p-sync:node-id:v1:".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] DOMAIN = "p2p-sync:device-id:v1:".getBytes(StandardCharsets.US_ASCII);
 
-    public static final KeyType<NodeId> KEY_TYPE = new KeyType<NodeId>() {
+    public static final KeyType<DeviceId> KEY_TYPE = new KeyType<DeviceId>() {
 
         @Override
-        public ByteBuffer serialize(NodeId value) {
+        public ByteBuffer serialize(DeviceId value) {
             return ByteBuffer.wrap(value.bytes());
         }
 
         @Override
-        public NodeId deserialize(ByteBuffer buffer) {
+        public DeviceId deserialize(ByteBuffer buffer) {
             var bytes = new byte[LENGTH];
             buffer.get(bytes);
             return fromBytes(bytes);
@@ -49,20 +49,20 @@ public final class NodeId implements Comparable<NodeId> {
     private final byte[] bytes;
     private final int hashCode;
 
-    private NodeId(byte[] bytes) {
+    private DeviceId(byte[] bytes) {
         Objects.requireNonNull(bytes, "bytes");
         if (bytes.length != LENGTH)
-            throw new IllegalArgumentException("NodeId must contain 32 bytes");
+            throw new IllegalArgumentException("DeviceId must contain 32 bytes");
         this.bytes = bytes.clone();
         hashCode = Arrays.hashCode(this.bytes);
     }
 
-    public static NodeId fromBytes(byte[] bytes) {
-        return new NodeId(bytes);
+    public static DeviceId fromBytes(byte[] bytes) {
+        return new DeviceId(bytes);
     }
 
-    public static NodeId fromPublicKey(PubKey publicKey) {
-        return new NodeId(derive(DOMAIN, publicKey));
+    public static DeviceId fromPublicKey(PubKey publicKey) {
+        return new DeviceId(derive(DOMAIN, publicKey));
     }
 
     private static byte[] derive(byte[] domain, PubKey publicKey) {
@@ -81,13 +81,13 @@ public final class NodeId implements Comparable<NodeId> {
     }
 
     @Override
-    public int compareTo(NodeId other) {
+    public int compareTo(DeviceId other) {
         return Arrays.compareUnsigned(bytes, other.bytes);
     }
 
     @Override
     public boolean equals(Object other) {
-        return other instanceof NodeId id && Arrays.equals(bytes, id.bytes);
+        return other instanceof DeviceId id && Arrays.equals(bytes, id.bytes);
     }
 
     @Override

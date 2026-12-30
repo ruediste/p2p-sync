@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.device;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -11,36 +11,36 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
-/** Gives tests in other packages access to internals of a node. */
-public final class TestNodes {
-    private TestNodes() {
+/** Gives tests in other packages access to internals of a device. */
+public final class TestDevices {
+    private TestDevices() {
     }
 
     /**
      * Lets modifications fail while the condition is true, before anything is
      * written to the storage.
      */
-    public static void failCommits(Node node, BooleanSupplier condition) {
-        node.storage.beforeCommit.addListener(ignored -> {
+    public static void failCommits(Device device, BooleanSupplier condition) {
+        device.storage.beforeCommit.addListener(ignored -> {
             if (condition.getAsBoolean())
                 throw new IllegalStateException("Simulated failure");
         });
     }
 
-    /** Registers the root handles required by the check of a closed node. */
+    /** Registers the root handles required by the check of a closed device. */
     public static void registerRoots(DataStorage storage) {
-        new NodeState(storage);
+        new DeviceState(storage);
     }
 
     /**
-     * Imports a user hosted by another node, and joins its USER sync unit at once,
+     * Imports a user hosted by another device, and joins its USER sync unit at once,
      * without using the network.
      */
-    public static void importAndJoin(Node node, byte[] keyPair, Node source) {
-        UserId user = node.importUserKeyPair(keyPair);
-        var unit = node.findAnyUserSyncUnit(user);
-        source.modify(() -> source.userSyncUnit(user).addParticipant(unit.participantId, node.name(), user));
-        node.modify(() -> {
+    public static void importAndJoin(Device device, byte[] keyPair, Device source) {
+        UserId user = device.importUserKeyPair(keyPair);
+        var unit = device.findAnyUserSyncUnit(user);
+        source.modify(() -> source.userSyncUnit(user).addParticipant(unit.participantId, device.name(), user));
+        device.modify(() -> {
             source.read(() -> TestSyncUnits.transfer(source.userSyncUnit(user), unit, Integer.MAX_VALUE));
             TestSyncUnits.merge(unit);
             unit.completeJoining();

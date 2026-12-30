@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.util.AppThreads;
 
 /**
@@ -18,15 +18,15 @@ public final class FolderAccessAppCtrl {
     private static final Duration IDLE = Duration.ofSeconds(1);
 
     public final FolderFileSystem files;
-    private final Node node;
+    private final Device device;
     /** Guarded by this. {@code null} while no files are open. */
     private Thread thread;
 
-    public FolderAccessAppCtrl(Node node) {
-        this.node = node;
-        files = new FolderFileSystem(node);
-        node.closing.addListener(ignored -> {
-            if (node.blockedBy() == null)
+    public FolderAccessAppCtrl(Device device) {
+        this.device = device;
+        files = new FolderFileSystem(device);
+        device.closing.addListener(ignored -> {
+            if (device.blockedBy() == null)
                 files.recordAll();
         });
     }
@@ -40,7 +40,7 @@ public final class FolderAccessAppCtrl {
     private void run() {
         while (true) {
             synchronized (this) {
-                if (!files.hasOpenFiles() || node.isClosed() || node.blockedBy() != null) {
+                if (!files.hasOpenFiles() || device.isClosed() || device.blockedBy() != null) {
                     thread = null;
                     return;
                 }

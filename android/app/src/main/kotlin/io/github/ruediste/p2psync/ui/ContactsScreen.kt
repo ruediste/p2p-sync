@@ -43,10 +43,10 @@ import java.util.HexFormat
 @Composable
 fun ContactsScreen(padding: PaddingValues, navigation: NavController) {
     // null while reading, or if the data of the user is not available yet
-    val contacts by nodeValue<List<Contact>?>(initial = null) {
-        currentUser()?.let { user -> if (node.hasUserSyncUnit(user)) read(user) { it.contacts.list() } else null }
+    val contacts by deviceValue<List<Contact>?>(initial = null) {
+        currentUser()?.let { user -> if (device.hasUserSyncUnit(user)) read(user) { it.contacts.list() } else null }
     }
-    val available by nodeValue(initial = true) { currentUser()?.let { node.hasUserSyncUnit(it) } ?: false }
+    val available by deviceValue(initial = true) { currentUser()?.let { device.hasUserSyncUnit(it) } ?: false }
     Box(Modifier.padding(padding).fillMaxSize()) {
         val list = contacts
         if (!available)
@@ -77,7 +77,7 @@ private fun texts(contact: ContactProto) = listOf(contact.firstName, contact.las
     if (contact.hasUserId()) HexFormat.of().formatHex(contact.userId.data.toByteArray()) else "", contact.notes)
 
 /**
- * The form of a contact. Changes of other nodes are shown immediately, but do not replace what has
+ * The form of a contact. Changes of other devices are shown immediately, but do not replace what has
  * been entered and not saved yet.
  *
  * @param id `null` for a new contact
@@ -99,7 +99,7 @@ fun ContactScreen(id: FullGuid?, navigation: NavController) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
-    val stored by nodeValue<Pair<Boolean, Contact?>>(id, initial = false to null) {
+    val stored by deviceValue<Pair<Boolean, Contact?>>(id, initial = false to null) {
         true to id?.let { contact -> read(user) { it.contacts.get(contact) } }
     }
     LaunchedEffect(stored) {

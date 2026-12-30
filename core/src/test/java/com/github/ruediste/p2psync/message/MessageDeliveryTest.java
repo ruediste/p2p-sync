@@ -22,7 +22,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.MessageFraming;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
@@ -34,9 +37,6 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
-import com.github.ruediste.p2psync.node.MessageFraming;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.DeliveryResponseProto;
 import com.github.ruediste.p2psync.proto.Message.MessageChunkProto;
@@ -46,7 +46,7 @@ import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.proto.User.UserProofProto;
 import com.github.ruediste.p2psync.proto.User.UserProofRequestProto;
 import com.github.ruediste.p2psync.proto.User.UserProofResponseProto;
-import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.DeviceUserConfigs;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.user.UserProofs;
 import com.google.protobuf.ByteString;
@@ -54,8 +54,8 @@ import com.google.protobuf.MessageLite;
 import com.google.protobuf.Parser;
 
 /**
- * Verifies the delivery of messages between nodes over loopback TCP
- * connections. The nodes are introduced to each other directly instead of by
+ * Verifies the delivery of messages between devices over loopback TCP
+ * connections. The devices are introduced to each other directly instead of by
  * mDNS discovery, so the tests are fast and do not depend on multicast.
  */
 public class MessageDeliveryTest {
@@ -64,28 +64,28 @@ public class MessageDeliveryTest {
     @TempDir
     Path tempDir;
 
-    private final List<Node> nodes = new ArrayList<>();
+    private final List<Device> devices = new ArrayList<>();
     private final List<Host> hosts = new ArrayList<>();
 
     @AfterEach
     void tearDown() throws Exception {
-        for (Node node : nodes)
-            node.close();
+        for (Device device : devices)
+            device.close();
         for (Host host : hosts)
             host.stop().get(10, TimeUnit.SECONDS);
     }
 
-    private Node start(String name) {
-        Node node = new Node();
-        node.start(tempDir.resolve(name).toString());
-        nodes.add(node);
-        node.startNetwork(NetworkConfig.loopback());
-        return node;
+    private Device start(String name) {
+        Device device = new Device();
+        device.start(tempDir.resolve(name).toString());
+        devices.add(device);
+        device.startNetwork(NetworkConfig.loopback());
+        return device;
     }
 
-    /** Makes a node known to another one, as discovery would do. */
-    private static void introduce(Node node, Node peer) {
-        node.network().peerFound(peer.network().self());
+    /** Makes a device known to another one, as discovery would do. */
+    private static void introduce(Device device, Device peer) {
+        device.network().peerFound(peer.network().self());
     }
 
     private static void waitFor(String description, BooleanSupplier condition) throws InterruptedException {
@@ -96,30 +96,30 @@ public class MessageDeliveryTest {
         }
     }
 
-    private static List<String> inbox(Node node, UserId user) {
-        return node.read(() -> node.userSyncUnit(user).messages.inbox(null, 1000).stream()
+    private static List<String> inbox(Device device, UserId user) {
+        return device.read(() -> device.userSyncUnit(user).messages.inbox(null, 1000).stream()
                 .map(m -> m.message().textPreview()).toList());
     }
 
-    private static int outboxSize(Node node, UserId user) {
-        return node.read(() -> node.userSyncUnit(user).messages.outbox(null, 1000).size());
+    private static int outboxSize(Device device, UserId user) {
+        return device.read(() -> device.userSyncUnit(user).messages.outbox(null, 1000).size());
     }
 
-    private static int sentSize(Node node, UserId user) {
-        return node.read(() -> node.userSyncUnit(user).messages.sent(null, 1000).size());
+    private static int sentSize(Device device, UserId user) {
+        return device.read(() -> device.userSyncUnit(user).messages.sent(null, 1000).size());
     }
 
     /**
      * Sends messages in both directions, including one with a text and files which
      * require many chunks. Verifies that all arrive with identical content and are
-     * moved to the sent messages. Only one of the nodes knows the other one, so the
+     * moved to the sent messages. Only one of the devices knows the other one, so the
      * answer has to use the existing connection.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void messagesAreDeliveredInBothDirections() throws Exception {
-        Node a = start("a.db");
-        Node b = start("b.db");
+        Device a = start("a.db");
+        Device b = start("b.db");
         UserId alice = a.createUser("Alice");
         UserId bob = b.createUser("Bob");
         byte[] content = random(5_000_000);
@@ -148,23 +148,23 @@ public class MessageDeliveryTest {
         return result;
     }
 
-    private static byte[] content(Node node, UserId user, MessageKey key, int part) {
-        return node.read(() -> node.userSyncUnit(user).messages.readContent(MessageBox.INBOX, key, part, 0,
+    private static byte[] content(Device device, UserId user, MessageKey key, int part) {
+        return device.read(() -> device.userSyncUnit(user).messages.readContent(MessageBox.INBOX, key, part, 0,
                 Integer.MAX_VALUE));
     }
 
     /**
      * Sends a message while the recipient cannot be reached, restarts the sending
-     * node, and then starts the node of the recipient. Verifies that the message is
+     * device, and then starts the device of the recipient. Verifies that the message is
      * pending with an error first and delivered once the recipient is available.
      */
     @Test
     void messageIsDeliveredOnceRecipientIsAvailable() throws Exception {
-        Node b = start("b.db");
+        Device b = start("b.db");
         UserId bob = b.createUser("Bob");
         b.close();
 
-        Node a = start("a.db");
+        Device a = start("a.db");
         UserId alice = a.createUser("Alice");
         Message message = TestMessages.send(a, alice, bob, "hello");
         waitFor("delivery attempted", () -> a.messageDelivery().status(message) != null);
@@ -172,43 +172,43 @@ public class MessageDeliveryTest {
         assertEquals(1, outboxSize(a, alice));
         a.close();
 
-        Node a2 = start("a.db");
-        Node b2 = start("b.db");
+        Device a2 = start("a.db");
+        Device b2 = start("b.db");
         introduce(a2, b2);
         waitFor("message delivered", () -> outboxSize(a2, alice) == 0);
         assertEquals(List.of("hello"), inbox(b2, bob));
     }
 
     /**
-     * Imports the recipient into a node, whose USER sync unit is not available
-     * there. Verifies that the node proves to host the recipient, but rejects the
+     * Imports the recipient into a device, whose USER sync unit is not available
+     * there. Verifies that the device proves to host the recipient, but rejects the
      * message, so it stays pending.
      */
     @Test
-    void nodeWithUnavailableUnitDoesNotReceiveMessages() throws Exception {
-        Node a = start("a.db");
-        Node b = start("b.db");
+    void deviceWithUnavailableUnitDoesNotReceiveMessages() throws Exception {
+        Device a = start("a.db");
+        Device b = start("b.db");
         UserId alice = a.createUser("Alice");
-        UserId bob = b.importUserKeyPair(NodeUserConfigs.serialize(NodeUserConfigs.generate("Bob")));
+        UserId bob = b.importUserKeyPair(DeviceUserConfigs.serialize(DeviceUserConfigs.generate("Bob")));
         introduce(a, b);
         assertEquals(Set.of(bob), a.network().userProofs.hostedUsers(connect(a, b), Set.of(bob)));
         Message message = TestMessages.send(a, alice, bob, "hello");
         waitFor("delivery attempted", () -> a.messageDelivery().status(message) != null);
-        assertEquals("The data of the recipient is not available on the node yet",
+        assertEquals("The data of the recipient is not available on the device yet",
                 a.messageDelivery().status(message).lastError());
         assertEquals(1, outboxSize(a, alice));
     }
 
     /**
-     * Sends messages to two users of a node, which fails to receive the first one
+     * Sends messages to two users of a device, which fails to receive the first one
      * because the inbox of the recipient is damaged. Verifies that the second one
      * is delivered nevertheless, and that the status of the first one shows that
      * the transfer failed.
      */
     @Test
     void failingMessageDoesNotAffectOthers() throws Exception {
-        Node a = start("a.db");
-        Node b = start("b.db");
+        Device a = start("a.db");
+        Device b = start("b.db");
         UserId alice = a.createUser("Alice");
         UserId bob = b.createUser("Bob");
         UserId carol = b.createUser("Carol");
@@ -226,20 +226,20 @@ public class MessageDeliveryTest {
         assertEquals(1, outboxSize(a, alice));
     }
 
-    private static Connection connect(Node node, Node peer) {
-        return node.network().connect(peer.network().self().getPeerId());
+    private static Connection connect(Device device, Device peer) {
+        return device.network().connect(peer.network().self().getPeerId());
     }
 
     /**
-     * Challenges a node for a hosted and an unknown user. Verifies that only the
+     * Challenges a device for a hosted and an unknown user. Verifies that only the
      * hosted one is proven, that a message to a user who was not proven is not
      * sent, and that proofs do not carry over to a new connection.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void deliveryRequiresProofOnTheSameConnection() {
-        Node a = start("a.db");
-        Node b = start("b.db");
+        Device a = start("a.db");
+        Device b = start("b.db");
         UserId bob = b.createUser("Bob");
         introduce(a, b);
         var protocol = a.network().messageProtocol;
@@ -261,9 +261,9 @@ public class MessageDeliveryTest {
     }
 
     /**
-     * Delivers to a node which rejects the message after the first chunk and stops
+     * Delivers to a device which rejects the message after the first chunk and stops
      * reading. Verifies that the sender stops sending and reports the rejection,
-     * instead of waiting for the other node to accept more data.
+     * instead of waiting for the other device to accept more data.
      */
     @Test
     void rejectionDuringTransferEndsIt() throws Exception {
@@ -276,7 +276,7 @@ public class MessageDeliveryTest {
                 var request = MessageFraming.read(stream.getIn(), UserProofRequestProto.parser());
                 var verifier = stream.getRemotePeer().get();
                 var context = new UserProofs.Context(verifier.channelBinding(),
-                        NodeId.fromPublicKey(verifier.publicKey()), NodeId.fromPublicKey(hostKey.publicKey()),
+                        DeviceId.fromPublicKey(verifier.publicKey()), DeviceId.fromPublicKey(hostKey.publicKey()),
                         request.getNonce().toByteArray());
                 MessageFraming.write(stream.getOut(), UserProofResponseProto.newBuilder()
                         .addProofs(UserProofs.create(context, bobKey)).build());
@@ -293,12 +293,12 @@ public class MessageDeliveryTest {
                 return super.initResponder(stream, selectedProtocol);
             }
         });
-        Node a = start("a.db");
+        Device a = start("a.db");
         UserId alice = a.createUser("Alice");
         Path file = Files.write(tempDir.resolve("file"), random(3_000_000));
         Message message = TestMessages.send(a, alice, bob, "", List.of(file));
         a.network().peerFound(new PeerInfo(rejecting.peerId(), rejecting.network().listenAddresses()));
-        String error = "The node of the recipient considers the message too large";
+        String error = "The device of the recipient considers the message too large";
         waitFor("message rejected", () -> {
             var status = a.messageDelivery().status(message);
             return status != null && status.lastError().equals(error);
@@ -307,8 +307,8 @@ public class MessageDeliveryTest {
     }
 
     /**
-     * Places a node between the sender and the real node of the recipient, which
-     * forwards every request. Verifies that the real node answers the forwarded
+     * Places a device between the sender and the real device of the recipient, which
+     * forwards every request. Verifies that the real device answers the forwarded
      * request with a proof, that the sender rejects it, and that the message is not
      * delivered. Finally verifies that the message is delivered
      * directly, so the setup would have worked without the check.
@@ -316,8 +316,8 @@ public class MessageDeliveryTest {
     @Test
     @Tag("integration") // takes longer than a second
     void forwardedChallengeIsRejected() throws Exception {
-        Node a = start("a.db");
-        Node b = start("b.db");
+        Device a = start("a.db");
+        Device b = start("b.db");
         UserId alice = a.createUser("Alice");
         UserId bob = b.createUser("Bob");
 
@@ -360,7 +360,7 @@ public class MessageDeliveryTest {
      */
     @Test
     void proofCannotBeReplayedOnAnotherConnection() throws Exception {
-        Node b = start("b.db");
+        Device b = start("b.db");
         UserId bob = b.createUser("Bob");
         Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
         var request = request(32, bob);
@@ -378,8 +378,8 @@ public class MessageDeliveryTest {
 
     private static UserProofs.Context context(Host client, Connection connection) {
         return new UserProofs.Context(connection.secureSession().getChannelBinding(),
-                NodeId.fromPublicKey(client.privKey().publicKey()),
-                NodeId.fromPublicKey(connection.secureSession().getRemotePubKey()), new byte[32]);
+                DeviceId.fromPublicKey(client.privKey().publicKey()),
+                DeviceId.fromPublicKey(connection.secureSession().getRemotePubKey()), new byte[32]);
     }
 
     private static UserProofRequestProto request(int nonceLength, UserId userId) {
@@ -470,9 +470,9 @@ public class MessageDeliveryTest {
      */
     @Test
     void invalidMessagesAreRejected() throws Exception {
-        Node b = start("b.db");
+        Device b = start("b.db");
         UserId bob = b.createUser("Bob");
-        UserId imported = b.importUserKeyPair(NodeUserConfigs.serialize(NodeUserConfigs.generate("Imported")));
+        UserId imported = b.importUserKeyPair(DeviceUserConfigs.serialize(DeviceUserConfigs.generate("Imported")));
         Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
         Connection connection = connect(client, b.network().self());
         SignedMessage valid = message(bob, "valid", new byte[10]);
@@ -514,14 +514,14 @@ public class MessageDeliveryTest {
     }
 
     /**
-     * Interrupts a transfer within a file, restarts the receiving node, and offers
+     * Interrupts a transfer within a file, restarts the receiving device, and offers
      * the message again. Verifies that a second transfer at the same time is
-     * rejected, that the receiving node requests the remaining data only, and that
+     * rejected, that the receiving device requests the remaining data only, and that
      * the content is complete afterwards.
      */
     @Test
     void interruptedTransferContinues() throws Exception {
-        Node b = start("b.db");
+        Device b = start("b.db");
         UserId bob = b.createUser("Bob");
         Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
         byte[] file = random(2_000_000);
@@ -543,7 +543,7 @@ public class MessageDeliveryTest {
         assertEquals(List.of(), inbox(b, bob));
         b.close();
 
-        Node b2 = start("b.db");
+        Device b2 = start("b.db");
         try (var transfer = new Transfer(client, connect(client, b2.network().self()), message.object())) {
             assertEquals(MessagePositionProto.newBuilder().setPart(3).setOffset(sent).build(),
                     transfer.response.getPosition());
@@ -556,12 +556,12 @@ public class MessageDeliveryTest {
     /**
      * Sends an oversized frame length, a frame which is not a valid request, a
      * proof request with a short nonce, and a chunk which is too large. Verifies
-     * that the node ends each stream without a response, and still answers a valid
+     * that the device ends each stream without a response, and still answers a valid
      * request on the same connection.
      */
     @Test
-    void malformedRequestsDoNotAffectTheNode() throws Exception {
-        Node b = start("b.db");
+    void malformedRequestsDoNotAffectTheDevice() throws Exception {
+        Device b = start("b.db");
         UserId bob = b.createUser("Bob");
         Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
         Connection connection = connect(client, b.network().self());

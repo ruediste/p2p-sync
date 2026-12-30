@@ -15,16 +15,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Opens the node of this phone, which is shared by everything running in the process. */
+/** Opens the device of this phone, which is shared by everything running in the process. */
 class P2pSyncApp : Application() {
-    sealed interface NodeState {
-        data object Opening : NodeState
-        data class Failed(val message: String) : NodeState
-        data class Ready(val node: PhoneNode) : NodeState
+    sealed interface DeviceState {
+        data object Opening : DeviceState
+        data class Failed(val message: String) : DeviceState
+        data class Ready(val device: PhoneDevice) : DeviceState
     }
 
-    private val mutableState = MutableStateFlow<NodeState>(NodeState.Opening)
-    val nodeState: StateFlow<NodeState> = mutableState
+    private val mutableState = MutableStateFlow<DeviceState>(DeviceState.Opening)
+    val deviceState: StateFlow<DeviceState> = mutableState
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     lateinit var settings: Settings
         private set
@@ -36,21 +36,21 @@ class P2pSyncApp : Application() {
         // opening the database can take a moment
         scope.launch(Dispatchers.IO) {
             mutableState.value = try {
-                NodeState.Ready(PhoneNode(this@P2pSyncApp))
+                DeviceState.Ready(PhoneDevice(this@P2pSyncApp))
             } catch (e: Exception) {
-                Log.e(TAG, "Could not open the node", e)
-                NodeState.Failed(e.message ?: e.toString())
+                Log.e(TAG, "Could not open the device", e)
+                DeviceState.Failed(e.message ?: e.toString())
             }
             SyncScheduler.schedule(this@P2pSyncApp)
         }
     }
 
-    /** Waits for the node, `null` if it cannot be opened. */
-    suspend fun awaitNode(): PhoneNode? =
-        (nodeState.first { it != NodeState.Opening } as? NodeState.Ready)?.node
+    /** Waits for the device, `null` if it cannot be opened. */
+    suspend fun awaitDevice(): PhoneDevice? =
+        (deviceState.first { it != DeviceState.Opening } as? DeviceState.Ready)?.device
 
     /** For callers which have to block, such as a content provider. Not for the main thread. */
-    fun awaitNodeBlocking(): PhoneNode? = runBlocking { withTimeoutOrNull(20_000) { awaitNode() } }
+    fun awaitDeviceBlocking(): PhoneDevice? = runBlocking { withTimeoutOrNull(20_000) { awaitDevice() } }
 
     companion object {
         const val TAG = "P2pSync"

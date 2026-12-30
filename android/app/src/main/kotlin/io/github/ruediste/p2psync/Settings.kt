@@ -12,7 +12,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.HexFormat
 
-/** What only concerns this phone, and is not part of the node. */
+/** What only concerns this phone, and is not part of the device. */
 class Settings(context: Context) {
     /**
      * A sync window which has been opened, or skipped.

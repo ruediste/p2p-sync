@@ -21,8 +21,8 @@ import com.github.ruediste.p2psync.sync.SyncStatus;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
- * Shows how the synchronization of a sync unit with other nodes is going, and
- * the nodes taking part in it. Allows renaming and removing the nodes. Must be
+ * Shows how the synchronization of a sync unit with other devices is going, and
+ * the devices taking part in it. Allows renaming and removing the devices. Must be
  * used on the EDT.
  */
 public final class UnitStatusPanel extends JPanel {
@@ -35,10 +35,10 @@ public final class UnitStatusPanel extends JPanel {
     private final Supplier<String> additionalText;
     private final JLabel status = Theme.muted("");
     /** Only visible if this is possible. */
-    private final JButton switchSupplier = Theme.secondaryButton("Use another node");
-    private final JPanel nodesPanel = Theme.column();
-    /** What the {@link #nodesPanel} shows. */
-    private List<Participant> shownNodes = List.of();
+    private final JButton switchSupplier = Theme.secondaryButton("Use another device");
+    private final JPanel devicesPanel = Theme.column();
+    /** What the {@link #devicesPanel} shows. */
+    private List<Participant> shownDevices = List.of();
 
     /**
      * @param type           of the data, such as "user"
@@ -62,8 +62,8 @@ public final class UnitStatusPanel extends JPanel {
         switchSupplier.addActionListener(event -> switchSupplier());
         add(left(UserActions.row(switchSupplier)));
         add(Box.createVerticalStrut(12));
-        nodesPanel.setName(type + "Nodes-" + suffix);
-        add(left(nodesPanel));
+        devicesPanel.setName(type + "Devices-" + suffix);
+        add(left(devicesPanel));
     }
 
     private static <T extends JComponent> T left(T component) {
@@ -72,86 +72,86 @@ public final class UnitStatusPanel extends JPanel {
     }
 
     private void switchSupplier() {
-        var network = actions.node.network();
+        var network = actions.device.network();
         if (network == null || network.syncCtrl == null)
             return;
         network.syncCtrl.switchSupplier(unitId);
-        actions.status("Downloading the data from another node");
+        actions.status("Downloading the data from another device");
         refresh();
     }
 
     /** Has to be called regularly. */
     public void refresh() {
-        if (actions.node.blockedBy() != null)
+        if (actions.device.blockedBy() != null)
             return;
-        var network = actions.node.network();
+        var network = actions.device.network();
         SyncStatus syncStatus = network == null || network.syncCtrl == null ? null
                 : network.syncCtrl.status(unitId);
         status.setText(statusText(syncStatus));
         switchSupplier.setVisible(syncStatus != null && syncStatus.lostSupplier() != null
                 && syncStatus.lostSupplier().otherAvailable());
-        refreshNodes();
+        refreshDevices();
     }
 
-    private boolean canChange(Participant unitNode) {
-        return actions.node.read(() -> {
-            var unit = actions.node.findAnyUnit(unitId);
+    private boolean canChange(Participant unitDevice) {
+        return actions.device.read(() -> {
+            var unit = actions.device.findAnyUnit(unitId);
             return unit != null && actions.currentUser() != null
-                    && unit.canChangeParticipant(unitNode.id(), actions.currentUser());
+                    && unit.canChangeParticipant(unitDevice.id(), actions.currentUser());
         });
     }
 
-    private void refreshNodes() {
-        List<Participant> nodes = actions.node.read(() -> {
-            var unit = actions.node.findAnyUnit(unitId);
+    private void refreshDevices() {
+        List<Participant> devices = actions.device.read(() -> {
+            var unit = actions.device.findAnyUnit(unitId);
             return unit == null || unit.isJoining() || unit.hasLeft() || unit.isExcluded() ? List.of()
                     : unit.participants();
         });
         // keep the components while the user might be using them
-        if (nodes.equals(shownNodes))
+        if (devices.equals(shownDevices))
             return;
-        shownNodes = nodes;
-        nodesPanel.removeAll();
-        if (!nodes.isEmpty())
-            nodesPanel.add(left(Theme.subheading("Nodes of this " + type)));
-        for (int i = 0; i < nodes.size(); i++) {
-            Participant unitNode = nodes.get(i);
-            String nodeSuffix = "-" + suffix + "-" + i;
-            JLabel description = Theme.muted(nodeText(unitNode));
-            description.setName("node" + nodeSuffix);
-            nodesPanel.add(Box.createVerticalStrut(8));
-            nodesPanel.add(left(description));
-            if (unitNode.removing() || !canChange(unitNode))
+        shownDevices = devices;
+        devicesPanel.removeAll();
+        if (!devices.isEmpty())
+            devicesPanel.add(left(Theme.subheading("Devices of this " + type)));
+        for (int i = 0; i < devices.size(); i++) {
+            Participant unitDevice = devices.get(i);
+            String deviceSuffix = "-" + suffix + "-" + i;
+            JLabel description = Theme.muted(deviceText(unitDevice));
+            description.setName("device" + deviceSuffix);
+            devicesPanel.add(Box.createVerticalStrut(8));
+            devicesPanel.add(left(description));
+            if (unitDevice.removing() || !canChange(unitDevice))
                 continue;
             JButton rename = Theme.secondaryButton("Rename\u2026");
-            rename.setName("renameNode" + nodeSuffix);
+            rename.setName("renameDevice" + deviceSuffix);
             rename.addActionListener(event -> {
-                actions.renameNode(unitId, unitNode);
+                actions.renameDevice(unitId, unitDevice);
                 refresh();
             });
-            JButton remove = Theme.dangerButton("Remove node\u2026");
-            remove.setName("removeNode" + nodeSuffix);
+            JButton remove = Theme.dangerButton("Remove device\u2026");
+            remove.setName("removeDevice" + deviceSuffix);
             remove.addActionListener(event -> {
-                actions.removeNode(unitId, type, unitNode);
+                actions.removeDevice(unitId, type, unitDevice);
                 refresh();
             });
-            nodesPanel.add(Box.createVerticalStrut(4));
-            nodesPanel.add(left(unitNode.local() ? UserActions.row(rename) : UserActions.row(rename, remove)));
+            devicesPanel.add(Box.createVerticalStrut(4));
+            devicesPanel.add(left(unitDevice.local() ? UserActions.row(rename) : UserActions.row(rename, remove)));
         }
-        nodesPanel.revalidate();
-        nodesPanel.repaint();
+        devicesPanel.revalidate();
+        devicesPanel.repaint();
     }
 
-    private static String nodeText(Participant unitNode) {
-        var text = new StringBuilder("<html><div><b>").append(Theme.escape(unitNode.name())).append("</b>");
-        if (unitNode.local())
-            return text.append(" (this node)</div></html>").toString();
-        if (unitNode.acknowledgedMillis() != 0)
+    private static String deviceText(Participant unitDevice) {
+        var text = new StringBuilder("<html><div><b>").append(Theme.escape(unitDevice.name())).append("</b>");
+        if (unitDevice.local())
+            return text.append(" (this device)</div></html>").toString();
+        if (unitDevice.acknowledgedMillis() != 0)
             text.append("<br>Last confirmed changes: ").append(DATE_TIME.format(
-                    Instant.ofEpochMilli(unitNode.acknowledgedMillis()).atZone(ZoneId.systemDefault())));
-        if (unitNode.removing())
-            text.append("<br>Is being removed. Waiting until the other nodes have confirmed it.");
-        else if (unitNode.behind())
+                    Instant.ofEpochMilli(unitDevice.acknowledgedMillis()).atZone(ZoneId.systemDefault())));
+        if (unitDevice.removing())
+            text.append("<br>Is being removed. Waiting until the other devices have confirmed it.");
+        else if (unitDevice.behind())
             text.append("<br>Has not confirmed the latest changes yet. Until then, the space of deleted content "
                     + "cannot be reused.");
         return text.append("</div></html>").toString();
@@ -159,20 +159,20 @@ public final class UnitStatusPanel extends JPanel {
 
     /** @param status {@code null} if not connected to the network */
     private String statusText(SyncStatus status) {
-        boolean joining = actions.node.read(() -> {
-            var unit = actions.node.findAnyUnit(unitId);
+        boolean joining = actions.device.read(() -> {
+            var unit = actions.device.findAnyUnit(unitId);
             return unit != null && unit.isJoining();
         });
         var lines = new StringBuilder("<html><div>").append(additionalText.get());
         if (joining)
-            lines.append("The data of this ").append(type).append(" is not available on this node yet. It is "
-                    + "downloaded from another node hosting the ").append(type).append(".<br>");
+            lines.append("The data of this ").append(type).append(" is not available on this device yet. It is "
+                    + "downloaded from another device hosting the ").append(type).append(".<br>");
         if (status == null)
             return lines.append("Not connected to the network.</div></html>").toString();
-        lines.append(switch (status.nodes()) {
-            case 0 -> "No other node hosting this " + type + " has been found.";
-            case 1 -> "1 other node hosting this " + type + " has been found.";
-            default -> status.nodes() + " other nodes hosting this " + type + " have been found.";
+        lines.append(switch (status.devices()) {
+            case 0 -> "No other device hosting this " + type + " has been found.";
+            case 1 -> "1 other device hosting this " + type + " has been found.";
+            default -> status.devices() + " other devices hosting this " + type + " have been found.";
         });
         if (status.transfer() != null)
             lines.append("<br>Receiving changes: ").append(status.transfer().operations())
@@ -182,10 +182,10 @@ public final class UnitStatusPanel extends JPanel {
             lines.append("<br>Last synchronized: ")
                     .append(DATE_TIME.format(status.lastCompleted().atZone(ZoneId.systemDefault())));
         if (status.lostSupplier() != null) {
-            lines.append("<br>Waiting for the node \"").append(Theme.escape(status.lostSupplier().nodeName()))
+            lines.append("<br>Waiting for the device \"").append(Theme.escape(status.lostSupplier().deviceName()))
                     .append("\", which has supplied the data so far but cannot be used at the moment.");
             if (status.lostSupplier().otherAvailable())
-                lines.append(" Do you want to download the data from another node instead? "
+                lines.append(" Do you want to download the data from another device instead? "
                         + "What has been received so far is then discarded.");
         }
         if (status.problem() != null)

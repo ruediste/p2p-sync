@@ -6,8 +6,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey
 import com.github.ruediste.p2psync.libp2p.crypto.keys.Ed25519PrivateKey
-import com.github.ruediste.p2psync.node.NetworkConfig
-import com.github.ruediste.p2psync.node.Node
+import com.github.ruediste.p2psync.device.NetworkConfig
+import com.github.ruediste.p2psync.device.Device
 import com.github.ruediste.p2psync.proto.Contact.ContactProto
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -21,21 +21,21 @@ import java.util.HexFormat
 
 /**
  * Tests what differs between Android and the desktop: cryptography, the storage and the network.
- * Uses nodes of its own, not the one of the app.
+ * Uses devices of its own, not the one of the app.
  */
 @RunWith(AndroidJUnit4::class)
 class PlatformTest {
-    private val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "nodes")
+    private val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "devices")
         .apply { deleteRecursively(); mkdirs() }
-    private val nodes = ArrayList<Node>()
+    private val devices = ArrayList<Device>()
 
     @After
     fun tearDown() {
-        nodes.forEach { it.close() }
+        devices.forEach { it.close() }
         directory.deleteRecursively()
     }
 
-    private fun start(name: String) = Node().also { nodes.add(it); it.start(File(directory, "$name.db").path, name) }
+    private fun start(name: String) = Device().also { devices.add(it); it.start(File(directory, "$name.db").path, name) }
 
     private fun waitFor(what: String, seconds: Int = 30, condition: () -> Boolean) {
         val end = System.nanoTime() + seconds * 1_000_000_000L
@@ -73,22 +73,22 @@ class PlatformTest {
     /** Verifies that the data is still there after closing and opening the storage. */
     @Test
     fun storageIsReopened() {
-        val node = start("a")
-        val alice = node.createUser("Alice")
-        node.modifying { node.userSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Bob").build()) }
-        node.close()
-        nodes.clear()
+        val device = start("a")
+        val alice = device.createUser("Alice")
+        device.modifying { device.userSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Bob").build()) }
+        device.close()
+        devices.clear()
         val reopened = start("a")
         assertEquals(listOf("Bob"), reopened.reading { reopened.userSyncUnit(alice).contacts.list() }.map { it.displayName() })
     }
 
     /**
-     * Two nodes of the same user find each other using mDNS in the Wi-Fi of the device. Verifies
+     * Two devices of the same user find each other using mDNS in the Wi-Fi of the phone. Verifies
      * that one joins the user of the other, and that later changes arrive. This includes the
      * handshake with X25519 and ChaCha20-Poly1305.
      */
     @Test
-    fun nodesFindEachOtherAndSynchronize() {
+    fun devicesFindEachOtherAndSynchronize() {
         permitLocalNetwork()
         val app = P2pSyncApp.of(InstrumentationRegistry.getInstrumentation().targetContext)
         val lock = app.getSystemService(android.net.wifi.WifiManager::class.java).createMulticastLock("test")
@@ -103,7 +103,7 @@ class PlatformTest {
             b.startNetwork(NetworkConfig.localNetwork())
             waitFor("discovery", 40) { a.network().peers().isNotEmpty() && b.network().peers().isNotEmpty() }
             waitFor("joining") { b.hasUserSyncUnit(alice) }
-            fun names(node: Node) = node.reading { node.userSyncUnit(alice).contacts.list() }.map { it.displayName() }
+            fun names(device: Device) = device.reading { device.userSyncUnit(alice).contacts.list() }.map { it.displayName() }
             assertEquals(listOf("Bob"), names(b))
             b.modifying { b.userSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Carol").build()) }
             waitFor("change") { names(a).size == 2 }

@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.device;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -39,19 +39,19 @@ import com.github.ruediste.p2psync.sync.UnitChangedProtocol;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
- * The networking of a running node: the libp2p host, using the node key pair as
+ * The networking of a running device: the libp2p host, using the device key pair as
  * its identity, the known peers, and the services exchanging data with them.
- * None of the methods may be called while holding the node lock.
+ * None of the methods may be called while holding the device lock.
  */
-public final class NodeNetwork implements AutoCloseable, PeerListener {
-    private static final Logger LOG = LoggerFactory.getLogger(NodeNetwork.class);
+public final class DeviceNetwork implements AutoCloseable, PeerListener {
+    private static final Logger LOG = LoggerFactory.getLogger(DeviceNetwork.class);
     private static final long START_TIMEOUT_SECONDS = 30;
     private static final long STOP_TIMEOUT_SECONDS = 10;
     private static final long CONNECT_TIMEOUT_SECONDS = 10;
 
     public final UserProofProtocol userProofs;
     public final MessageProtocol messageProtocol;
-    /** Retrieving operations from other nodes. */
+    /** Retrieving operations from other devices. */
     public final SyncService sync;
     private final UnitChangedProtocol unitChangedProtocol;
     /** {@code null} if operations are not retrieved automatically. */
@@ -60,25 +60,25 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     private final SyncNotificationAppCtrl syncNotification;
     /** {@code null} if operations are not retrieved automatically. */
     private final LogMaintenanceAppCtrl logMaintenance;
-    private final Node node;
+    private final Device device;
     private final Consumer<UserId> userImportedListener = this::userImported;
-    private final Consumer<Node> foldersChangedListener = ignored -> foldersChanged();
+    private final Consumer<Device> foldersChangedListener = ignored -> foldersChanged();
     private final Host host;
     private final boolean discoverPeers;
     final MessageDeliveryAppCtrl messageDelivery;
     /** The peers currently known by discovery. */
     private final Map<PeerId, PeerInfo> peers = new ConcurrentHashMap<>();
 
-    NodeNetwork(Node node, PrivKey nodeKey, NetworkConfig config) {
-        this.node = node;
+    DeviceNetwork(Device device, PrivKey deviceKey, NetworkConfig config) {
+        this.device = device;
         discoverPeers = config.discoverPeers();
-        userProofs = new UserProofProtocol(node);
-        messageProtocol = new MessageProtocol(node, node.messageReception, userProofs);
-        messageDelivery = new MessageDeliveryAppCtrl(node, node.messages, node.partialMessages,
-                new MessageDeliveryService(node, this, node.messageReception, userProofs, messageProtocol));
-        var syncProtocol = new SyncProtocol(new SyncResponseService(node), userProofs);
-        var joinProtocol = new JoinProtocol(new JoinResponseService(node), userProofs);
-        sync = new SyncService(node, userProofs, syncProtocol, new JoinService(node, userProofs, joinProtocol));
+        userProofs = new UserProofProtocol(device);
+        messageProtocol = new MessageProtocol(device, device.messageReception, userProofs);
+        messageDelivery = new MessageDeliveryAppCtrl(device, device.messages, device.partialMessages,
+                new MessageDeliveryService(device, this, device.messageReception, userProofs, messageProtocol));
+        var syncProtocol = new SyncProtocol(new SyncResponseService(device), userProofs);
+        var joinProtocol = new JoinProtocol(new JoinResponseService(device), userProofs);
+        sync = new SyncService(device, userProofs, syncProtocol, new JoinService(device, userProofs, joinProtocol));
         sync.merged.addListener(user -> messageDelivery.messagesMerged());
         if (config.syncInterval() == null) {
             syncCtrl = null;
@@ -88,11 +88,11 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
         } else {
             syncCtrl = new SyncAppCtrl(this, sync, config.syncInterval());
             unitChangedProtocol = new UnitChangedProtocol(syncCtrl);
-            syncNotification = new SyncNotificationAppCtrl(node, this, sync, userProofs, unitChangedProtocol);
-            logMaintenance = new LogMaintenanceAppCtrl(node, sync, config.logMaintenanceDelay());
+            syncNotification = new SyncNotificationAppCtrl(device, this, sync, userProofs, unitChangedProtocol);
+            logMaintenance = new LogMaintenanceAppCtrl(device, sync, config.logMaintenanceDelay());
         }
         var builder = new HostBuilder()
-                .privateKey(nodeKey)
+                .privateKey(deviceKey)
                 .listenAddress(config.listenAddress())
                 .protocolHandler(userProofs)
                 .protocolHandler(messageProtocol)
@@ -120,8 +120,8 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
                 syncNotification.start();
                 logMaintenance.start();
                 syncCtrl.start();
-                node.userImported.addListener(userImportedListener);
-                node.foldersChanged.addListener(foldersChangedListener);
+                device.userImported.addListener(userImportedListener);
+                device.foldersChanged.addListener(foldersChangedListener);
             }
         } catch (RuntimeException e) {
             close();
@@ -129,7 +129,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
         }
     }
 
-    /** This node with the addresses it listens on. */
+    /** This device with the addresses it listens on. */
     public PeerInfo self() {
         return new PeerInfo(host.peerId(), host.network().listenAddresses());
     }
@@ -172,14 +172,14 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
         boolean outgoing = connection.rawConnection().stream().isInitiator();
         LOG.info("Connected {} peer {} at {}", outgoing ? "to" : "from", connection.secureSession().getRemoteId(),
                 connection.rawConnection().remoteAddress());
-        // a connection opened by this node does not make a new peer available
+        // a connection opened by this device does not make a new peer available
         if (!outgoing)
             peerAvailable(connection.secureSession().getRemoteId());
     }
 
     /**
      * The peers which can be contacted: those discovered and those connected to
-     * this node.
+     * this device.
      */
     public Set<PeerId> peers() {
         var result = new LinkedHashSet<>(peers.keySet());
@@ -195,7 +195,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     }
 
     /**
-     * Whether data is exchanged with another node at the moment, in any direction.
+     * Whether data is exchanged with another device at the moment, in any direction.
      */
     public boolean isTransferring() {
         return connections().stream().anyMatch(connection -> connection.muxerSession().hasStreams());
@@ -219,8 +219,8 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
 
     @Override
     public void close() {
-        node.userImported.removeListener(userImportedListener);
-        node.foldersChanged.removeListener(foldersChangedListener);
+        device.userImported.removeListener(userImportedListener);
+        device.foldersChanged.removeListener(foldersChangedListener);
         messageDelivery.stop();
         if (syncCtrl != null) {
             syncNotification.stop();
@@ -230,7 +230,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
         try {
             await(host.stop(), STOP_TIMEOUT_SECONDS);
         } catch (RuntimeException e) {
-            // continue with closing the node
+            // continue with closing the device
             LOG.warn("Could not stop the network cleanly", e);
         }
         messageProtocol.close();

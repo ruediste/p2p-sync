@@ -10,11 +10,11 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
@@ -25,17 +25,17 @@ import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
 import com.google.protobuf.ByteString;
 
 /**
- * Supplies other nodes with the operations they are missing, see
+ * Supplies other devices with the operations they are missing, see
  * {@code doc/core-concepts.md}. Called by the {@link SyncProtocol}, which
- * passes callbacks to exchange data with the other node. The counterpart is the
- * {@link SyncService} of the other node.
+ * passes callbacks to exchange data with the other device. The counterpart is the
+ * {@link SyncService} of the other device.
  *
  * <p>
- * The node lock is only held to read a limited amount of data. It must not be
+ * The device lock is only held to read a limited amount of data. It must not be
  * held when calling this service.
  */
 public final class SyncResponseService {
-    /** The number of operations examined at once while holding the node lock. */
+    /** The number of operations examined at once while holding the device lock. */
     static final int PAGE_SIZE = 200;
 
     /**
@@ -47,7 +47,7 @@ public final class SyncResponseService {
     }
 
     /**
-     * A section of the operation log, read at once while holding the node lock. The
+     * A section of the operation log, read at once while holding the device lock. The
      * lock is released while sending the page, as this can take any amount of time.
      *
      * <p>
@@ -56,7 +56,7 @@ public final class SyncResponseService {
      * lock is held, and the memory required. The data of an operation which does
      * not fit is read while sending it.
      *
-     * @param operations those the requesting node is missing, can be empty
+     * @param operations those the requesting device is missing, can be empty
      * @param next       the start of the next page, {@code null} at the end of the
      *                   log. If this operation is removed in the meantime, because
      *                   it was incomplete and not valid, the page starts at the
@@ -67,8 +67,8 @@ public final class SyncResponseService {
 
     private final UnitAccessService access;
 
-    public SyncResponseService(Node node) {
-        access = new UnitAccessService(node);
+    public SyncResponseService(Device device) {
+        access = new UnitAccessService(device);
     }
 
     /**
@@ -81,7 +81,7 @@ public final class SyncResponseService {
         OperationBasedSyncUnit<?> unit = access.requestedUnit(request.getUnitId(), provenUsers,
                 reason -> responseSender
                         .accept(SyncResponseProto.newBuilder().setRejected(reason).build()),
-                // The other node could have removed the author of the removal before, see
+                // The other device could have removed the author of the removal before, see
                 // OperationBasedSyncUnit.isRemovalEffective(). It does not get any operations
                 // even then, as this cannot be verified
                 removed -> responseSender.accept(new ResponseSender(removed, request, responseSender).userRemoved()));
@@ -90,7 +90,7 @@ public final class SyncResponseService {
         var sender = new ResponseSender(unit, request, responseSender);
         SyncResponseProto rejection = sender.start();
         // The access could have been removed since it was checked, as verifying the
-        // proof takes time. The other node must not join again and lose its copy then
+        // proof takes time. The other device must not join again and lose its copy then
         if (rejection != null && rejection.getRejected() == SyncRejectionProto.SYNC_PARTICIPANT_REMOVED
                 && provenUsers.apply(access.read(unit, unit::accessUsers)).isEmpty())
             rejection = sender.userRemoved();
@@ -112,7 +112,7 @@ public final class SyncResponseService {
          * author would leave a gap.
          */
         private Map<ParticipantId, Long> clocks;
-        /** {@code null} if the requesting node did not send it. */
+        /** {@code null} if the requesting device did not send it. */
         private final ParticipantId requester;
         private final Map<ParticipantId, TimestampP2P> requesterRemovals;
         private SyncStartProto start;
@@ -134,8 +134,8 @@ public final class SyncResponseService {
         }
 
         /**
-         * Has to be called first. Operations missing on the other node are not removed
-         * while sending: either this node waits for its acknowledgment, or it does not
+         * Has to be called first. Operations missing on the other device are not removed
+         * while sending: either this device waits for its acknowledgment, or it does not
          * know the other one yet, which then got all removable operations while
          * joining, see {@link OperationBasedSyncUnit#joinSupplier()}.
          *
@@ -168,7 +168,7 @@ public final class SyncResponseService {
                 var state = SyncStartProto.newBuilder()
                         .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
                         .addAllRemovals(ParticipantStore.toProto(unit.participantStore.removals()));
-                // tells the requesting node which of its changes have not been received
+                // tells the requesting device which of its changes have not been received
                 if (requester != null)
                     state.addAllClocks(AuthorClocksHelper.toProto(Map.of(requester, unit.receivedClock(requester))));
                 return rejection(SyncRejectionProto.SYNC_USER_REMOVED).setRejectedBy(state)
@@ -180,7 +180,7 @@ public final class SyncResponseService {
             return SyncResponseProto.newBuilder().setRejected(reason);
         }
 
-        /** The caller holds the node lock. */
+        /** The caller holds the device lock. */
         private SyncStartProto state() {
             return SyncStartProto.newBuilder().addAllClocks(AuthorClocksHelper.toProto(unit.receivedClocks()))
                     .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
@@ -205,7 +205,7 @@ public final class SyncResponseService {
 
         /**
          * A timestamp before which nothing is missing. Only considers authors with
-         * missing operations. Otherwise, a node which has not authored anything for a
+         * missing operations. Otherwise, a device which has not authored anything for a
          * long time would cause the whole log to be examined. Returns {@code null} if
          * nothing is missing.
          */
@@ -222,7 +222,7 @@ public final class SyncResponseService {
                     && timestamp.counter() <= clocks.getOrDefault(timestamp.participantId(), 0L);
         }
 
-        /** The caller holds the node lock. */
+        /** The caller holds the device lock. */
         private Page readPage(TimestampP2P start) {
             var log = unit.operations.log;
             var operations = new ArrayList<Operation>();

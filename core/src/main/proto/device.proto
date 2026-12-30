@@ -1,0 +1,36 @@
+// Configuration of the device
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "common.proto";
+import "libp2p.proto";
+
+message DeviceUserConfigurationProto {
+  KeyPairProto keyPair   = 1;
+  string       userLabel = 2;
+  // The user is removed once the data has been passed on to another device
+  bool removing = 3;
+  // No other device had the data when the removal was started
+  bool onlyCopy = 4;
+}
+
+// device-local configuration, stored in the device database
+message DeviceConfigurationProto {
+  // the device key pair. Its public key derives the DeviceId
+  KeyPairProto keyPair = 1;
+}
+
+message DeviceUserConfigurationsProto {
+  repeated DeviceUserConfigurationProto configs = 1;
+  FolderSettingsProto                   folders = 2;
+}
+
+// Which shared folders are downloaded to this device
+message FolderSettingsProto {
+  // Otherwise, all folders of the users are
+  bool               onlySelected = 1;
+  repeated GuidProto selected     = 2;
+  // The directory at which the folders are mounted, empty if they are not
+  string mountPath = 3;
+}

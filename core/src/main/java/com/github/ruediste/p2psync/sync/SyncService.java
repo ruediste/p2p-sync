@@ -20,13 +20,13 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.AuthorProgressProto;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
@@ -46,16 +46,16 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * Retrieves the operations this node is missing from other nodes, see
+ * Retrieves the operations this device is missing from other devices, see
  * {@code doc/core-concepts.md}, and merges them. Units which are not available
  * yet, such as those of imported users, are joined before, using the
  * {@link JoinService}. The operations are
  * verified and stored first.
  * {@link SyncAppCtrl} decides when this happens. The counterpart on the other
- * node is the {@link SyncResponseService}.
+ * device is the {@link SyncResponseService}.
  *
  * <p>
- * The node lock is only held to write a limited amount of data. It must not be
+ * The device lock is only held to write a limited amount of data. It must not be
  * held when calling this service.
  */
 public final class SyncService {
@@ -77,7 +77,7 @@ public final class SyncService {
      */
     private static final int MERGE_PAUSE_FACTOR = 5;
 
-    private final Node node;
+    private final Device device;
     private final UserProofProtocol userProofs;
     private final SyncProtocol protocol;
     private final JoinService joinService;
@@ -87,8 +87,8 @@ public final class SyncService {
      */
     public final Event<FullGuid> merged = new Event<>();
 
-    public SyncService(Node node, UserProofProtocol userProofs, SyncProtocol protocol, JoinService joinService) {
-        this.node = node;
+    public SyncService(Device device, UserProofProtocol userProofs, SyncProtocol protocol, JoinService joinService) {
+        this.device = device;
         this.userProofs = userProofs;
         this.protocol = protocol;
         this.joinService = joinService;
@@ -99,12 +99,12 @@ public final class SyncService {
     // ------------------------------------------------------------------
 
     /**
-     * Retrieves and merges the missing operations of all units for which the node
+     * Retrieves and merges the missing operations of all units for which the device
      * at the other end of the connection hosts a user. The units of users come
      * first,
      * so messages do not have to wait for large folders.
      *
-     * @return false if the other node sent invalid data and should not be used for
+     * @return false if the other device sent invalid data and should not be used for
      *         some time
      * @throws RuntimeException if the transfer was interrupted. The operations
      *                          received completely have been merged.
@@ -112,8 +112,8 @@ public final class SyncService {
     boolean retrieveAll(Connection connection, RetrievalObserver observer) {
         // the order of the types is the one of their priority
         var units = new LinkedHashMap<FullGuid, Set<UserId>>();
-        node.read(() -> node.allUnits().sorted(Comparator.comparing(unit -> unit.type)).toList())
-                .forEach(unit -> units.put(unit.id, node.read(unit::supplyingUsers)));
+        device.read(() -> device.allUnits().sorted(Comparator.comparing(unit -> unit.type)).toList())
+                .forEach(unit -> units.put(unit.id, device.read(unit::supplyingUsers)));
         // asks for all users at once
         Set<UserId> hosted = userProofs.hostedUsers(connection,
                 units.values().stream().flatMap(Set::stream).collect(Collectors.toSet()));
@@ -143,20 +143,20 @@ public final class SyncService {
     }
 
     /**
-     * @param canRejoin whether to join again if this node has been removed. Only
-     *                  done once, as a faulty node could reject each request.
+     * @param canRejoin whether to join again if this device has been removed. Only
+     *                  done once, as a faulty device could reject each request.
      */
     private boolean retrieveAndMerge(Connection connection, FullGuid id, RetrievalObserver observer,
             boolean canRejoin) {
-        OperationBasedSyncUnit<?> unit = node.read(() -> node.findAnyUnit(id));
+        OperationBasedSyncUnit<?> unit = device.read(() -> device.findAnyUnit(id));
         if (unit == null)
             return true;
-        if (node.read(unit::hasLeft)) {
-            // Another node could have left concurrently, so this one might have to remain.
-            // Nodes which know that this one has left reject the request
+        if (device.read(unit::hasLeft)) {
+            // Another device could have left concurrently, so this one might have to remain.
+            // Devices which know that this one has left reject the request
             var status = retrieve(connection, id).status();
             merge(id);
-            // the other node knows that the user has left, so it has all operations
+            // the other device knows that the user has left, so it has all operations
             if (status == Status.USER_REMOVED && unit.type == SyncUnitType.SHARED_FOLDER)
                 removeLeft(unit);
             return status != Status.INVALID;
@@ -166,7 +166,7 @@ public final class SyncService {
             return true;
         SyncResult result;
         try {
-            if (node.read(unit::isJoining)) {
+            if (device.read(unit::isJoining)) {
                 result = joinService.join(connection, unit, bytes -> {
                     observer.received(id, 0, bytes);
                     yieldIfNecessary(unit, observer);
@@ -190,32 +190,32 @@ public final class SyncService {
                 yieldIfNecessary(unit, observer);
             });
         } catch (RuntimeException e) {
-            // not a failure of the other node
-            if (node.read(() -> node.findAnyUnit(id)) != unit)
+            // not a failure of the other device
+            if (device.read(() -> device.findAnyUnit(id)) != unit)
                 return true;
             merge(id);
             throw e;
         }
         merge(id);
         SyncResult answer = result;
-        // If the node is removed, but not the user, a user has access. Folders are
+        // If the device is removed, but not the user, a user has access. Folders are
         // excluded even then, so nothing is changed anymore while checking whether the
         // user has to be asked before joining again
         if (result.status() == Status.USER_REMOVED
-                || result.status() != Status.PARTICIPANT_REMOVED && node.read(unit::isExcludedByState)
-                || unit.type == SyncUnitType.SHARED_FOLDER && node.read(() -> unit.canRejoin(answer)))
+                || result.status() != Status.PARTICIPANT_REMOVED && device.read(unit::isExcludedByState)
+                || unit.type == SyncUnitType.SHARED_FOLDER && device.read(() -> unit.canRejoin(answer)))
             exclude(unit);
-        if (node.read(unit::isExcluded)) {
+        if (device.read(unit::isExcluded)) {
             updateExclusion(unit, result);
-            if (canRejoin && node.read(() -> unit.canRejoin(answer) && !unit.needsReplacementConfirmation()))
+            if (canRejoin && device.read(() -> unit.canRejoin(answer) && !unit.needsReplacementConfirmation()))
                 return rejoin(connection, unit, observer);
             removeObsoleteHistory(unit);
-            if (node.read(unit::isExcluded)) {
+            if (device.read(unit::isExcluded)) {
                 observer.finished(id, result);
                 return result.status() != Status.INVALID;
             }
         }
-        if (canRejoin && (result.status() == Status.PARTICIPANT_REMOVED || node.read(unit::isRemoved)))
+        if (canRejoin && (result.status() == Status.PARTICIPANT_REMOVED || device.read(unit::isRemoved)))
             return rejoin(connection, unit, observer);
         if (result.status() == Status.COMPLETED)
             completeJoining(unit);
@@ -227,13 +227,13 @@ public final class SyncService {
 
     /**
      * Makes the sync unit available if it was being joined. Everything the other
-     * node had when the transfer started has been merged, so the state is as
-     * complete as there. This includes the operation adding this node, which the
-     * other node recorded or received before, see {@link JoinService}.
+     * device had when the transfer started has been merged, so the state is as
+     * complete as there. This includes the operation adding this device, which the
+     * other device recorded or received before, see {@link JoinService}.
      */
     private void completeJoining(OperationBasedSyncUnit<?> unit) {
-        boolean completed = node.read(unit::isJoining) && node.modifySilently(() -> {
-            if (node.findAnyUnit(unit.id) != unit)
+        boolean completed = device.read(unit::isJoining) && device.modifySilently(() -> {
+            if (device.findAnyUnit(unit.id) != unit)
                 return false; // removed in the meantime
             if (!unit.participantStore.isActive(unit.participantId))
                 return false;
@@ -243,70 +243,70 @@ public final class SyncService {
         if (!completed)
             return;
         LOG.info("Joined the sync unit {}", unit.id);
-        node.changed.trigger(node);
+        device.changed.trigger(device);
         // the messages have been merged before, but could not be delivered
         merged.trigger(unit.id);
     }
 
     /** See {@link OperationBasedSyncUnit#isExcluded()}. */
     private void exclude(OperationBasedSyncUnit<?> unit) {
-        if (node.read(() -> unit.isJoining() || unit.isExcluded()))
+        if (device.read(() -> unit.isJoining() || unit.isExcluded()))
             return;
-        LOG.info("This node does not take part in the sync unit {} anymore", unit.id);
-        node.modify(unit::exclude);
+        LOG.info("This device does not take part in the sync unit {} anymore", unit.id);
+        device.modify(unit::exclude);
     }
 
     /** See {@link OperationBasedSyncUnit#exclusionAfter}. */
     private void updateExclusion(OperationBasedSyncUnit<?> unit, SyncResult result) {
         // usually, nothing changes
-        if (node.read(() -> unit.exclusionAfter(result).equals(unit.exclusion())))
+        if (device.read(() -> unit.exclusionAfter(result).equals(unit.exclusion())))
             return;
-        node.modify(() -> {
-            if (node.findAnyUnit(unit.id) == unit)
+        device.modify(() -> {
+            if (device.findAnyUnit(unit.id) == unit)
                 unit.setExclusion(unit.exclusionAfter(result));
         });
     }
 
     /** See {@link OperationBasedSyncUnit#removeObsoleteHistory}. */
     private void removeObsoleteHistory(OperationBasedSyncUnit<?> unit) {
-        if (!node.read(unit::hasObsoleteHistory))
+        if (!device.read(unit::hasObsoleteHistory))
             return;
         // ends if the unit is removed
-        while (node.modifySilently(
-                () -> node.findAnyUnit(unit.id) == unit && unit.removeObsoleteHistory(TRUNCATE_OPERATIONS)))
+        while (device.modifySilently(
+                () -> device.findAnyUnit(unit.id) == unit && unit.removeObsoleteHistory(TRUNCATE_OPERATIONS)))
             // see merge()
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
     }
 
-    /** Joins a unit again using the node which knows that this one was removed. */
+    /** Joins a unit again using the device which knows that this one was removed. */
     private boolean rejoin(Connection connection, OperationBasedSyncUnit<?> unit, RetrievalObserver observer) {
-        LOG.info("This node has been removed from the sync unit {} and joins again", unit.id);
-        node.rejoinUnit(unit, ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes()));
+        LOG.info("This device has been removed from the sync unit {} and joins again", unit.id);
+        device.rejoinUnit(unit, ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes()));
         return retrieveAndMerge(connection, unit.id, observer, false);
     }
 
     /**
-     * After joining again, removes the previous participant ids of this node, see
+     * After joining again, removes the previous participant ids of this device, see
      * {@link OperationBasedSyncUnit#activePreviousId()}.
      */
     private void removePreviousIds(OperationBasedSyncUnit<?> unit) {
-        while (node.read(() -> unit.activePreviousId().isPresent())) {
-            node.modify(() -> {
-                if (node.findAnyUnit(unit.id) == unit)
+        while (device.read(() -> unit.activePreviousId().isPresent())) {
+            device.modify(() -> {
+                if (device.findAnyUnit(unit.id) == unit)
                     unit.activePreviousId().ifPresent(unit::removePreviousId);
             });
         }
     }
 
     /**
-     * Removes a unit from this node after it has left it, if the notification
-     * shows that another node has received all operations of this one.
+     * Removes a unit from this device after it has left it, if the notification
+     * shows that another device has received all operations of this one.
      */
     void removeAfterLeaving(UnitChangedProto notification) {
         FullGuid id = FullGuid.fromProto(notification.getUnitId());
         var clocks = AuthorClocksHelper.fromProto(notification.getClocksList());
-        OperationBasedSyncUnit<?> unit = node.read(() -> node.findAnyUnit(id));
-        if (unit == null || !node.read(() -> unit.hasLeft()
+        OperationBasedSyncUnit<?> unit = device.read(() -> device.findAnyUnit(id));
+        if (unit == null || !device.read(() -> unit.hasLeft()
                 && clocks.getOrDefault(unit.participantId, 0L) >= unit.receivedClock(unit.participantId)))
             return;
         removeLeft(unit);
@@ -316,25 +316,25 @@ public final class SyncService {
         FullGuid id = unit.id;
         try {
             if (unit instanceof UserSyncUnit userUnit)
-                node.removeUser(userUnit.owner);
+                device.removeUser(userUnit.owner);
             else
-                node.removeFolder(id);
+                device.removeFolder(id);
         } catch (IllegalArgumentException e) {
             return; // removed in the meantime
         }
         LOG.info("Left the sync unit {}", id);
-        node.changed.trigger(node);
+        device.changed.trigger(device);
     }
 
     /**
-     * The node supplying a unit which is being joined, see
+     * The device supplying a unit which is being joined, see
      * {@link OperationBasedSyncUnit#joinSupplier()}. Empty if the unit is
      * available,
-     * no node has started yet, or the user has agreed to use another one.
+     * no device has started yet, or the user has agreed to use another one.
      */
     Optional<JoinSupplierProto> requiredSupplier(FullGuid id) {
-        return node.read(() -> {
-            OperationBasedSyncUnit<?> unit = node.findAnyUnit(id);
+        return device.read(() -> {
+            OperationBasedSyncUnit<?> unit = device.findAnyUnit(id);
             if (unit == null || !unit.isJoining())
                 return Optional.empty();
             var supplier = unit.joinSupplier();
@@ -345,8 +345,8 @@ public final class SyncService {
 
     /** See {@link OperationBasedSyncUnit#allowOtherSupplier()}. */
     void allowOtherSupplier(FullGuid id) {
-        node.modify(() -> {
-            OperationBasedSyncUnit<?> unit = node.findAnyUnit(id);
+        device.modify(() -> {
+            OperationBasedSyncUnit<?> unit = device.findAnyUnit(id);
             if (unit != null && unit.isJoining())
                 unit.allowOtherSupplier();
         });
@@ -354,7 +354,7 @@ public final class SyncService {
 
     /** Merges the operations of all units which have been received before. */
     void mergeAll() {
-        node.read(() -> node.allUnits().map(unit -> unit.id).toList()).forEach(this::merge);
+        device.read(() -> device.allUnits().map(unit -> unit.id).toList()).forEach(this::merge);
     }
 
     private void merge(FullGuid id) {
@@ -363,38 +363,38 @@ public final class SyncService {
     }
 
     /**
-     * Merges the operations received, holding the node lock for a short time only.
+     * Merges the operations received, holding the device lock for a short time only.
      *
      * @param keepAlive called regularly, as merging many operations can take longer
-     *                  than the other node waits during a transfer
+     *                  than the other device waits during a transfer
      */
     private void merge(FullGuid id, Runnable keepAlive) {
-        OperationBasedSyncUnit<?> unit = node.read(() -> {
-            var existing = node.findAnyUnit(id);
+        OperationBasedSyncUnit<?> unit = device.read(() -> {
+            var existing = device.findAnyUnit(id);
             return existing != null && existing.canMerge() ? existing : null;
         });
         if (unit == null)
             return;
-        OperationBasedSyncUnit<?>.OperationMerger merger = node.read(() -> unit.startMerge());
+        OperationBasedSyncUnit<?>.OperationMerger merger = device.read(() -> unit.startMerge());
         // ends if the unit is removed
-        while (node.modifySilently(() -> node.findAnyUnit(id) == unit && merger.next(MERGE_OPERATIONS))) {
+        while (device.modifySilently(() -> device.findAnyUnit(id) == unit && merger.next(MERGE_OPERATIONS))) {
             // otherwise, this thread would usually get the lock again before those waiting
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
             keepAlive.run();
         }
-        node.changed.trigger(node);
+        device.changed.trigger(device);
         merged.trigger(id);
     }
 
     /**
-     * Records an acknowledgment for each unit of which operations of other nodes
+     * Records an acknowledgment for each unit of which operations of other devices
      * have been merged since the last one.
      */
     void acknowledgeAll() {
-        List<OperationBasedSyncUnit<?>> units = node.read(() -> node.units()
+        List<OperationBasedSyncUnit<?>> units = device.read(() -> device.units()
                 .filter(OperationBasedSyncUnit::needsAcknowledgment).toList());
         for (OperationBasedSyncUnit<?> unit : units) {
-            node.modify(() -> {
+            device.modify(() -> {
                 // could have been removed, or received further operations
                 if (isAvailable(unit) && unit.needsAcknowledgment())
                     unit.acknowledge(System.currentTimeMillis());
@@ -407,30 +407,30 @@ public final class SyncService {
      * units, see {@link OperationBasedSyncUnit#truncate}.
      */
     void truncateAll() {
-        List<OperationBasedSyncUnit<?>> units = node.read(() -> node.units()
+        List<OperationBasedSyncUnit<?>> units = device.read(() -> device.units()
                 .filter(OperationBasedSyncUnit::needsTruncation).toList());
         for (OperationBasedSyncUnit<?> unit : units) {
             // ends if the unit is removed
-            while (node.modifySilently(
+            while (device.modifySilently(
                     () -> isAvailable(unit) && unit.truncate(TRUNCATE_OPERATIONS)))
                 // see merge()
                 LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
         }
     }
 
-    /** The caller holds the node lock. */
+    /** The caller holds the device lock. */
     private boolean isAvailable(OperationBasedSyncUnit<?> unit) {
-        return node.units().anyMatch(other -> other == unit);
+        return device.units().anyMatch(other -> other == unit);
     }
 
     /**
-     * The users whose nodes are told about changes: those who may access the unit,
-     * and those who just lost the access, so their nodes notice it. Empty if this
-     * node does not have the unit.
+     * The users whose devices are told about changes: those who may access the unit,
+     * and those who just lost the access, so their devices notice it. Empty if this
+     * device does not have the unit.
      */
     Set<UserId> notifiedUsers(FullGuid id) {
-        return node.read(() -> {
-            var unit = node.findAnyUnit(id);
+        return device.read(() -> {
+            var unit = device.findAnyUnit(id);
             if (unit == null)
                 return Set.of();
             var result = new HashSet<>(unit.accessUsers());
@@ -440,27 +440,27 @@ public final class SyncService {
     }
 
     /**
-     * What this node has of each unit, see
+     * What this device has of each unit, see
      * {@link OperationBasedSyncUnit#receivedClocks()}. Does not contain units which
-     * are being joined: they are not supplied to other nodes. But contains those
-     * this node has left, as another one has to receive the last operations.
+     * are being joined: they are not supplied to other devices. But contains those
+     * this device has left, as another one has to receive the last operations.
      */
     Map<FullGuid, Map<ParticipantId, Long>> receivedClocks() {
-        return node.read(() -> node.allUnits().filter(unit -> !unit.isJoining())
+        return device.read(() -> device.allUnits().filter(unit -> !unit.isJoining())
                 .collect(Collectors.toMap(unit -> unit.id, OperationBasedSyncUnit::receivedClocks)));
     }
 
     /**
-     * Whether another node has operations which are missing on this node.
+     * Whether another device has operations which are missing on this device.
      *
-     * @return false if this node does not have the unit
+     * @return false if this device does not have the unit
      * @throws IllegalArgumentException if the notification is malformed
      */
     boolean isMissingOperations(UnitChangedProto notification) {
         FullGuid unitId = FullGuid.fromProto(notification.getUnitId());
         var clocks = AuthorClocksHelper.fromProto(notification.getClocksList());
-        return node.read(() -> {
-            OperationBasedSyncUnit<?> unit = node.findAnyUnit(unitId);
+        return device.read(() -> {
+            OperationBasedSyncUnit<?> unit = device.findAnyUnit(unitId);
             return unit != null && clocks.entrySet().stream()
                     .anyMatch(entry -> entry.getValue() > unit.receivedClock(entry.getKey()));
         });
@@ -469,7 +469,7 @@ public final class SyncService {
     /** Whether a notification concerns the unit of a user. */
     boolean isUserUnit(UnitChangedProto notification) {
         FullGuid unitId = FullGuid.fromProto(notification.getUnitId());
-        return node.read(() -> node.findAnyUnit(unitId) instanceof UserSyncUnit);
+        return device.read(() -> device.findAnyUnit(unitId) instanceof UserSyncUnit);
     }
 
     // ------------------------------------------------------------------
@@ -477,11 +477,11 @@ public final class SyncService {
     // ------------------------------------------------------------------
 
     /**
-     * Retrieves all missing operations of a unit from the node at the other end of
+     * Retrieves all missing operations of a unit from the device at the other end of
      * the connection, without merging them. Blocks until they have been
      * transferred.
      *
-     * @throws IllegalArgumentException if this node has no such unit
+     * @throws IllegalArgumentException if this device has no such unit
      * @throws RuntimeException         if the transfer was interrupted. The data
      *                                  received so far is kept, and the next
      *                                  transfer continues there.
@@ -500,13 +500,13 @@ public final class SyncService {
     }
 
     private SyncResult retrieve(Connection connection, FullGuid id, WriteListener listener) {
-        OperationBasedSyncUnit<?> unit = node.read(() -> node.findAnyUnit(id));
+        OperationBasedSyncUnit<?> unit = device.read(() -> device.findAnyUnit(id));
         if (unit == null)
             throw new IllegalArgumentException("Unknown unit " + id);
         if (!unit.startReceiving())
             return new SyncResult(Status.BUSY, 0);
         try {
-            Set<UserId> users = node.read(unit::supplyingUsers);
+            Set<UserId> users = device.read(unit::supplyingUsers);
             Set<UserId> hosted = userProofs.hostedUsers(connection, users);
             if (hosted.isEmpty())
                 return new SyncResult(Status.NOT_HOSTED, 0);
@@ -517,7 +517,7 @@ public final class SyncService {
             // Those who have been removed cannot remove others anymore. Only their
             // operations count, see supplyingUsers()
             if (result.status() == Status.USER_REMOVED
-                    && node.read(() -> !unit.hasLeft() && Collections.disjoint(unit.accessUsers(), hosted)))
+                    && device.read(() -> !unit.hasLeft() && Collections.disjoint(unit.accessUsers(), hosted)))
                 return new SyncResult(Status.PEER_REMOVED, 0);
             if (result.status() == Status.INVALID)
                 LOG.warn("Peer {} sent invalid operations of unit {}", connection.secureSession().getRemoteId(), id);
@@ -566,10 +566,10 @@ public final class SyncService {
         /** No operation up to this one can be merged anymore. */
         private final TimestampP2P baseSnapshot;
         private SyncProtocol.ResponseReader<SyncResponseProto> responseReader;
-        /** What the other node has. */
+        /** What the other device has. */
         private Map<ParticipantId, Long> available;
         private ParticipantId peer;
-        /** The nodes which have been removed according to the other node. */
+        /** The devices which have been removed according to the other device. */
         private Map<ParticipantId, TimestampP2P> removals;
         private int count;
         private long receivedBytes;
@@ -625,7 +625,7 @@ public final class SyncService {
                     return new SyncResult(Status.PEER_REMOVED, 0);
                 switch (peerStatus()) {
                     case REMOVED, CONFLICT -> {
-                        // joins again when it is rejected by this node
+                        // joins again when it is rejected by this device
                         return new SyncResult(Status.PEER_REMOVED, 0);
                     }
                     case ACCEPTED -> {
@@ -677,7 +677,7 @@ public final class SyncService {
             }
         }
 
-        /** {@code null} if the other node did not send it. */
+        /** {@code null} if the other device did not send it. */
         private static ParticipantId author(SyncStartProto state) throws InvalidDataException {
             var id = state.getParticipantId();
             try {
@@ -687,7 +687,7 @@ public final class SyncService {
             }
         }
 
-        /** While joining, the nodes of the unit are not known yet. */
+        /** While joining, the devices of the unit are not known yet. */
         private OperationBasedSyncUnit.PeerStatus peerStatus() {
             return read(() -> unit.isJoining() ? OperationBasedSyncUnit.PeerStatus.ACCEPTED
                     : unit.peerStatus(peer, available, removals));
@@ -773,7 +773,7 @@ public final class SyncService {
                 throw new InvalidDataException("The start of the operation is missing");
             part = chunk.getPart();
             offset = chunk.getOffset();
-            // The incomplete operation of the author is not used if the other node starts
+            // The incomplete operation of the author is not used if the other device starts
             // it from the beginning, or does not have it. In both cases it cannot be valid.
             for (var other : List.copyOf(incompleteOperations.keySet())) {
                 if (!other.participantId().equals(author))
@@ -865,12 +865,12 @@ public final class SyncService {
         private void write() {
             if (changes.isEmpty())
                 return;
-            node.modifySilently(() -> {
+            device.modifySilently(() -> {
                 checkAvailable();
                 // could have been removed in the meantime
                 if (peerStatus() != OperationBasedSyncUnit.PeerStatus.ACCEPTED)
-                    throw new IllegalStateException("The other node has been removed from the sync unit");
-                // Has been checked when the data arrived. In the meantime, this node could only
+                    throw new IllegalStateException("The other device has been removed from the sync unit");
+                // Has been checked when the data arrived. In the meantime, this device could only
                 // have authored an operation itself, which matters if it has forgotten
                 // operations of its own, or have advanced the base snapshot by merging.
                 for (var timestamp : changedOperations) {
@@ -890,14 +890,14 @@ public final class SyncService {
         }
 
         private <T> T read(Supplier<T> reader) {
-            return node.read(() -> {
+            return device.read(() -> {
                 checkAvailable();
                 return reader.get();
             });
         }
 
         private void checkAvailable() {
-            if (node.findAnyUnit(unit.id) != unit)
+            if (device.findAnyUnit(unit.id) != unit)
                 throw new IllegalStateException("The sync unit has been removed");
         }
     }

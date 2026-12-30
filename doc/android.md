@@ -1,8 +1,8 @@
 # Android App
 
-The app is a full node. It uses the same `core` module as the desktop, with a user interface in Kotlin using Jetpack Compose. It requires Android 14.
+The app is a full device. It uses the same `core` module as the desktop, with a user interface in Kotlin using Jetpack Compose. It requires Android 14.
 
-Phones can only reach other nodes in the same network. Relays are [not implemented](relays.md).
+Phones can only reach other devices in the same network. Relays are [not implemented](relays.md).
 
 ## Building
 
@@ -32,16 +32,16 @@ Run `mvn test -PplatformThreads` to run the tests of the core with platform thre
 
 ## Structure
 
-| Package      | Contents                                                                    |
-| ------------ | --------------------------------------------------------------------------- |
-| (root)       | `P2pSyncApp` opens the node, `PhoneNode` connects everything                |
-| `background` | sync windows: alarms, jobs and the foreground service                       |
+| Package      | Contents                                                                     |
+| ------------ | ---------------------------------------------------------------------------- |
+| (root)       | `P2pSyncApp` opens the device, `PhoneDevice` connects everything             |
+| `background` | sync windows: alarms, jobs and the foreground service                        |
 | `platform`   | documents provider, notifications, state of the Wi-Fi, logging, cryptography |
-| `ui`         | the screens                                                                 |
+| `ui`         | the screens                                                                  |
 
-There is a single `PhoneNode` per process. Screens read from it using `nodeValue`, which reads in the background and again after each change. Changes are made using `Ui.run`.
+There is a single `PhoneDevice` per process. Screens read from it using `deviceValue`, which reads in the background and again after each change. Changes are made using `Ui.run`.
 
-The database is created using a temporary name and renamed afterwards, as Android can kill the process at any time. It is excluded from the backup of Android: a restored copy would be a second node with the same identity.
+The database is created using a temporary name and renamed afterwards, as Android can kill the process at any time. It is excluded from the backup of Android: a restored copy would be a second device with the same identity.
 
 ## Network
 
@@ -56,7 +56,7 @@ Phones do not have their network running all the time. For two phones to meet, a
 - **Limit:** 5 hours per day in total, as Android stops the service after 6 hours.
 - **Skipped** if the battery saver is on, or if there is no suitable network.
 
-At the end, received changes are acknowledged immediately, so the other nodes do not have to wait for the next window.
+At the end, received changes are acknowledged immediately, so the other devices do not have to wait for the next window.
 
 An exact alarm starts the window. The user has to allow exact alarms, and exempt the app from the battery optimization, as Android otherwise blocks the network while the phone is not used. The page _Sync_ shows what is missing, and the last windows. If exact alarms are not allowed, a periodic job is used instead. Another job opens a window while the phone is charging.
 
@@ -79,7 +79,7 @@ By default, only selected folders are downloaded to a phone.
 
 Virtual phones can be started with `~/Android/Sdk/emulator/emulator -avd NAME`. To let the camera see a QR code, add `-camera-back imagefile:/path/to/code.png`. Only the left half of a landscape image is visible.
 
-Emulators find each other, as they share a virtual Wi-Fi. To connect an emulator to a node on the computer, tell it the address, using the ID and the port from the log of the desktop application. This only works with debug versions, while the app is open:
+Emulators find each other, as they share a virtual Wi-Fi. To connect an emulator to a device on the computer, tell it the address, using the ID and the port from the log of the desktop application. This only works with debug versions, while the app is open:
 
 ```bash
 adb shell am broadcast -n io.github.ruediste.p2psync.debug/io.github.ruediste.p2psync.DebugReceiver \
@@ -94,7 +94,7 @@ adb root
 adb shell "appops set $P SCHEDULE_EXACT_ALARM allow; dumpsys deviceidle whitelist +$P"
 adb shell "settings put global auto_time 0; date -u 123013592026.40"   # MMDDhhmmYYYY.ss
 adb shell "input keyevent SLEEP; dumpsys battery unplug; dumpsys deviceidle enable; dumpsys deviceidle force-idle"
-adb logcat -s NodeNetwork
+adb logcat -s DeviceNetwork
 ```
 
 Afterwards, run `dumpsys deviceidle unforce` and `dumpsys battery reset`.

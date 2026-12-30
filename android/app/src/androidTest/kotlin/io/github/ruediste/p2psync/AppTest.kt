@@ -46,7 +46,7 @@ class AppTest {
     @get:Rule
     val compose = createEmptyComposeRule()
     private val app = P2pSyncApp.of(InstrumentationRegistry.getInstrumentation().targetContext)
-    private val node = app.awaitNodeBlocking()!!.node
+    private val device = app.awaitDeviceBlocking()!!.device
     private lateinit var user: UserId
     private var previousUser: UserId? = null
     private var scenario: ActivityScenario<MainActivity>? = null
@@ -55,14 +55,14 @@ class AppTest {
     fun setUp() {
         PlatformTest.permitLocalNetwork()
         previousUser = app.settings.currentUser
-        user = node.createUser("App test")
+        user = device.createUser("App test")
         app.settings.currentUser = user
     }
 
     @After
     fun tearDown() {
         scenario?.close()
-        node.removeUser(user)
+        device.removeUser(user)
         app.settings.currentUser = previousUser
     }
 
@@ -105,9 +105,9 @@ class AppTest {
         waitForText("Remember the milk")
         compose.onAllNodesWithText("Remember the milk").onFirst().press()
         waitForText("From Myself")
-        compose.waitUntil(10_000) { node.reading { node.userSyncUnit(user).messages.unreadCount() } == 0 }
-        assertEquals(1, node.reading { node.userSyncUnit(user).messages.inbox(null, 10) }.size)
-        assertEquals(0, node.reading { node.userSyncUnit(user).messages.drafts.list(null, 10) }.size)
+        compose.waitUntil(10_000) { device.reading { device.userSyncUnit(user).messages.unreadCount() } == 0 }
+        assertEquals(1, device.reading { device.userSyncUnit(user).messages.inbox(null, 10) }.size)
+        assertEquals(0, device.reading { device.userSyncUnit(user).messages.drafts.list(null, 10) }.size)
     }
 
     /**
@@ -116,8 +116,8 @@ class AppTest {
      */
     @Test
     fun sharedFileBecomesDraft() {
-        val folder = node.folders.create(user, "Source")
-        val file = node.folders.importFile(user, folder, FolderStore.ROOT, "photo.jpg", false, 0,
+        val folder = device.folders.create(user, "Source")
+        val file = device.folders.importFile(user, folder, FolderStore.ROOT, "photo.jpg", false, 0,
             ByteArrayInputStream(ByteArray(300_000) { 5 }))
         val uri: Uri = android.provider.DocumentsContract.buildDocumentUri(FolderDocumentsProvider.AUTHORITY,
             DocumentId(user, folder, file).toString())
@@ -126,8 +126,8 @@ class AppTest {
         compose.waitUntilAtLeastOneExists(hasText("photo.jpg", substring = true), 15_000)
         scenario!!.close()
         scenario = null
-        compose.waitUntil(10_000) { node.reading { node.userSyncUnit(user).messages.drafts.list(null, 10) }.size == 1 }
-        val draft = node.reading { node.userSyncUnit(user).messages.drafts.list(null, 10) }.single()
+        compose.waitUntil(10_000) { device.reading { device.userSyncUnit(user).messages.drafts.list(null, 10) }.size == 1 }
+        val draft = device.reading { device.userSyncUnit(user).messages.drafts.list(null, 10) }.single()
         assertEquals("Look at this", draft.textPreview())
         val attachment = draft.attachments().single().content() as FileAttachment
         assertEquals("photo.jpg", attachment.name())

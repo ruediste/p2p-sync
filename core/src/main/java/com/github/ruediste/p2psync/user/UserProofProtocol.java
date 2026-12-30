@@ -15,15 +15,15 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.RequestProtocol;
+import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.libp2p.core.RemotePeer;
 import com.github.ruediste.p2psync.libp2p.mux.MuxerSession;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.RequestProtocol;
 import com.github.ruediste.p2psync.proto.User.UserProofProto;
 import com.github.ruediste.p2psync.proto.User.UserProofRequestProto;
 import com.github.ruediste.p2psync.proto.User.UserProofResponseProto;
@@ -59,14 +59,14 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
         }
     }
 
-    private final Node node;
-    private final NodeId nodeId;
+    private final Device device;
+    private final DeviceId deviceId;
     private final Map<MuxerSession, HostedUsers> hostedUsers = new ConcurrentHashMap<>();
 
-    public UserProofProtocol(Node node) {
+    public UserProofProtocol(Device device) {
         super(PROTOCOL, UserProofRequestProto.parser());
-        this.node = node;
-        this.nodeId = node.nodeId();
+        this.device = device;
+        this.deviceId = device.deviceId();
     }
 
     // ------------------------------------------------------------------
@@ -74,7 +74,7 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
     // ------------------------------------------------------------------
 
     /**
-     * Determines which of the given users are hosted by the node at the other end
+     * Determines which of the given users are hosted by the device at the other end
      * of the connection, challenging it to prove the ones not known yet.
      *
      * @return the users proven on this connection
@@ -84,9 +84,9 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
     }
 
     /**
-     * Challenges the node which opened a stream to prove which of the users it
+     * Challenges the device which opened a stream to prove which of the users it
      * hosts. If some have been proven on the same connection before, only returns
-     * those. The node is asked again even if it did not host a user a short time
+     * those. The device is asked again even if it did not host a user a short time
      * ago: it could have been imported since.
      */
     public Set<UserId> proveInitiator(P2PStream stream, Collection<UserId> userIds) {
@@ -142,8 +142,8 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
         var response = exchange(session, request.build(), UserProofResponseProto.parser());
 
         // Everything but the nonce is taken from our own end of the connection
-        var context = new UserProofs.Context(peer.channelBinding(), nodeId,
-                NodeId.fromPublicKey(peer.publicKey()), nonce);
+        var context = new UserProofs.Context(peer.channelBinding(), deviceId,
+                DeviceId.fromPublicKey(peer.publicKey()), nonce);
         var result = new HashSet<UserId>();
         for (UserProofProto proof : response.getProofsList()) {
             UserId userId;
@@ -214,12 +214,12 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
             throw new IllegalArgumentException("Too many users in the request");
         // Everything but the nonce is taken from our own end of the connection
         var context = new UserProofs.Context(verifier.channelBinding(),
-                NodeId.fromPublicKey(verifier.publicKey()), nodeId, request.getNonce().toByteArray());
+                DeviceId.fromPublicKey(verifier.publicKey()), deviceId, request.getNonce().toByteArray());
         var userIds = new LinkedHashSet<UserId>();
         request.getUserIdsList().forEach(userId -> userIds.add(UserId.fromProto(userId)));
 
         var response = UserProofResponseProto.newBuilder();
-        for (var userKey : node.hostedUserKeys(userIds))
+        for (var userKey : device.hostedUserKeys(userIds))
             response.addProofs(UserProofs.create(context, userKey));
         return response.build();
     }

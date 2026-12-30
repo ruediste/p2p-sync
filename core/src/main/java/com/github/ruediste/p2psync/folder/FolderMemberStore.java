@@ -83,7 +83,7 @@ public final class FolderMemberStore {
 
     /**
      * Whether a user may remove a member. Everybody can leave. There also has to be
-     * a node of another member, see {@link SharedFolderSyncUnit#canRemoveMember}.
+     * a device of another member, see {@link SharedFolderSyncUnit#canRemoveMember}.
      */
     boolean canRemove(UserId user, UserId member) {
         return (role(user) == FolderRole.MANAGER || user.equals(member)) && role(member) != null

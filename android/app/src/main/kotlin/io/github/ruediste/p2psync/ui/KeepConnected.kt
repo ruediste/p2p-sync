@@ -39,9 +39,9 @@ fun KeepConnected() {
 
 private const val VISIBLE = "visible"
 
-/** Like [nodeValue], for values which can be read even if the node is blocked. */
+/** Like [deviceValue], for values which can be read even if the device is blocked. */
 @Composable
-fun <T> nodeValueUnchecked(block: Ui.() -> T): State<T> {
+fun <T> deviceValueUnchecked(block: Ui.() -> T): State<T> {
     val ui = LocalUi.current
     return produceState(ui.block(), ui) { ui.phone.version.collect { value = ui.block() } }
 }

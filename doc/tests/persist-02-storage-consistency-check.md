@@ -8,27 +8,27 @@
 
 ## Test Case Description
 
-Verify that the node database remains structurally consistent after a mix of
+Verify that the device database remains structurally consistent after a mix of
 file and metadata operations by running the read-only `StorageCheck` scan.
 
 ## Prerequisites
 
 - Common prerequisites from [README.md](README.md) are met.
-- Node A has been used for a representative sequence of operations, for example
+- Device A has been used for a representative sequence of operations, for example
   creating directories, writing small and large files, moving files, deleting
   files, and changing a user status or contact.
-- Node A is stopped. Do not run the check against a mounted or open database.
+- Device A is stopped. Do not run the check against a mounted or open database.
 
 ## Steps
 
-1. Stop Node A and confirm that the process has exited.
+1. Stop Device A and confirm that the process has exited.
 
-2. Run the storage checker against the node database:
+2. Run the storage checker against the device database:
 
    ```bash
    mvn test-compile exec:java \
      -Dexec.mainClass=com.github.ruediste.p2psync.tools.StorageCheckMain \
-     -Dexec.args="/absolute/path/node-a.db"
+     -Dexec.args="/absolute/path/device-a.db"
    ```
 
 3. Inspect the printed report. The process exit code is `0` for a passing

@@ -4,7 +4,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.device.MessageFraming;
+import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.core.PeerInfo;
@@ -13,14 +14,13 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
-import com.github.ruediste.p2psync.node.MessageFraming;
 import com.github.ruediste.p2psync.proto.User.UserProofRequestProto;
 import com.github.ruediste.p2psync.proto.User.UserProofResponseProto;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.user.UserProofs;
 
 /**
- * A host which is not a node, but can prove that it hosts a user. Its behavior
+ * A host which is not a device, but can prove that it hosts a user. Its behavior
  * is defined by the test.
  */
 final class SimulatedPeer {
@@ -51,7 +51,7 @@ final class SimulatedPeer {
      *
      * @param userKey   used to prove a user, {@code null} to return no proofs
      * @param context   modifies what the proofs are bound to
-     * @param protocols handle requests of nodes
+     * @param protocols handle requests of devices
      */
     static Host start(PrivKey userKey, Function<UserProofs.Context, UserProofs.Context> context,
             RawProtocol... protocols) throws Exception {
@@ -63,8 +63,8 @@ final class SimulatedPeer {
                     var response = UserProofResponseProto.newBuilder();
                     if (userKey != null)
                         response.addProofs(UserProofs.create(context.apply(new UserProofs.Context(
-                                verifier.channelBinding(), NodeId.fromPublicKey(verifier.publicKey()),
-                                NodeId.fromPublicKey(hostKey.publicKey()), request.getNonce().toByteArray())),
+                                verifier.channelBinding(), DeviceId.fromPublicKey(verifier.publicKey()),
+                                DeviceId.fromPublicKey(hostKey.publicKey()), request.getNonce().toByteArray())),
                                 userKey));
                     MessageFraming.write(stream.getOut(), response.build());
                     stream.close();

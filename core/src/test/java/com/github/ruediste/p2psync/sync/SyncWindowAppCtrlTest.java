@@ -18,11 +18,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkAppCtrl;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.NetworkAppCtrl;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.sync.SyncWindowRules.Period;
 
@@ -53,25 +53,25 @@ class SyncWindowAppCtrlTest {
     @TempDir
     Path tempDir;
     private final TestClock clock = new TestClock();
-    private final Node node = new Node();
-    private final Node other = new Node();
+    private final Device device = new Device();
+    private final Device other = new Device();
     private NetworkAppCtrl network;
     private SyncWindowAppCtrl window;
     private UserId alice;
 
     @BeforeEach
     void setUp() {
-        node.start(tempDir.resolve("a.db").toString(), "Phone");
+        device.start(tempDir.resolve("a.db").toString(), "Phone");
         other.start(tempDir.resolve("b.db").toString());
-        alice = node.createUser("Alice");
-        TestNodes.importAndJoin(other, node.exportUserKeyPair(alice), node);
-        network = new NetworkAppCtrl(node, NetworkConfig::loopback, Duration.ZERO);
-        window = new SyncWindowAppCtrl(node, network, clock);
+        alice = device.createUser("Alice");
+        TestDevices.importAndJoin(other, device.exportUserKeyPair(alice), device);
+        network = new NetworkAppCtrl(device, NetworkConfig::loopback, Duration.ZERO);
+        window = new SyncWindowAppCtrl(device, network, clock);
     }
 
     @AfterEach
     void tearDown() {
-        node.close();
+        device.close();
         other.close();
     }
 
@@ -84,7 +84,7 @@ class SyncWindowAppCtrlTest {
     }
 
     /**
-     * Changes the data of the other node while the phone is disconnected. Verifies
+     * Changes the data of the other device while the phone is disconnected. Verifies
      * that it arrives during a window, that the window ends after the minimum
      * duration, and that the network is stopped afterwards.
      */
@@ -94,11 +94,11 @@ class SyncWindowAppCtrlTest {
                 .create(ContactProto.newBuilder().setFirstName("Bob").build()));
         other.startNetwork(NetworkConfig.loopback());
         var result = CompletableFuture.supplyAsync(() -> window.run(List.of()));
-        waitFor(() -> node.network() != null);
+        waitFor(() -> device.network() != null);
         assertTrue(window.isOpen());
-        node.network().peerFound(other.network().self());
-        waitFor(() -> node.read(() -> node.userSyncUnit(alice).contacts.list().size()) == 1);
-        waitFor(() -> !node.network().isTransferring());
+        device.network().peerFound(other.network().self());
+        waitFor(() -> device.read(() -> device.userSyncUnit(alice).contacts.list().size()) == 1);
+        waitFor(() -> !device.network().isTransferring());
 
         clock.advance(SyncWindowRules.MIN_DURATION.minusSeconds(1));
         Thread.sleep(50);
@@ -108,7 +108,7 @@ class SyncWindowAppCtrlTest {
         assertEquals(1, completed.peers());
         assertNull(completed.problem());
         assertFalse(window.isOpen());
-        waitFor(() -> node.network() == null);
+        waitFor(() -> device.network() == null);
     }
 
     /**
@@ -137,13 +137,13 @@ class SyncWindowAppCtrlTest {
     void windowDoesNotStopNetworkOfOthers() throws Exception {
         network.request("visible");
         waitFor(() -> network.state() == NetworkAppCtrl.State.RUNNING);
-        var running = node.network();
+        var running = device.network();
         var result = CompletableFuture.supplyAsync(() -> window.run(List.of()));
         waitFor(window::isOpen);
         clock.advance(SyncWindowRules.MAX_DURATION);
         result.get(10, TimeUnit.SECONDS);
         Thread.sleep(50);
-        assertEquals(running, node.network());
+        assertEquals(running, device.network());
         network.release("visible");
         waitFor(() -> network.state() == NetworkAppCtrl.State.STOPPED);
     }

@@ -5,14 +5,14 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Function;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.MessageFraming;
+import com.github.ruediste.p2psync.device.PartTransferHelper;
+import com.github.ruediste.p2psync.device.TransferWatchdog;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
-import com.github.ruediste.p2psync.node.MessageFraming;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.PartTransferHelper;
-import com.github.ruediste.p2psync.node.TransferWatchdog;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.DeliveryResponseProto;
 import com.github.ruediste.p2psync.proto.Message.MessageChunkProto;
@@ -22,7 +22,7 @@ import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.util.AppThreads;
 
 /**
- * The protocol handing a message over to a node hosting the recipient, see
+ * The protocol handing a message over to a device hosting the recipient, see
  * {@code doc/messages.md}. The message is offered first, and then streamed in
  * chunks. An interrupted transfer continues where it ended.
  */
@@ -37,13 +37,13 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
     public record Outcome(MessageReceipt receipt, String error) {
     }
 
-    private final Node node;
+    private final Device device;
     private final MessageReceptionService reception;
     private final UserProofProtocol userProofs;
     private final ExecutorService executor = AppThreads.newExecutor();
 
-    public MessageProtocol(Node node, MessageReceptionService reception, UserProofProtocol userProofs) {
-        this.node = node;
+    public MessageProtocol(Device device, MessageReceptionService reception, UserProofProtocol userProofs) {
+        this.device = device;
         this.reception = reception;
         this.userProofs = userProofs;
     }
@@ -68,7 +68,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
     }
 
     /**
-     * Hands a message of the outbox over to the node at the other end of the
+     * Hands a message of the outbox over to the device at the other end of the
      * connection. Blocks until the whole message has been transferred.
      *
      * @throws IllegalStateException            if the recipient has not been proven
@@ -142,7 +142,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
     }
 
     private <T> T read(Message message, Function<MessageStore, T> reader) {
-        return node.read(() -> reader.apply(node.userSyncUnit(message.sender()).messages));
+        return device.read(() -> reader.apply(device.userSyncUnit(message.sender()).messages));
     }
 
     private Outcome outcome(Connection connection, Message message, DeliveryResponseProto response) {
@@ -159,12 +159,12 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
         if (response.getRejected() == DeliveryRejectionProto.NOT_HOSTED)
             userProofs.forgetProof(connection, message.recipient());
         return new Outcome(null, switch (response.getRejected()) {
-            case NOT_HOSTED -> "The node does not host the recipient anymore";
-            case UNIT_UNAVAILABLE -> "The data of the recipient is not available on the node yet";
-            case INVALID -> "The node of the recipient considers the message invalid";
-            case TOO_LARGE -> "The node of the recipient considers the message too large";
-            case BUSY -> "The node of the recipient is receiving the message already";
-            default -> "The node of the recipient rejected the message";
+            case NOT_HOSTED -> "The device does not host the recipient anymore";
+            case UNIT_UNAVAILABLE -> "The data of the recipient is not available on the device yet";
+            case INVALID -> "The device of the recipient considers the message invalid";
+            case TOO_LARGE -> "The device of the recipient considers the message too large";
+            case BUSY -> "The device of the recipient is receiving the message already";
+            default -> "The device of the recipient rejected the message";
         });
     }
 

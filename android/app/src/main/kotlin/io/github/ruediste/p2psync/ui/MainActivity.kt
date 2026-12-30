@@ -46,8 +46,8 @@ import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.UserId
 import com.github.ruediste.p2psync.message.MessageKey
 import io.github.ruediste.p2psync.P2pSyncApp
-import io.github.ruediste.p2psync.P2pSyncApp.NodeState
-import io.github.ruediste.p2psync.PhoneNode
+import io.github.ruediste.p2psync.P2pSyncApp.DeviceState
+import io.github.ruediste.p2psync.PhoneDevice
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.background.SyncScheduler
 import java.util.HexFormat
@@ -64,11 +64,11 @@ class MainActivity : ComponentActivity() {
         val app = P2pSyncApp.of(this)
         setContent {
             P2pSyncTheme {
-                val state by app.nodeState.collectAsStateWithLifecycle()
+                val state by app.deviceState.collectAsStateWithLifecycle()
                 when (val current = state) {
-                    NodeState.Opening -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-                    is NodeState.Failed -> Problem(stringResource(R.string.node_failed), stringResource(R.string.node_failed_text), current.message)
-                    is NodeState.Ready -> Main(app, current.node, shared.value) { shared.value = null }
+                    DeviceState.Opening -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    is DeviceState.Failed -> Problem(stringResource(R.string.device_failed), stringResource(R.string.device_failed_text), current.message)
+                    is DeviceState.Ready -> Main(app, current.device, shared.value) { shared.value = null }
                 }
             }
         }
@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
 
 data class SharedContent(val text: String, val files: List<Uri>)
 
-/** Shown if the node cannot be used anymore. */
+/** Shown if the device cannot be used anymore. */
 @Composable
 private fun Problem(title: String, explanation: String, message: String) {
     val context = LocalContext.current
@@ -149,18 +149,18 @@ private val TABS = listOf(
 )
 
 @Composable
-private fun Main(app: P2pSyncApp, phone: PhoneNode, shared: SharedContent?, onSharedHandled: () -> Unit) {
+private fun Main(app: P2pSyncApp, phone: PhoneDevice, shared: SharedContent?, onSharedHandled: () -> Unit) {
     val ui = remember(phone) { Ui(app, phone, SnackbarHostState()) }
     CompositionLocalProvider(LocalUi provides ui) {
         KeepConnected()
-        val blocked by nodeValueUnchecked { node.blockedBy() }
+        val blocked by deviceValueUnchecked { device.blockedBy() }
         val error = blocked
         if (error != null) {
-            Problem(stringResource(R.string.node_blocked), stringResource(R.string.restart_explanation), error.message ?: error.toString())
+            Problem(stringResource(R.string.device_blocked), stringResource(R.string.restart_explanation), error.message ?: error.toString())
             return@CompositionLocalProvider
         }
         // null while reading
-        val hasUser by nodeValue<Boolean?>(initial = null) { currentUser() != null }
+        val hasUser by deviceValue<Boolean?>(initial = null) { currentUser() != null }
         when (hasUser) {
             null -> {}
             false -> SetupScreen()
@@ -208,8 +208,8 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
 @Composable
 private fun TabScreen(navigation: NavHostController, content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit) {
     val entry by navigation.currentBackStackEntryAsState()
-    val unread by nodeValue(initial = 0) {
-        val unit = currentUser()?.let { node.findUserSyncUnit(it) }
+    val unread by deviceValue(initial = 0) {
+        val unit = currentUser()?.let { device.findUserSyncUnit(it) }
         if (unit == null) 0 else read(unit.owner) { it.messages.unreadCount() }
     }
     // there is not enough space for five labels with a large font

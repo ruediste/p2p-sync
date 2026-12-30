@@ -12,22 +12,22 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.fuse.FuseMount;
-import com.github.ruediste.p2psync.node.Node;
 
 /**
- * Mounts the shared folders of this node as a file system, if configured, see
+ * Mounts the shared folders of this device as a file system, if configured, see
  * {@link FolderFileSystem}. The state is protected by the lock of this object,
- * which must not be requested while holding the node lock.
+ * which must not be requested while holding the device lock.
  */
 public final class FolderMountAppCtrl {
     private static final Logger LOG = LoggerFactory.getLogger(FolderMountAppCtrl.class);
     private static final Duration IDLE = Duration.ofSeconds(1);
 
-    private final Node node;
+    private final Device device;
     /** Whether open files could have been changed by others. */
     private final AtomicBoolean changed = new AtomicBoolean();
-    private final Consumer<Node> changedListener = ignored -> changed.set(true);
+    private final Consumer<Device> changedListener = ignored -> changed.set(true);
 
     private FolderFileSystem fileSystem;
     /** {@code null} if not mounted. */
@@ -37,10 +37,10 @@ public final class FolderMountAppCtrl {
     /** Ends the thread. It must not be interrupted while accessing the storage. */
     private CountDownLatch unmounted;
 
-    /** Unmounts the folders when the node is closed. */
-    public FolderMountAppCtrl(Node node) {
-        this.node = node;
-        node.closing.addListener(ignored -> stop());
+    /** Unmounts the folders when the device is closed. */
+    public FolderMountAppCtrl(Device device) {
+        this.device = device;
+        device.closing.addListener(ignored -> stop());
     }
 
     /**
@@ -51,14 +51,14 @@ public final class FolderMountAppCtrl {
         update();
     }
 
-    /** Has to be called before the node is closed. */
+    /** Has to be called before the device is closed. */
     public synchronized void stop() {
         unmount();
     }
 
     /** The configured directory, empty if the folders are not mounted. */
     public Optional<Path> configuredPath() {
-        String path = node.read(() -> node.folderSettings().getMountPath());
+        String path = device.read(() -> device.folderSettings().getMountPath());
         return path.isEmpty() ? Optional.empty() : Optional.of(Path.of(path));
     }
 
@@ -78,7 +78,7 @@ public final class FolderMountAppCtrl {
      * @param path {@code null} to not mount the folders
      */
     public synchronized void configure(Path path) {
-        node.modify(() -> node.setFolderSettings(node.folderSettings().toBuilder()
+        device.modify(() -> device.setFolderSettings(device.folderSettings().toBuilder()
                 .setMountPath(path == null ? "" : path.toAbsolutePath().normalize().toString()).build()));
         unmount();
         update();
@@ -89,7 +89,7 @@ public final class FolderMountAppCtrl {
         var path = configuredPath();
         if (path.isEmpty() || mount != null)
             return;
-        fileSystem = new FolderFileSystem(node);
+        fileSystem = new FolderFileSystem(device);
         try {
             mount = FuseMount.mount(path.get(), fileSystem);
         } catch (IOException | RuntimeException e) {
@@ -97,7 +97,7 @@ public final class FolderMountAppCtrl {
             problem = e.getMessage() == null ? e.toString() : e.getMessage();
             return;
         }
-        node.changed.addListener(changedListener);
+        device.changed.addListener(changedListener);
         unmounted = new CountDownLatch(1);
         var signal = unmounted;
         var mounted = mount;
@@ -108,11 +108,11 @@ public final class FolderMountAppCtrl {
     private void unmount() {
         if (mount == null)
             return;
-        node.changed.removeListener(changedListener);
+        device.changed.removeListener(changedListener);
         unmounted.countDown();
         var closing = mount;
         mount = null;
-        if (node.blockedBy() == null)
+        if (device.blockedBy() == null)
             fileSystem.recordAll();
         closing.close();
     }
@@ -126,7 +126,7 @@ public final class FolderMountAppCtrl {
                     if (changed.getAndSet(false))
                         fileSystem.changedOpenFiles().forEach(mount::invalidate);
                 } catch (RuntimeException e) {
-                    if (node.isClosed() || node.blockedBy() != null)
+                    if (device.isClosed() || device.blockedBy() != null)
                         return;
                     LOG.warn("Updating the open files failed", e);
                 }

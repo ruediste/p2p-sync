@@ -14,7 +14,7 @@ import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.sync.DataPart;
 
 /**
- * A complete message of a user who is not hosted by the tested node.
+ * A complete message of a user who is not hosted by the tested device.
  *
  * @param parts the text and the files, without the message object
  */

@@ -8,16 +8,16 @@ import "unit.proto";
 
 // protocol /p2p-sync/unit-sync/1.0.0
 
-// Requests the operations the requesting node is missing
+// Requests the operations the requesting device is missing
 message SyncRequestProto {
   GuidProto unitId = 1;
-  // what the requesting node has. Authors of which it has nothing are omitted
+  // what the requesting device has. Authors of which it has nothing are omitted
   repeated AuthorProgressProto     authors       = 2;
-  bytes                            participantId = 3; // of the requesting node
-  repeated ParticipantRemovalProto removals      = 4; // known to the requesting node
+  bytes                            participantId = 3; // of the requesting device
+  repeated ParticipantRemovalProto removals      = 4; // known to the requesting device
 }
 
-// A node which has been removed, and the operation which removed it
+// A device which has been removed, and the operation which removed it
 message ParticipantRemovalProto {
   bytes             participantId = 1;
   P2PTimestampProto removedBy     = 2;
@@ -45,7 +45,7 @@ message IncompleteOperationProto {
   uint64 offset = 3; // in bytes, within the part
 }
 
-// Sent repeatedly by the requesting node while it is busy, so the other side keeps waiting
+// Sent repeatedly by the requesting device while it is busy, so the other side keeps waiting
 message SyncKeepAliveProto {
 }
 
@@ -58,19 +58,19 @@ message SyncResponseProto {
     // all operations up to the clocks of the start have been sent
     SyncEndProto end = 4;
   }
-  // The state of the responding node when rejecting with SYNC_PARTICIPANT_REMOVED or
-  // SYNC_USER_REMOVED. In the second case, only the clock of the requesting node
+  // The state of the responding device when rejecting with SYNC_PARTICIPANT_REMOVED or
+  // SYNC_USER_REMOVED. In the second case, only the clock of the requesting device
   SyncStartProto rejectedBy = 5;
-  // Whether the responding node cannot merge operations of the requesting one anymore.
+  // Whether the responding device cannot merge operations of the requesting one anymore.
   // Only for SYNC_PARTICIPANT_REMOVED and SYNC_USER_REMOVED
   bool removalCompleted = 6;
 }
 
 message SyncStartProto {
-  // what the responding node has
+  // what the responding device has
   repeated AuthorClockProto clocks        = 1;
-  bytes                     participantId = 2; // of the responding node
-  // known to the responding node
+  bytes                     participantId = 2; // of the responding device
+  // known to the responding device
   repeated ParticipantRemovalProto removals = 3;
 }
 
@@ -92,22 +92,22 @@ enum SyncRejectionProto {
   SYNC_REJECTION_UNSPECIFIED = 0;
   SYNC_NOT_HOSTED            = 1;
   SYNC_UNIT_UNAVAILABLE      = 2;
-  // the requesting node did not prove that it hosts the user
+  // the requesting device did not prove that it hosts the user
   SYNC_NOT_PROVEN = 3;
-  // the requesting node is missing operations which have been removed from the log
+  // the requesting device is missing operations which have been removed from the log
   SYNC_TRUNCATED = 4;
-  // the requesting node has been removed from the unit
+  // the requesting device has been removed from the unit
   SYNC_PARTICIPANT_REMOVED = 5;
-  // the requesting node has been removed because its users may not access the unit anymore
+  // the requesting device has been removed because its users may not access the unit anymore
   SYNC_USER_REMOVED = 6;
 }
 
 // protocol /p2p-sync/unit-changed/1.0.0
 
-// Tells another node that a sync unit has changed, so it can retrieve the operations
+// Tells another device that a sync unit has changed, so it can retrieve the operations
 message UnitChangedProto {
   GuidProto unitId = 1;
-  // what the sending node has
+  // what the sending device has
   repeated AuthorClockProto clocks = 2;
 }
 

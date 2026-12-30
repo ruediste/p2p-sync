@@ -5,13 +5,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import com.github.ruediste.p2psync.device.MessageFraming;
+import com.github.ruediste.p2psync.device.TransferWatchdog;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
-import com.github.ruediste.p2psync.node.MessageFraming;
-import com.github.ruediste.p2psync.node.TransferWatchdog;
 import com.github.ruediste.p2psync.proto.Sync.SyncKeepAliveProto;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.util.AppThreads;
@@ -20,8 +20,8 @@ import com.google.protobuf.Parser;
 
 /**
  * Base class of the protocols retrieving the data of a sync unit from another
- * node: a single request is answered by any number of responses. The requesting
- * node keeps the transfer alive while it is processing them.
+ * device: a single request is answered by any number of responses. The requesting
+ * device keeps the transfer alive while it is processing them.
  *
  * @param <Q> the type of the request
  * @param <R> the type of the responses
@@ -30,25 +30,25 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
         implements ProtocolBinding<P2PStream, Void> {
     private static final long KEEP_ALIVE_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(5);
 
-    /** Gives the requesting node access to the responses of the other node. */
+    /** Gives the requesting device access to the responses of the other device. */
     interface ResponseReader<R> {
         /** Waits for the next response. */
         R next();
 
         /**
          * Has to be called regularly while no responses are read, so neither of the
-         * nodes aborts the transfer.
+         * devices aborts the transfer.
          */
         void keepAlive();
     }
 
-    /** Answers the requests of other nodes. */
+    /** Answers the requests of other devices. */
     interface Responder<Q, R> {
         /**
-         * @param provenUsers    challenges the requesting node to prove which of the
+         * @param provenUsers    challenges the requesting device to prove which of the
          *                       users it hosts. If some have been proven before, only
          *                       returns those.
-         * @param responseSender sends a response to the requesting node
+         * @param responseSender sends a response to the requesting device
          */
         void respond(Q request, Function<Set<UserId>, Set<UserId>> provenUsers, Consumer<R> responseSender);
     }
@@ -74,7 +74,7 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     }
 
     // ------------------------------------------------------------------
-    // Requesting node
+    // Requesting device
     // ------------------------------------------------------------------
 
     @Override
@@ -83,7 +83,7 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     }
 
     /**
-     * Sends a request to the node at the other end of the connection.
+     * Sends a request to the device at the other end of the connection.
      *
      * @param users   who may access the requested sync unit
      * @param handler processes the responses. The transfer ends when it returns.
@@ -122,7 +122,7 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     }
 
     // ------------------------------------------------------------------
-    // Responding node
+    // Responding device
     // ------------------------------------------------------------------
 
     /** Answers a request. An exception makes the caller reset the stream. */
@@ -141,7 +141,7 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     }
 
     /**
-     * Ends the transfer if the other node closes the stream, even while waiting to
+     * Ends the transfer if the other device closes the stream, even while waiting to
      * send more data.
      */
     private static void readKeepAlives(P2PStream stream, TransferWatchdog watchdog) {

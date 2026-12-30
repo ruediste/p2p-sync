@@ -10,11 +10,11 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Join.JoinRequestProto;
 import com.github.ruediste.p2psync.proto.Join.JoinResponseProto;
 import com.github.ruediste.p2psync.proto.Join.JoinStartProto;
@@ -30,14 +30,14 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
- * Lets another node add this one to a sync unit, and retrieves a snapshot from
+ * Lets another device add this one to a sync unit, and retrieves a snapshot from
  * it, see {@code doc/core-concepts.md}. The later operations are retrieved from
- * the same node by the {@link SyncService} afterwards. The counterpart on the
- * other node is the
+ * the same device by the {@link SyncService} afterwards. The counterpart on the
+ * other device is the
  * {@link JoinResponseService}.
  *
  * <p>
- * The node lock is only held to access a limited amount of data. It must not be
+ * The device lock is only held to access a limited amount of data. It must not be
  * held when calling this service.
  */
 public final class JoinService {
@@ -46,24 +46,24 @@ public final class JoinService {
     private static final int WRITE_BYTES = 1024 * 1024;
     /** Limits the changes per transaction if the entries are small. */
     private static final int MAX_CHUNKS = 1000;
-    /** How many entries are checked while holding the node lock. */
+    /** How many entries are checked while holding the device lock. */
     private static final int CHECK_ENTRIES = 200;
 
-    private final Node node;
+    private final Device device;
     private final UserProofProtocol userProofs;
     private final JoinProtocol protocol;
 
-    public JoinService(Node node, UserProofProtocol userProofs, JoinProtocol protocol) {
-        this.node = node;
+    public JoinService(Device device, UserProofProtocol userProofs, JoinProtocol protocol) {
+        this.device = device;
         this.userProofs = userProofs;
         this.protocol = protocol;
     }
 
     /**
      * Has to be called each time before retrieving operations for a unit which is
-     * being joined. If the unit has a snapshot of the other node already, only
+     * being joined. If the unit has a snapshot of the other device already, only
      * makes
-     * sure that it still knows this one. If the snapshot is of a different node,
+     * sure that it still knows this one. If the snapshot is of a different device,
      * everything is discarded once the other one starts sending, see
      * {@link OperationBasedSyncUnit#joinSupplier()}.
      *
@@ -72,7 +72,7 @@ public final class JoinService {
      * @return {@link Status#COMPLETED} if the unit has a snapshot now
      * @throws RuntimeException if the transfer was interrupted. The data received
      *                          so far is kept, and the next transfer continues
-     *                          there if the other node still has the same snapshot.
+     *                          there if the other device still has the same snapshot.
      */
     SyncResult join(Connection connection, OperationBasedSyncUnit<?> unit, LongConsumer written) {
         if (!unit.startReceiving())
@@ -82,9 +82,9 @@ public final class JoinService {
                     written);
             Status status;
             try {
-                status = protocol.request(connection, node.read(unit::supplyingUsers), receiver.request(),
+                status = protocol.request(connection, device.read(unit::supplyingUsers), receiver.request(),
                         receiver::receive);
-                // the other node does not have to wait for this
+                // the other device does not have to wait for this
                 if (status == Status.COMPLETED)
                     receiver.complete();
             } catch (InvalidSnapshotException e) {
@@ -144,7 +144,7 @@ public final class JoinService {
         JoinRequestProto request() {
             return JoinRequestProto.newBuilder().setUnitId(unit.id.toProto())
                     .setParticipant(ParticipantAddOperationProto.newBuilder()
-                            .setParticipantId(ByteString.copyFrom(unit.participantId.bytes())).setNodeName(node.name()))
+                            .setParticipantId(ByteString.copyFrom(unit.participantId.bytes())).setDeviceName(device.name()))
                     .setState(initialState).build();
         }
 
@@ -185,8 +185,8 @@ public final class JoinService {
             }
             if (!OperationBasedSyncUnit.isValidSnapshot(timestamp, clocks))
                 throw new InvalidDataException("The timestamp or a clock value is out of range");
-            if (!ParticipantStore.isValidName(start.getNodeName()))
-                throw new InvalidDataException("The node name is too long");
+            if (!ParticipantStore.isValidName(start.getDeviceName()))
+                throw new InvalidDataException("The device name is too long");
             if (start.getContinued()) {
                 if (!initialState.hasPosition() || !start.getSnapshot().equals(initialState.getSnapshot()))
                     throw new InvalidDataException("There is nothing to be continued");
@@ -194,7 +194,7 @@ public final class JoinService {
                 continueWithSupplier();
             } else
                 modify(() -> unit.startSnapshot(start.getSnapshot(), JoinSupplierProto.newBuilder()
-                        .setPeerId(peerId).setNodeName(start.getNodeName()).build()));
+                        .setPeerId(peerId).setDeviceName(start.getDeviceName()).build()));
             started = true;
         }
 
@@ -279,7 +279,7 @@ public final class JoinService {
             // otherwise, all later operations would be ignored
             if (!timestamp.equals(OperationBasedSyncUnit.INITIAL_SNAPSHOT)
                     && read(() -> unit.participantStore.active().isEmpty()))
-                throw new InvalidSnapshotException(new InvalidDataException("There are no active nodes"));
+                throw new InvalidSnapshotException(new InvalidDataException("There are no active devices"));
             for (var check : read(() -> unit.snapshotChecks(clocks))) {
                 while (!check.isComplete()) {
                     if (!read(() -> check.next(CHECK_ENTRIES)))
@@ -296,7 +296,7 @@ public final class JoinService {
         }
 
         private void modify(Runnable modification) {
-            node.modifySilently(() -> {
+            device.modifySilently(() -> {
                 checkAvailable();
                 modification.run();
                 return null;
@@ -304,14 +304,14 @@ public final class JoinService {
         }
 
         private <T> T read(Supplier<T> reader) {
-            return node.read(() -> {
+            return device.read(() -> {
                 checkAvailable();
                 return reader.get();
             });
         }
 
         private void checkAvailable() {
-            if (node.findAnyUnit(unit.id) != unit)
+            if (device.findAnyUnit(unit.id) != unit)
                 throw new IllegalStateException("The sync unit has been removed");
         }
     }

@@ -153,7 +153,7 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, DataP
     }
 
     /**
-     * Parses a message object received from another node, empty if it is malformed.
+     * Parses a message object received from another device, empty if it is malformed.
      */
     static Optional<Message> parse(MessageProto object) {
         try {

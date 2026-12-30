@@ -110,7 +110,7 @@ public final class TestSyncUnits {
     }
 
     /**
-     * Transfers the base snapshot to a joining unit, without adding it to the nodes
+     * Transfers the base snapshot to a joining unit, without adding it to the devices
      * of the unit. The later operations are not transferred.
      *
      * @return whether the snapshot is valid
@@ -152,16 +152,16 @@ public final class TestSyncUnits {
         return result;
     }
 
-    /** Adds another node, without any operations of it. */
+    /** Adds another device, without any operations of it. */
     public static void addParticipant(OperationBasedSyncUnit<?> unit, ParticipantId author) {
         unit.addParticipant(author, "test", unit.defaultUser());
     }
 
-    /** Describes the active nodes and their acknowledgments. */
-    public static String describeNodes(OperationBasedSyncUnit<?> unit) {
+    /** Describes the active devices and their acknowledgments. */
+    public static String describeDevices(OperationBasedSyncUnit<?> unit) {
         var result = new StringBuilder();
-        unit.participantStore.entries.forEach((author, node) -> result.append("node ").append(author).append(" ")
-                .append(node.toString().replace('\n', ' ')).append("\n"));
+        unit.participantStore.entries.forEach((author, device) -> result.append("device ").append(author).append(" ")
+                .append(device.toString().replace('\n', ' ')).append("\n"));
         unit.participantStore.acknowledgments.forEach((key, clock) -> result.append(key.participant())
                 .append(" acknowledged ")
                 .append(key.author()).append(" ").append(clock).append("\n"));

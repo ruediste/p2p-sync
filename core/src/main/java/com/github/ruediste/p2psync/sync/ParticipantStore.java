@@ -46,7 +46,7 @@ public final class ParticipantStore {
     static final int MAX_NAME_BYTES = 256;
 
     /**
-     * @param participant the node which authored the acknowledgment
+     * @param participant the device which authored the acknowledgment
      * @param author      the author of the operations acknowledged
      */
     public record AcknowledgmentKey(ParticipantId participant, ParticipantId author) {
@@ -88,7 +88,7 @@ public final class ParticipantStore {
     /** All participants ever added, including those not active anymore. */
     final BTree<ParticipantId, ParticipantProto> entries;
     /**
-     * The clock value up to which a node has acknowledged the operations of an
+     * The clock value up to which a device has acknowledged the operations of an
      * author.
      */
     final BTree<AcknowledgmentKey, Long> acknowledgments;
@@ -109,7 +109,7 @@ public final class ParticipantStore {
     }
 
     /**
-     * Whether the operations of the participant are applied, and other nodes have to
+     * Whether the operations of the participant are applied, and other devices have to
      * wait for its acknowledgments.
      */
     public boolean isActive(ParticipantId id) {
@@ -120,7 +120,7 @@ public final class ParticipantStore {
         return participant != null && participant.getStatus() == ParticipantStatusProto.PARTICIPANT_ACTIVE;
     }
 
-    /** Whether operations of the node are still applied. */
+    /** Whether operations of the device are still applied. */
     private static boolean isApplied(ParticipantProto participant) {
         return isActive(participant) || isRemoving(participant);
     }
@@ -129,7 +129,7 @@ public final class ParticipantStore {
         return participant != null && participant.getStatus() == ParticipantStatusProto.PARTICIPANT_REMOVING;
     }
 
-    /** Whether another node has removed this one, even if not confirmed yet. */
+    /** Whether another device has removed this one, even if not confirmed yet. */
     boolean isRemoved(ParticipantId id) {
         ParticipantProto participant = entries.get(id);
         return participant != null
@@ -147,7 +147,7 @@ public final class ParticipantStore {
     }
 
     /**
-     * The users of a node who take part in the unit. If the node is not active
+     * The users of a device who take part in the unit. If the device is not active
      * anymore, the last ones.
      */
     Set<UserId> users(ParticipantId id) {
@@ -159,7 +159,7 @@ public final class ParticipantStore {
         return participant.getUsersList().stream().map(UserId::fromProto).collect(Collectors.toSet());
     }
 
-    /** The users of the nodes which are not active anymore. */
+    /** The users of the devices which are not active anymore. */
     Set<UserId> usersOfInactive() {
         var result = new HashSet<UserId>();
         entries.forEach((id, participant) -> {
@@ -169,7 +169,7 @@ public final class ParticipantStore {
         return result;
     }
 
-    /** The users of the nodes which are being removed, or have left. */
+    /** The users of the devices which are being removed, or have left. */
     Set<UserId> usersOfRemovingAndLeft() {
         var result = new HashSet<UserId>();
         entries.forEach((id, participant) -> {
@@ -179,13 +179,13 @@ public final class ParticipantStore {
         return result;
     }
 
-    /** Whether there is an active node with another user. */
+    /** Whether there is an active device with another user. */
     boolean hasOtherUsers(UserId user) {
         return active().stream()
                 .anyMatch(participant -> users(participant).stream().anyMatch(other -> !other.equals(user)));
     }
 
-    /** The users of the nodes being removed. */
+    /** The users of the devices being removed. */
     Set<UserId> usersOfRemoving() {
         return removing().stream().flatMap(participant -> users(participant).stream()).collect(Collectors.toSet());
     }
@@ -196,8 +196,8 @@ public final class ParticipantStore {
     }
 
     /**
-     * The nodes of which operations can still arrive, and which can have added
-     * nodes the local one does not know yet: the active ones and those being
+     * The devices of which operations can still arrive, and which can have added
+     * devices the local one does not know yet: the active ones and those being
      * removed.
      */
     List<ParticipantId> awaited() {
@@ -243,7 +243,7 @@ public final class ParticipantStore {
         return entries.contains(id);
     }
 
-    /** The nodes shown to the user, the local one first. */
+    /** The devices shown to the user, the local one first. */
     List<Participant> list(ParticipantId self) {
         var result = new ArrayList<Participant>();
         entries.forEach((id, participant) -> {
@@ -258,7 +258,7 @@ public final class ParticipantStore {
         return result;
     }
 
-    /** Whether a node has not acknowledged all changes. */
+    /** Whether a device has not acknowledged all changes. */
     private boolean isMissingAcknowledgment(ParticipantId id) {
         for (var entry : entries) {
             if (!entry.key.equals(id) && entry.value.getLastChangeClock() > acknowledged(id, entry.key))
@@ -268,7 +268,7 @@ public final class ParticipantStore {
     }
 
     /**
-     * The clock values of the last operation of each node which has authored any.
+     * The clock values of the last operation of each device which has authored any.
      */
     Map<ParticipantId, Long> lastClocks() {
         var result = new HashMap<ParticipantId, Long>();
@@ -280,7 +280,7 @@ public final class ParticipantStore {
     }
 
     /**
-     * The clock value up to which a node has acknowledged the operations of an
+     * The clock value up to which a device has acknowledged the operations of an
      * author, 0 if there is no acknowledgment.
      */
     public long acknowledged(ParticipantId participant, ParticipantId author) {
@@ -327,10 +327,10 @@ public final class ParticipantStore {
     }
 
     /**
-     * The clock value up to which all awaited nodes have acknowledged the
+     * The clock value up to which all awaited devices have acknowledged the
      * operations
-     * of an author, not considering the author and the local node.
-     * {@link Long#MAX_VALUE} if there are no other nodes.
+     * of an author, not considering the author and the local device.
+     * {@link Long#MAX_VALUE} if there are no other devices.
      */
     long acknowledgedByOthers(ParticipantId author, ParticipantId self) {
         return awaited().stream().filter(participant -> !participant.equals(author) && !participant.equals(self))
@@ -342,13 +342,13 @@ public final class ParticipantStore {
     // ------------------------------------------------------------------
 
     /** @throws IllegalArgumentException if the name is too long */
-    static CommonOperationProto participantAddOperation(ParticipantId participant, String nodeName, UserId user) {
-        Objects.requireNonNull(nodeName, "nodeName");
-        if (!isValidName(nodeName))
-            throw new IllegalArgumentException("The node name is too long");
+    static CommonOperationProto participantAddOperation(ParticipantId participant, String deviceName, UserId user) {
+        Objects.requireNonNull(deviceName, "deviceName");
+        if (!isValidName(deviceName))
+            throw new IllegalArgumentException("The device name is too long");
         return CommonOperationProto.newBuilder().setParticipantAdd(ParticipantAddOperationProto.newBuilder()
 
-                .setParticipantId(ByteString.copyFrom(participant.bytes())).setNodeName(nodeName)
+                .setParticipantId(ByteString.copyFrom(participant.bytes())).setDeviceName(deviceName)
                 .setUserId(user.toProto()))
                 .build();
     }
@@ -376,13 +376,13 @@ public final class ParticipantStore {
     }
 
     /** @throws IllegalArgumentException if the name is blank or too long */
-    static CommonOperationProto participantRenameOperation(ParticipantId participant, String nodeName) {
-        if (nodeName.isBlank())
-            throw new IllegalArgumentException("The node name is empty");
-        if (!isValidName(nodeName))
-            throw new IllegalArgumentException("The node name is too long");
+    static CommonOperationProto participantRenameOperation(ParticipantId participant, String deviceName) {
+        if (deviceName.isBlank())
+            throw new IllegalArgumentException("The device name is empty");
+        if (!isValidName(deviceName))
+            throw new IllegalArgumentException("The device name is too long");
         return CommonOperationProto.newBuilder().setParticipantRename(ParticipantRenameOperationProto.newBuilder()
-                .setParticipantId(ByteString.copyFrom(participant.bytes())).setNodeName(nodeName)).build();
+                .setParticipantId(ByteString.copyFrom(participant.bytes())).setDeviceName(deviceName)).build();
     }
 
     static boolean isValidName(String name) {
@@ -390,10 +390,10 @@ public final class ParticipantStore {
     }
 
     /**
-     * Whether the state contains operations of other nodes which are not
+     * Whether the state contains operations of other devices which are not
      * acknowledged by the given one, or it has not confirmed a removal.
      * Acknowledgments are not considered. Otherwise,
-     * the nodes would acknowledge each other's acknowledgments forever.
+     * the devices would acknowledge each other's acknowledgments forever.
      */
     boolean needsAcknowledgment(ParticipantId self) {
         ParticipantProto selfParticipant = entries.get(self);
@@ -409,7 +409,7 @@ public final class ParticipantStore {
 
     /**
      * The acknowledgment of all operations contained in the state, including the
-     * acknowledgments of other nodes.
+     * acknowledgments of other devices.
      */
     CommonOperationProto acknowledgeOperation(ParticipantId self, long timeMillis) {
         var clocks = new HashMap<ParticipantId, Long>();
@@ -448,12 +448,12 @@ public final class ParticipantStore {
             acknowledge(timestamp, operation.getAcknowledge());
         } else
             updated.setLastChangeClock(timestamp.counter());
-        // Nodes can leave concurrently. The last one keeps the data and remains active
+        // Devices can leave concurrently. The last one keeps the data and remains active
         if (operation != null && operation.hasParticipantLeave()
                 && active().stream().anyMatch(other -> !other.equals(author)))
             updated.setStatus(ParticipantStatusProto.PARTICIPANT_LEFT);
         entries.put(author, updated.build());
-        // otherwise, two nodes removing each other would both be removed
+        // otherwise, two devices removing each other would both be removed
         if (operation != null && operation.hasParticipantRemove() && isActive(participant))
             removeParticipant(timestamp, operation.getParticipantRemove());
         if (operation != null && operation.hasParticipantRename() && isActive(participant))
@@ -493,9 +493,9 @@ public final class ParticipantStore {
 
     /**
      * Has to be called when applying an operation after which a user may not access
-     * the unit anymore. The nodes of which this was the only user are removed. If
-     * the operation has been authored by one of them, that node has left: it still
-     * passes on the operation. There must be an active node with another user, see
+     * the unit anymore. The devices of which this was the only user are removed. If
+     * the operation has been authored by one of them, that device has left: it still
+     * passes on the operation. There must be an active device with another user, see
      * {@link #hasOtherUsers}.
      */
     void removeUser(TimestampP2P timestamp, UserId user) {
@@ -513,7 +513,7 @@ public final class ParticipantStore {
     }
 
     private void renameParticipant(ParticipantRenameOperationProto operation) {
-        String name = operation.getNodeName();
+        String name = operation.getDeviceName();
         if (name.isBlank() || !isValidName(name))
             return;
         ParticipantId renamed;
@@ -545,9 +545,9 @@ public final class ParticipantStore {
     }
 
     /**
-     * Completes the removal of nodes once all active nodes have confirmed it by an
-     * acknowledgment. From then on, a node does not exchange operations with the
-     * removed one. So no further operations of the removed node can reach the
+     * Completes the removal of devices once all active devices have confirmed it by an
+     * acknowledgment. From then on, a device does not exchange operations with the
+     * removed one. So no further operations of the removed device can reach the
      * active
      * ones, and whoever has all confirmations also has all operations which did.
      */
@@ -560,10 +560,10 @@ public final class ParticipantStore {
         }
     }
 
-    /** Whether a node has authored an acknowledgment after applying the removal. */
+    /** Whether a device has authored an acknowledgment after applying the removal. */
     private boolean hasConfirmed(ParticipantId id, ParticipantProto participant, ParticipantProto removing) {
         TimestampP2P removal = TimestampP2P.fromProto(removing.getRemovedBy());
-        // nodes do not acknowledge their own operations
+        // devices do not acknowledge their own operations
         return id.equals(removal.participantId()) ? participant.getAcknowledgeClock() > removal.counter()
                 : acknowledged(id, removal.participantId()) >= removal.counter();
     }
@@ -577,15 +577,15 @@ public final class ParticipantStore {
         } catch (IllegalArgumentException e) {
             return;
         }
-        // The node creating the unit adds itself, all others are added by an active
+        // The device creating the unit adds itself, all others are added by an active
         // one.
-        // If its node returns, it has to join as a new participant
+        // If its device returns, it has to join as a new participant
         boolean first = added.equals(author) && !entries.iterator().hasNext();
-        if (!isValidName(operation.getNodeName()) || entries.contains(added)
+        if (!isValidName(operation.getDeviceName()) || entries.contains(added)
                 || !first && !isApplied(entries.get(author)))
             return;
         entries.put(added, ParticipantProto.newBuilder().setStatus(ParticipantStatusProto.PARTICIPANT_ACTIVE)
-                .setName(operation.getNodeName()).addUsers(user.toProto()).build());
+                .setName(operation.getDeviceName()).addUsers(user.toProto()).build());
     }
 
     private void acknowledge(TimestampP2P timestamp, AcknowledgeOperationProto operation) {
@@ -596,7 +596,7 @@ public final class ParticipantStore {
             return;
         }
         clocks.forEach((author, clock) -> {
-            // a node can only have received earlier operations
+            // a device can only have received earlier operations
             if (clock < timestamp.counter() && entries.contains(author)
                     && clock > acknowledged(timestamp.participantId(), author))
                 acknowledgments.put(new AcknowledgmentKey(timestamp.participantId(), author), clock);

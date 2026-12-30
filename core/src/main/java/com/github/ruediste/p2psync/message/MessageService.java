@@ -10,21 +10,21 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.function.Function;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.SendResult.Reason;
 import com.github.ruediste.p2psync.message.SendResult.Rejected;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
 
 /**
- * Sends the messages of the users of a node and saves their content to files,
+ * Sends the messages of the users of a device and saves their content to files,
  * see {@code doc/messages.md}. Drafts are written using {@link DraftService}.
- * None of the methods may be called while holding the node lock.
+ * None of the methods may be called while holding the device lock.
  *
  * <p>
  * Used by:
@@ -32,7 +32,7 @@ import com.google.protobuf.ByteString;
  * <li>{@link MessagesPage}, when the user sends a draft or saves an
  * attachment</li>
  * <li>{@link MessageDeliveryAppCtrl}, which listens to {@link #messageSent} to
- * deliver the message to other nodes. The controller is not known here.</li>
+ * deliver the message to other devices. The controller is not known here.</li>
  * </ul>
  * Uses:
  * <ul>
@@ -43,12 +43,12 @@ import com.google.protobuf.ByteString;
  * signed</li>
  * <li>{@link MessageSignatures} to sign the message</li>
  * <li>{@link MessageReceptionService} to hand over the message if the recipient
- * is a user of this node</li>
- * <li>{@link Node} for the node lock and the key of the sender</li>
+ * is a user of this device</li>
+ * <li>{@link Device} for the device lock and the key of the sender</li>
  * </ul>
  */
 public final class MessageService {
-    private final Node node;
+    private final Device device;
     private final PartialMessageService partialMessages;
     private final MessageReceptionService reception;
     /**
@@ -57,15 +57,15 @@ public final class MessageService {
      */
     final Event<Message> messageSent = new Event<>();
 
-    public MessageService(Node node, PartialMessageService partialMessages, MessageReceptionService reception) {
-        this.node = node;
+    public MessageService(Device device, PartialMessageService partialMessages, MessageReceptionService reception) {
+        this.device = device;
         this.partialMessages = partialMessages;
         this.reception = reception;
     }
 
     /**
      * Sends a draft, which is removed. The message gets the id of the draft. If the
-     * recipient is hosted on this node as well, the message is delivered
+     * recipient is hosted on this device as well, the message is delivered
      * immediately. Otherwise, or if that fails, it is delivered in the background
      * while the network is running.
      *
@@ -94,8 +94,8 @@ public final class MessageService {
      */
     private SendResult signAndSend(UserId sender, FullGuid draftId, MessageKey partial) {
         // the draft can be changed while it is being sent, so use a copy of the text
-        Draft draft = node.modifySilently(() -> {
-            MessageStore store = node.userSyncUnit(sender).messages;
+        Draft draft = device.modifySilently(() -> {
+            MessageStore store = device.userSyncUnit(sender).messages;
             Draft existing = store.drafts.get(draftId);
             if (existing != null)
                 store.drafts.copyText(draftId, partial);
@@ -116,12 +116,12 @@ public final class MessageService {
             return new Rejected(Reason.EMPTY);
 
         // the hashes of the text and the files are known from the draft
-        var userKey = node.hostedUserKeys(List.of(sender)).stream().findFirst()
+        var userKey = device.hostedUserKeys(List.of(sender)).stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("The sender has been removed"));
         ByteString operation = MessageStore.sendOperation(MessageSignatures.sign(object, userKey),
                 draft.attachments().stream().filter(attachment -> attachment.content() instanceof FileAttachment)
                         .map(DraftAttachment::id).toList());
-        return node.modify(() -> node.userSyncUnit(sender).messages.send(draftId, partial, operation));
+        return device.modify(() -> device.userSyncUnit(sender).messages.send(draftId, partial, operation));
     }
 
     private boolean isTextBlank(UserId sender, MessageKey partial, long length) {
@@ -164,15 +164,15 @@ public final class MessageService {
      */
     public void writeContent(UserId user, MessageBox box, MessageKey key, int part, OutputStream out)
             throws IOException {
-        long length = node.read(() -> node.userSyncUnit(user).messages.contentLength(box, key, part));
+        long length = device.read(() -> device.userSyncUnit(user).messages.contentLength(box, key, part));
         for (long pos = 0; pos < length; pos += PartialMessageService.CHUNK_SIZE) {
             long offset = pos;
-            out.write(node.read(() -> node.userSyncUnit(user).messages.readContent(box, key, part, offset,
+            out.write(device.read(() -> device.userSyncUnit(user).messages.readContent(box, key, part, offset,
                     PartialMessageService.CHUNK_SIZE)));
         }
     }
 
     private <T> T read(UserId owner, Function<MessageStore, T> reader) {
-        return node.read(() -> reader.apply(node.userSyncUnit(owner).messages));
+        return device.read(() -> reader.apply(device.userSyncUnit(owner).messages));
     }
 }

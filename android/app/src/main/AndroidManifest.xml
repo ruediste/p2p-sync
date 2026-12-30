@@ -4,9 +4,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <!-- finding other nodes using mDNS -->
+    <!-- finding other devices using mDNS -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <!-- required since Android 17 to connect to other nodes in the same network -->
+    <!-- required since Android 17 to connect to other devices in the same network -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -23,7 +23,7 @@
 
     <!--
     No backup and no transfer to another device: a restored copy of the database would be a
-    second node with the same identity.
+    second device with the same identity.
     -->
     <application
         android:name=".P2pSyncApp"

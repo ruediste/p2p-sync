@@ -40,13 +40,13 @@ class UserQrCodeTest {
     @Test
     void exportedUserIsScanned() {
         for (String label : new String[] { "", "Alice", "Zoë 日本", "x".repeat(400) }) {
-            var config = NodeUserConfigs.generate(label);
-            byte[] exported = NodeUserConfigs.serialize(config);
+            var config = DeviceUserConfigs.generate(label);
+            byte[] exported = DeviceUserConfigs.serialize(config);
             for (boolean rotated : new boolean[] { false, true }) {
                 var content = photograph(UserQrCode.create(exported), 5, rotated).orElseThrow();
                 byte[] scanned = UserQrCode.parse(content).orElseThrow();
                 assertArrayEquals(exported, scanned);
-                assertEquals(config, NodeUserConfigs.parse(scanned));
+                assertEquals(config, DeviceUserConfigs.parse(scanned));
             }
         }
     }
@@ -60,7 +60,7 @@ class UserQrCodeTest {
         assertEquals(Optional.empty(), UserQrCode.scan(new byte[200 * 200], 200, 200, 200));
         assertEquals(Optional.empty(), UserQrCode.parse("https://example.com"));
         assertEquals(Optional.empty(), UserQrCode.parse("p2psync-user:%%%"));
-        byte[] tooLong = NodeUserConfigs.serialize(NodeUserConfigs.generate("x".repeat(1000)));
+        byte[] tooLong = DeviceUserConfigs.serialize(DeviceUserConfigs.generate("x".repeat(1000)));
         assertThrows(IllegalArgumentException.class, () -> UserQrCode.create(tooLong));
     }
 }

@@ -4,9 +4,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.sync.DataPart;
 
 /** Helpers for tests with shared folders. */
@@ -15,10 +15,10 @@ public final class TestFolders {
     }
 
     /** Creates a folder and adds it to the list of the user. */
-    public static FullGuid create(Node node, UserId user, String label) {
-        return node.modify(() -> {
-            var unit = node.createFolder(user);
-            node.userSyncUnit(user).folders.set(unit.id, label);
+    public static FullGuid create(Device device, UserId user, String label) {
+        return device.modify(() -> {
+            var unit = device.createFolder(user);
+            device.userSyncUnit(user).folders.set(unit.id, label);
             return unit.id;
         });
     }

@@ -19,7 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.github.ruediste.p2psync.node.NetworkAppCtrl
+import com.github.ruediste.p2psync.device.NetworkAppCtrl
 import com.github.ruediste.p2psync.sync.SyncWindowRules
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.Settings
@@ -41,9 +41,9 @@ fun SyncScreen(padding: PaddingValues) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val requestPermissions = permissionRequest()
-    val state by nodeValue<SyncState?>(initial = null, poll = true) {
+    val state by deviceValue<SyncState?>(initial = null, poll = true) {
         val network = phone.network
-        SyncState(network.state(), network.problem(), node.network()?.peers()?.size ?: 0, phone.wifi.status.value,
+        SyncState(network.state(), network.problem(), device.network()?.peers()?.size ?: 0, phone.wifi.status.value,
             app.settings.syncInterval, SyncScheduler.nextWindow(app), SyncScheduler.canUseExactAlarms(app),
             SyncScheduler.isExemptFromBatteryOptimization(app), Notifications.arePermitted(app),
             WifiMonitor.hasPermission(app), app.settings.windows().take(10))
@@ -60,11 +60,11 @@ fun SyncScreen(padding: PaddingValues) {
                 current.wifi == WifiMonitor.Status.NOT_PERMITTED -> stringResource(R.string.network_not_permitted)
                 current.network == NetworkAppCtrl.State.FAILED -> current.problem.orEmpty()
                 current.network != NetworkAppCtrl.State.RUNNING -> stringResource(R.string.connecting)
-                current.peers == 0 -> stringResource(R.string.no_node_found)
-                else -> pluralStringResource(R.plurals.nodes_found, current.peers, current.peers)
+                current.peers == 0 -> stringResource(R.string.no_device_found)
+                else -> pluralStringResource(R.plurals.devices_found, current.peers, current.peers)
             })
             if (current.network == NetworkAppCtrl.State.RUNNING)
-                Button(onClick = { ui.run(R.string.action_failed) { ui.node.network()?.syncCtrl?.syncNow() } }) {
+                Button(onClick = { ui.run(R.string.action_failed) { ui.device.network()?.syncCtrl?.syncNow() } }) {
                     Text(stringResource(R.string.sync_now))
                 }
             SettingSwitch(stringResource(R.string.use_metered), ui.app.settings.useMeteredNetworks) {

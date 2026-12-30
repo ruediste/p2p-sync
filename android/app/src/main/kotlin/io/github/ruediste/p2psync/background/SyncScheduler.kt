@@ -87,7 +87,7 @@ object SyncScheduler {
 
     /** Why no window can be opened now, `null` if it can. */
     suspend fun obstacle(app: P2pSyncApp): String? {
-        val phone = app.awaitNode() ?: return app.getString(R.string.window_no_node)
+        val phone = app.awaitDevice() ?: return app.getString(R.string.window_no_device)
         if (app.getSystemService(PowerManager::class.java).isPowerSaveMode)
             return app.getString(R.string.window_battery_saver)
         phone.wifi.update()
@@ -104,7 +104,7 @@ object SyncScheduler {
         if (MainActivity.isVisible)
             return // the network is running already
         val obstacle = obstacle(app)
-        val phone = app.awaitNode()
+        val phone = app.awaitDevice()
         if (obstacle != null || phone == null) {
             val now = Instant.now()
             app.settings.addWindow(Settings.Window(now, now, 0, obstacle))

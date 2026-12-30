@@ -5,9 +5,9 @@ import java.util.Set;
 import com.github.ruediste.p2psync.identity.FullGuid;
 
 /**
- * Is told by the {@link SyncService} how retrieving the operations from a node
+ * Is told by the {@link SyncService} how retrieving the operations from a device
  * is going. All methods are called by the retrieving thread, without holding
- * the node lock.
+ * the device lock.
  */
 interface RetrievalObserver {
     /** Whether to end as soon as possible. */
@@ -22,7 +22,7 @@ interface RetrievalObserver {
     }
 
     /**
-     * @param units the units of this node with a user hosted by the other node,
+     * @param units the units of this device with a user hosted by the other device,
      *              which
      *              is therefore asked for them
      */

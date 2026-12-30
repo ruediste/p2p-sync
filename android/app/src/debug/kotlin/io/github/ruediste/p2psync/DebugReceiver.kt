@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Only part of debug builds, see doc/android.md.
- * - ADD_PEER: makes another node known, as emulators cannot find others using mDNS
+ * - ADD_PEER: makes another device known, as emulators cannot find others using mDNS
  * - OPEN_WINDOW: opens a sync window now, instead of waiting for the next one
  */
 class DebugReceiver : BroadcastReceiver() {
@@ -25,7 +25,7 @@ class DebugReceiver : BroadcastReceiver() {
         }
         val peer = PeerInfo(PeerId.fromBase58(intent.getStringExtra("id")), listOf(Multiaddr(intent.getStringExtra("address"))))
         app.scope.launch(Dispatchers.IO) {
-            val network = app.awaitNode()?.node?.network()
+            val network = app.awaitDevice()?.device?.network()
             Log.i(P2pSyncApp.TAG, "Adding a peer: ${network != null}")
             network?.peerFound(peer)
         }

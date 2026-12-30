@@ -8,7 +8,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 
 /**
  * Accesses the entries of a tree in serialized form, without knowing their
- * types. Used to transfer a tree to another node. Trees containing blobs are
+ * types. Used to transfer a tree to another device. Trees containing blobs are
  * accessed as {@link BlobPartMap}, so nothing depends on how the blobs are
  * stored. The entries of all other trees have the single part 0. In a
  * {@link FileTree}, the part of a segment is its data. The other trees must not
@@ -53,7 +53,7 @@ public abstract sealed class SerializedTree {
     public abstract byte[] read(byte[] key, int part, long offset, int length);
 
     /**
-     * Whether data received from another node can be written. Does not consider the
+     * Whether data received from another device can be written. Does not consider the
      * existing data.
      */
     public abstract boolean canWrite(byte[] key, int part, long offset, byte[] data, boolean lastOfPart);

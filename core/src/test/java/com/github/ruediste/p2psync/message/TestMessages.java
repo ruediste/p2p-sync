@@ -6,12 +6,12 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.folder.FolderInvite;
 import com.github.ruediste.p2psync.folder.FolderRole;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
@@ -29,22 +29,22 @@ public final class TestMessages {
                 new FolderInvite(UserSyncUnit.syncUnitId(user), label, FolderRole.WRITER, Set.of(user)));
     }
 
-    public static Message send(Node node, UserId sender, UserId recipient, String text) {
-        return send(node, sender, recipient, text, List.of());
+    public static Message send(Device device, UserId sender, UserId recipient, String text) {
+        return send(device, sender, recipient, text, List.of());
     }
 
-    public static Message send(Node node, UserId sender, UserId recipient, String text, List<Path> files,
+    public static Message send(Device device, UserId sender, UserId recipient, String text, List<Path> files,
             InviteAttachment... invites) {
-        FullGuid draftId = node.drafts.create(sender, recipient, text);
+        FullGuid draftId = device.drafts.create(sender, recipient, text);
         for (Path file : files)
-            node.drafts.addFile(sender, draftId, file);
+            device.drafts.addFile(sender, draftId, file);
         for (InviteAttachment invite : invites)
-            node.modify(() -> node.userSyncUnit(sender).messages.drafts.addAttachment(draftId, invite));
-        return send(node, sender, draftId);
+            device.modify(() -> device.userSyncUnit(sender).messages.drafts.addAttachment(draftId, invite));
+        return send(device, sender, draftId);
     }
 
     /** Sends a draft which is expected to be valid. */
-    public static Message send(Node node, UserId sender, FullGuid draftId) {
-        return assertInstanceOf(SendResult.Sent.class, node.messages.sendDraft(sender, draftId)).message();
+    public static Message send(Device device, UserId sender, FullGuid draftId) {
+        return assertInstanceOf(SendResult.Sent.class, device.messages.sendDraft(sender, draftId)).message();
     }
 }

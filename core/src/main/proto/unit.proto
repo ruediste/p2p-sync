@@ -19,7 +19,7 @@ message SignedOperationProto{
   UserPublicKeyProto userPublicKey = 3;
 }
 
-// State of an operation which was retrieved from another node and is not merged yet
+// State of an operation which was retrieved from another device and is not merged yet
 message OperationReceiveStateProto {
 	// whether the operation is complete and verified; the position is not set in this case
   bool ready = 1;
@@ -50,7 +50,7 @@ message CommonOperationProto {
 // The author does not take part in the unit anymore. Its last operation
 message ParticipantLeaveOperationProto {}
 
-// Removes the participant of a node which has been lost
+// Removes the participant of a device which has been lost
 message ParticipantRemoveOperationProto {
   bytes participantId = 1;
 }
@@ -58,15 +58,15 @@ message ParticipantRemoveOperationProto {
 // Changes the name of any participant
 message ParticipantRenameOperationProto {
   bytes  participantId = 1;
-  string nodeName      = 2; // not blank
+  string deviceName    = 2; // not blank
 }
 
 // Adds an active participant to the unit
 message ParticipantAddOperationProto {
   bytes  participantId = 1;
-  string nodeName      = 2; // shown to the user
-  // the first user of the node, who has been proven to the author of the operation. Not set
-  // in a request to join: there, the other node chooses one of the users proven
+  string deviceName    = 2; // shown to the user
+  // the first user of the device, who has been proven to the author of the operation. Not set
+  // in a request to join: there, the other device chooses one of the users proven
   UserIdProto userId = 3;
 }
 
@@ -94,23 +94,23 @@ message AuthorClockProto {
 enum ParticipantStatusProto {
   PARTICIPANT_STATUS_UNSPECIFIED = 0;
   PARTICIPANT_ACTIVE             = 1;
-  PARTICIPANT_REMOVED            = 2; // removed by another node
+  PARTICIPANT_REMOVED            = 2; // removed by another device
   PARTICIPANT_LEFT               = 3;
-  // removed, but not all active nodes have confirmed it yet
+  // removed, but not all active devices have confirmed it yet
   PARTICIPANT_REMOVING           = 4;
 }
 
-// Stored in a unit which the users of this node may not access anymore. Not sent to
-// other nodes
+// Stored in a unit which the users of this device may not access anymore. Not sent to
+// other devices
 message ExclusionProto {
   bool excluded = 1;
-  // the operation which removed this node, if another one has reported it
+  // the operation which removed this device, if another one has reported it
   optional P2PTimestampProto removedBy = 2;
   // the removal cannot be canceled anymore. Only the current state is kept
   bool completed = 3;
-  // this node has made changes which have no effect on the others
+  // this device has made changes which have no effect on the others
   bool unpublishedChanges = 4;
-  // a user of this node may access the unit again
+  // a user of this device may access the unit again
   bool accessRestored = 5;
   // the user agreed to lose the unpublished changes
   bool replacementConfirmed = 6;
@@ -128,9 +128,9 @@ message ParticipantProto {
   int64 acknowledgedAtMillis = 5;
   // the clock value of its last acknowledgment, 0 if there is none
   uint64 acknowledgeClock = 6;
-  // the operation which removed the node
+  // the operation which removed the device
   optional P2PTimestampProto removedBy = 7;
-  // The users of the node who take part in the unit. If a node is not active anymore, the
+  // The users of the device who take part in the unit. If a device is not active anymore, the
   // last ones
   repeated UserIdProto users = 8;
 }

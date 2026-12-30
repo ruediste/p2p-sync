@@ -1,22 +1,22 @@
 # Shared Folders
 
-A shared folder is a directory tree which is synchronized between the nodes of its members. Each shared folder is a separate sync unit of the type `SHARED_FOLDER` (see [Core Concepts](core-concepts.md)), with its own operation history and current state. Users work with the files through a FUSE mount or the folders page, also while the node is offline. Changes are exchanged with the other nodes once they can be reached.
+A shared folder is a directory tree which is synchronized between the devices of its members. Each shared folder is a separate sync unit of the type `SHARED_FOLDER` (see [Core Concepts](core-concepts.md)), with its own operation history and current state. Users work with the files through a FUSE mount or the folders page, also while the device is offline. Changes are exchanged with the other devices once they can be reached.
 
 This document describes how users access the files, who may do what, how concurrent changes are merged, and how the files and the operations are stored. The underlying B-trees and blocks are described in [Data Storage](data-storage.md).
 
 ## Folders of a User
 
-Each user has a list of folders. It is part of the [`USER` sync unit](core-concepts.md#user-syncunits), so all nodes of the user know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this user (`FolderListStore`).
+Each user has a list of folders. It is part of the [`USER` sync unit](core-concepts.md#user-syncunits), so all devices of the user know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this user (`FolderListStore`).
 
-Not every node has to download all folders. A local setting of the node, which is not replicated, defines whether it downloads all folders of its users or only the selected ones. When changing from all to selected, those downloaded so far are selected, so nothing is removed. A folder created or accepted on a node is always selected there.
+Not every device has to download all folders. A local setting of the device, which is not replicated, defines whether it downloads all folders of its users or only the selected ones. When changing from all to selected, those downloaded so far are selected, so nothing is removed. A folder created or accepted on a device is always selected there.
 
-The node compares the lists and the setting with the folders it has, and joins or [leaves](core-concepts.md#leaving) units accordingly (`FolderService.update`):
+The device compares the lists and the setting with the folders it has, and joins or [leaves](core-concepts.md#leaving) units accordingly (`FolderService.update`):
 
-- If a folder is not selected anymore, the node leaves the unit. Its data is removed once another node has received the last changes. If no other node has the folder, the user is warned that the files are lost.
+- If a folder is not selected anymore, the device leaves the unit. Its data is removed once another device has received the last changes. If no other device has the folder, the user is warned that the files are lost.
 - Removing a folder from the list also ends the membership of the user. If there is no other member, the folder is deleted.
-- If a user is removed from a node, the node leaves the folders no other user of the node takes part in.
+- If a user is removed from a device, the device leaves the folders no other user of the device takes part in.
 
-A node stores each folder once, also if several of its users are members.
+A device stores each folder once, also if several of its users are members.
 
 ## Members and Roles
 
@@ -28,37 +28,37 @@ The members and their roles are part of the state of the folder (`FolderMemberSt
 | Writer  | yes        | yes          |                |
 | Manager | yes        | yes          | yes            |
 
-The user who creates the folder is its first manager. The user id is contained in the id of the sync unit, so every node knows it without trusting anybody. Everybody can end their own membership. There is always at least one manager: an operation removing the last one, or giving them another role, has no effect.
+The user who creates the folder is its first manager. The user id is contained in the id of the sync unit, so every device knows it without trusting anybody. Everybody can end their own membership. There is always at least one manager: an operation removing the last one, or giving them another role, has no effect.
 
-Every member is technically able to author any operation. Therefore, each node checks the role of the user when applying an operation, and ignores the operation if the role does not allow it. As all nodes apply the operations in the same order, they arrive at the same result. The role at this position of the order counts: if a member loses the role of a writer, changes made concurrently can turn out to have no effect.
+Every member is technically able to author any operation. Therefore, each device checks the role of the user when applying an operation, and ignores the operation if the role does not allow it. As all devices apply the operations in the same order, they arrive at the same result. The role at this position of the order counts: if a member loses the role of a writer, changes made concurrently can turn out to have no effect.
 
 ### Inviting
 
-A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `FolderInvite` attachment. It contains the id, the label and the role, and up to 20 members including the sender. After accepting the invitation, the folder is added to the list of the user, and the nodes of the user join it.
+A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `FolderInvite` attachment. It contains the id, the label and the role, and up to 20 members including the sender. After accepting the invitation, the folder is added to the list of the user, and the devices of the user join it.
 
-A node which joins does not know the members yet. It retrieves the folder from any node which proves to host one of the members listed in the invitation. Thus joining also works if the sender is offline. Other contacts are not asked, as they should not learn about the folder.
+A device which joins does not know the members yet. It retrieves the folder from any device which proves to host one of the members listed in the invitation. Thus joining also works if the sender is offline. Other contacts are not asked, as they should not learn about the folder.
 
 ### Removing a Member
 
-Removing a member removes the user from all nodes. Nodes without any other member are removed from the unit too, as described in [Removing Lost Nodes](core-concepts.md#removing-lost-nodes), see [Excluded Nodes](core-concepts.md#excluded-nodes).
+Removing a member removes the user from all devices. Devices without any other member are removed from the unit too, as described in [Removing Lost Devices](core-concepts.md#removing-lost-devices), see [Excluded Devices](core-concepts.md#excluded-devices).
 
-The files on the nodes of the removed member cannot be taken away. They remain there and can be read, but not changed. The copy does not receive any further changes. Once all other nodes have confirmed the removal, only the current state of the files is kept, without the operations.
+The files on the devices of the removed member cannot be taken away. They remain there and can be read, but not changed. The copy does not receive any further changes. Once all other devices have confirmed the removal, only the current state of the files is kept, without the operations.
 
-If the user is invited again, the node joins again and replaces the copy with the current files. Changes nobody has received, usually because the node was offline when the user was removed, are lost. Therefore, the user is asked first, either when accepting the invitation or on the folders page, and can export the files before. A copy without such changes is replaced without asking.
+If the user is invited again, the device joins again and replaces the copy with the current files. Changes nobody has received, usually because the device was offline when the user was removed, are lost. Therefore, the user is asked first, either when accepting the invitation or on the folders page, and can export the files before. A copy without such changes is replaced without asking.
 
-The same applies if only the node has been removed, but not the user, and if a node was offline during both the removal and the new invitation. The question is then shown on the folders page, see [Returning Nodes](core-concepts.md#returning-nodes).
+The same applies if only the device has been removed, but not the user, and if a device was offline during both the removal and the new invitation. The question is then shown on the folders page, see [Returning Devices](core-concepts.md#returning-devices).
 
-If two managers remove each other concurrently, the earlier operation wins. A removal has no effect if no active node of another member would remain, as the files would be lost.
+If two managers remove each other concurrently, the earlier operation wins. A removal has no effect if no active device of another member would remain, as the files would be lost.
 
 ## Access via FUSE
 
-Users access the files through a FUSE mount provided by the node, if enabled on the folders page. There is one mount per node. It contains a directory for each user, with the folders of this user inside: `<mount>/<user>/<folder>/...`. The user directory determines on whose behalf changes are made, and with which role. If several users of the node are members of a folder, it is visible in each of their directories.
+Users access the files through a FUSE mount provided by the device, if enabled on the folders page. There is one mount per device. It contains a directory for each user, with the folders of this user inside: `<mount>/<user>/<folder>/...`. The user directory determines on whose behalf changes are made, and with which role. If several users of the device are members of a folder, it is visible in each of their directories.
 
-- **Single copy.** The files are stored in the `node.db` only. They are not additionally kept in a regular directory on disk, and can only be accessed by other applications while mounted.
+- **Single copy.** The files are stored in the `device.db` only. They are not additionally kept in a regular directory on disk, and can only be accessed by other applications while mounted.
 - **No change detection.** All local changes pass through the mount and are recorded directly as operations. There is no need to watch or scan a directory.
 - **Random access.** Applications read and write arbitrary ranges of a file. A request only touches the affected blocks, and never loads the whole file into memory.
-- **Locking.** Handling a request acquires the node lock when accessing the node state (see [Node State Locking](core-concepts.md#node-state-locking)). It does not wait for the network.
-- **Errors.** If the node is blocked because of an error, requests return an I/O error. In the directory of a reader, changes are refused with "permission denied".
+- **Locking.** Handling a request acquires the device lock when accessing the device state (see [Device State Locking](core-concepts.md#device-state-locking)). It does not wait for the network.
+- **Errors.** If the device is blocked because of an error, requests return an I/O error. In the directory of a reader, changes are refused with "permission denied".
 
 The mount uses `libfuse3` directly, by the foreign function API of Java (`FuseMount` in the package `fuse`). No other library is needed. Java has to be started with `--enable-native-access=ALL-UNNAMED` to avoid a warning. This has only been tested on Linux with the x86-64 architecture. If FUSE is not available, files can still be imported and exported on the folders page. The remains of a mount after a crash are unmounted at the next start.
 
@@ -68,24 +68,24 @@ The mount uses `libfuse3` directly, by the foreign function API of Java (`FuseMo
 
 Applications split writes into many small requests. An operation for each of them would be too expensive. Therefore, the changes of an open file are collected outside of the replicated state (`FileChange`), shared by all applications which have the file open:
 
-- Adjacent data is combined in memory up to 2 MiB, the size of an external extent block, and then written to the `node.db`. This also happens if nothing was written for a second. The hash of the data is calculated at the same time.
+- Adjacent data is combined in memory up to 2 MiB, the size of an external extent block, and then written to the `device.db`. This also happens if nothing was written for a second. The hash of the data is calculated at the same time.
 - The collected data is only appended to. A write which continues the last range extends it, any other one adds a range, also when overwriting data collected before. Later ranges replace earlier ones. Overwritten data is therefore stored and transferred as well.
 - A single `WRITE` operation is recorded on `fsync`, and when an application closes a file it has opened for writing. The operation takes over the collected data without copying or reading it, whatever its size.
 - There are cases with more than one operation: if a file is truncated after data has been collected, or if there are more than 10000 ranges.
 
-Until then, applications on the same node already see the changes, but other nodes do not. If the node terminates before, the changes which have not been recorded are lost, as with other file systems.
+Until then, applications on the same device already see the changes, but other devices do not. If the device terminates before, the changes which have not been recorded are lost, as with other file systems.
 
-Many applications save a file by writing a temporary file and renaming it to the existing name. In this case, the existing file keeps its id and takes over the content. Otherwise, saving a file on two nodes concurrently would result in two files.
+Many applications save a file by writing a temporary file and renaming it to the existing name. In this case, the existing file keeps its id and takes over the content. Otherwise, saving a file on two devices concurrently would result in two files.
 
-### Changes of Other Nodes
+### Changes of Other Devices
 
-Changes received from other nodes are visible at once, also in files which are open. The kernel is notified, so it does not show outdated content. Changes collected for an open file remain and are recorded as the later ones.
+Changes received from other devices are visible at once, also in files which are open. The kernel is notified, so it does not show outdated content. Changes collected for an open file remain and are recorded as the later ones.
 
 If a file is deleted or replaced while an application has it open, this application gets an error when continuing to use it. This differs from other file systems, where the previous content remains accessible until the file is closed.
 
 ## Concurrent Changes
 
-All changes are operations, which are totally ordered by their Lamport timestamp and applied in this order on each node, see [Distributed Clocks and Ordering](core-concepts.md#distributed-clocks-and-ordering). When all nodes have received all operations, they arrive at the same state. An operation which cannot be performed at its position in the order has no effect.
+All changes are operations, which are totally ordered by their Lamport timestamp and applied in this order on each device, see [Distributed Clocks and Ordering](core-concepts.md#distributed-clocks-and-ordering). When all devices have received all operations, they arrive at the same state. An operation which cannot be performed at its position in the order has no effect.
 
 - **The last write wins.** Each write replaces the ranges it contains. Most applications write the whole file when saving, so the later version replaces the earlier one completely. No copy of the earlier version is kept. If only parts of a file are written concurrently, the result contains the parts of both.
 - **Deleting wins.** Operations on a file or directory which does not exist anymore have no effect. Deleting a directory also deletes what others have added to it concurrently. Changes made concurrently to a deletion are lost, also if they are later.
@@ -93,7 +93,7 @@ All changes are operations, which are totally ordered by their Lamport timestamp
 - **Cycles.** Moving a directory into itself or into one of its descendants has no effect.
 - **Missing target.** Moving something into a directory which has been deleted has no effect, so it stays where it is.
 
-The modification time of a file or directory is part of the operation changing it. Otherwise, it would differ between the nodes, and change each time operations are applied again. The times are those of the clock of the author.
+The modification time of a file or directory is part of the operation changing it. Otherwise, it would differ between the devices, and change each time operations are applied again. The times are those of the clock of the author.
 
 ## Storage
 
@@ -194,30 +194,30 @@ The operations are stored in the operation list, see [Operation Storage and Sync
 
 In addition, there are the [operations changing the participants](core-concepts.md#participants-of-a-unit).
 
-- As operations are exchanged between nodes, they contain full GUIDs. These are mapped to short GUIDs when an operation is applied.
+- As operations are exchanged between devices, they contain full GUIDs. These are mapped to short GUIDs when an operation is applied.
 - A `move` contains the file which had the new name, if there was one. If it still exists when applying the operation, it takes over the content of the moved file, see [Writing](#writing).
 - Applying a `create` or `write` references the data of the operation instead of copying it. Its cost depends on the number of ranges, but hardly on the size of the data.
 - Symbolic links, hard links, owners and permissions other than the executable flag are not supported.
 
 ### Joining
 
-The whole tree is transferred to a node which joins, including the content of the files. The transfer uses the format of `SerializedTree.Files`, which does not depend on the location of the blocks, and preserves holes. After receiving it, `StateCheck`s verify that each entry has a parent, that there are no cycles, and that names and sizes are consistent.
+The whole tree is transferred to a device which joins, including the content of the files. The transfer uses the format of `SerializedTree.Files`, which does not depend on the location of the blocks, and preserves holes. After receiving it, `StateCheck`s verify that each entry has a parent, that there are no cycles, and that names and sizes are consistent.
 
 ### Performance
 
-Measured in December 2026 with two nodes on the same computer, connected by the loopback interface, and 1 GB of heap.
+Measured in December 2026 with two devices on the same computer, connected by the loopback interface, and 1 GB of heap.
 
-| Case                                                            | Result                                          |
-| --------------------------------------------------------------- | ----------------------------------------------- |
-| Importing files of 1 GiB                                        | about 290 MB/s                                  |
-| Joining a folder with 6 GiB                                     | 53 s, about 120 MB/s                            |
-| Space for 6 GiB                                                 | 6.2 GB on both nodes                            |
-| Creating 100000 files of 2 KB, 50 per transaction               | 390 s                                           |
-| Creating 200 files, one per transaction                         | 6 to 8 ms per file                              |
-| Listing 1000 entries in the folder with 100000 files            | 70 ms                                           |
-| Joining the folder with 100000 files                            | 100 s                                           |
-| Space for 100000 files of 2 KB                                  | 0.9 GB on the author, 0.4 GB on the joined node |
-| Exchanging 10000 changes made offline on each of two nodes      | 45 s in a small folder                          |
-| Merging them, in the folder with 100000 files                   | 34 s, others wait at most 2 s for the node lock |
+| Case                                                         | Result                                            |
+| ------------------------------------------------------------ | ------------------------------------------------- |
+| Importing files of 1 GiB                                     | about 290 MB/s                                    |
+| Joining a folder with 6 GiB                                  | 53 s, about 120 MB/s                              |
+| Space for 6 GiB                                              | 6.2 GB on both devices                            |
+| Creating 100000 files of 2 KB, 50 per transaction            | 390 s                                             |
+| Creating 200 files, one per transaction                      | 6 to 8 ms per file                                |
+| Listing 1000 entries in the folder with 100000 files         | 70 ms                                             |
+| Joining the folder with 100000 files                         | 100 s                                             |
+| Space for 100000 files of 2 KB                               | 0.9 GB on the author, 0.4 GB on the joined device |
+| Exchanging 10000 changes made offline on each of two devices | 45 s in a small folder                            |
+| Merging them, in the folder with 100000 files                | 34 s, others wait at most 2 s for the device lock |
 
 Large files are limited by the disk and the hash. The number of operations matters more than the amount of data. Merging earlier operations applies all later ones again, so the time depends on the number of changes made since, but hardly on the size of the folder.

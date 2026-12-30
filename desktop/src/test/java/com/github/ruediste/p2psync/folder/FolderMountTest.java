@@ -43,11 +43,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.fuse.FuseMount;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
@@ -60,8 +60,8 @@ class FolderMountTest {
     @TempDir
     Path tempDir;
 
-    private final List<Node> nodes = new ArrayList<>();
-    private Node node;
+    private final List<Device> devices = new ArrayList<>();
+    private Device device;
     private FolderMountAppCtrl folderMount;
     private UserId alice;
     private FullGuid folder;
@@ -71,10 +71,10 @@ class FolderMountTest {
     @BeforeEach
     void setUp() {
         assumeTrue(FuseMount.unavailableReason().isEmpty(), () -> FuseMount.unavailableReason().get());
-        node = start("node");
-        folderMount = new FolderMountAppCtrl(node);
-        alice = node.createUser("Alice");
-        folder = TestFolders.create(node, alice, "Documents");
+        device = start("device");
+        folderMount = new FolderMountAppCtrl(device);
+        alice = device.createUser("Alice");
+        folder = TestFolders.create(device, alice, "Documents");
         mount();
     }
 
@@ -84,37 +84,37 @@ class FolderMountTest {
         root = tempDir.resolve("mount/Alice/Documents");
     }
 
-    private Node start(String name) {
-        var result = new Node();
-        nodes.add(result);
+    private Device start(String name) {
+        var result = new Device();
+        devices.add(result);
         result.start(tempDir.resolve(name + ".db").toString());
         return result;
     }
 
     @AfterEach
     void tearDown() {
-        for (Node closing : nodes) {
+        for (Device closing : devices) {
             assertNull(closing.blockedBy());
             closing.close();
             var storage = new DataStorage();
-            TestNodes.registerRoots(storage);
+            TestDevices.registerRoots(storage);
             var report = StorageCheck.check(storage, tempDir.resolve(
-                    closing == node ? "node.db" : "other.db").toString());
+                    closing == device ? "device.db" : "other.db").toString());
             assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
         }
         assertFalse(root != null && Files.exists(root));
     }
 
-    private SharedFolderSyncUnit unit(Node of) {
+    private SharedFolderSyncUnit unit(Device of) {
         return (SharedFolderSyncUnit) of.findAnyUnit(folder);
     }
 
     private FolderEntry entry(String name) {
-        return node.read(() -> unit(node).files.lookup(FolderStore.ROOT, name));
+        return device.read(() -> unit(device).files.lookup(FolderStore.ROOT, name));
     }
 
     private int operationCount() {
-        return node.read(() -> TestSyncUnits.operations(unit(node)).size());
+        return device.read(() -> TestSyncUnits.operations(unit(device)).size());
     }
 
     private static byte[] random(int seed, int length) {
@@ -181,9 +181,9 @@ class FolderMountTest {
     @Test
     @Tag("integration") // takes longer than a second
     void largeDirectoryIsListed() throws Exception {
-        node.modify(() -> {
+        device.modify(() -> {
             for (int i = 0; i < 300; i++)
-                unit(node).files.createDirectory(alice, FolderStore.ROOT, "directory with a long name " + i);
+                unit(device).files.createDirectory(alice, FolderStore.ROOT, "directory with a long name " + i);
         });
         assertEquals(300, new HashSet<>(names(root)).size());
         var inodes = inodes();
@@ -286,7 +286,7 @@ class FolderMountTest {
         Path source = Files.write(tempDir.resolve("source"), content);
         int before = operationCount();
         var commits = new AtomicInteger();
-        TestNodes.failCommits(node, () -> {
+        TestDevices.failCommits(device, () -> {
             commits.incrementAndGet();
             return false;
         });
@@ -296,8 +296,8 @@ class FolderMountTest {
         // pause
         assertTrue(commits.get() < 60, commits + " transactions");
         assertEquals(-1, Files.mismatch(source, root.resolve("copy")));
-        assertTrue(node.read(() -> TestSyncUnits.isValid(unit(node),
-                TestSyncUnits.operations(unit(node)).getLast())));
+        assertTrue(device.read(() -> TestSyncUnits.isValid(unit(device),
+                TestSyncUnits.operations(unit(device)).getLast())));
     }
 
     /**
@@ -371,17 +371,17 @@ class FolderMountTest {
     }
 
     /**
-     * Takes part in a folder with two users of the node, one of them only reads it.
+     * Takes part in a folder with two users of the device, one of them only reads it.
      * Verifies that both see it with the name they have given it, and that it can
      * be
      * changed in the directory of the writer only.
      */
     @Test
     void readerCannotChange() throws Exception {
-        var bob = node.createUser("Bob");
-        node.modify(() -> {
-            unit(node).setMember(alice, bob, FolderRole.READER);
-            node.userSyncUnit(bob).folders.set(folder, "From Alice");
+        var bob = device.createUser("Bob");
+        device.modify(() -> {
+            unit(device).setMember(alice, bob, FolderRole.READER);
+            device.userSyncUnit(bob).folders.set(folder, "From Alice");
         });
         Files.writeString(root.resolve("file"), "content");
         Path other = tempDir.resolve("mount/Bob/From Alice");
@@ -393,19 +393,19 @@ class FolderMountTest {
         assertThrows(AccessDeniedException.class, () -> Files.createDirectory(other.resolve("new")));
     }
 
-    /** Adds a second node of alice which has the folder. */
-    private Node startOther() {
+    /** Adds a second device of alice which has the folder. */
+    private Device startOther() {
         var other = start("other");
-        TestNodes.importAndJoin(other, node.exportUserKeyPair(alice), node);
+        TestDevices.importAndJoin(other, device.exportUserKeyPair(alice), device);
         other.modify(() -> other.joinFolder(folder));
-        node.modify(() -> unit(node).addParticipant(unit(other).participantId, "other", alice));
-        assertTrue(other.modify(() -> TestSyncUnits.transferSnapshot(unit(node), unit(other))));
-        sync(node, other);
+        device.modify(() -> unit(device).addParticipant(unit(other).participantId, "other", alice));
+        assertTrue(other.modify(() -> TestSyncUnits.transferSnapshot(unit(device), unit(other))));
+        sync(device, other);
         other.modify(() -> unit(other).completeJoining());
         return other;
     }
 
-    private void sync(Node source, Node target) {
+    private void sync(Device source, Device target) {
         target.modify(() -> source.read(() -> TestSyncUnits.transfer(unit(source), unit(target), Integer.MAX_VALUE)));
         target.modify(() -> TestSyncUnits.merge(unit(target)));
     }
@@ -419,13 +419,13 @@ class FolderMountTest {
     }
 
     /**
-     * Changes a file on another node while it is open. Verifies that the reader
+     * Changes a file on another device while it is open. Verifies that the reader
      * gets
      * the new content, and an error after the file has been deleted.
      */
     @Test
     @Tag("integration") // takes longer than a second
-    void changesOfOtherNodesAreVisible() throws Exception {
+    void changesOfOtherDevicesAreVisible() throws Exception {
         Path file = Files.writeString(root.resolve("file"), "one");
         var id = entry("file").id();
         var other = startOther();
@@ -433,10 +433,10 @@ class FolderMountTest {
             assertEquals("one", read(channel));
             other.modify(() -> TestFolders.write(unit(other), alice, id, 0L, List.of(new FileRange(0, 5)),
                     "three".getBytes()));
-            sync(other, node);
+            sync(other, device);
             waitFor(() -> read(channel).equals("three"));
             other.modify(() -> unit(other).files.delete(alice, id));
-            sync(other, node);
+            sync(other, device);
             assertThrows(IOException.class, () -> {
                 channel.write(ByteBuffer.wrap("lost".getBytes()), 0);
                 channel.force(true);
@@ -455,9 +455,9 @@ class FolderMountTest {
     }
 
     /**
-     * Edits files in the mount while the operations of another node are merged,
+     * Edits files in the mount while the operations of another device are merged,
      * which change files as well. Verifies that nothing written is lost, and that
-     * both nodes have the same state afterwards.
+     * both devices have the same state afterwards.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -478,16 +478,16 @@ class FolderMountTest {
                 String name = "remote" + i;
                 other.modify(() -> TestFolders.createFile(unit(other), alice, FolderStore.ROOT, name,
                         random(1, 5000)));
-                sync(other, node);
-                sync(node, other);
+                sync(other, device);
+                sync(device, other);
             }
             editing.get();
         }
         for (int round = 0; round < 2; round++) {
-            sync(other, node);
-            sync(node, other);
+            sync(other, device);
+            sync(device, other);
         }
-        assertEquals(node.read(() -> TestFolders.describe(unit(node))),
+        assertEquals(device.read(() -> TestFolders.describe(unit(device))),
                 other.read(() -> TestFolders.describe(unit(other))));
         for (int i = 280; i < 300; i++) {
             Path file = root.resolve(i % 7 == 0 ? "moved" + i : "local" + i % 20);
@@ -552,10 +552,10 @@ class FolderMountTest {
 
     /** The process killed by {@link #remainsOfCrashAreUnmounted()}. */
     public static void main(String[] args) throws InterruptedException {
-        var node = new Node();
-        node.start(args[0]);
-        node.createUser("Bob");
-        new FolderMountAppCtrl(node).configure(Path.of(args[1]));
+        var device = new Device();
+        device.start(args[0]);
+        device.createUser("Bob");
+        new FolderMountAppCtrl(device).configure(Path.of(args[1]));
         Thread.sleep(60_000);
     }
 }

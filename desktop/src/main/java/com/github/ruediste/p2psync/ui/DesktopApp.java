@@ -42,25 +42,25 @@ import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.contact.ContactsPage;
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.OverviewPage;
 import com.github.ruediste.p2psync.folder.FolderMountAppCtrl;
 import com.github.ruediste.p2psync.folder.FoldersPage;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.MessagesPage;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.OverviewPage;
-import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.DeviceUserConfigs;
 import com.github.ruediste.p2psync.user.UserActions;
 import com.github.ruediste.p2psync.user.UsersPage;
 
 /**
  * Single-window desktop application: a sidebar with the current user and the
- * navigation on the left and the selected page on the right. While the node has
+ * navigation on the left and the selected page on the right. While the device has
  * no user, the setup page asks to create or import one and the navigation is
  * disabled.
  */
 public final class DesktopApp implements AutoCloseable {
     private final Runnable shutdown;
-    private final Node node;
+    private final Device device;
     /** Mounting the shared folders as a file system. */
     public final FolderMountAppCtrl folderMount;
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -81,10 +81,10 @@ public final class DesktopApp implements AutoCloseable {
     private volatile JFrame frame;
     private volatile TrayIcon trayIcon;
 
-    public DesktopApp(Node node, Runnable shutdown) {
-        this.node = Objects.requireNonNull(node);
+    public DesktopApp(Device device, Runnable shutdown) {
+        this.device = Objects.requireNonNull(device);
         this.shutdown = Objects.requireNonNull(shutdown);
-        folderMount = new FolderMountAppCtrl(node);
+        folderMount = new FolderMountAppCtrl(device);
         statusLabel.setName("status");
     }
 
@@ -121,7 +121,7 @@ public final class DesktopApp implements AutoCloseable {
     }
 
     private JPanel buildContent() {
-        actions = new UserActions(node, this::frame, this::status, this::usersChanged);
+        actions = new UserActions(device, this::frame, this::status, this::usersChanged);
         addPage(new SetupPage(actions));
         addPage(new OverviewPage(actions, () -> showPage(UsersPage.NAME)));
         var messages = new MessagesPage(actions, this::unreadChanged);
@@ -133,7 +133,7 @@ public final class DesktopApp implements AutoCloseable {
         addPage(messages);
         var folders = new FoldersPage(actions, folderMount);
         addPage(folders);
-        node.changed.addListener(ignored -> {
+        device.changed.addListener(ignored -> {
             // several changes in a row only cause a single refresh
             if (refreshPending.compareAndSet(false, true))
                 SwingUtilities.invokeLater(() -> {
@@ -151,7 +151,7 @@ public final class DesktopApp implements AutoCloseable {
                 });
         });
         addPage(new UsersPage(actions));
-        node.blocked.addListener(ignored -> SwingUtilities.invokeLater(this::showBlocked));
+        device.blocked.addListener(ignored -> SwingUtilities.invokeLater(this::showBlocked));
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.PAPER);
@@ -167,7 +167,7 @@ public final class DesktopApp implements AutoCloseable {
     }
 
     private JLabel buildBlockedBanner() {
-        blockedBanner.setName("nodeBlocked");
+        blockedBanner.setName("deviceBlocked");
         blockedBanner.setOpaque(true);
         blockedBanner.setBackground(Theme.DANGER);
         blockedBanner.setForeground(Color.WHITE);
@@ -182,7 +182,7 @@ public final class DesktopApp implements AutoCloseable {
      * unsaved input can be copied, but nothing else can be done with it.
      */
     private void showBlocked() {
-        Throwable error = node.blockedBy();
+        Throwable error = device.blockedBy();
         String detail = error.getMessage() == null ? error.toString() : error.getMessage();
         blockedBanner.setText("<html><b>An error occurred, please restart p2p-sync.</b><br>"
                 + "Nothing can be changed or saved until then. Copy text you have not saved yet.<br>"
@@ -208,19 +208,19 @@ public final class DesktopApp implements AutoCloseable {
     }
 
     private List<UserId> users() {
-        return node.userConfigurations().stream().map(NodeUserConfigs::userId).toList();
+        return device.userConfigurations().stream().map(DeviceUserConfigs::userId).toList();
     }
 
     /** Refreshes all pages and leaves or enters the setup page as needed. */
     private void usersChanged() {
-        if (node.blockedBy() != null)
+        if (device.blockedBy() != null)
             return;
         shownUsers = users();
         pages.values().forEach(Page::refresh);
         var current = actions.currentUserConfiguration();
         currentUserButton.setText(current == null ? "No user" : UserActions.displayName(current));
         currentUserButton.setEnabled(current != null);
-        boolean hasUsers = !node.userConfigurations().isEmpty();
+        boolean hasUsers = !device.userConfigurations().isEmpty();
         navButtons.values().forEach(button -> button.setEnabled(hasUsers));
         if (!hasUsers)
             showPage(SetupPage.NAME);
@@ -345,7 +345,7 @@ public final class DesktopApp implements AutoCloseable {
         brand.setAlignmentX(Component.LEFT_ALIGNMENT);
         top.add(brand);
 
-        JLabel caption = new JLabel("Node");
+        JLabel caption = new JLabel("Device");
         caption.setFont(Theme.SMALL);
         caption.setForeground(Theme.MUTED_LIGHT);
         caption.setAlignmentX(Component.LEFT_ALIGNMENT);

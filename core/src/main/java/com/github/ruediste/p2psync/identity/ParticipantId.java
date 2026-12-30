@@ -9,15 +9,15 @@ import java.util.Objects;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 
 /**
- * Identifies a participant: a node taking part in a sync unit, from creating or
+ * Identifies a participant: a device taking part in a sync unit, from creating or
  * joining it until leaving or being removed. The participant which has created
  * an operation is its author. The id is part of the {@link TimestampP2P}s and
  * {@link FullGuid}s.
  *
  * <p>
- * In contrast to the {@link NodeId}, it is random and generated each time a
- * node creates or joins a sync unit. The counters of the unit are lost when it
- * is removed from a node. With the same id, the node would use the same
+ * In contrast to the {@link DeviceId}, it is random and generated each time a
+ * device creates or joins a sync unit. The counters of the unit are lost when it
+ * is removed from a device. With the same id, the device would use the same
  * timestamps and guids again after joining again.
  */
 public final class ParticipantId implements Comparable<ParticipantId> {

@@ -9,7 +9,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-import com.github.ruediste.p2psync.identity.NodeId;
+import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -24,8 +24,8 @@ public class UserProofsTest {
     private final PrivKey bobKey = PrivKey.generate(KeyType.ED25519);
     private final UserId bob = UserId.fromPublicKey(bobKey.publicKey());
 
-    private static NodeId randomNode() {
-        return NodeId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
+    private static DeviceId randomDevice() {
+        return DeviceId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
     }
 
     /**
@@ -37,15 +37,15 @@ public class UserProofsTest {
     void userProofIsBoundToItsContext() {
         byte[] channel = filled(1);
         byte[] nonce = filled(2);
-        NodeId verifier = randomNode();
-        NodeId prover = randomNode();
+        DeviceId verifier = randomDevice();
+        DeviceId prover = randomDevice();
         var proof = UserProofs.create(new Context(channel, verifier, prover, nonce), bobKey);
 
         assertEquals(bob, UserProofs.verify(new Context(channel, verifier, prover, nonce), proof));
         for (var context : List.of(
                 new Context(filled(3), verifier, prover, nonce),
-                new Context(channel, randomNode(), prover, nonce),
-                new Context(channel, verifier, randomNode(), nonce),
+                new Context(channel, randomDevice(), prover, nonce),
+                new Context(channel, verifier, randomDevice(), nonce),
                 new Context(channel, prover, verifier, nonce),
                 new Context(channel, verifier, prover, filled(3))))
             assertThrows(IllegalArgumentException.class, () -> UserProofs.verify(context, proof));
@@ -69,8 +69,8 @@ public class UserProofsTest {
     void userProofIsNotAValidOperation() {
         byte[] channel = filled(1);
         byte[] nonce = filled(2);
-        NodeId verifier = randomNode();
-        NodeId prover = randomNode();
+        DeviceId verifier = randomDevice();
+        DeviceId prover = randomDevice();
         var proof = UserProofs.create(new Context(channel, verifier, prover, nonce), bobKey);
         ByteString signed = ByteString.copyFromUtf8("p2p-sync:user-proof:v1:")
                 .concat(ByteString.copyFrom(channel)).concat(ByteString.copyFrom(verifier.bytes()))

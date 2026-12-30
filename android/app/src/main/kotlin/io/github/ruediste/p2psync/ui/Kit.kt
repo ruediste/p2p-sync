@@ -54,11 +54,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.github.ruediste.p2psync.identity.UserId
-import com.github.ruediste.p2psync.node.NodeBlockedException
-import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto
+import com.github.ruediste.p2psync.device.DeviceBlockedException
+import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto
 import com.github.ruediste.p2psync.user.UserSyncUnit
 import io.github.ruediste.p2psync.P2pSyncApp
-import io.github.ruediste.p2psync.PhoneNode
+import io.github.ruediste.p2psync.PhoneDevice
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.modifying
 import io.github.ruediste.p2psync.reading
@@ -91,8 +91,8 @@ fun P2pSyncTheme(content: @Composable () -> Unit) =
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
 
 /** What the screens need from the application. */
-class Ui(val app: P2pSyncApp, val phone: PhoneNode, val snackbars: SnackbarHostState) {
-    val node get() = phone.node
+class Ui(val app: P2pSyncApp, val phone: PhoneDevice, val snackbars: SnackbarHostState) {
+    val device get() = phone.device
 
     fun text(@StringRes id: Int, vararg arguments: Any): String = app.getString(id, *arguments)
 
@@ -114,7 +114,7 @@ class Ui(val app: P2pSyncApp, val phone: PhoneNode, val snackbars: SnackbarHostS
                 withContext(Dispatchers.IO) { action() }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: NodeBlockedException) {
+            } catch (e: DeviceBlockedException) {
                 return@launch // the user has to restart the app
             } catch (e: Exception) {
                 message(text(failure) + ": " + (e.message ?: e.toString()))
@@ -124,13 +124,13 @@ class Ui(val app: P2pSyncApp, val phone: PhoneNode, val snackbars: SnackbarHostS
         }
     }
 
-    fun <T> read(user: UserId, block: (UserSyncUnit) -> T): T = node.reading { block(node.userSyncUnit(user)) }
+    fun <T> read(user: UserId, block: (UserSyncUnit) -> T): T = device.reading { block(device.userSyncUnit(user)) }
 
-    fun <T> modify(user: UserId, block: (UserSyncUnit) -> T): T = node.modifying { block(node.userSyncUnit(user)) }
+    fun <T> modify(user: UserId, block: (UserSyncUnit) -> T): T = device.modifying { block(device.userSyncUnit(user)) }
 
     /** The selected user, or the first one. `null` if there is no user yet. */
     fun currentUser(): UserId? {
-        val users = node.localUsers().map { it.id() }
+        val users = device.localUsers().map { it.id() }
         val selected = app.settings.currentUser
         return if (selected in users) selected else users.firstOrNull()
     }
@@ -144,13 +144,13 @@ class Ui(val app: P2pSyncApp, val phone: PhoneNode, val snackbars: SnackbarHostS
 val LocalUi = staticCompositionLocalOf<Ui> { error("Not provided") }
 
 /**
- * Reads from the node in the background, and again whenever it has changed. The previous value
+ * Reads from the device in the background, and again whenever it has changed. The previous value
  * remains visible in the meantime.
  *
  * @param poll whether to also read regularly, for values which change without notification
  */
 @Composable
-fun <T> nodeValue(vararg keys: Any?, initial: T, poll: Boolean = false, block: Ui.() -> T): State<T> {
+fun <T> deviceValue(vararg keys: Any?, initial: T, poll: Boolean = false, block: Ui.() -> T): State<T> {
     val ui = LocalUi.current
     val owner = LocalLifecycleOwner.current
     val result = remember(*keys) { mutableStateOf(initial) }
@@ -164,7 +164,7 @@ fun <T> nodeValue(vararg keys: Any?, initial: T, poll: Boolean = false, block: U
                     result.value = withContext(Dispatchers.IO) { current(ui) }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: NodeBlockedException) {
+                } catch (e: DeviceBlockedException) {
                     // keep showing what is there
                 } catch (e: RuntimeException) {
                     // for example, the user has just been removed
@@ -244,7 +244,7 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onConfirm:
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
-fun displayName(ui: Ui, config: NodeUserConfigurationProto): String =
+fun displayName(ui: Ui, config: DeviceUserConfigurationProto): String =
     config.userLabel.ifBlank { ui.text(R.string.unnamed_user) }
 
 fun shortName(ui: Ui, names: Map<UserId, String>, user: UserId?): String =

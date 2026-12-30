@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.device;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -13,10 +13,11 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.DeviceState.LocalUser;
 import com.github.ruediste.p2psync.folder.FolderService;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
+import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.NodeId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.DraftService;
@@ -24,43 +25,42 @@ import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageReceptionService;
 import com.github.ruediste.p2psync.message.MessageService;
 import com.github.ruediste.p2psync.message.PartialMessageService;
-import com.github.ruediste.p2psync.node.NodeState.LocalUser;
-import com.github.ruediste.p2psync.proto.Node.FolderSettingsProto;
-import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
-import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationsProto;
+import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto;
+import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationsProto;
+import com.github.ruediste.p2psync.proto.Device.FolderSettingsProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.SaveArgs;
-import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.DeviceUserConfigs;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
 
-public class Node implements AutoCloseable {
-    private static final Logger LOG = LoggerFactory.getLogger(Node.class);
+public class Device implements AutoCloseable {
+    private static final Logger LOG = LoggerFactory.getLogger(Device.class);
 
     DataStorage storage;
 
     SaveArgs saveArgs;
-    NodeState nodeState;
+    DeviceState deviceState;
 
     /**
-     * Triggered after the node state was modified by {@link #modify(Supplier)} or
+     * Triggered after the device state was modified by {@link #modify(Supplier)} or
      * the delivery status of a message changed. The listeners are called on the
      * modifying thread, so they must not block or wait for other threads.
      */
-    public final Event<Node> changed = new Event<>();
+    public final Event<Device> changed = new Event<>();
 
     /**
-     * Triggered on a separate thread after the node was blocked, with the error
+     * Triggered on a separate thread after the device was blocked, with the error
      * which occurred. See {@link #blockedBy()}.
      */
     public final Event<Throwable> blocked = new Event<>();
 
     /**
      * Triggered after a user was imported, on the importing thread without holding
-     * the node lock. The listeners must not block.
+     * the device lock. The listeners must not block.
      */
     public final Event<UserId> userImported = new Event<>();
 
@@ -83,39 +83,39 @@ public class Node implements AutoCloseable {
     /** Managing the shared folders of the users. */
     public final FolderService folders = new FolderService(this);
     /**
-     * Triggered at the beginning of {@link #close()}, without holding the node
+     * Triggered at the beginning of {@link #close()}, without holding the device
      * lock.
-     * The node can still be used by the listeners.
+     * The device can still be used by the listeners.
      */
-    public final Event<Node> closing = new Event<>();
-    /** Triggered after this node has started to join or leave folders. */
-    public final Event<Node> foldersChanged = new Event<>();
+    public final Event<Device> closing = new Event<>();
+    /** Triggered after this device has started to join or leave folders. */
+    public final Event<Device> foldersChanged = new Event<>();
 
     {
         changed.addListener(ignored -> folders.update());
     }
 
     /**
-     * Guards starting and stopping {@link #network}. Acquired before the node lock,
+     * Guards starting and stopping {@link #network}. Acquired before the device lock,
      * never after it.
      */
     private final Object networkLock = new Object();
-    private volatile NodeNetwork network;
+    private volatile DeviceNetwork network;
 
     /** Like {@link #start(String, String)}, using the name of the computer. */
-    public void start(String nodeDbFile) {
-        start(nodeDbFile, hostName());
+    public void start(String deviceDbFile) {
+        start(deviceDbFile, hostName());
     }
 
     /** @param name see {@link #name()} */
-    public synchronized void start(String nodeDbFile, String name) {
+    public synchronized void start(String deviceDbFile, String name) {
         this.name = name;
-        databaseFile = Path.of(nodeDbFile).toAbsolutePath();
+        databaseFile = Path.of(deviceDbFile).toAbsolutePath();
         storage = new DataStorage();
-        nodeState = new NodeState(storage);
-        storage.newFileInitialized.addListener(ignored -> nodeState.initializeNewStorage());
-        storage.open(nodeDbFile);
-        nodeState.load();
+        deviceState = new DeviceState(storage);
+        storage.newFileInitialized.addListener(ignored -> deviceState.initializeNewStorage());
+        storage.open(deviceDbFile);
+        deviceState.load();
         partialMessages.removeAbandoned(true);
         modifySilently(() -> {
             allFolders().forEach(SharedFolderSyncUnit::removeAllPending);
@@ -123,18 +123,18 @@ public class Node implements AutoCloseable {
         });
     }
 
-    /** Saves the node, without modifying it before. */
+    /** Saves the device, without modifying it before. */
     public void save() {
         modifySilently(() -> null);
     }
 
-    /** The id of this node, derived from the node key pair. */
-    public synchronized NodeId nodeId() {
-        return nodeState.nodeId;
+    /** The id of this device, derived from the device key pair. */
+    public synchronized DeviceId deviceId() {
+        return deviceState.deviceId;
     }
 
     /**
-     * The name of the computer or phone. Tells the user which node is which, but is
+     * The name of the computer or phone. Tells the user which device is which, but is
      * not
      * necessarily unique.
      */
@@ -151,47 +151,47 @@ public class Node implements AutoCloseable {
         }
     }
 
-    /** The users of this node, in storage order. */
+    /** The users of this device, in storage order. */
     public synchronized List<LocalUser> localUsers() {
-        return nodeState.localUsers();
+        return deviceState.localUsers();
     }
 
-    /** The file containing all data of this node. */
+    /** The file containing all data of this device. */
     public synchronized Path databaseFile() {
         return databaseFile;
     }
 
-    /** The user configurations of this node, in storage order. */
-    public synchronized List<NodeUserConfigurationProto> userConfigurations() {
-        return nodeState.nodeUserConfigurations.getConfigsList();
+    /** The user configurations of this device, in storage order. */
+    public synchronized List<DeviceUserConfigurationProto> userConfigurations() {
+        return deviceState.deviceUserConfigurations.getConfigsList();
     }
 
     /**
-     * Creates a new user with a newly generated key pair and saves the node.
+     * Creates a new user with a newly generated key pair and saves the device.
      *
      * @return the id of the new user
      */
     public synchronized UserId createUser(String label) {
         Objects.requireNonNull(label, "label");
-        var config = NodeUserConfigs.generate(label);
-        var userId = NodeUserConfigs.userId(config);
+        var config = DeviceUserConfigs.generate(label);
+        var userId = DeviceUserConfigs.userId(config);
         return modifySilently(() -> {
             addUserSyncUnit(userId, config, false);
-            updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
+            updateUserConfigurations(deviceState.deviceUserConfigurations.toBuilder().addConfigs(config).build());
             return userId;
         });
     }
 
     /**
-     * Sets the label of the user with the given id and saves the node.
+     * Sets the label of the user with the given id and saves the device.
      *
-     * @throws IllegalArgumentException if this node has no such user
+     * @throws IllegalArgumentException if this device has no such user
      */
     public synchronized void setUserLabel(UserId userId, String label) {
         Objects.requireNonNull(label, "label");
         modifySilently(() -> {
             int index = userIndex(userId);
-            var configs = nodeState.nodeUserConfigurations.toBuilder();
+            var configs = deviceState.deviceUserConfigurations.toBuilder();
             configs.setConfigs(index, configs.getConfigs(index).toBuilder().setUserLabel(label));
             updateUserConfigurations(configs.build());
             return null;
@@ -200,10 +200,10 @@ public class Node implements AutoCloseable {
 
     /**
      * Removes the user with the given id, including its key pair and its USER
-     * sync unit, and saves the node. Unless the key pair was exported, the user
+     * sync unit, and saves the device. Unless the key pair was exported, the user
      * identity is lost.
      *
-     * @throws IllegalArgumentException if this node has no such user
+     * @throws IllegalArgumentException if this device has no such user
      */
     public synchronized void removeUser(UserId userId) {
         modifySilently(() -> {
@@ -223,20 +223,20 @@ public class Node implements AutoCloseable {
         allFolders().filter(unit -> folderLocalUsers(unit.id).equals(Set.of(userId))).map(unit -> unit.id)
                 .toList().forEach(this::removeFolderUnit);
         var syncUnitId = UserSyncUnit.syncUnitId(userId);
-        if (nodeState.syncUnits.remove(syncUnitId) != null)
-            nodeState.removedSyncUnits.add(syncUnitId);
-        updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().removeConfigs(index).build());
+        if (deviceState.syncUnits.remove(syncUnitId) != null)
+            deviceState.removedSyncUnits.add(syncUnitId);
+        updateUserConfigurations(deviceState.deviceUserConfigurations.toBuilder().removeConfigs(index).build());
     }
 
     /**
      * Marks a user as being removed, see {@link FolderService#startRemovingUser}.
      * Has to be called within {@link #modify(Supplier)}.
      *
-     * @param onlyCopy whether no other node has the data of the user
+     * @param onlyCopy whether no other device has the data of the user
      */
     public void markUserRemoving(UserId userId, boolean onlyCopy) {
         int index = userIndex(userId);
-        var configs = nodeState.nodeUserConfigurations.toBuilder();
+        var configs = deviceState.deviceUserConfigurations.toBuilder();
         configs.getConfigsBuilder(index).setRemoving(true).setOnlyCopy(onlyCopy);
         updateUserConfigurations(configs.build());
     }
@@ -244,7 +244,7 @@ public class Node implements AutoCloseable {
     /** Reverts {@link #markUserRemoving}. */
     public void cancelUserRemoving(UserId userId) {
         int index = userIndex(userId);
-        var configs = nodeState.nodeUserConfigurations.toBuilder();
+        var configs = deviceState.deviceUserConfigurations.toBuilder();
         configs.getConfigsBuilder(index).clearRemoving().clearOnlyCopy();
         updateUserConfigurations(configs.build());
     }
@@ -252,39 +252,39 @@ public class Node implements AutoCloseable {
     /**
      * Exports the key pair and label of the user with the given id. The result
      * contains the unencrypted private key and can be passed to
-     * {@link #importUserKeyPair(byte[])} on another node.
+     * {@link #importUserKeyPair(byte[])} on another device.
      *
-     * @throws IllegalArgumentException if this node has no such user
+     * @throws IllegalArgumentException if this device has no such user
      */
     public synchronized byte[] exportUserKeyPair(UserId userId) {
         checkNotBlocked();
-        return NodeUserConfigs.serialize(nodeState.nodeUserConfigurations.getConfigs(userIndex(userId)));
+        return DeviceUserConfigs.serialize(deviceState.deviceUserConfigurations.getConfigs(userIndex(userId)));
     }
 
     /**
      * Imports a key pair exported by {@link #exportUserKeyPair(UserId)} as a new
-     * user of this node and saves the node.
+     * user of this device and saves the device.
      *
      * <p>
-     * The user's USER sync unit already exists on the nodes hosting the user. This
-     * node joins it by retrieving a snapshot and the later operations from one of
-     * them as soon as the network is running and such a node is available, see
+     * The user's USER sync unit already exists on the devices hosting the user. This
+     * device joins it by retrieving a snapshot and the later operations from one of
+     * them as soon as the network is running and such a device is available, see
      * {@code doc/core-concepts.md}. Until this has been completed,
      * {@link #hasUserSyncUnit(UserId)} is false and the user's data, such as the
-     * contacts, is not available. Must not be called while holding the node lock.
+     * contacts, is not available. Must not be called while holding the device lock.
      *
      * @return the id of the imported user
      * @throws IllegalArgumentException if the data is invalid or the user already
-     *                                  exists on this node
+     *                                  exists on this device
      */
     public UserId importUserKeyPair(byte[] data) {
-        var config = NodeUserConfigs.parse(data);
-        var userId = NodeUserConfigs.userId(config);
+        var config = DeviceUserConfigs.parse(data);
+        var userId = DeviceUserConfigs.userId(config);
         modifySilently(() -> {
             if (findUserIndex(userId) >= 0)
-                throw new IllegalArgumentException("User " + userId + " already exists on this node");
+                throw new IllegalArgumentException("User " + userId + " already exists on this device");
             addUserSyncUnit(userId, config, true);
-            updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().addConfigs(config).build());
+            updateUserConfigurations(deviceState.deviceUserConfigurations.toBuilder().addConfigs(config).build());
             return null;
         });
         userImported.trigger(userId);
@@ -292,12 +292,12 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * Joins a sync unit again after this node has been removed from it. Until this
-     * has been completed, its data is not available. The changes of this node
+     * Joins a sync unit again after this device has been removed from it. Until this
+     * has been completed, its data is not available. The changes of this device
      * nobody has received are lost.
      *
      * @param unit     does nothing if this is not the current unit with its id
-     * @param supplier the peer id of the node which knows about the removal
+     * @param supplier the peer id of the device which knows about the removal
      */
     public void rejoinUnit(OperationBasedSyncUnit<?> unit, ByteString supplier) {
         modify(() -> {
@@ -305,7 +305,7 @@ public class Node implements AutoCloseable {
                 return;
             var joining = unit.createSuccessor(name);
             joining.rejoin(unit, supplier);
-            nodeState.syncUnits.put(unit.id, joining);
+            deviceState.syncUnits.put(unit.id, joining);
         });
     }
 
@@ -314,8 +314,8 @@ public class Node implements AutoCloseable {
     // ------------------------------------------------------------------
 
     /**
-     * Runs a read access to the node state, such as a sync unit obtained by
-     * {@link #userSyncUnit(UserId)}, while holding the node lock.
+     * Runs a read access to the device state, such as a sync unit obtained by
+     * {@link #userSyncUnit(UserId)}, while holding the device lock.
      */
     public synchronized <T> T read(Supplier<T> reader) {
         checkOpen();
@@ -323,15 +323,15 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * Runs a modification of the node state, such as changing a sync unit
-     * obtained by {@link #userSyncUnit(UserId)}, while holding the node lock, and
-     * saves the node if the modification completes normally.
+     * Runs a modification of the device state, such as changing a sync unit
+     * obtained by {@link #userSyncUnit(UserId)}, while holding the device lock, and
+     * saves the device if the modification completes normally.
      *
      * <p>
      * The modification has to validate everything before changing something. An
      * exception thrown before the first change is passed on without consequences.
      * If it is thrown later, or if saving fails, the state in memory is not usable
-     * anymore, so the node is blocked, see {@link #blockedBy()}.
+     * anymore, so the device is blocked, see {@link #blockedBy()}.
      *
      * <p>
      * Must not be called by another modification, as this would save the incomplete
@@ -357,11 +357,11 @@ public class Node implements AutoCloseable {
         try {
             T result = modification.get();
             saving = true;
-            nodeState.save(saveArgs);
+            deviceState.save(saveArgs);
             storage.commit();
             return result;
         } catch (Throwable e) {
-            if (saving || storage.changeCount() != changeCount || nodeState.hasUnsavedChanges())
+            if (saving || storage.changeCount() != changeCount || deviceState.hasUnsavedChanges())
                 block(e);
             throw e;
         } finally {
@@ -371,9 +371,9 @@ public class Node implements AutoCloseable {
 
     private void block(Throwable error) {
         blockedBy = error;
-        LOG.error("A modification failed after changing the node state, the node is blocked", error);
-        // the network cannot be stopped while holding the node lock
-        AppThreads.start("node-blocked", () -> {
+        LOG.error("A modification failed after changing the device state, the device is blocked", error);
+        // the network cannot be stopped while holding the device lock
+        AppThreads.start("device-blocked", () -> {
             try {
                 blocked.trigger(error);
             } finally {
@@ -383,11 +383,11 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * The error which blocked the node, or {@code null} if it is working. The state
-     * in memory of a blocked node contains incomplete changes. They must neither be
-     * used nor saved, so every access fails with a {@link NodeBlockedException} and
+     * The error which blocked the device, or {@code null} if it is working. The state
+     * in memory of a blocked device contains incomplete changes. They must neither be
+     * used nor saved, so every access fails with a {@link DeviceBlockedException} and
      * the network is stopped. The database still contains the state before the
-     * failed modification, which is loaded when the node is started again.
+     * failed modification, which is loaded when the device is started again.
      */
     public Throwable blockedBy() {
         return blockedBy;
@@ -399,12 +399,12 @@ public class Node implements AutoCloseable {
 
     private void checkNotBlocked() {
         if (blockedBy != null)
-            throw new NodeBlockedException(blockedBy);
+            throw new DeviceBlockedException(blockedBy);
     }
 
     private void checkOpen() {
         if (closed)
-            throw new IllegalStateException("The node has been closed");
+            throw new IllegalStateException("The device has been closed");
         checkNotBlocked();
     }
 
@@ -421,30 +421,30 @@ public class Node implements AutoCloseable {
     // ------------------------------------------------------------------
 
     /**
-     * The private keys of those of the given users which are hosted by this node,
+     * The private keys of those of the given users which are hosted by this device,
      * even if their USER sync unit is not available yet.
      */
     public synchronized List<PrivKey> hostedUserKeys(Collection<UserId> userIds) {
         checkNotBlocked();
         return userIds.stream().filter(userId -> findUserIndex(userId) >= 0)
-                .map(userId -> nodeState.userKey(userId)).toList();
+                .map(userId -> deviceState.userKey(userId)).toList();
     }
 
     /**
-     * The USER sync units which are available on this node, thus neither being
+     * The USER sync units which are available on this device, thus neither being
      * joined nor left.
      */
     public Stream<UserSyncUnit> userSyncUnits() {
-        return allUserSyncUnits().filter(Node::isAvailable);
+        return allUserSyncUnits().filter(Device::isAvailable);
     }
 
     private Stream<UserSyncUnit> allUserSyncUnits() {
-        return nodeState.syncUnits.values().stream()
+        return deviceState.syncUnits.values().stream()
                 .filter(UserSyncUnit.class::isInstance).map(UserSyncUnit.class::cast);
     }
 
     /**
-     * The sync units of all types which are available on this node, thus neither
+     * The sync units of all types which are available on this device, thus neither
      * being joined nor left.
      */
     public Stream<OperationBasedSyncUnit<?>> units() {
@@ -455,21 +455,21 @@ public class Node implements AutoCloseable {
      * Like {@link #units()}, including the others. Only used to synchronize them.
      */
     public Stream<OperationBasedSyncUnit<?>> allUnits() {
-        return nodeState.syncUnits.values().stream().map(unit -> (OperationBasedSyncUnit<?>) unit);
+        return deviceState.syncUnits.values().stream().map(unit -> (OperationBasedSyncUnit<?>) unit);
     }
 
     /**
-     * The sync unit with the given id, or {@code null} if this node does not have
-     * it. Also returns a unit which is being joined, or which this node has left.
+     * The sync unit with the given id, or {@code null} if this device does not have
+     * it. Also returns a unit which is being joined, or which this device has left.
      * Only used to synchronize it.
      */
     public OperationBasedSyncUnit<?> findAnyUnit(FullGuid id) {
-        return (OperationBasedSyncUnit<?>) nodeState.syncUnits.get(id);
+        return (OperationBasedSyncUnit<?>) deviceState.syncUnits.get(id);
     }
 
     /**
      * The USER sync unit of a user, or {@code null} if it is not available on this
-     * node, also while it is being joined. Much faster than searching the user
+     * device, also while it is being joined. Much faster than searching the user
      * configurations, which derives the user ids from the private keys.
      */
     public UserSyncUnit findUserSyncUnit(UserId userId) {
@@ -483,10 +483,10 @@ public class Node implements AutoCloseable {
 
     /**
      * Like {@link #findUserSyncUnit(UserId)}, but also returns a unit which is
-     * being joined, or which this node has left. Only used to synchronize it.
+     * being joined, or which this device has left. Only used to synchronize it.
      */
     public UserSyncUnit findAnyUserSyncUnit(UserId userId) {
-        return (UserSyncUnit) nodeState.syncUnits.get(UserSyncUnit.syncUnitId(userId));
+        return (UserSyncUnit) deviceState.syncUnits.get(UserSyncUnit.syncUnitId(userId));
     }
 
     // ------------------------------------------------------------------
@@ -495,31 +495,31 @@ public class Node implements AutoCloseable {
 
     /** Which folders are downloaded. */
     public FolderSettingsProto folderSettings() {
-        return nodeState.nodeUserConfigurations.getFolders();
+        return deviceState.deviceUserConfigurations.getFolders();
     }
 
     /** Has to be called within {@link #modify(Supplier)}. */
     public void setFolderSettings(FolderSettingsProto settings) {
-        updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().setFolders(settings).build());
+        updateUserConfigurations(deviceState.deviceUserConfigurations.toBuilder().setFolders(settings).build());
     }
 
-    /** The users of this node who have the folder in their list. */
+    /** The users of this device who have the folder in their list. */
     public Set<UserId> folderLocalUsers(FullGuid id) {
-        return nodeState.folderUsers.localUsers(id);
+        return deviceState.folderUsers.localUsers(id);
     }
 
     /**
-     * The sync units of the folders on this node, also those which are being joined
-     * or which this node has left.
+     * The sync units of the folders on this device, also those which are being joined
+     * or which this device has left.
      */
     public Stream<SharedFolderSyncUnit> allFolders() {
-        return nodeState.syncUnits.values().stream()
+        return deviceState.syncUnits.values().stream()
                 .filter(SharedFolderSyncUnit.class::isInstance).map(SharedFolderSyncUnit.class::cast);
     }
 
     /**
      * The sync unit of a shared folder, or {@code null} if it is not available on
-     * this node, also while it is being joined. It can be excluded, see
+     * this device, also while it is being joined. It can be excluded, see
      * {@link OperationBasedSyncUnit#isExcluded()}.
      */
     public SharedFolderSyncUnit findFolder(FullGuid id) {
@@ -537,8 +537,8 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * Starts joining a folder which exists on other nodes. Has to be called within
-     * {@link #modify(Supplier)}. Does nothing if this node has the folder already.
+     * Starts joining a folder which exists on other devices. Has to be called within
+     * {@link #modify(Supplier)}. Does nothing if this device has the folder already.
      */
     public void joinFolder(FullGuid id) {
         if (findAnyUnit(id) == null)
@@ -546,9 +546,9 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * Removes the sync unit of a folder, including the files, and saves the node.
+     * Removes the sync unit of a folder, including the files, and saves the device.
      *
-     * @throws IllegalArgumentException if this node does not have the folder
+     * @throws IllegalArgumentException if this device does not have the folder
      */
     public void removeFolder(FullGuid id) {
         modify(() -> {
@@ -563,14 +563,14 @@ public class Node implements AutoCloseable {
      * {@link #modify(Supplier)}.
      */
     public void removeFolderUnit(FullGuid id) {
-        nodeState.syncUnits.remove(id);
-        nodeState.removedSyncUnits.add(id);
+        deviceState.syncUnits.remove(id);
+        deviceState.removedSyncUnits.add(id);
     }
 
     private SharedFolderSyncUnit addFolder(FullGuid id, boolean joining) {
-        var unit = SharedFolderSyncUnit.create(storage, id, nodeState.folderUsers, joining, name);
-        nodeState.removedSyncUnits.remove(id);
-        nodeState.syncUnits.put(id, unit);
+        var unit = SharedFolderSyncUnit.create(storage, id, deviceState.folderUsers, joining, name);
+        deviceState.removedSyncUnits.remove(id);
+        deviceState.syncUnits.put(id, unit);
         return unit;
     }
 
@@ -579,9 +579,9 @@ public class Node implements AutoCloseable {
     // ------------------------------------------------------------------
 
     /**
-     * Connects this node to the network: accepts connections of other nodes,
+     * Connects this device to the network: accepts connections of other devices,
      * discovers them if configured, and delivers pending messages. Blocks until
-     * the network is running; must not be called while holding the node lock.
+     * the network is running; must not be called while holding the device lock.
      *
      * @throws IllegalStateException if the network is running already or cannot be
      *                               started
@@ -592,49 +592,49 @@ public class Node implements AutoCloseable {
                 throw new IllegalStateException("The network has been started already");
             PrivKey key;
             synchronized (this) {
-                if (closed || nodeState == null)
-                    throw new IllegalStateException("The node is not running");
+                if (closed || deviceState == null)
+                    throw new IllegalStateException("The device is not running");
                 checkNotBlocked();
-                key = nodeState.nodePrivateKey;
+                key = deviceState.devicePrivateKey;
             }
-            var starting = new NodeNetwork(this, key, config);
+            var starting = new DeviceNetwork(this, key, config);
             starting.start();
             network = starting;
         }
     }
 
     /**
-     * Disconnects this node from the network. Does nothing if it is not connected.
+     * Disconnects this device from the network. Does nothing if it is not connected.
      */
     public void stopNetwork() {
         synchronized (networkLock) {
-            NodeNetwork stopping = network;
+            DeviceNetwork stopping = network;
             network = null;
             if (stopping != null)
                 stopping.close();
         }
     }
 
-    /** The network of this node, or {@code null} if it is not running. */
-    public NodeNetwork network() {
+    /** The network of this device, or {@code null} if it is not running. */
+    public DeviceNetwork network() {
         return network;
     }
 
     /**
-     * The delivery of messages to other nodes, or {@code null} if the network is
+     * The delivery of messages to other devices, or {@code null} if the network is
      * not running.
      */
     public MessageDeliveryAppCtrl messageDelivery() {
-        NodeNetwork current = network;
+        DeviceNetwork current = network;
         return current == null ? null : current.messageDelivery;
     }
 
     /**
-     * Whether the USER sync unit of the given user is available on this node. It
-     * is available for a user created on this node, but not for an imported user
-     * until the node has joined the sync unit.
+     * Whether the USER sync unit of the given user is available on this device. It
+     * is available for a user created on this device, but not for an imported user
+     * until the device has joined the sync unit.
      *
-     * @throws IllegalArgumentException if this node has no such user
+     * @throws IllegalArgumentException if this device has no such user
      */
     public synchronized boolean hasUserSyncUnit(UserId userId) {
         if (findUserSyncUnit(userId) != null)
@@ -644,10 +644,10 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * The USER sync unit of a user of this node. Access it within
+     * The USER sync unit of a user of this device. Access it within
      * {@link #read(Supplier)} or {@link #modify(Supplier)} only.
      *
-     * @throws IllegalArgumentException if this node has no such user
+     * @throws IllegalArgumentException if this device has no such user
      * @throws IllegalStateException    if the sync unit is not available, see
      *                                  {@link #hasUserSyncUnit(UserId)}
      */
@@ -656,26 +656,26 @@ public class Node implements AutoCloseable {
         if (unit == null) {
             checkUserExists(userId);
             throw new IllegalStateException("The data of user " + userId
-                    + " is not available on this node yet: the node has not joined the user's sync unit");
+                    + " is not available on this device yet: the device has not joined the user's sync unit");
         }
         return unit;
     }
 
-    /** Creates the USER sync unit of a new user of this node. */
-    private void addUserSyncUnit(UserId userId, NodeUserConfigurationProto config, boolean joining) {
+    /** Creates the USER sync unit of a new user of this device. */
+    private void addUserSyncUnit(UserId userId, DeviceUserConfigurationProto config, boolean joining) {
         var id = UserSyncUnit.syncUnitId(userId);
-        nodeState.removedSyncUnits.remove(id);
-        nodeState.syncUnits.put(id, UserSyncUnit.create(storage, userId,
-                NodeUserConfigs.privateKey(config.getKeyPair()), joining, name));
+        deviceState.removedSyncUnits.remove(id);
+        deviceState.syncUnits.put(id, UserSyncUnit.create(storage, userId,
+                DeviceUserConfigs.privateKey(config.getKeyPair()), joining, name));
     }
 
-    private void updateUserConfigurations(NodeUserConfigurationsProto configs) {
-        nodeState.nodeUserConfigurations = configs;
-        nodeState.nodeUserConfigurationsChanged = true;
-        nodeState.localUsersChanged();
+    private void updateUserConfigurations(DeviceUserConfigurationsProto configs) {
+        deviceState.deviceUserConfigurations = configs;
+        deviceState.deviceUserConfigurationsChanged = true;
+        deviceState.localUsersChanged();
     }
 
-    /** @throws IllegalArgumentException if this node has no such user */
+    /** @throws IllegalArgumentException if this device has no such user */
     private void checkUserExists(UserId userId) {
         userIndex(userId);
     }
@@ -689,9 +689,9 @@ public class Node implements AutoCloseable {
 
     private int findUserIndex(UserId userId) {
         Objects.requireNonNull(userId, "userId");
-        var configs = nodeState.nodeUserConfigurations.getConfigsList();
+        var configs = deviceState.deviceUserConfigurations.getConfigsList();
         for (int i = 0; i < configs.size(); i++) {
-            if (NodeUserConfigs.userId(configs.get(i)).equals(userId))
+            if (DeviceUserConfigs.userId(configs.get(i)).equals(userId))
                 return i;
         }
         return -1;

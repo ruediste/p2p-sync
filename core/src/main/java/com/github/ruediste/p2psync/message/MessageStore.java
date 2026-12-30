@@ -477,7 +477,7 @@ public final class MessageStore {
     /**
      * Records that a message was delivered by authoring a
      * {@code MESSAGE_DELIVERED} operation. Does nothing if the message is not
-     * pending, for example because it was deleted or delivered by another node.
+     * pending, for example because it was deleted or delivered by another device.
      *
      * @param receipt a receipt verified by
      *                {@link MessageReceipt#verify(SignedMessageReceiptProto)}
@@ -542,7 +542,7 @@ public final class MessageStore {
 
     /**
      * Uses a message in the outbox as partial message of the recipient, which is
-     * another user of this node. The content is shared, not copied.
+     * another user of this device. The content is shared, not copied.
      *
      * @return false if the message is not in the outbox, for example because it was
      *         deleted
@@ -608,7 +608,7 @@ public final class MessageStore {
     }
 
     // The signature of a message is not verified when applying an operation. The
-    // node which authored the operation has done so before, and the operation is
+    // device which authored the operation has done so before, and the operation is
     // signed itself.
 
     private void applyMessageSend(TimestampP2P timestamp, MessageSendOperationProto send) {

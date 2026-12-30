@@ -18,10 +18,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.filesystem.VirtualFileSystemException;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
 
 /**
  * Tests accessing files without mounting the folders, as done by Android: using
@@ -30,23 +30,23 @@ import com.github.ruediste.p2psync.node.Node;
 class FolderAccessTest {
     @TempDir
     Path tempDir;
-    private Node node = new Node();
+    private Device device = new Device();
     private UserId alice;
     private FullGuid folder;
     private FullGuid file;
 
     @BeforeEach
     void setUp() throws Exception {
-        node.start(tempDir.resolve("node.db").toString());
-        alice = node.createUser("Alice");
-        folder = TestFolders.create(node, alice, "Documents");
-        file = node.folders.importFile(alice, folder, FolderStore.ROOT, "a.txt", false, 1000,
+        device.start(tempDir.resolve("device.db").toString());
+        alice = device.createUser("Alice");
+        folder = TestFolders.create(device, alice, "Documents");
+        file = device.folders.importFile(alice, folder, FolderStore.ROOT, "a.txt", false, 1000,
                 new ByteArrayInputStream(bytes("hello")));
     }
 
     @AfterEach
     void tearDown() {
-        node.close();
+        device.close();
     }
 
     private static byte[] bytes(String text) {
@@ -55,7 +55,7 @@ class FolderAccessTest {
 
     private String content() throws Exception {
         var out = new ByteArrayOutputStream();
-        node.folders.writeFile(folder, file, out);
+        device.folders.writeFile(folder, file, out);
         return out.toString(StandardCharsets.UTF_8);
     }
 
@@ -66,7 +66,7 @@ class FolderAccessTest {
     @Test
     void fileIsChangedById() throws Exception {
         assertEquals("hello", content());
-        var access = new FolderAccessAppCtrl(node);
+        var access = new FolderAccessAppCtrl(device);
         long handle = access.files.open(alice, folder, file, true, false);
         access.opened();
         assertArrayEquals(bytes("ello"), access.files.read(handle, 1, 100));
@@ -89,7 +89,7 @@ class FolderAccessTest {
      */
     @Test
     void changesRemainVisibleWhileClosing() throws Exception {
-        var files = new FolderAccessAppCtrl(node).files;
+        var files = new FolderAccessAppCtrl(device).files;
         var writer = CompletableFuture.runAsync(() -> {
             for (int size = 6; size <= 300; size++) {
                 long handle = files.open(alice, folder, file, true, false);
@@ -99,8 +99,8 @@ class FolderAccessTest {
         });
         long last = 0;
         while (!writer.isDone()) {
-            long size = node.read(() -> {
-                var unit = node.findFolder(folder);
+            long size = device.read(() -> {
+                var unit = device.findFolder(folder);
                 return files.attributes(alice, unit, unit.files.get(file)).size();
             });
             assertTrue(size >= last, last + " became " + size);
@@ -111,29 +111,29 @@ class FolderAccessTest {
     }
 
     /**
-     * Closes the node while a changed file is open. Verifies that the change is
-     * available when the node is started again.
+     * Closes the device while a changed file is open. Verifies that the change is
+     * available when the device is started again.
      */
     @Test
     void openFilesAreRecordedWhenClosing() throws Exception {
-        var access = new FolderAccessAppCtrl(node);
+        var access = new FolderAccessAppCtrl(device);
         long handle = access.files.open(alice, folder, file, true, false);
         access.files.write(handle, 0, ByteBuffer.wrap(bytes("J")));
-        node.close();
-        node = new Node();
-        node.start(tempDir.resolve("node.db").toString());
+        device.close();
+        device = new Device();
+        device.start(tempDir.resolve("device.db").toString());
         assertEquals("Jello", content());
     }
 
     /** Verifies that other users, directories and missing files are refused. */
     @Test
     void accessIsChecked() {
-        var files = new FolderAccessAppCtrl(node).files;
-        var bob = node.createUser("Bob");
+        var files = new FolderAccessAppCtrl(device).files;
+        var bob = device.createUser("Bob");
         assertThrows(VirtualFileSystemException.class, () -> files.open(bob, folder, file, false, false));
         assertThrows(VirtualFileSystemException.class,
                 () -> files.open(alice, folder, FolderStore.ROOT, false, false));
-        node.modify(() -> node.findFolder(folder).files.delete(alice, file));
+        device.modify(() -> device.findFolder(folder).files.delete(alice, file));
         assertThrows(VirtualFileSystemException.class, () -> files.open(alice, folder, file, false, false));
         assertTrue(!files.hasOpenFiles());
     }

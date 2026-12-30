@@ -7,17 +7,17 @@ import com.github.ruediste.p2psync.identity.FullGuid;
  *
  * @param selected   whether it is downloaded, or would be if only the selected
  *                   folders are
- * @param otherNodes whether other nodes have the folder too. Only known if it
+ * @param otherDevices whether other devices have the folder too. Only known if it
  *                   is
  *                   available.
  * @param role       of the user, {@code null} if not known or not a member
- * @param writable   whether the user can change the files on this node
+ * @param writable   whether the user can change the files on this device
  * @param members    the number of members, 0 if not known
  */
-public record FolderInfo(FullGuid id, String label, State state, boolean selected, boolean otherNodes,
+public record FolderInfo(FullGuid id, String label, State state, boolean selected, boolean otherDevices,
         FolderRole role, boolean writable, int members) {
     public enum State {
-        /** Only on other nodes. */
+        /** Only on other devices. */
         NOT_DOWNLOADED,
         /** Is being downloaded for the first time. */
         JOINING,
@@ -28,13 +28,13 @@ public record FolderInfo(FullGuid id, String label, State state, boolean selecte
          */
         EXCLUDED,
         /**
-         * Like {@link #EXCLUDED}, but the user is a member again, or only this node has
-         * been removed. The copy on this node contains changes nobody has received, so
+         * Like {@link #EXCLUDED}, but the user is a member again, or only this device has
+         * been removed. The copy on this device contains changes nobody has received, so
          * the user has to agree before it is replaced, see
          * {@link FolderService#replaceCopy}.
          */
         REPLACEABLE,
-        /** Is removed once another node has received the last changes. */
+        /** Is removed once another device has received the last changes. */
         LEAVING
     }
 

@@ -13,14 +13,14 @@ import javax.swing.JTextField;
 import javax.swing.Timer;
 
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
+import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
- * User management: lists the users of the node, lets the user set their labels
+ * User management: lists the users of the device, lets the user set their labels
  * and export their key pairs, and create or import further users. Also shows
- * how the synchronization of each user with other nodes is going.
+ * how the synchronization of each user with other devices is going.
  */
 public final class UsersPage extends Page {
     public static final String NAME = "users";
@@ -37,12 +37,12 @@ public final class UsersPage extends Page {
     private final JPanel usersPanel = Theme.column();
 
     public UsersPage(UserActions actions) {
-        super(NAME, "Users", "The users this node synchronizes. The current user is the one whose data, such "
-                + "as the contacts, is shown. Export a key pair to use the same user on another node. The "
+        super(NAME, "Users", "The users this device synchronizes. The current user is the one whose data, such "
+                + "as the contacts, is shown. Export a key pair to use the same user on another device. The "
                 + "exported file contains the unencrypted private key: keep it secret.");
         this.actions = actions;
         syncNow.setName("syncNow");
-        syncNow.setToolTipText("Retrieves the changes of all known nodes now, instead of within a minute");
+        syncNow.setToolTipText("Retrieves the changes of all known devices now, instead of within a minute");
         syncNow.addActionListener(event -> syncNow());
         content.add(left(UserActions.row(syncNow)));
         content.add(Box.createVerticalStrut(12));
@@ -67,14 +67,14 @@ public final class UsersPage extends Page {
     }
 
     private void syncNow() {
-        var network = actions.node.network();
+        var network = actions.device.network();
         if (network == null || network.syncCtrl == null) {
-            actions.status("This node is not connected to the network");
+            actions.status("This device is not connected to the network");
             return;
         }
         int peers = network.syncCtrl.syncNow();
-        actions.status(peers == 0 ? "No other node has been found"
-                : "Synchronizing with " + peers + (peers == 1 ? " node" : " nodes"));
+        actions.status(peers == 0 ? "No other device has been found"
+                : "Synchronizing with " + peers + (peers == 1 ? " device" : " devices"));
     }
 
     private void refreshStatus() {
@@ -82,15 +82,15 @@ public final class UsersPage extends Page {
     }
 
     private boolean isRemoving(UserId user) {
-        return actions.node.userConfigurations().stream()
-                .anyMatch(config -> config.getRemoving() && NodeUserConfigs.userId(config).equals(user));
+        return actions.device.userConfigurations().stream()
+                .anyMatch(config -> config.getRemoving() && DeviceUserConfigs.userId(config).equals(user));
     }
 
     @Override
     public void refresh() {
         usersPanel.removeAll();
         statusPanels.clear();
-        List<NodeUserConfigurationProto> configs = actions.node.userConfigurations();
+        List<DeviceUserConfigurationProto> configs = actions.device.userConfigurations();
         for (int index = 0; index < configs.size(); index++) {
             if (index > 0)
                 usersPanel.add(Box.createVerticalStrut(12));
@@ -101,8 +101,8 @@ public final class UsersPage extends Page {
         usersPanel.repaint();
     }
 
-    private JPanel buildUserCard(int index, NodeUserConfigurationProto config) {
-        UserId userId = NodeUserConfigs.userId(config);
+    private JPanel buildUserCard(int index, DeviceUserConfigurationProto config) {
+        UserId userId = DeviceUserConfigs.userId(config);
         boolean current = userId.equals(actions.currentUser());
         Theme.RoundedPanel card = current ? Theme.card(Theme.GREEN_SOFT) : Theme.card();
         card.setName("user-" + index);
@@ -124,7 +124,7 @@ public final class UsersPage extends Page {
         card.add(UserActions.row(copyUserIdButton(index, userId)));
         card.add(Box.createVerticalStrut(8));
         var status = new UnitStatusPanel(actions, UserSyncUnit.syncUnitId(userId), "user", String.valueOf(index),
-                () -> isRemoving(userId) ? "This user is being removed from this node. Waiting until another node "
+                () -> isRemoving(userId) ? "This user is being removed from this device. Waiting until another device "
                         + "has received the latest changes.<br>" : "");
         statusPanels.add(status);
         card.add(status);

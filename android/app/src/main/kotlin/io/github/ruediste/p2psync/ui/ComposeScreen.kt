@@ -58,7 +58,7 @@ import java.util.HexFormat
 /**
  * Edits a draft. It is stored regularly, and when leaving the form.
  *
- * Another node can change the draft in the meantime. The user is told in this case, and text which
+ * Another device can change the draft in the meantime. The user is told in this case, and text which
  * has not been saved yet is never replaced:
  * - If the text was changed, the new one is shown, unless there is unsaved text. This replaces the
  *   other text when it is saved.
@@ -77,7 +77,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
     var names by mutableStateOf(emptyMap<UserId, String>())
         private set
 
-    /** What another node has done with the draft. */
+    /** What another device has done with the draft. */
     var notice by mutableStateOf<String?>(null)
         private set
 
@@ -105,7 +105,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
         val shared = shared
         Companion.shared = null
         viewModelScope.launch {
-            if (user == null || !withContext(Dispatchers.IO) { ui.node.hasUserSyncUnit(user) }) {
+            if (user == null || !withContext(Dispatchers.IO) { ui.device.hasUserSyncUnit(user) }) {
                 closed = true
                 return@launch
             }
@@ -142,7 +142,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (ui.node.blockedBy() == null)
+            if (ui.device.blockedBy() == null)
                 ui.message(ui.text(R.string.save_failed) + ": " + (e.message ?: e.toString()))
             false
         }
@@ -163,7 +163,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
             closed = true
             return
         }
-        text = withContext(Dispatchers.IO) { ui.node.drafts.text(user, id) }
+        text = withContext(Dispatchers.IO) { ui.device.drafts.text(user, id) }
         recipient = draft.recipient()?.let(::describe).orEmpty()
         attachments = draft.attachments()
         savedText = text
@@ -204,12 +204,12 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
             val id = draftId
             try {
                 if (id == null)
-                    draftId = ui.node.drafts.create(user, to, current)
+                    draftId = ui.device.drafts.create(user, to, current)
                 else
-                    ui.node.drafts.update(user, id, to, current)
+                    ui.device.drafts.update(user, id, to, current)
             } catch (e: NoSuchElementException) {
                 keepAsNewDraft()
-                draftId = ui.node.drafts.create(user, to, current)
+                draftId = ui.device.drafts.create(user, to, current)
             }
         }
         savedText = current
@@ -225,14 +225,14 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
         savedChangedAt = 0
     }
 
-    /** @return false if the user should have a look at the changes of another node first */
+    /** @return false if the user should have a look at the changes of another device first */
     private suspend fun refresh(): Boolean {
         val id = draftId ?: return true
         if (closed || busy == SENDING)
             return true
         val (draft, stored) = withContext(Dispatchers.IO) {
             val draft = ui.read(user!!) { it.messages.drafts.get(id) }
-            draft to if (draft != null && draft.changedAtMillis() != savedChangedAt) ui.node.drafts.text(user, id) else null
+            draft to if (draft != null && draft.changedAtMillis() != savedChangedAt) ui.device.drafts.text(user, id) else null
         }
         if (draft == null) {
             if (text == savedText || text.isBlank()) {
@@ -297,14 +297,14 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
         val length = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: throw unavailable()
         if (length >= 0 && length == size) {
             (resolver.openInputStream(uri) ?: throw unavailable())
-                .use { ui.node.drafts.addFile(user, draft, name, type, it, length) }
+                .use { ui.device.drafts.addFile(user, draft, name, type, it, length) }
             return
         }
         val temporary = File.createTempFile("attachment", null, ui.app.cacheDir)
         try {
             (resolver.openInputStream(uri) ?: throw unavailable())
                 .use { input -> temporary.outputStream().use { input.copyTo(it) } }
-            temporary.inputStream().use { ui.node.drafts.addFile(user, draft, name, type, it, temporary.length()) }
+            temporary.inputStream().use { ui.device.drafts.addFile(user, draft, name, type, it, temporary.length()) }
         } finally {
             temporary.delete()
         }
@@ -321,7 +321,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
         ui.app.scope.launch(Dispatchers.Main) {
             mutex.withLock {
                 try {
-                    // another node could have changed or sent the draft right before
+                    // another device could have changed or sent the draft right before
                     if (!refresh())
                         return@withLock
                     enteredRecipient()
@@ -334,7 +334,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
                     busy = SENDING
                     val id = draftId!!
                     // reading large files takes a while
-                    when (val result = withContext(Dispatchers.IO) { ui.node.messages.sendDraft(user, id) }) {
+                    when (val result = withContext(Dispatchers.IO) { ui.device.messages.sendDraft(user, id) }) {
                         is SendResult.Rejected ->
                             ui.message(ui.text(R.string.send_failed) + ": " + result.reason().text)
                         else -> {
@@ -348,7 +348,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (ui.node.blockedBy() == null)
+                    if (ui.device.blockedBy() == null)
                         ui.message(ui.text(R.string.send_failed) + ": " + (e.message ?: e.toString()))
                 } finally {
                     busy = null

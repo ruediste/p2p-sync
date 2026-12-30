@@ -74,7 +74,7 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
  * and regularly while there are changes.
  *
  * <p>
- * Another node can change the draft in the form. The user is told in this case,
+ * Another device can change the draft in the form. The user is told in this case,
  * and text which has not been saved yet is never replaced:
  * <ul>
  * <li>If the text was changed, the new one is shown, unless there is unsaved
@@ -156,7 +156,7 @@ public final class MessagesPage extends Page {
     private final JLabel owner = Theme.subheading("");
     private final JButton newMessage = Theme.secondaryButton("New message");
     private final JLabel unavailable = Theme.muted("<html><div>The messages of this user are not available on "
-            + "this node yet. They are downloaded once another node hosting the user is running and can be "
+            + "this device yet. They are downloaded once another device hosting the user is running and can be "
             + "reached, and appear when this has been completed.</div></html>");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
 
@@ -177,7 +177,7 @@ public final class MessagesPage extends Page {
     private final JPanel messageAttachments = Theme.column();
     private final JButton reply = Theme.primaryButton("Reply");
     private final JButton delete = Theme.dangerButton("Delete\u2026");
-    /** Tells what another node has done with the draft in the form. */
+    /** Tells what another device has done with the draft in the form. */
     private final JLabel draftNotice = Theme.muted("");
     private final JComboBox<Recipient> recipient = new JComboBox<>();
     private final JTextArea composeText = Theme.textArea(10, 10);
@@ -227,7 +227,7 @@ public final class MessagesPage extends Page {
     private boolean refreshing;
 
     public MessagesPage(UserActions actions, Consumer<Integer> unreadChanged) {
-        super(NAME, "Messages", "Direct messages of the current user. A message waits in the outbox until a node "
+        super(NAME, "Messages", "Direct messages of the current user. A message waits in the outbox until a device "
                 + "of the recipient has been reached.");
         this.actions = actions;
         this.unreadChanged = unreadChanged;
@@ -392,13 +392,13 @@ public final class MessagesPage extends Page {
 
     @Override
     public void refresh() {
-        if (actions.node.blockedBy() != null)
+        if (actions.device.blockedBy() != null)
             return; // keep the content of the form visible
         var config = actions.currentUserConfiguration();
         owner.setText(config == null ? "No current user"
                 : "<html>Messages of " + Theme.escape(UserActions.displayName(config)) + "</html>");
         UserId user = actions.currentUser();
-        boolean available = config != null && actions.node.hasUserSyncUnit(user);
+        boolean available = config != null && actions.device.hasUserSyncUnit(user);
         unavailable.setVisible(config != null && !available);
         masterDetail.setVisible(available);
         newMessage.setVisible(available);
@@ -525,12 +525,12 @@ public final class MessagesPage extends Page {
     }
 
     private String pendingStatus(Message message) {
-        var delivery = actions.node.messageDelivery();
+        var delivery = actions.device.messageDelivery();
         var status = delivery == null ? null : delivery.status(message);
         if (status == null)
             return "Not delivered yet.";
         return "Not delivered yet: " + status.lastError() + ". Next attempt at "
-                + shortTime(status.nextAttempt().toEpochMilli()) + " or when another node is found.";
+                + shortTime(status.nextAttempt().toEpochMilli()) + " or when another device is found.";
     }
 
     /** The given message if it is on the shown page, or {@code null}. */
@@ -641,7 +641,7 @@ public final class MessagesPage extends Page {
             Draft draft = read(unit -> unit.messages.drafts.get(id));
             if (draft == null)
                 return; // the resulting change event refreshes the page
-            String text = actions.node.drafts.text(shownUser, id);
+            String text = actions.device.drafts.text(shownUser, id);
             draftId = id;
             setRecipient(draft.recipient());
             composeText.setText(text);
@@ -690,7 +690,7 @@ public final class MessagesPage extends Page {
         if (!composing)
             return true;
         // the user might have been removed
-        if (!actions.node.read(() -> actions.node.findUserSyncUnit(shownUser) != null)) {
+        if (!actions.device.read(() -> actions.device.findUserSyncUnit(shownUser) != null)) {
             clearForm();
             return true;
         }
@@ -700,8 +700,8 @@ public final class MessagesPage extends Page {
             UserId user = shownUser;
             FullGuid id = draftId;
             try {
-                actions.node.modify(() -> {
-                    UserSyncUnit unit = actions.node.userSyncUnit(user);
+                actions.device.modify(() -> {
+                    UserSyncUnit unit = actions.device.userSyncUnit(user);
                     Draft draft = unit.messages.drafts.get(id);
                     if (draft != null && draft.attachments().isEmpty())
                         unit.messages.drafts.delete(id);
@@ -760,9 +760,9 @@ public final class MessagesPage extends Page {
     private boolean storeDraft(UserId to, String text) {
         try {
             if (draftId == null)
-                draftId = actions.node.drafts.create(shownUser, to, text);
+                draftId = actions.device.drafts.create(shownUser, to, text);
             else
-                actions.node.drafts.update(shownUser, draftId, to, text);
+                actions.device.drafts.update(shownUser, draftId, to, text);
             savedText = text;
             savedRecipient = to;
             // the resulting change event refreshes the page
@@ -778,11 +778,11 @@ public final class MessagesPage extends Page {
     }
 
     /**
-     * Turns the content of the form into a new draft after another node has sent or
+     * Turns the content of the form into a new draft after another device has sent or
      * deleted the draft.
      */
     private void draftRemoved() {
-        showDraftNotice("This draft was " + removedReason() + " on another node. What you have written since is kept "
+        showDraftNotice("This draft was " + removedReason() + " on another device. What you have written since is kept "
                 + "as a new draft, without the attachments.");
         draftId = null;
         savedText = "";
@@ -794,14 +794,14 @@ public final class MessagesPage extends Page {
     private String removedReason() {
         var key = new MessageKey(shownUser, draftId);
         // the current user could have been changed already
-        return actions.node.read(() -> actions.node.userSyncUnit(shownUser).messages.contains(MessageBox.OUTGOING, key))
+        return actions.device.read(() -> actions.device.userSyncUnit(shownUser).messages.contains(MessageBox.OUTGOING, key))
                 ? "sent"
                 : "deleted";
     }
 
     /**
      * Updates the form after the draft might have been changed, possibly by another
-     * node.
+     * device.
      *
      * @return false if the user should have a look at the form before the draft is
      *         sent
@@ -816,7 +816,7 @@ public final class MessagesPage extends Page {
                 String reason = removedReason();
                 clearForm();
                 detailLayout.show(detail, CARD_EMPTY);
-                actions.status("The draft was " + reason + " on another node");
+                actions.status("The draft was " + reason + " on another device");
             } else
                 draftRemoved();
             return false;
@@ -826,16 +826,16 @@ public final class MessagesPage extends Page {
             return true;
         boolean unchanged = true;
         savedChangedAt = draft.changedAtMillis();
-        String text = actions.node.drafts.text(shownUser, draftId);
+        String text = actions.device.drafts.text(shownUser, draftId);
         if (!text.equals(savedText) && !text.equals(composeText.getText())) {
             unchanged = false;
             if (composeText.getText().equals(savedText)) {
                 composeText.setText(text);
-                showDraftNotice("The text was changed on another node.");
+                showDraftNotice("The text was changed on another device.");
             } else
                 // changes in the form win, as they are saved later
                 showDraftNotice(
-                        "The text was also changed on another node. Yours replaces it when the draft is saved.");
+                        "The text was also changed on another device. Yours replaces it when the draft is saved.");
         }
         savedText = text;
         if (!Objects.equals(draft.recipient(), savedRecipient)) {
@@ -896,18 +896,18 @@ public final class MessagesPage extends Page {
 
     private JButton acceptButton(FolderInvite invite) {
         UserId user = actions.currentUser();
-        boolean accepted = actions.node.folders.isAccepted(user, invite);
+        boolean accepted = actions.device.folders.isAccepted(user, invite);
         JButton button = Theme.primaryButton(accepted ? "Accepted" : "Accept");
         button.setName("acceptInvite");
         button.setEnabled(!accepted);
         button.addActionListener(event -> {
             try {
-                if (actions.node.folders.needsReplacementConfirmation(invite.folder())) {
+                if (actions.device.folders.needsReplacementConfirmation(invite.folder())) {
                     if (!ReplaceCopyDialog.confirm(actions.frame(), invite.safeLabel()))
                         return;
-                    actions.node.folders.replaceCopy(invite.folder());
+                    actions.device.folders.replaceCopy(invite.folder());
                 }
-                actions.node.folders.accept(user, invite);
+                actions.device.folders.accept(user, invite);
                 button.setText("Accepted");
                 button.setEnabled(false);
                 actions.status("Joining the folder \"" + invite.safeLabel() + "\"");
@@ -955,11 +955,11 @@ public final class MessagesPage extends Page {
     /** Saves an attachment in the root directory of a shared folder. */
     private void saveToFolder(MessageBox messageBox, MessageKey key, FileAttachment file) {
         UserId user = actions.currentUser();
-        var folders = actions.node.folders.list(user).stream()
+        var folders = actions.device.folders.list(user).stream()
                 .filter(FolderInfo::writable).toList();
         if (folders.isEmpty()) {
             actions.reportRejection("Could not save the attachment",
-                    "There is no folder on this node which you can change");
+                    "There is no folder on this device which you can change");
             return;
         }
         var labels = folders.stream().map(FolderInfo::label).toArray(String[]::new);
@@ -970,7 +970,7 @@ public final class MessagesPage extends Page {
             return;
         var folder = folders.get(choice.getSelectedIndex());
         try {
-            actions.node.folders.saveAttachment(user, messageBox, key, file, folder.id(), FolderStore.ROOT);
+            actions.device.folders.saveAttachment(user, messageBox, key, file, folder.id(), FolderStore.ROOT);
             actions.status("Saved to the folder \"" + folder.label() + "\"");
         } catch (RuntimeException error) {
             actions.reportError("Could not save the attachment", error);
@@ -990,7 +990,7 @@ public final class MessagesPage extends Page {
             return;
         actions.status("Saving " + path + "\u2026");
         runInBackground(() -> {
-            actions.node.messages.saveContent(user, messageBox, key, part, path);
+            actions.device.messages.saveContent(user, messageBox, key, part, path);
             return path;
         }, saved -> actions.status("Saved " + saved),
                 error -> actions.reportError("Could not save " + path, error));
@@ -1036,7 +1036,7 @@ public final class MessagesPage extends Page {
         // copying large files takes a while
         runBusy("Copying\u2026", () -> {
             for (Path file : files)
-                actions.node.drafts.addFile(user, id, file);
+                actions.device.drafts.addFile(user, id, file);
             return null;
         }, ignored -> actions.status("Attached " + files.size() + (files.size() == 1 ? " file" : " files")),
                 error -> actions.reportError("Could not attach the files", error));
@@ -1112,7 +1112,7 @@ public final class MessagesPage extends Page {
     }
 
     private void send() {
-        // another node could have changed or sent the draft right before
+        // another device could have changed or sent the draft right before
         if (!composing || busy || !refreshForm())
             return;
         UserId to;
@@ -1133,7 +1133,7 @@ public final class MessagesPage extends Page {
         UserId user = shownUser;
         FullGuid id = draftId;
         // reading large files takes a while
-        runBusy("Sending\u2026", () -> actions.node.messages.sendDraft(user, id), result -> sent(user, result),
+        runBusy("Sending\u2026", () -> actions.device.messages.sendDraft(user, id), result -> sent(user, result),
                 error -> actions.reportError("Could not send the message", error));
     }
 
@@ -1146,7 +1146,7 @@ public final class MessagesPage extends Page {
     }
 
     private void sent(UserId user, Message message) {
-        boolean pending = actions.node.read(() -> actions.node.userSyncUnit(user).messages.isPending(message.key()));
+        boolean pending = actions.device.read(() -> actions.device.userSyncUnit(user).messages.isPending(message.key()));
         actions.status(pending ? "The message was put into the outbox" : "The message has been delivered");
         // the user might be looking at something else in the meantime
         if (user.equals(shownUser) && composing && message.key().messageId().equals(draftId)) {
@@ -1268,16 +1268,16 @@ public final class MessagesPage extends Page {
     }
 
     /**
-     * Reads from the USER sync unit of the current user while holding the node
+     * Reads from the USER sync unit of the current user while holding the device
      * lock.
      */
     private <T> T read(Function<UserSyncUnit, T> reader) {
         UserId user = actions.currentUser();
-        return actions.node.read(() -> reader.apply(actions.node.userSyncUnit(user)));
+        return actions.device.read(() -> reader.apply(actions.device.userSyncUnit(user)));
     }
 
     private <T> T modify(Function<UserSyncUnit, T> modification) {
         UserId user = actions.currentUser();
-        return actions.node.modify(() -> modification.apply(actions.node.userSyncUnit(user)));
+        return actions.device.modify(() -> modification.apply(actions.device.userSyncUnit(user)));
     }
 }

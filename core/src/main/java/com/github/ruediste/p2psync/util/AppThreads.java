@@ -62,7 +62,7 @@ public final class AppThreads {
     }
 
     /**
-     * Limits what other nodes can cause.
+     * Limits what other devices can cause.
      *
      * @param lightweight the limit if threads are cheap
      * @param platform    the limit if each thread is one of the operating system

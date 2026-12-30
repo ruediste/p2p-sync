@@ -12,9 +12,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
@@ -32,26 +32,26 @@ public class JoiningUiIT {
     Path tempDir;
 
     /**
-     * Shows the contacts of an imported user, before another node hosting the user
+     * Shows the contacts of an imported user, before another device hosting the user
      * is known. Verifies that the page tells that they are not available, and that
-     * they appear once such a node is found, while the page remains open. Also
+     * they appear once such a device is found, while the page remains open. Also
      * verifies the synchronization status on the users page before and afterwards.
      */
     @Test
     void contactsAppearAfterJoining() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
-        try (Node other = new Node(); Node node = new Node()) {
+        try (Device other = new Device(); Device device = new Device()) {
             other.start(tempDir.resolve("other.db").toString());
             var alice = other.createUser("Alice");
             other.modify(() -> other.userSyncUnit(alice).contacts
                     .create(ContactProto.newBuilder().setFirstName("Bob").build()));
             other.startNetwork(NetworkConfig.loopback());
-            node.start(tempDir.resolve("node.db").toString());
-            node.importUserKeyPair(other.exportUserKeyPair(alice));
-            node.startNetwork(NetworkConfig.loopback());
+            device.start(tempDir.resolve("device.db").toString());
+            device.importUserKeyPair(other.exportUserKeyPair(alice));
+            device.startNetwork(NetworkConfig.loopback());
 
             var closed = new CountDownLatch(1);
-            var app = new DesktopApp(node, closed::countDown);
+            var app = new DesktopApp(device, closed::countDown);
             app.showWindow();
             try (var server = SwingDriveServer.start(0, app::frame, app::saveInput)) {
                 var ui = new SwingDriveClient(server.port());
@@ -61,24 +61,24 @@ public class JoiningUiIT {
                     Thread.sleep(10);
                 }
                 ui.click("nav-users");
-                ui.waitForText("userSyncStatus-0", "not available on this node yet");
-                ui.waitForText("userSyncStatus-0", "No other node");
+                ui.waitForText("userSyncStatus-0", "not available on this device yet");
+                ui.waitForText("userSyncStatus-0", "No other device");
                 ui.click("syncNow");
-                ui.waitForText("status", "No other node has been found");
+                ui.waitForText("status", "No other device has been found");
                 ui.click("nav-contacts");
-                ui.waitForText("contacts-unavailable", "not available on this node yet");
-                assertFalse(node.hasUserSyncUnit(alice));
+                ui.waitForText("contacts-unavailable", "not available on this device yet");
+                assertFalse(device.hasUserSyncUnit(alice));
 
-                node.network().peerFound(other.network().self());
+                device.network().peerFound(other.network().self());
                 ui.waitForText("contactList", "Bob");
                 assertEquals(1, ui.items("contactList").size());
 
                 ui.click("nav-users");
                 ui.waitForText("userSyncStatus-0", "Last synchronized");
-                ui.waitForText("userSyncStatus-0", "1 other node");
+                ui.waitForText("userSyncStatus-0", "1 other device");
                 ui.waitForNoText("userSyncStatus-0", "not available");
                 ui.click("syncNow");
-                ui.waitForText("status", "Synchronizing with 1 node");
+                ui.waitForText("status", "Synchronizing with 1 device");
             } finally {
                 app.close();
                 assertTrue(closed.await(10, TimeUnit.SECONDS));
@@ -87,30 +87,30 @@ public class JoiningUiIT {
     }
 
     /**
-     * A node has received a snapshot from another one which is lost. Verifies that
+     * A device has received a snapshot from another one which is lost. Verifies that
      * the users page tells which one it is waiting for, that switching is only
-     * offered once a further node hosting the user is known, and that the contacts
+     * offered once a further device hosting the user is known, and that the contacts
      * are available after clicking the button.
      */
     @Test
-    void userSwitchesToAnotherNode() throws Exception {
+    void userSwitchesToAnotherDevice() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
-        try (Node other = new Node(); Node node = new Node()) {
+        try (Device other = new Device(); Device device = new Device()) {
             other.start(tempDir.resolve("other.db").toString());
             var alice = other.createUser("Alice");
             other.modify(() -> other.userSyncUnit(alice).contacts
                     .create(ContactProto.newBuilder().setFirstName("Bob").build()));
             other.startNetwork(NetworkConfig.loopback());
-            node.start(tempDir.resolve("node.db").toString());
-            node.importUserKeyPair(other.exportUserKeyPair(alice));
-            var supplier = JoinSupplierProto.newBuilder().setNodeName("lost laptop")
+            device.start(tempDir.resolve("device.db").toString());
+            device.importUserKeyPair(other.exportUserKeyPair(alice));
+            var supplier = JoinSupplierProto.newBuilder().setDeviceName("lost laptop")
                     .setPeerId(ByteString.copyFrom(PeerId.random().getBytes())).build();
-            node.modify(() -> other.read(() -> TestSyncUnits.transferSnapshot(other.userSyncUnit(alice),
-                    node.findAnyUserSyncUnit(alice), supplier)));
-            node.startNetwork(NetworkConfig.loopback());
+            device.modify(() -> other.read(() -> TestSyncUnits.transferSnapshot(other.userSyncUnit(alice),
+                    device.findAnyUserSyncUnit(alice), supplier)));
+            device.startNetwork(NetworkConfig.loopback());
 
             var closed = new CountDownLatch(1);
-            var app = new DesktopApp(node, closed::countDown);
+            var app = new DesktopApp(device, closed::countDown);
             app.showWindow();
             try (var server = SwingDriveServer.start(0, app::frame, app::saveInput)) {
                 var ui = new SwingDriveClient(server.port());
@@ -120,12 +120,12 @@ public class JoiningUiIT {
                     Thread.sleep(10);
                 }
                 ui.click("nav-users");
-                ui.waitForText("userSyncStatus-0", "Waiting for the node \"lost laptop\"");
-                ui.waitForNoText("userSyncStatus-0", "another node instead");
+                ui.waitForText("userSyncStatus-0", "Waiting for the device \"lost laptop\"");
+                ui.waitForNoText("userSyncStatus-0", "another device instead");
 
-                node.network().peerFound(other.network().self());
-                ui.waitForText("userSyncStatus-0", "another node instead");
-                assertFalse(node.hasUserSyncUnit(alice));
+                device.network().peerFound(other.network().self());
+                ui.waitForText("userSyncStatus-0", "another device instead");
+                assertFalse(device.hasUserSyncUnit(alice));
                 ui.click("switchSupplier-0");
                 ui.waitForText("userSyncStatus-0", "Last synchronized");
                 ui.waitForNoText("userSyncStatus-0", "lost laptop");

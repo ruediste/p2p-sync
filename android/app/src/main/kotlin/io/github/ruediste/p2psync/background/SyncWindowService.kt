@@ -68,5 +68,5 @@ class SyncJobService : JobService() {
 }
 
 private fun cancelWindow(app: P2pSyncApp) {
-    (app.nodeState.value as? P2pSyncApp.NodeState.Ready)?.node?.syncWindow?.cancel()
+    (app.deviceState.value as? P2pSyncApp.DeviceState.Ready)?.device?.syncWindow?.cancel()
 }

@@ -1,20 +1,20 @@
 # Messages
 
 This document describes direct messages between users: their storage in the USER
-SyncUnit, the protocol handing them over to nodes of the recipient, and the
+SyncUnit, the protocol handing them over to devices of the recipient, and the
 security properties.
 
 ## Overview
 
 A user sends a message to another user, identified by its `UserId`. A message
 contains text and optionally attachments. The message is stored in the outbox of the
-sender. Each node hosting the sender looks for nodes hosting the recipient and hands
-the message over. The recipient's node returns a receipt signed by the recipient, and
+sender. Each device hosting the sender looks for devices hosting the recipient and hands
+the message over. The recipient's device returns a receipt signed by the recipient, and
 the message moves from the outbox to the sent messages.
 
 - Messages from any sender are accepted. The contact list only resolves user ids
   to names.
-- A message to a user of the same node is delivered immediately, without network. If this
+- A message to a user of the same device is delivered immediately, without network. If this
   fails, the message remains in the outbox and is tried again while the network is running.
 - A message to oneself is put into the sent messages and the inbox by a single
   operation. It is marked as read already.
@@ -55,7 +55,7 @@ The attachment list describes all attachments in order. There are two kinds:
 - **Structured attachment**: small data interpreted by the application, stored directly
   in the entry. The only one is the `FolderInvite`, an invitation to a
   [shared folder](shared-folder-storage.md#inviting). It contains the id of the folder,
-  its label, the role, and some of the members, whose nodes can supply the folder.
+  its label, the role, and some of the members, whose devices can supply the folder.
 
 The file name is chosen by the sender and must not be trusted. When saving an
 attachment, it is only used as a suggestion, after removing any path.
@@ -96,7 +96,7 @@ They belong to one of three areas:
 | ---------------- | ----------------------------------------------------------------------- | ------------------------------ |
 | Operation log    | `operations`                                                            | yes                            |
 | Current state    | `outbox`, `sent`, `inbox`, `drafts`, `draftAttachments` and their trees | calculated from the operations |
-| Partial messages | `partialMessages`, `partialMessageStates`                               | no, local to the node          |
+| Partial messages | `partialMessages`, `partialMessageStates`                               | no, local to the device        |
 
 The same content usually passes through several maps, see
 [The Path of the Content](#the-path-of-the-content). It is passed on by reference (see
@@ -147,14 +147,14 @@ only reads the message objects and the beginning of the texts, not the file atta
 
 In contrast to a message, the attachments of a draft are not parts of the draft itself. They
 have their own entries in `draftAttachments`, as they are added and removed individually,
-possibly on several nodes at the same time:
+possibly on several devices at the same time:
 
 - **Adding** an attachment creates an entry in `draftAttachments` and adds its id to the
   list in `drafts`. The list also defines the order of the attachments.
 - **Showing** a draft reads the list, and part 0 of each attachment for its name and size.
 - **Removing** an attachment removes its id from the list. The entry of a structured
   attachment is removed as well. The entry of a file is only marked as removed and keeps its
-  content, as a `MESSAGE_SEND` of another node might still need it, see
+  content, as a `MESSAGE_SEND` of another device might still need it, see
   [Removing files](#drafts).
 - **Sending** the draft builds the message: the descriptions become the attachment list of
   the `MessageProto`, and each file (part 1 of its entry) becomes the next part of the
@@ -182,11 +182,11 @@ Despite the name, this can also be just the text or a file of a draft:
   After an interruption, the transfer continues there. Once the message is complete, the
   `MESSAGE_RECEIVE` operation is created. The signature and the hashes have been verified
   while receiving. A message of
-  another user of the same node is copied by reference from the `outbox` of the sender
+  another user of the same device is copied by reference from the `outbox` of the sender
   instead, and has no position.
 
 The partial message is removed after the operation has taken over the data. If this does not
-happen, those of the owner are removed when the node starts. Others are removed if no data
+happen, those of the owner are removed when the device starts. Others are removed if no data
 has been received for 7 days, or if the message is not valid.
 
 ### The Path of the Content
@@ -196,7 +196,7 @@ the operation object, the following ones are its data parts (see [Operations](#o
 The following example shows where the content is stored when a file is attached to a draft
 and the draft is sent.
 
-On the node of the sender:
+On the device of the sender:
 
 | Step                               | Content is stored in                                                                                                                                           |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -208,7 +208,7 @@ On the node of the sender:
 | ... and applied                    | `outbox`: part 0 is the `MessageProto`, part 1 the text from the operation, part 2 the file from `draftAttachments`. The draft and its attachments are removed |
 | `MESSAGE_DELIVERED` is applied     | `sent`: all parts from the `outbox`, the receipt is added to part 0. The message is removed from the `outbox`                                                  |
 
-On the node of the recipient:
+On the device of the recipient:
 
 | Step                          | Content is stored in                                                                                                                       |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -222,7 +222,7 @@ space of its content as long as the operation exists.
 ## Drafts
 
 Messages are written as drafts, and each message is sent from a draft. Drafts are part of
-the replicated state, so they are available on all nodes of the user. They are never sent
+the replicated state, so they are available on all devices of the user. They are never sent
 to other users. A draft consists of an optional recipient, the text and the attachments.
 Each attachment has its own id. Its content never changes.
 
@@ -230,7 +230,7 @@ A file is copied when it is attached. The original can be changed or deleted aft
 
 **Sending.** The message gets the id of the draft, and `MESSAGE_SEND` removes the draft.
 The operation contains the text as data part, but only the ids of the attached files, so
-the files are transferred only once between the nodes of the user. The draft itself is
+the files are transferred only once between the devices of the user. The draft itself is
 not referenced, as its text and attachments can be changed concurrently.
 
 **Conflicts.**
@@ -239,25 +239,25 @@ not referenced, as its text and attachments can be changed concurrently.
   lost.
 - Attachments added concurrently are all kept.
 - Changes to a draft which has been sent or deleted are ignored.
-- If a draft is sent by several nodes, only the first `MESSAGE_SEND` takes effect. The
+- If a draft is sent by several devices, only the first `MESSAGE_SEND` takes effect. The
   recipient keeps only the message which arrives first, as they have the same id. If the
   recipients differ, both of them receive the message, but only one is among the sent
   messages.
-- If a draft is sent on one node while it is deleted or a file is removed on another one,
+- If a draft is sent on one device while it is deleted or a file is removed on another one,
   the message is sent, including the file.
 
 **Removing files.** Because of the last rule, a removed file is only hidden. The same
 applies to the files of a deleted draft, and to a file added to a draft which has been
-deleted concurrently. The content is removed once every active node has acknowledged the
+deleted concurrently. The content is removed once every active device has acknowledged the
 operation which removed the file or deleted the draft (see
 [Log Truncation](core-concepts.md#log-truncation)): all `MESSAGE_SEND` operations which
 refer to it have been applied by then. This happens when an acknowledgment is applied, so
-all nodes do it at the same position in the order of the operations. Two trees are used:
+all devices do it at the same position in the order of the operations. Two trees are used:
 
 - `deletedDrafts` contains the ids of the deleted drafts and the timestamp of the operation
   which deleted them. A file added to one of them is treated as if this operation had
   removed it. Waiting for the acknowledgment of the added file would not be sufficient, as
-  another node could know the file but not the deletion.
+  another device could know the file but not the deletion.
 - `draftRemovals` contains the removed files and the deleted drafts, ordered by the
   operation which removed them. Those acknowledged are found without examining the others.
 
@@ -315,12 +315,12 @@ An attachment is thus stored in different ways:
 
 **References in `MESSAGE_SEND`.** The operation contains one attachment id for each file in
 the attachment list, in the same order. Structured attachments have no id there. The data is
-taken from `draftAttachments`, where `DRAFT_ADD_ATTACHMENT` has put it. All nodes of the user
+taken from `draftAttachments`, where `DRAFT_ADD_ATTACHMENT` has put it. All devices of the user
 have it already, so it is not transferred again. The operation is ignored if a file is
 missing, belongs to another draft, or if its name, media type or size differ from the
 attachment list.
 
-`MESSAGE_RECEIVE` contains the data itself, as the other nodes of the recipient do not have
+`MESSAGE_RECEIVE` contains the data itself, as the other devices of the recipient do not have
 it yet.
 
 Applying an operation copies the content by reference to the current state, see
@@ -334,21 +334,21 @@ with an invalid signature, do not involve the owner in the expected role, or ref
 missing message are ignored.
 
 The signature of a message is verified before the operation is created. It is not
-verified again on replay. The other nodes of the user rely on the signature of the
+verified again on replay. The other devices of the user rely on the signature of the
 operation, which covers the data parts too.
 
 ## Protocol
 
-A message is only sent to a node which has proven that it hosts the recipient, see
+A message is only sent to a device which has proven that it hosts the recipient, see
 [User Proofs](core-concepts.md#user-proofs). `MessageProtocol.deliver` refuses to send a
 message to a recipient not proven on the given connection.
 
 The protocol `/p2p-sync/message/1.0.0` uses one stream per message. Requests and
 responses are protobuf messages, each preceded by its length (4 bytes, big endian).
 
-1. **Offer.** The sending node sends the id of the message, together with the sender and
+1. **Offer.** The sending device sends the id of the message, together with the sender and
    the recipient. The message id is only unique per sender, and the recipient determines
-   the USER SyncUnit. The receiving node returns one of the following:
+   the USER SyncUnit. The receiving device returns one of the following:
    - the receipt, if the message has been received before
    - a reason for rejection, for example if the USER SyncUnit of the recipient is not
      available. In this case nothing is transferred.
@@ -358,71 +358,71 @@ responses are protobuf messages, each preceded by its length (4 bytes, big endia
    The same message is only received once at a time. Another offer of it is rejected in
    the meantime.
 
-2. **Transfer.** The sending node streams the parts from this position on, one after the
+2. **Transfer.** The sending device streams the parts from this position on, one after the
    other. All parts, including the message object, are divided into chunks of up to 64 KiB.
-   The receiving node ends the transfer if a chunk is larger.
+   The receiving device ends the transfer if a chunk is larger.
    Each chunk is a protobuf message containing the part number, the data, and whether it
-   is the last chunk of the part. The receiving node checks the message object and its
+   is the last chunk of the part. The receiving device checks the message object and its
    signature once part 0 is complete. If it is malformed, does not match the offer or is not
-   signed by the sender, the node rejects the message without waiting for the other parts.
+   signed by the sender, the device rejects the message without waiting for the other parts.
    The hashes of the other parts are calculated while they arrive. The message is also
    rejected as soon as the message object exceeds the limit below, or the length or hash of
    a part does not match the message object.
-3. **Receipt.** The receiving node saves the message and returns the receipt.
+3. **Receipt.** The receiving device saves the message and returns the receipt.
 
-To continue an interrupted transfer, the receiving node first reads the data of the current
+To continue an interrupted transfer, the receiving device first reads the data of the current
 part which it has received already, to continue its hash. This can take a while for a large
-file, so it regularly tells the sending node that it is still preparing.
+file, so it regularly tells the sending device that it is still preparing.
 
-If a message is rejected during the transfer, the sending node stops sending.
+If a message is rejected during the transfer, the sending device stops sending.
 
 If the message is rejected because of its content, for example because the signature is
 not valid, the partial message is discarded and the next attempt starts from the
 beginning.
 
-The receiving node collects up to 1 MiB of data before writing it to the partial message,
+The receiving device collects up to 1 MiB of data before writing it to the partial message,
 as each write is a separate transaction. After an interruption, at most this data has to
-be sent again. The node lock is only held while reading or writing the storage, not while
+be sent again. The device lock is only held while reading or writing the storage, not while
 waiting for the network. If the message is deleted by the sender during the transfer, the
 transfer is aborted.
 
 Limits: 1000 attachments per message, 1 MiB for the message object, 30 seconds without
 any progress. The size of the text and the attachments is not limited. A draft which
-reached the maximum number of attachments does not accept more. If several nodes exceed
+reached the maximum number of attachments does not accept more. If several devices exceed
 the limit together, attachments have to be removed before the draft can be sent.
 
-The proof does not show that the node stores the message. Only the receipt does, so a
+The proof does not show that the device stores the message. Only the receipt does, so a
 message remains in the outbox until a valid receipt has been received.
 
 ### Known Limitations
 
-- The limitations of the [User Proofs](core-concepts.md#user-proofs) apply: each node
-  which is challenged learns which users the sending node has pending messages for.
+- The limitations of the [User Proofs](core-concepts.md#user-proofs) apply: each device
+  which is challenged learns which users the sending device has pending messages for.
 - There is no protection against unwanted messages. As the size of a message is not
-  limited, anybody can fill the storage of a reachable node hosting a known user.
+  limited, anybody can fill the storage of a reachable device hosting a known user.
 - An offer is not signed. Everybody who knows the sender, the recipient and the id of a
   message can thus find out whether it was received, and obtain the receipt.
-- A node delivers one message after the other. A large message, or a slow recipient,
+- A device delivers one message after the other. A large message, or a slow recipient,
   delays the messages to other recipients.
-- Messages are encrypted in transit, but stored unencrypted on the nodes.
+- Messages are encrypted in transit, but stored unencrypted on the devices.
 
 ## Delivery
 
-While the network is running (`Node.startNetwork`), the node listens for connections
-and discovers other nodes in the local network using mDNS. A background thread
-delivers the pending messages of all users of the node. It runs when a message is
-sent, when a node is discovered or connects, and when a retry is due. It challenges
-all known nodes until the recipients have been found. The pending messages are read page by
+While the network is running (`Device.startNetwork`), the device listens for connections
+and discovers other devices in the local network using mDNS. A background thread
+delivers the pending messages of all users of the device. It runs when a message is
+sent, when a device is discovered or connects, and when a retry is due. It challenges
+all known devices until the recipients have been found. The pending messages are read page by
 page. Only the recipients are kept in memory, together with the outcome of the last
 attempt, and the reasons why the last 1000 messages failed.
 
 If a message is rejected or its transfer fails, the delivery continues with the next
 message. The reason is shown until the next attempt. Only if the connection is lost, the
-remaining messages for this node wait for the next attempt.
+remaining messages for this device wait for the next attempt.
 
 If a recipient cannot be reached, the next attempt is made after one minute, doubling
-up to one hour. A newly available node triggers an attempt immediately. No network
-access takes place while holding the node lock.
+up to one hour. A newly available device triggers an attempt immediately. No network
+access takes place while holding the device lock.
 
 ## Classes
 
@@ -459,7 +459,7 @@ classDiagram
     }
     class MessageDeliveryService {
         Delivers the outbox
-        Finds nodes of the recipients
+        Finds devices of the recipients
         ~pendingRecipients(progress) Set~UserId~
         ~deliver(recipients, progress) Set~UserId~
         ~forEachPendingMessage(action)
@@ -479,14 +479,14 @@ classDiagram
         +forgetProof(connection, userId)
     }
     class MessageReceptionService {
-        Receives messages for the users of the node
+        Receives messages for the users of the device
         Verifies them and creates the receipts
         ~receive(offer, chunks, responses)
         ~receiveLocally(message)
     }
     class PartialMessageService {
         Copies data chunk by chunk, calculating its hash
-        Takes the node lock per chunk only
+        Takes the device lock per chunk only
         ~copy(owner, key, part, data, length, name) DataPart
         ~discard(owner, key, reason)
         +removeAbandoned(starting)
@@ -499,7 +499,7 @@ classDiagram
     class MessageStore {
         Stores outbox, sent and inbox
         Applies the message operations
-        Caller holds the node lock
+        Caller holds the device lock
         ~send(id, text, operation) SendResult
         +oldestOutbox(after, limit) List~Message~
         +markDelivered(receipt)
@@ -519,7 +519,7 @@ classDiagram
     }
     class PartialMessageStore {
         Stores incomplete data chunk by chunk
-        Local to the node
+        Local to the device
         ~write(key, part, offset, data, expectedLength)
         ~read(key, part, offset, length) byte[]
         ~record(operation, key)
@@ -581,13 +581,13 @@ classDiagram
   the operation changing the draft.
 - **Sending:** `MessageService.sendDraft` signs the message → `MessageStore.send` puts it
   into the outbox → `MessageDeliveryAppCtrl` is notified by an event and calls
-  `MessageDeliveryService.deliver`, which looks for a node of the recipient →
+  `MessageDeliveryService.deliver`, which looks for a device of the recipient →
   `MessageProtocol.deliver` transfers it → `MessageStore.markDelivered` moves it to the
   sent messages.
 - **Receiving:** `MessageProtocol.initResponder` → `MessageReceptionService.receive` stores
   the chunks in a partial message and verifies the signature and the hashes → `MessageStore.receive`
   puts it into the inbox and returns the receipt, which is sent back.
-- **Recipient on the same node:** `MessageService.sendDraft` calls
+- **Recipient on the same device:** `MessageService.sendDraft` calls
   `MessageReceptionService.receiveLocally`, which receives the message and marks it as
   delivered in the same transaction, without `MessageProtocol`.
 
@@ -797,11 +797,11 @@ classDiagram
     DraftAttachmentProto --> MessageAttachmentProto
 ```
 
-| Protobuf message            | Stored or transferred in                                                                                                                                                                      |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MessageProto`              | `outbox`, `sent`, `inbox`, `partialMessages`, the operations `MESSAGE_SEND` and `MESSAGE_RECEIVE`, and as part 0 of the transfer to the recipient                                             |
-| `MessageAttachmentProto`    | `MessageProto`, `DraftAttachmentProto` and the operation `DRAFT_ADD_ATTACHMENT`. Sending a draft takes it over unchanged                                                                      |
-| `SignedMessageReceiptProto` | the response of the node of the recipient, the operation `MESSAGE_DELIVERED`, and the `MessageProto` in `sent`. The receipt is embedded in serialized form, so the signed bytes do not change |
-| `DraftProto`                | `drafts`; calculated from the draft operations                                                                                                                                                |
-| `DraftAttachmentProto`      | `draftAttachments`; calculated from the draft operations. `removedBy` marks files kept for a `MESSAGE_SEND` of another node                                                                     |
-| `InboxIndexEntryProto`      | `inboxIndex`; kept for deleted messages to detect repeated deliveries                                                                                                                         |
+| Protobuf message            | Stored or transferred in                                                                                                                                                                        |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MessageProto`              | `outbox`, `sent`, `inbox`, `partialMessages`, the operations `MESSAGE_SEND` and `MESSAGE_RECEIVE`, and as part 0 of the transfer to the recipient                                               |
+| `MessageAttachmentProto`    | `MessageProto`, `DraftAttachmentProto` and the operation `DRAFT_ADD_ATTACHMENT`. Sending a draft takes it over unchanged                                                                        |
+| `SignedMessageReceiptProto` | the response of the device of the recipient, the operation `MESSAGE_DELIVERED`, and the `MessageProto` in `sent`. The receipt is embedded in serialized form, so the signed bytes do not change |
+| `DraftProto`                | `drafts`; calculated from the draft operations                                                                                                                                                  |
+| `DraftAttachmentProto`      | `draftAttachments`; calculated from the draft operations. `removedBy` marks files kept for a `MESSAGE_SEND` of another device                                                                   |
+| `InboxIndexEntryProto`      | `inboxIndex`; kept for deleted messages to detect repeated deliveries                                                                                                                           |

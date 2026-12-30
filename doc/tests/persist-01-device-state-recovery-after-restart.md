@@ -1,4 +1,4 @@
-# PERSIST-01 — Node State Recovery after Restart
+# PERSIST-01 — Device State Recovery after Restart
 
 | Field        | Value            |
 | ------------ | ---------------- |
@@ -8,31 +8,31 @@
 
 ## Test Case Description
 
-Verify that configured users, the node peer identity, and file contents are
-restored from `node.db` after a clean restart.
+Verify that configured users, the device peer identity, and file contents are
+restored from `device.db` after a clean restart.
 
 ## Prerequisites
 
 - Common prerequisites from [README.md](README.md) are met.
-- Node A is running with user `alice`.
+- Device A is running with user `alice`.
 - A folder `Documents` has been created and mounted, see the
-  [two-node setup](README.md#two-node-setup). `$FA/persist.txt` exists with content
+  [two-device setup](README.md#two-device-setup). `$FA/persist.txt` exists with content
   `Persistence Test`.
-- The node's peer ID is recorded from the startup output or `/state`.
+- The device's peer ID is recorded from the startup output or `/state`.
 
 ## Steps
 
-1. Confirm the baseline state on Node A:
+1. Confirm the baseline state on Device A:
 
    ```bash
    curl -s http://127.0.0.1:9222/state
    cat $FA/persist.txt
    ```
 
-2. Stop Node A cleanly by closing the application window or terminating the
+2. Stop Device A cleanly by closing the application window or terminating the
    process normally and waiting for shutdown to finish.
 
-3. Start Node A again with the same `node.db` path and the same `--drive` port.
+3. Start Device A again with the same `device.db` path and the same `--drive` port.
 
 4. Inspect the user list and file content:
 
@@ -43,8 +43,8 @@ restored from `node.db` after a clean restart.
 
 ## Expected Result
 
-- User `alice` is still configured on Node A.
-- The node peer ID is unchanged.
+- User `alice` is still configured on Device A.
+- The device peer ID is unchanged.
 - The folders are mounted again, and `persist.txt` contains `Persistence Test`.
 - No corruption error, missing-user error, or storage-open error is reported.
 - A subsequent `StorageCheckMain` run would report a structurally valid file

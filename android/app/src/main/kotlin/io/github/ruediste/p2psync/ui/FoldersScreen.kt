@@ -73,12 +73,12 @@ private class FolderList(val user: UserId, val folders: List<FolderInfo>, val on
 fun FoldersScreen(padding: PaddingValues, navigation: NavController) {
     val ui = LocalUi.current
     var creating by rememberSaveable { mutableStateOf(false) }
-    val state by nodeValue<FolderList?>(initial = null) {
+    val state by deviceValue<FolderList?>(initial = null) {
         val user = currentUser()
-        if (user == null || !node.hasUserSyncUnit(user)) null
-        else FolderList(user, node.folders.list(user), node.folders.isOnlySelected, node.databaseFile().toFile().usableSpace)
+        if (user == null || !device.hasUserSyncUnit(user)) null
+        else FolderList(user, device.folders.list(user), device.folders.isOnlySelected, device.databaseFile().toFile().usableSpace)
     }
-    val available by nodeValue(initial = true) { currentUser()?.let { node.hasUserSyncUnit(it) } ?: false }
+    val available by deviceValue(initial = true) { currentUser()?.let { device.hasUserSyncUnit(it) } ?: false }
     if (!available) {
         EmptyState(stringResource(R.string.data_unavailable), Modifier.padding(padding))
         return
@@ -91,14 +91,14 @@ fun FoldersScreen(padding: PaddingValues, navigation: NavController) {
             Folder(current, folder, navigation)
         Section(stringResource(R.string.download)) {
             SettingSwitch(stringResource(R.string.only_selected), current.onlySelected) {
-                ui.run(R.string.action_failed) { ui.node.folders.isOnlySelected = it }
+                ui.run(R.string.action_failed) { ui.device.folders.isOnlySelected = it }
             }
             Muted(stringResource(R.string.free_space, size(ui.app, current.free)))
         }
     }
     if (creating)
         NameDialog(stringResource(R.string.create_folder), "", { creating = false }) {
-            ui.run(R.string.create_folder_failed) { ui.node.folders.create(current.user, it) }
+            ui.run(R.string.create_folder_failed) { ui.device.folders.create(current.user, it) }
         }
 }
 
@@ -128,10 +128,10 @@ private fun Folder(list: FolderList, folder: FolderInfo, navigation: NavControll
             UnitStatus(folder.id(), R.string.unit_folder)
         if (list.onlySelected)
             SettingSwitch(stringResource(R.string.download_folder), folder.selected()) { selected ->
-                if (!selected && folder.state() == FolderInfo.State.AVAILABLE && !folder.otherNodes())
+                if (!selected && folder.state() == FolderInfo.State.AVAILABLE && !folder.otherDevices())
                     dialog = "deselect"
                 else
-                    ui.run(R.string.action_failed) { ui.node.folders.select(folder.id(), selected) }
+                    ui.run(R.string.action_failed) { ui.device.folders.select(folder.id(), selected) }
             }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (folder.readable())
@@ -149,19 +149,19 @@ private fun Folder(list: FolderList, folder: FolderInfo, navigation: NavControll
     val close = { dialog = "" }
     when (dialog) {
         "rename" -> NameDialog(stringResource(R.string.rename), folder.label(), close) {
-            ui.run(R.string.rename_failed) { ui.node.folders.setLabel(list.user, folder.id(), it) }
+            ui.run(R.string.rename_failed) { ui.device.folders.setLabel(list.user, folder.id(), it) }
         }
         "remove" -> ConfirmDialog(stringResource(R.string.remove_folder_title, folder.label()),
             stringResource(R.string.remove_folder_text), stringResource(R.string.remove), close) {
-            ui.run(R.string.remove_failed) { ui.node.folders.remove(list.user, folder.id()) }
+            ui.run(R.string.remove_failed) { ui.device.folders.remove(list.user, folder.id()) }
         }
         "deselect" -> ConfirmDialog(stringResource(R.string.remove_files_title, folder.label()),
             stringResource(R.string.remove_files_text), stringResource(R.string.remove), close) {
-            ui.run(R.string.action_failed) { ui.node.folders.select(folder.id(), false) }
+            ui.run(R.string.action_failed) { ui.device.folders.select(folder.id(), false) }
         }
         "replace" -> ConfirmDialog(stringResource(R.string.replace_copy), stringResource(R.string.replace_copy_text),
             stringResource(R.string.replace_copy), close) {
-            ui.run(R.string.action_failed) { ui.node.folders.replaceCopy(folder.id()) }
+            ui.run(R.string.action_failed) { ui.device.folders.replaceCopy(folder.id()) }
         }
     }
 }
@@ -182,10 +182,10 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
     // the positions after which the pages up to the shown one start
     var starts by remember(directory) { mutableStateOf(listOf<Long>()) }
     var creating by rememberSaveable { mutableStateOf(false) }
-    val state by nodeValue<Pair<Boolean, Directory?>>(directory, starts, initial = false to null) {
-        val label = node.folders.list(user).find { it.id() == folder }?.label()
-        true to node.reading {
-            val unit = node.findFolder(folder)
+    val state by deviceValue<Pair<Boolean, Directory?>>(directory, starts, initial = false to null) {
+        val label = device.folders.list(user).find { it.id() == folder }?.label()
+        true to device.reading {
+            val unit = device.findFolder(folder)
             val shown = unit?.files?.get(directory)
             if (unit == null || shown == null || label == null || !unit.canRead(user))
                 return@reading null
@@ -202,7 +202,7 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
     }
     val (loaded, current) = state
     LaunchedEffect(loaded, current == null) {
-        // deleted by another node, or the folder is not available anymore
+        // deleted by another device, or the folder is not available anymore
         if (loaded && current == null)
             if (directory == FolderStore.ROOT) onBack() else directory = FolderStore.ROOT
     }
@@ -264,20 +264,20 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
     if (creating)
         NameDialog(stringResource(R.string.new_directory), "", { creating = false }) {
             ui.run(R.string.create_folder_failed) {
-                ui.node.modifying { files(ui, folder).createDirectory(user, directory, it) }
+                ui.device.modifying { files(ui, folder).createDirectory(user, directory, it) }
             }
         }
 }
 
 private fun files(ui: Ui, folder: FullGuid): FolderStore =
-    (ui.node.findFolder(folder) ?: throw NoSuchElementException(ui.text(R.string.unit_unavailable))).files
+    (ui.device.findFolder(folder) ?: throw NoSuchElementException(ui.text(R.string.unit_unavailable))).files
 
 private fun import(ui: Ui, user: UserId, folder: FullGuid, directory: FullGuid, uri: Uri) {
     val resolver = ui.app.contentResolver
     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
     (resolver.openInputStream(uri) ?: throw IOException(ui.text(R.string.file_unavailable))).use {
-        ui.node.folders.importFile(user, folder, directory, name.replace('/', '_'), false,
+        ui.device.folders.importFile(user, folder, directory, name.replace('/', '_'), false,
             System.currentTimeMillis() * 1_000_000, it)
     }
 }
@@ -292,7 +292,7 @@ private fun FileRow(user: UserId, folder: FullGuid, entry: FolderEntry, writable
         if (uri != null)
             ui.run(R.string.export_failed, { ui.message(ui.text(R.string.exported)) }) {
                 (ui.app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(ui.text(R.string.file_unavailable)))
-                    .use { ui.node.folders.writeFile(folder, entry.id(), it) }
+                    .use { ui.device.folders.writeFile(folder, entry.id(), it) }
             }
     }
     ListItem(
@@ -322,12 +322,12 @@ private fun FileRow(user: UserId, folder: FullGuid, entry: FolderEntry, writable
         "rename" -> NameDialog(stringResource(R.string.rename), entry.name(), { dialog = "" }) { name ->
             if (name != entry.name())
                 ui.run(R.string.rename_failed) {
-                    ui.node.modifying { files(ui, folder).move(user, entry.id(), entry.parent(), name) }
+                    ui.device.modifying { files(ui, folder).move(user, entry.id(), entry.parent(), name) }
                 }
         }
         "delete" -> ConfirmDialog(stringResource(R.string.delete_file_title, entry.name()),
             stringResource(R.string.delete_everywhere), stringResource(R.string.delete), { dialog = "" }) {
-            ui.run(R.string.delete_failed) { ui.node.modifying { files(ui, folder).delete(user, entry.id()) } }
+            ui.run(R.string.delete_failed) { ui.device.modifying { files(ui, folder).delete(user, entry.id()) } }
         }
     }
 }
@@ -340,10 +340,10 @@ private class Members(val label: String, val members: List<FolderMember>, val ca
 fun MembersScreen(folder: FullGuid, onBack: () -> Unit) {
     val ui = LocalUi.current
     val user = remember { ui.currentUser() } ?: return
-    val state by nodeValue<Pair<Boolean, Members?>>(folder, initial = false to null) {
-        val info = node.folders.list(user).find { it.id() == folder && it.state() == FolderInfo.State.AVAILABLE }
+    val state by deviceValue<Pair<Boolean, Members?>>(folder, initial = false to null) {
+        val info = device.folders.list(user).find { it.id() == folder && it.state() == FolderInfo.State.AVAILABLE }
         true to info?.let {
-            Members(it.label(), node.folders.members(user, folder), node.folders.canManage(user, folder), names(user))
+            Members(it.label(), device.folders.members(user, folder), device.folders.canManage(user, folder), names(user))
         }
     }
     val (loaded, current) = state
@@ -379,12 +379,12 @@ private fun Member(user: UserId, folder: FullGuid, member: FolderMember, name: S
     val ui = LocalUi.current
     var removing by rememberSaveable { mutableStateOf(false) }
     Section(name) {
-        Muted(if (member.nodes().isEmpty()) stringResource(R.string.not_accepted)
-            else stringResource(R.string.member_nodes, member.nodes().joinToString(", ")))
+        Muted(if (member.devices().isEmpty()) stringResource(R.string.not_accepted)
+            else stringResource(R.string.member_devices, member.devices().joinToString(", ")))
         if (canManage && member.user() != user)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RoleChoice(member.role()) {
-                    ui.run(R.string.action_failed) { ui.node.folders.setRole(user, folder, member.user(), it) }
+                    ui.run(R.string.action_failed) { ui.device.folders.setRole(user, folder, member.user(), it) }
                 }
                 TextButton(onClick = { removing = true }) { Text(stringResource(R.string.remove)) }
             }
@@ -394,7 +394,7 @@ private fun Member(user: UserId, folder: FullGuid, member: FolderMember, name: S
     if (removing)
         ConfirmDialog(stringResource(R.string.remove_member_title, name), stringResource(R.string.remove_member_text),
             stringResource(R.string.remove), { removing = false }) {
-            ui.run(R.string.remove_failed) { ui.node.folders.removeMember(user, folder, member.user()) }
+            ui.run(R.string.remove_failed) { ui.device.folders.removeMember(user, folder, member.user()) }
         }
 }
 
@@ -425,7 +425,7 @@ private fun Invite(user: UserId, folder: FullGuid, current: Members) {
         }
         Button(onClick = {
             ui.run(R.string.action_failed, { ui.message(ui.text(R.string.invited, name)) }) {
-                ui.node.folders.invite(user, folder, invited, role, ui.text(R.string.invite_text, current.label))
+                ui.device.folders.invite(user, folder, invited, role, ui.text(R.string.invite_text, current.label))
             }
         }) { Text(stringResource(R.string.invite)) }
     }

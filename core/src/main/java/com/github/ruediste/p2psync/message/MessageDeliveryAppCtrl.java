@@ -14,13 +14,13 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.RetryDelayHelper;
 
 /**
- * Decides when the pending messages of the users of the node are delivered, see
+ * Decides when the pending messages of the users of the device are delivered, see
  * {@code doc/messages.md}, and knows the outcome. A single thread calls the
  * {@link MessageDeliveryService} whenever a message is sent, a peer becomes
  * available, or a retry is due. Active while the network is running.
@@ -30,7 +30,7 @@ public final class MessageDeliveryAppCtrl {
     private static final long MAX_WAIT_NANOS = TimeUnit.SECONDS.toNanos(60);
     private static final long CLEANUP_INTERVAL_NANOS = TimeUnit.HOURS.toNanos(1);
     private static final int MAX_FAILURES = 1000;
-    private static final String NOT_FOUND = "No reachable node hosts the recipient";
+    private static final String NOT_FOUND = "No reachable device hosts the recipient";
 
     /** @param retryAt in terms of {@link System#nanoTime()} */
     private record Backoff(int attempts, long retryAt) {
@@ -39,7 +39,7 @@ public final class MessageDeliveryAppCtrl {
     private record Failure(UserId recipient, String reason) {
     }
 
-    private final Node node;
+    private final Device device;
     private final MessageService messages;
     private final PartialMessageService partialMessages;
     private final MessageDeliveryService service;
@@ -50,7 +50,7 @@ public final class MessageDeliveryAppCtrl {
      */
     private final Map<UserId, DeliveryStatus> statuses = new ConcurrentHashMap<>();
     /**
-     * Why messages were not delivered although a node hosting the recipient was
+     * Why messages were not delivered although a device hosting the recipient was
      * found. Limited, as there can be any number of pending messages.
      */
     private final Map<MessageKey, Failure> failures = Collections.synchronizedMap(new LinkedHashMap<>() {
@@ -84,9 +84,9 @@ public final class MessageDeliveryAppCtrl {
     /** Incremented by each event which makes a retry worthwhile. */
     private long events;
 
-    public MessageDeliveryAppCtrl(Node node, MessageService messages, PartialMessageService partialMessages,
+    public MessageDeliveryAppCtrl(Device device, MessageService messages, PartialMessageService partialMessages,
             MessageDeliveryService service) {
-        this.node = node;
+        this.device = device;
         this.messages = messages;
         this.partialMessages = partialMessages;
         this.service = service;
@@ -105,8 +105,8 @@ public final class MessageDeliveryAppCtrl {
     }
 
     /**
-     * Waits a moment for the thread to end. It does not access the node after the
-     * node was closed.
+     * Waits a moment for the thread to end. It does not access the device after the
+     * device was closed.
      */
     public void awaitStopped() {
         try {
@@ -133,8 +133,8 @@ public final class MessageDeliveryAppCtrl {
     }
 
     /**
-     * Has to be called after merging operations of other nodes: they can contain
-     * messages sent there, which are delivered by any node hosting the sender.
+     * Has to be called after merging operations of other devices: they can contain
+     * messages sent there, which are delivered by any device hosting the sender.
      */
     public synchronized void messagesMerged() {
         wake();
@@ -248,6 +248,6 @@ public final class MessageDeliveryAppCtrl {
                 statuses.put(recipient, new DeliveryStatus(now, next, NOT_FOUND));
             }
         }
-        node.changed.trigger(node);
+        device.changed.trigger(device);
     }
 }

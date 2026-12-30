@@ -112,7 +112,7 @@ public final class DraftStore {
     /**
      * Part 0 is the {@link DraftAttachmentProto}, part 1 the content of a file.
      * Also contains the files removed from their draft, as an operation of another
-     * node sending the draft with the file might arrive later.
+     * device sending the draft with the file might arrive later.
      */
     final TypedBlobPartMap<ShortGuid, DraftAttachmentProto> attachments;
     /**
@@ -122,7 +122,7 @@ public final class DraftStore {
     final BTree<ShortGuid, P2PTimestampProto> deleted;
     /**
      * The entries of {@link #deleted} and the files removed from their draft. Not
-     * needed anymore once all nodes have acknowledged the operation, see
+     * needed anymore once all devices have acknowledged the operation, see
      * {@link #removeAcknowledged()}.
      */
     final BTree<RemovalKey, Empty> removals;
@@ -236,7 +236,7 @@ public final class DraftStore {
     }
 
     /**
-     * Checks that an attachment can be added to a draft. Several nodes can exceed
+     * Checks that an attachment can be added to a draft. Several devices can exceed
      * the limit together, the draft cannot be sent in this case.
      *
      * @throws NoSuchElementException   if the draft does not exist
@@ -300,7 +300,7 @@ public final class DraftStore {
      * Reads from an attached file, even if it was removed from the draft in the
      * meantime.
      *
-     * @throws NoSuchElementException if all nodes know that it was removed
+     * @throws NoSuchElementException if all devices know that it was removed
      */
     byte[] readFile(FullGuid attachmentId, long offset, int length) {
         ShortGuid id = existing(attachmentId);
@@ -445,7 +445,7 @@ public final class DraftStore {
         DraftProto draft = drafts.readObject(draftId);
         // If the draft was deleted concurrently, the author might have sent it with
         // this
-        // file. Not possible anymore if all nodes know that it was deleted
+        // file. Not possible anymore if all devices know that it was deleted
         P2PTimestampProto deletedBy = draft == null && isFile ? deleted.get(draftId) : null;
         if (draft == null && deletedBy == null)
             return;

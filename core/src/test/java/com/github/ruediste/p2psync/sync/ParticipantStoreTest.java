@@ -15,11 +15,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Unit.AcknowledgeOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.AuthorClockProto;
@@ -32,7 +32,7 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
- * Tests the active nodes of a sync unit and their acknowledgments, without
+ * Tests the active devices of a sync unit and their acknowledgments, without
  * network. That the state does not depend on the order of arrival is tested by
  * {@code MergeTest}, and when acknowledgments are authored by
  * {@link SyncAppCtrlTest}.
@@ -41,36 +41,36 @@ public class ParticipantStoreTest {
     @TempDir
     Path tempDir;
 
-    private final List<Node> nodes = new ArrayList<>();
+    private final List<Device> devices = new ArrayList<>();
     private UserId alice;
     private byte[] aliceKeyPair;
 
     @AfterEach
     void tearDown() {
-        nodes.forEach(Node::close);
+        devices.forEach(Device::close);
     }
 
-    private Node start(String name) {
-        Node node = new Node();
-        node.start(tempDir.resolve(name + ".db").toString());
-        nodes.add(node);
+    private Device start(String name) {
+        Device device = new Device();
+        device.start(tempDir.resolve(name + ".db").toString());
+        devices.add(device);
         if (alice == null) {
-            alice = node.createUser("Alice");
-            aliceKeyPair = node.exportUserKeyPair(alice);
+            alice = device.createUser("Alice");
+            aliceKeyPair = device.exportUserKeyPair(alice);
         } else
-            TestNodes.importAndJoin(node, aliceKeyPair, nodes.get(0));
-        return node;
+            TestDevices.importAndJoin(device, aliceKeyPair, devices.get(0));
+        return device;
     }
 
-    private UserSyncUnit unit(Node node) {
-        return node.userSyncUnit(alice);
+    private UserSyncUnit unit(Device device) {
+        return device.userSyncUnit(alice);
     }
 
-    private void createContact(Node node, String name) {
-        node.modify(() -> unit(node).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
+    private void createContact(Device device, String name) {
+        device.modify(() -> unit(device).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
-    private void sync(Node target, Node source) {
+    private void sync(Device target, Device source) {
         target.modify(() -> {
             TestSyncUnits.transfer(unit(source), unit(target), Integer.MAX_VALUE);
             TestSyncUnits.merge(unit(target));
@@ -78,73 +78,73 @@ public class ParticipantStoreTest {
     }
 
     /** Returns whether there was something to acknowledge. */
-    private boolean acknowledge(Node node, long time) {
-        return node.modify(() -> {
-            boolean needed = unit(node).needsAcknowledgment();
+    private boolean acknowledge(Device device, long time) {
+        return device.modify(() -> {
+            boolean needed = unit(device).needsAcknowledgment();
             if (needed)
-                unit(node).acknowledge(time);
+                unit(device).acknowledge(time);
             return needed;
         });
     }
 
-    private AcknowledgeOperationProto lastAcknowledgment(Node node) throws Exception {
-        var data = unit(node).operations.get(TestSyncUnits.operations(unit(node)).getLast()).getData();
+    private AcknowledgeOperationProto lastAcknowledgment(Device device) throws Exception {
+        var data = unit(device).operations.get(TestSyncUnits.operations(unit(device)).getLast()).getData();
         return UnitOperationProto.parseFrom(data).getCommon().getAcknowledge();
     }
 
     /**
-     * Creates a user and imports it on another node. Verifies that the first node
+     * Creates a user and imports it on another device. Verifies that the first device
      * is active on its own at first, and that both are known to each other with
-     * their names after joining, also after a restart. A node which has not been
+     * their names after joining, also after a restart. A device which has not been
      * added cannot complete joining.
      */
     @Test
-    void joiningNodeIsAdded() {
-        Node a = start("a");
+    void joiningDeviceIsAdded() {
+        Device a = start("a");
         ParticipantId participantA = unit(a).participantId;
         assertEquals(List.of(participantA), unit(a).participantStore.active());
-        Node notAdded = new Node();
-        nodes.add(notAdded);
+        Device notAdded = new Device();
+        devices.add(notAdded);
         notAdded.start(tempDir.resolve("notAdded.db").toString());
         notAdded.importUserKeyPair(aliceKeyPair);
         assertThrows(IllegalStateException.class,
                 () -> notAdded.modify(() -> notAdded.findAnyUserSyncUnit(alice).completeJoining()));
 
-        Node b = start("b");
+        Device b = start("b");
         ParticipantId participantB = unit(b).participantId;
         assertTrue(unit(a).participantStore.isActive(participantB));
-        assertEquals(TestSyncUnits.describeNodes(unit(a)), TestSyncUnits.describeNodes(unit(b)));
+        assertEquals(TestSyncUnits.describeDevices(unit(a)), TestSyncUnits.describeDevices(unit(b)));
 
         a.close();
-        Node a2 = new Node();
-        nodes.add(a2);
+        Device a2 = new Device();
+        devices.add(a2);
         a2.start(tempDir.resolve("a.db").toString());
-        assertEquals(TestSyncUnits.describeNodes(unit(b)), TestSyncUnits.describeNodes(unit(a2)));
+        assertEquals(TestSyncUnits.describeDevices(unit(b)), TestSyncUnits.describeDevices(unit(a2)));
         var added = unit(a2).participantStore.entries.get(participantB);
         assertEquals(ParticipantStatusProto.PARTICIPANT_ACTIVE, added.getStatus());
         assertEquals(b.name(), added.getName());
     }
 
     /**
-     * Three nodes exchange operations and acknowledge them until nobody has to
-     * acknowledge anything. Verifies that this ends after each node has authored
+     * Three devices exchange operations and acknowledge them until nobody has to
+     * acknowledge anything. Verifies that this ends after each device has authored
      * one acknowledgment per exchange, that only changed clocks are contained, and
      * that
      * operations which are not merged are not acknowledged yet.
      */
     @Test
     void acknowledgmentsEnd() throws Exception {
-        Node a = start("a");
-        assertFalse(acknowledge(a, 1)); // no other nodes
-        Node b = start("b");
-        Node c = start("c");
+        Device a = start("a");
+        assertFalse(acknowledge(a, 1)); // no other devices
+        Device b = start("b");
+        Device c = start("c");
         exchangeAll();
         assertFalse(acknowledge(a, 10)); // the others have not authored anything
         assertTrue(acknowledge(b, 10));
         assertTrue(acknowledge(c, 10));
         exchangeAll();
-        for (Node node : nodes)
-            assertFalse(acknowledge(node, 11));
+        for (Device device : devices)
+            assertFalse(acknowledge(device, 11));
 
         createContact(a, "Bob");
         long changed = unit(a).receivedClock(unit(a).participantId);
@@ -166,36 +166,36 @@ public class ParticipantStoreTest {
         assertFalse(acknowledge(a, 14)); // only received an acknowledgment
         assertTrue(acknowledge(c, 15));
         exchangeAll();
-        for (Node node : nodes) {
-            assertFalse(acknowledge(node, 16));
-            var active = unit(node).participantStore;
+        for (Device device : devices) {
+            assertFalse(acknowledge(device, 16));
+            var active = unit(device).participantStore;
             assertEquals(last, active.acknowledged(unit(b).participantId, unit(a).participantId));
             assertEquals(last, active.acknowledged(unit(c).participantId, unit(a).participantId));
             assertEquals(13, active.entries.get(unit(b).participantId).getAcknowledgedAtMillis());
-            assertEquals(TestSyncUnits.describeNodes(unit(a)), TestSyncUnits.describeNodes(unit(node)));
+            assertEquals(TestSyncUnits.describeDevices(unit(a)), TestSyncUnits.describeDevices(unit(device)));
         }
     }
 
     private void exchangeAll() {
-        for (Node target : nodes)
-            for (Node source : nodes)
+        for (Device target : devices)
+            for (Device source : devices)
                 if (source != target)
                     sync(target, source);
     }
 
     /**
-     * Merges a contact created by a node without the operation adding this node.
+     * Merges a contact created by a device without the operation adding this device.
      * Verifies that it is ignored and does not have to be acknowledged, but does
      * not prevent merging later operations.
      */
     @Test
-    void operationsOfUnknownNodesAreIgnored() {
-        Node a = start("a");
-        Node b = start("b");
-        Node c = new Node();
+    void operationsOfUnknownDevicesAreIgnored() {
+        Device a = start("a");
+        Device b = start("b");
+        Device c = new Device();
         c.start(tempDir.resolve("c.db").toString());
-        nodes.add(c);
-        TestNodes.importAndJoin(c, aliceKeyPair, b); // not known to a
+        devices.add(c);
+        TestDevices.importAndJoin(c, aliceKeyPair, b); // not known to a
         createContact(c, "Bob");
         var timestamp = TestSyncUnits.operations(unit(c)).getLast();
         a.modify(() -> {
@@ -211,12 +211,12 @@ public class ParticipantStoreTest {
 
     /**
      * Applies malformed operations and those which are not allowed. Verifies that
-     * they neither fail nor change the nodes or acknowledgments, and that a node
+     * they neither fail nor change the devices or acknowledgments, and that a device
      * name which is too long is rejected when recording.
      */
     @Test
     void invalidOperationsHaveNoEffect() {
-        Node a = start("a");
+        Device a = start("a");
         a.modify(() -> {
             unit(a).markChanged();
             var store = unit(a).participantStore;
@@ -227,7 +227,7 @@ public class ParticipantStoreTest {
             var valid = ParticipantStore.participantAddOperation(ParticipantId.generate(), "name", alice);
             assertFalse(store.apply(new TimestampP2P(10, unknown), alice, valid)); // the author is not active
             var tooLong = CommonOperationProto.newBuilder().setParticipantAdd(ParticipantAddOperationProto.newBuilder()
-                    .setParticipantId(ByteString.copyFrom(unknown.bytes())).setNodeName(name)
+                    .setParticipantId(ByteString.copyFrom(unknown.bytes())).setDeviceName(name)
                     .setUserId(alice.toProto()))
                     .build();
             assertFalse(store.apply(new TimestampP2P(10, unknown), alice, tooLong));
@@ -236,7 +236,7 @@ public class ParticipantStoreTest {
                             .setParticipantAdd(ParticipantAddOperationProto.getDefaultInstance()).build(),
                     CommonOperationProto.getDefaultInstance(),
                     acknowledge(ByteString.copyFromUtf8("garbage"), 1),
-                    acknowledge(ByteString.copyFrom(unknown.bytes()), 1), // not a node of the unit
+                    acknowledge(ByteString.copyFrom(unknown.bytes()), 1), // not a device of the unit
                     acknowledge(ByteString.copyFrom(self.bytes()), 10), // not received yet
                     acknowledge(ByteString.copyFrom(self.bytes()), -1)))
                 assertTrue(store.apply(new TimestampP2P(10, self), alice, operation));
@@ -254,29 +254,29 @@ public class ParticipantStoreTest {
                 .addClocks(AuthorClockProto.newBuilder().setParticipantId(author).setClock(clock))).build();
     }
 
-    private String nodeName(Node node, ParticipantId author) {
-        return unit(node).participantStore.entries.get(author).getName();
+    private String deviceName(Device device, ParticipantId author) {
+        return unit(device).participantStore.entries.get(author).getName();
     }
 
     /**
-     * Two nodes rename a third one concurrently. Verifies that the later name wins
-     * on all nodes, that names which are blank or too long are rejected without
-     * recording anything, and that they are ignored if another node has recorded
+     * Two devices rename a third one concurrently. Verifies that the later name wins
+     * on all devices, that names which are blank or too long are rejected without
+     * recording anything, and that they are ignored if another device has recorded
      * them.
      */
     @Test
-    void nodesAreRenamed() {
-        Node a = start("a");
-        Node b = start("b");
-        Node c = start("c");
+    void devicesAreRenamed() {
+        Device a = start("a");
+        Device b = start("b");
+        Device c = start("c");
         exchangeAll();
         ParticipantId participantC = unit(c).participantId;
         a.modify(() -> unit(a).renameParticipant(participantC, "first", alice));
         b.modify(() -> unit(b).renameParticipant(participantC, "earlier", alice));
         b.modify(() -> unit(b).renameParticipant(participantC, "last", alice));
         exchangeAll();
-        for (Node node : nodes)
-            assertEquals("last", nodeName(node, participantC));
+        for (Device device : devices)
+            assertEquals("last", deviceName(device, participantC));
 
         String tooLong = "\u00e4".repeat(ParticipantStore.MAX_NAME_BYTES / 2 + 1);
         int operations = TestSyncUnits.operations(unit(a)).size();
@@ -284,30 +284,30 @@ public class ParticipantStoreTest {
             assertThrows(IllegalArgumentException.class, () -> unit(a).renameParticipant(participantC, name, alice));
         assertEquals(operations, TestSyncUnits.operations(unit(a)).size());
         a.modify(() -> unit(a).renameParticipant(participantC, tooLong.substring(1), alice));
-        assertEquals(tooLong.substring(1), nodeName(a, participantC));
+        assertEquals(tooLong.substring(1), deviceName(a, participantC));
 
         for (String name : List.of(tooLong, "")) {
             a.modify(() -> {
-                var operation = ParticipantRenameOperationProto.newBuilder().setNodeName(name)
+                var operation = ParticipantRenameOperationProto.newBuilder().setDeviceName(name)
                         .setParticipantId(ByteString.copyFrom(participantC.bytes()));
                 OperationBasedSyncUnit<?> base = unit(a);
                 base.markChanged();
                 base.participantStore.apply(new TimestampP2P(1_000_000, base.participantId), alice,
                         CommonOperationProto.newBuilder().setParticipantRename(operation).build());
             });
-            assertEquals(tooLong.substring(1), nodeName(a, participantC));
+            assertEquals(tooLong.substring(1), deviceName(a, participantC));
         }
     }
 
     /**
-     * Lists the nodes shown to the user after a change. Verifies that the local one
+     * Lists the devices shown to the user after a change. Verifies that the local one
      * comes first, and that the others are behind until they have acknowledged the
      * change.
      */
     @Test
-    void nodesAreListed() {
-        Node a = start("a");
-        Node b = start("b");
+    void devicesAreListed() {
+        Device a = start("a");
+        Device b = start("b");
         exchangeAll();
         acknowledge(b, 5);
         exchangeAll();

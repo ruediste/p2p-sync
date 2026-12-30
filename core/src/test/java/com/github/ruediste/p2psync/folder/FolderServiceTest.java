@@ -23,25 +23,25 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.TestMessages;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
 
 /**
- * Tests creating, selecting and removing folders on two nodes of a user, which
+ * Tests creating, selecting and removing folders on two devices of a user, which
  * are connected and synchronize automatically.
  */
 class FolderServiceTest {
     @TempDir
     Path tempDir;
 
-    private final List<Node> nodes = new ArrayList<>();
-    private Node a;
-    private Node b;
+    private final List<Device> devices = new ArrayList<>();
+    private Device a;
+    private Device b;
     private UserId alice;
 
     @BeforeEach
@@ -52,21 +52,21 @@ class FolderServiceTest {
 
     @AfterEach
     void tearDown() {
-        for (Node node : nodes) {
-            assertNull(node.blockedBy());
-            node.close();
+        for (Device device : devices) {
+            assertNull(device.blockedBy());
+            device.close();
         }
     }
 
-    private Node start(String name) {
-        var node = new Node();
-        nodes.add(node);
-        node.start(tempDir.resolve(name + ".db").toString());
-        node.startNetwork(NetworkConfig.loopback());
-        return node;
+    private Device start(String name) {
+        var device = new Device();
+        devices.add(device);
+        device.start(tempDir.resolve(name + ".db").toString());
+        device.startNetwork(NetworkConfig.loopback());
+        return device;
     }
 
-    /** Starts the second node of alice. */
+    /** Starts the second device of alice. */
     private void startSecond() throws Exception {
         b = start("b");
         b.importUserKeyPair(a.exportUserKeyPair(alice));
@@ -92,31 +92,31 @@ class FolderServiceTest {
     }
 
     /** The names in the root directory, empty if the folder is not available. */
-    private static List<String> names(Node node, FullGuid folder) {
-        return node.read(() -> {
-            var unit = node.findFolder(folder);
+    private static List<String> names(Device device, FullGuid folder) {
+        return device.read(() -> {
+            var unit = device.findFolder(folder);
             return unit == null ? List.of()
                     : unit.files.list(FolderStore.ROOT, -1, 100).stream().map(FolderEntry::name).toList();
         });
     }
 
-    private static boolean hasUnit(Node node, FullGuid folder) {
-        return node.read(() -> node.allFolders().anyMatch(unit -> unit.id.equals(folder)));
+    private static boolean hasUnit(Device device, FullGuid folder) {
+        return device.read(() -> device.allFolders().anyMatch(unit -> unit.id.equals(folder)));
     }
 
-    private static FolderInfo.State state(Node node, UserId user, FullGuid folder) {
-        return node.folders.list(user).stream().filter(info -> info.id().equals(folder)).findFirst()
+    private static FolderInfo.State state(Device device, UserId user, FullGuid folder) {
+        return device.folders.list(user).stream().filter(info -> info.id().equals(folder)).findFirst()
                 .map(FolderInfo::state).orElse(null);
     }
 
     /**
-     * Creates folders before and after the second node has been added. Both appear
-     * there with their files, and changes made there arrive at the first node. The
+     * Creates folders before and after the second device has been added. Both appear
+     * there with their files, and changes made there arrive at the first device. The
      * same applies to a new label, and to removing the folder.
      */
     @Test
     @Tag("integration") // takes longer than a second
-    void foldersAppearOnOtherNodes() throws Exception {
+    void foldersAppearOnOtherDevices() throws Exception {
         var first = a.folders.create(alice, "first");
         a.folders.importFile(alice, first, FolderStore.ROOT, file("1", "content"));
         startSecond();
@@ -132,15 +132,15 @@ class FolderServiceTest {
         assertThrows(IllegalArgumentException.class, () -> a.folders.create(alice, "a/b"));
 
         a.folders.remove(alice, first);
-        for (Node node : nodes)
-            waitFor(() -> !hasUnit(node, first));
+        for (Device device : devices)
+            waitFor(() -> !hasUnit(device, first));
         assertEquals(1, b.folders.list(alice).size());
     }
 
     /**
-     * The second node only downloads the selected folders. A folder which is not
+     * The second device only downloads the selected folders. A folder which is not
      * selected is listed, but not downloaded. It is deselected again, changed on the
-     * other node, and selected once more: all files are available again.
+     * other device, and selected once more: all files are available again.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -161,9 +161,9 @@ class FolderServiceTest {
         b.folders.importFile(alice, second, FolderStore.ROOT, file("2", "content"));
         b.folders.select(second, false);
         waitFor(() -> state(b, alice, second) == FolderInfo.State.NOT_DOWNLOADED);
-        // the first node has received the file, but might not have merged it yet
+        // the first device has received the file, but might not have merged it yet
         waitFor(() -> names(a, second).equals(List.of("1", "2")));
-        waitFor(() -> !a.folders.list(alice).getLast().otherNodes() || !a.folders.list(alice).getFirst().otherNodes());
+        waitFor(() -> !a.folders.list(alice).getLast().otherDevices() || !a.folders.list(alice).getFirst().otherDevices());
         a.folders.importFile(alice, second, FolderStore.ROOT, file("3", "content"));
         b.folders.select(second, true);
         waitFor(() -> names(b, second).equals(List.of("1", "2", "3")));
@@ -175,7 +175,7 @@ class FolderServiceTest {
     }
 
     /**
-     * Removes the user from the second node while the first one cannot be reached,
+     * Removes the user from the second device while the first one cannot be reached,
      * after adding a file. The user is only removed after the file has been passed
      * on, although the unit of the user has no changes.
      */
@@ -188,7 +188,7 @@ class FolderServiceTest {
         b.stopNetwork();
         a.stopNetwork();
         b.folders.importFile(alice, folder, FolderStore.ROOT, file("last", "content"));
-        assertTrue(b.folders.hasOtherNodes(alice));
+        assertTrue(b.folders.hasOtherDevices(alice));
         assertFalse(b.folders.hasOnlyCopy(alice));
         b.folders.startRemovingUser(alice);
         assertEquals(1, b.userConfigurations().size());
@@ -198,54 +198,54 @@ class FolderServiceTest {
         waitFor(() -> b.userConfigurations().isEmpty());
         assertEquals(0, b.read(() -> b.allUnits().count()));
         assertEquals(List.of("last"), names(a, folder));
-        waitFor(() -> !a.folders.hasOtherNodes(alice));
+        waitFor(() -> !a.folders.hasOtherDevices(alice));
         assertTrue(a.folders.hasOnlyCopy(alice));
         a.removeUser(alice);
         assertEquals(0, a.read(() -> a.allUnits().count()));
     }
 
     /**
-     * Both nodes deselect a folder while they cannot reach each other, then both
-     * remove the user. In both cases, one of the nodes keeps the data.
+     * Both devices deselect a folder while they cannot reach each other, then both
+     * remove the user. In both cases, one of the devices keeps the data.
      */
     @Test
     @Tag("integration") // takes longer than a second
-    void lastNodeKeepsTheData() throws Exception {
+    void lastDeviceKeepsTheData() throws Exception {
         var folder = a.folders.create(alice, "folder");
         a.folders.importFile(alice, folder, FolderStore.ROOT, file("1", "content"));
         startSecond();
         waitFor(() -> names(b, folder).equals(List.of("1")));
-        for (Node node : nodes) {
-            node.stopNetwork();
-            node.folders.setOnlySelected(true);
-            node.folders.select(folder, false);
-            assertEquals(FolderInfo.State.LEAVING, state(node, alice, folder));
+        for (Device device : devices) {
+            device.stopNetwork();
+            device.folders.setOnlySelected(true);
+            device.folders.select(folder, false);
+            assertEquals(FolderInfo.State.LEAVING, state(device, alice, folder));
         }
         startNetworks();
-        waitFor(() -> nodes.stream().filter(node -> hasUnit(node, folder)).count() == 1);
-        Node remaining = hasUnit(a, folder) ? a : b;
+        waitFor(() -> devices.stream().filter(device -> hasUnit(device, folder)).count() == 1);
+        Device remaining = hasUnit(a, folder) ? a : b;
         waitFor(() -> names(remaining, folder).equals(List.of("1")));
         assertTrue(remaining.folders.list(alice).getFirst().selected());
 
-        for (Node node : nodes) {
-            node.stopNetwork();
-            node.folders.startRemovingUser(alice);
+        for (Device device : devices) {
+            device.stopNetwork();
+            device.folders.startRemovingUser(alice);
         }
         startNetworks();
-        waitFor(() -> nodes.stream().filter(node -> node.userConfigurations().isEmpty()).count() == 1);
-        Node last = a.userConfigurations().isEmpty() ? b : a;
+        waitFor(() -> devices.stream().filter(device -> device.userConfigurations().isEmpty()).count() == 1);
+        Device last = a.userConfigurations().isEmpty() ? b : a;
         waitFor(() -> !last.userConfigurations().getFirst().getRemoving());
         assertTrue(last.hasUserSyncUnit(alice));
     }
 
     private void startNetworks() {
-        for (Node node : nodes)
-            node.startNetwork(NetworkConfig.loopback());
+        for (Device device : devices)
+            device.startNetwork(NetworkConfig.loopback());
         connect();
     }
 
     /**
-     * Two users of a node take part in a folder. Removing one of them does not
+     * Two users of a device take part in a folder. Removing one of them does not
      * remove the folder.
      */
     @Test

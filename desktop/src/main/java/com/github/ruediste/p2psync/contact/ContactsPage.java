@@ -44,7 +44,7 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
  * are listed on the left, the selected contact is edited on the right. "New
  * contact" switches the detail to an empty form for adding a contact. Each
  * change is recorded as an operation signed by the current user. Changes of
- * other nodes are shown immediately, but do not replace what has been entered
+ * other devices are shown immediately, but do not replace what has been entered
  * and not saved yet.
  */
 public final class ContactsPage extends Page {
@@ -60,14 +60,14 @@ public final class ContactsPage extends Page {
     private final JButton newContact = Theme.secondaryButton("New contact");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
     private final JLabel unavailable = Theme.muted("<html><div>The contacts of this user are not available on "
-            + "this node yet. They are downloaded once another node hosting the user is running and can be "
+            + "this device yet. They are downloaded once another device hosting the user is running and can be "
             + "reached, and appear when this has been completed.</div></html>");
 
     private final JLabel detailHeading = Theme.subheading("");
     private final JLabel detailId = Theme.mono("");
     /** Tells that the contact was deleted while it was edited. */
     private final JLabel deletedNotice = Theme.muted("<html><div>This contact was deleted, probably on another "
-            + "node. Add it again to keep what you have entered.</div></html>");
+            + "device. Add it again to keep what you have entered.</div></html>");
     private final ContactForm form = new ContactForm("contact");
     private final JButton save = Theme.primaryButton("Save");
     private final JButton sendMessage = Theme.secondaryButton("Send message");
@@ -83,7 +83,7 @@ public final class ContactsPage extends Page {
     /** @param composeMessage opens the form for writing a message to a user */
     public ContactsPage(UserActions actions, Consumer<UserId> composeMessage) {
         super(NAME, "Contacts", "The contact list of the current user. Contacts are replicated with the user, "
-                + "not with the node. Link a contact to a user by entering its user ID.");
+                + "not with the device. Link a contact to a user by entering its user ID.");
         this.actions = actions;
         sendMessage.setName("sendMessageToContact");
         sendMessage.addActionListener(event -> {
@@ -181,12 +181,12 @@ public final class ContactsPage extends Page {
 
     @Override
     public void refresh() {
-        if (actions.node.blockedBy() != null)
+        if (actions.device.blockedBy() != null)
             return; // keep the content of the form visible
         var config = actions.currentUserConfiguration();
         owner.setText(config == null ? "No current user"
                 : "<html>Contacts of " + Theme.escape(UserActions.displayName(config)) + "</html>");
-        boolean available = config != null && actions.node.hasUserSyncUnit(actions.currentUser());
+        boolean available = config != null && actions.device.hasUserSyncUnit(actions.currentUser());
         unavailable.setVisible(config != null && !available);
         masterDetail.setVisible(available);
         newContact.setVisible(available);
@@ -236,7 +236,7 @@ public final class ContactsPage extends Page {
 
     /**
      * Offers to add the contact in the form again, after it was deleted by another
-     * node.
+     * device.
      */
     private void showDeleted() {
         selected = null;
@@ -348,7 +348,7 @@ public final class ContactsPage extends Page {
             return;
         try {
             modify(unit -> {
-                // it could have been deleted by another node while the question was shown
+                // it could have been deleted by another device while the question was shown
                 if (unit.contacts.get(contact.id()) != null)
                     unit.contacts.delete(contact.id());
                 return null;
@@ -364,21 +364,21 @@ public final class ContactsPage extends Page {
     }
 
     /**
-     * Reads from the USER sync unit of the current user while holding the node
+     * Reads from the USER sync unit of the current user while holding the device
      * lock.
      */
     private <T> T read(Function<UserSyncUnit, T> reader) {
         UserId user = actions.currentUser();
-        return actions.node.read(() -> reader.apply(actions.node.userSyncUnit(user)));
+        return actions.device.read(() -> reader.apply(actions.device.userSyncUnit(user)));
     }
 
     /**
-     * Modifies the USER sync unit of the current user while holding the node lock,
-     * then saves the node.
+     * Modifies the USER sync unit of the current user while holding the device lock,
+     * then saves the device.
      */
     private <T> T modify(Function<UserSyncUnit, T> modification) {
         UserId user = actions.currentUser();
-        return actions.node.modify(() -> modification.apply(actions.node.userSyncUnit(user)));
+        return actions.device.modify(() -> modification.apply(actions.device.userSyncUnit(user)));
     }
 
     /**

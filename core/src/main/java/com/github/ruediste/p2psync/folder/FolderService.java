@@ -18,29 +18,29 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.MessageKey;
 import com.github.ruediste.p2psync.message.SendResult;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.sync.Participant;
 
 /**
  * Manages the shared folders of the users, and which of them are downloaded to
- * this node, see {@code doc/shared-folder-storage.md}. Also exchanges files
+ * this device, see {@code doc/shared-folder-storage.md}. Also exchanges files
  * with
- * the file system. The methods must not be called while holding the node lock.
+ * the file system. The methods must not be called while holding the device lock.
  */
 public final class FolderService {
     private static final int CHUNK_SIZE = 1024 * 1024;
 
-    private final Node node;
+    private final Device device;
     private final FileChange.MemoryLimit memoryLimit = new FileChange.MemoryLimit(64 * 1024 * 1024);
 
-    public FolderService(Node node) {
-        this.node = node;
+    public FolderService(Device device) {
+        this.device = device;
     }
 
     // ------------------------------------------------------------------
@@ -49,15 +49,15 @@ public final class FolderService {
 
     /** All folders of a user, also those which are not downloaded. */
     public List<FolderInfo> list(UserId user) {
-        return node.read(() -> {
-            var userUnit = node.findUserSyncUnit(user);
+        return device.read(() -> {
+            var userUnit = device.findUserSyncUnit(user);
             return userUnit == null ? List.of()
                     : userUnit.folders.list().stream().map(folder -> info(user, folder)).toList();
         });
     }
 
     private FolderInfo info(UserId user, FolderListStore.Folder folder) {
-        var unit = (SharedFolderSyncUnit) node.findAnyUnit(folder.id());
+        var unit = (SharedFolderSyncUnit) device.findAnyUnit(folder.id());
         var state = state(user, unit);
         boolean available = state == FolderInfo.State.AVAILABLE;
         return new FolderInfo(folder.id(), folder.label(), state, isSelected(folder.id()),
@@ -65,7 +65,7 @@ public final class FolderService {
                 available && unit.canWrite(user), available ? unit.members.users().size() : 0);
     }
 
-    /** @param unit {@code null} if the folder is not on this node */
+    /** @param unit {@code null} if the folder is not on this device */
     private static FolderInfo.State state(UserId user, SharedFolderSyncUnit unit) {
         if (unit == null)
             return FolderInfo.State.NOT_DOWNLOADED;
@@ -80,17 +80,17 @@ public final class FolderService {
     }
 
     /**
-     * Creates a folder. It is always available on this node.
+     * Creates a folder. It is always available on this device.
      *
      * @throws IllegalArgumentException if the label is not valid
      */
     public FullGuid create(UserId user, String label) {
         checkLabel(label);
-        return node.modify(() -> {
-            var list = node.userSyncUnit(user).folders;
-            var unit = node.createFolder(user);
+        return device.modify(() -> {
+            var list = device.userSyncUnit(user).folders;
+            var unit = device.createFolder(user);
             list.set(unit.id, label);
-            if (node.folderSettings().getOnlySelected())
+            if (device.folderSettings().getOnlySelected())
                 setSelected(unit.id, true);
             return unit.id;
         });
@@ -108,27 +108,27 @@ public final class FolderService {
      */
     public void setLabel(UserId user, FullGuid folder, String label) {
         checkLabel(label);
-        node.modify(() -> {
-            var list = node.userSyncUnit(user).folders;
+        device.modify(() -> {
+            var list = device.userSyncUnit(user).folders;
             if (list.get(folder) != null)
                 list.set(folder, label);
         });
     }
 
     /**
-     * Removes a folder from the list of a user. All nodes on which no other user
+     * Removes a folder from the list of a user. All devices on which no other user
      * has the folder remove the files. The user is not a member afterwards.
      *
      * @throws IllegalArgumentException if the user is the only manager, and there
      *                                  are other members
      */
     public void remove(UserId user, FullGuid folder) {
-        node.modify(() -> {
-            var unit = node.findFolder(folder);
+        device.modify(() -> {
+            var unit = device.findFolder(folder);
             if (unit != null && unit.canManage(user) && unit.members.users().size() > 1
                     && !unit.members.canRemove(user, user))
                 throw new IllegalArgumentException("Make another member manager first, or remove the other members");
-            node.userSyncUnit(user).folders.remove(folder);
+            device.userSyncUnit(user).folders.remove(folder);
         });
     }
 
@@ -138,20 +138,20 @@ public final class FolderService {
 
     /**
      * The members of a folder, the user first. Empty if it is not available on this
-     * node or the
+     * device or the
      * user is not a member.
      */
     public List<FolderMember> members(UserId user, FullGuid folder) {
-        return node.read(() -> {
-            var unit = node.findFolder(folder);
+        return device.read(() -> {
+            var unit = device.findFolder(folder);
             if (unit == null || unit.isExcluded() || unit.members.role(user) == null)
                 return List.of();
-            var nodes = unit.participants();
+            var devices = unit.participants();
             return unit.members.users().stream()
                     .sorted(Comparator.comparing((UserId member) -> !member.equals(user))
                             .thenComparing(Comparator.naturalOrder()))
                     .map(member -> new FolderMember(member, unit.members.role(member),
-                            nodes.stream().filter(other -> other.users().contains(member) && !other.removing())
+                            devices.stream().filter(other -> other.users().contains(member) && !other.removing())
                                     .map(Participant::name).toList()))
                     .toList();
         });
@@ -159,7 +159,7 @@ public final class FolderService {
 
     /** Whether a user may change the members of a folder. */
     public boolean canManage(UserId user, FullGuid folder) {
-        return node.read(() -> node.findFolder(folder) != null && node.findFolder(folder).canManage(user));
+        return device.read(() -> device.findFolder(folder) != null && device.findFolder(folder).canManage(user));
     }
 
     /**
@@ -169,9 +169,9 @@ public final class FolderService {
      * @throws IllegalArgumentException if the user may not do this
      */
     public void invite(UserId user, FullGuid folder, UserId invited, FolderRole role, String text) {
-        var invite = node.modify(() -> {
+        var invite = device.modify(() -> {
             var unit = requireFolder(folder);
-            var label = node.userSyncUnit(user).folders.get(folder).label();
+            var label = device.userSyncUnit(user).folders.get(folder).label();
             if (!unit.canManage(user))
                 throw new IllegalArgumentException("Only a manager can invite others");
             if (unit.members.role(invited) == null)
@@ -182,9 +182,9 @@ public final class FolderService {
                     .limit(FolderInvite.MAX_MEMBERS).collect(Collectors.toSet());
             return new FolderInvite(folder, label, unit.members.role(invited), members);
         });
-        var draft = node.drafts.create(user, invited, text);
-        node.drafts.addInvite(user, draft, invite);
-        if (!(node.messages.sendDraft(user, draft) instanceof SendResult.Sent))
+        var draft = device.drafts.create(user, invited, text);
+        device.drafts.addInvite(user, draft, invite);
+        if (!(device.messages.sendDraft(user, draft) instanceof SendResult.Sent))
             throw new IllegalStateException("The invitation could not be sent");
     }
 
@@ -195,49 +195,49 @@ public final class FolderService {
     }
 
     /**
-     * Whether this node has been removed from a folder, and has a copy with changes
+     * Whether this device has been removed from a folder, and has a copy with changes
      * nobody has received. The copy is only replaced after calling
      * {@link #replaceCopy}.
      */
     public boolean needsReplacementConfirmation(FullGuid folder) {
-        return node.read(() -> {
-            var unit = node.findFolder(folder);
+        return device.read(() -> {
+            var unit = device.findFolder(folder);
             return unit != null && unit.needsReplacementConfirmation();
         });
     }
 
     /**
-     * Agrees to replace the copy of a removed node as soon as the user is a member.
+     * Agrees to replace the copy of a removed device as soon as the user is a member.
      * The changes nobody has received are lost.
      */
     public void replaceCopy(FullGuid folder) {
-        node.modify(() -> {
-            var unit = node.findFolder(folder);
+        device.modify(() -> {
+            var unit = device.findFolder(folder);
             if (unit != null)
                 unit.confirmReplacement();
         });
-        node.foldersChanged.trigger(node);
+        device.foldersChanged.trigger(device);
     }
 
     /**
-     * Adds the folder to the list of the user, and downloads it to this node. See
+     * Adds the folder to the list of the user, and downloads it to this device. See
      * {@link #needsReplacementConfirmation}, which should be checked before.
      */
     public void accept(UserId user, FolderInvite invite) {
-        node.modify(() -> {
-            var list = node.userSyncUnit(user).folders;
+        device.modify(() -> {
+            var list = device.userSyncUnit(user).folders;
             var existing = list.get(invite.folder());
             list.set(invite.folder(), existing == null ? invite.safeLabel() : existing.label(), invite.members());
-            if (node.folderSettings().getOnlySelected())
+            if (device.folderSettings().getOnlySelected())
                 setSelected(invite.folder(), true);
         });
-        // if this node has been excluded, it joins again when it contacts the others
-        node.foldersChanged.trigger(node);
+        // if this device has been excluded, it joins again when it contacts the others
+        device.foldersChanged.trigger(device);
     }
 
     /** @throws IllegalArgumentException if the user may not do this */
     public void setRole(UserId user, FullGuid folder, UserId member, FolderRole role) {
-        node.modify(() -> {
+        device.modify(() -> {
             var unit = requireFolder(folder);
             if (unit.members.role(member) == null)
                 throw new IllegalArgumentException("Not a member anymore");
@@ -246,13 +246,13 @@ public final class FolderService {
     }
 
     /**
-     * Removes another member. The nodes of the member keep the files, but do not
+     * Removes another member. The devices of the member keep the files, but do not
      * get any further changes.
      *
      * @throws IllegalArgumentException if the user may not do this
      */
     public void removeMember(UserId user, FullGuid folder, UserId member) {
-        node.modify(() -> {
+        device.modify(() -> {
             var unit = requireFolder(folder);
             if (unit.members.role(member) != null)
                 unit.removeMember(user, member);
@@ -265,48 +265,48 @@ public final class FolderService {
 
     /** Whether all folders are downloaded, or only the selected ones. */
     public boolean isOnlySelected() {
-        return node.read(() -> node.folderSettings().getOnlySelected());
+        return device.read(() -> device.folderSettings().getOnlySelected());
     }
 
     /**
      * Sets whether all folders are downloaded, or only the selected ones. If this
-     * changes from all to the selected ones, those available on this node are
+     * changes from all to the selected ones, those available on this device are
      * selected.
      */
     public void setOnlySelected(boolean onlySelected) {
-        node.modify(() -> {
-            var settings = node.folderSettings();
+        device.modify(() -> {
+            var settings = device.folderSettings();
             if (settings.getOnlySelected() == onlySelected)
                 return;
             var changed = settings.toBuilder().setOnlySelected(onlySelected).clearSelected();
             if (onlySelected)
-                node.allFolders().filter(unit -> !unit.hasLeft())
+                device.allFolders().filter(unit -> !unit.hasLeft())
                         .forEach(unit -> changed.addSelected(unit.id.toProto()));
-            node.setFolderSettings(changed.build());
+            device.setFolderSettings(changed.build());
         });
     }
 
     /**
      * Selects a folder to be downloaded or not. The files of a folder which is
-     * deselected are removed once another node has received the last changes. They
-     * are lost if there is none, see {@link FolderInfo#otherNodes()}.
+     * deselected are removed once another device has received the last changes. They
+     * are lost if there is none, see {@link FolderInfo#otherDevices()}.
      *
      * @throws IllegalStateException if all folders are downloaded
      */
     public void select(FullGuid folder, boolean selected) {
-        node.modify(() -> {
-            if (!node.folderSettings().getOnlySelected())
+        device.modify(() -> {
+            if (!device.folderSettings().getOnlySelected())
                 throw new IllegalStateException("All folders are downloaded");
             setSelected(folder, selected);
-            var unit = node.findFolder(folder);
+            var unit = device.findFolder(folder);
             // leaving would not have an effect
             if (!selected && unit != null && !unit.hasOtherParticipants())
-                node.removeFolderUnit(folder);
+                device.removeFolderUnit(folder);
         });
     }
 
     private void setSelected(FullGuid folder, boolean selected) {
-        var settings = node.folderSettings();
+        var settings = device.folderSettings();
         var ids = new ArrayList<>(settings.getSelectedList());
         if (ids.contains(folder.toProto()) == selected)
             return;
@@ -314,11 +314,11 @@ public final class FolderService {
             ids.add(folder.toProto());
         else
             ids.remove(folder.toProto());
-        node.setFolderSettings(settings.toBuilder().clearSelected().addAllSelected(ids).build());
+        device.setFolderSettings(settings.toBuilder().clearSelected().addAllSelected(ids).build());
     }
 
     private boolean isSelected(FullGuid folder) {
-        var settings = node.folderSettings();
+        var settings = device.folderSettings();
         return !settings.getOnlySelected() || settings.getSelectedList().contains(folder.toProto());
     }
 
@@ -327,38 +327,38 @@ public final class FolderService {
     // ------------------------------------------------------------------
 
     /**
-     * Whether removing a user from this node affects other nodes, so they have to
+     * Whether removing a user from this device affects other devices, so they have to
      * be
      * told. See {@link #startRemovingUser}.
      */
-    public boolean hasOtherNodes(UserId user) {
-        return node.read(() -> {
-            var unit = node.findUserSyncUnit(user);
+    public boolean hasOtherDevices(UserId user) {
+        return device.read(() -> {
+            var unit = device.findUserSyncUnit(user);
             return unit != null && (unit.hasOtherParticipants() || foldersOnlyOf(user)
                     .anyMatch(folder -> !folder.isJoining() && folder.hasOtherParticipants()));
         });
     }
 
-    /** The folders on this node no other user takes part in. */
+    /** The folders on this device no other user takes part in. */
     private Stream<SharedFolderSyncUnit> foldersOnlyOf(UserId user) {
-        return node.allFolders().filter(unit -> node.folderLocalUsers(unit.id).equals(Set.of(user)));
+        return device.allFolders().filter(unit -> device.folderLocalUsers(unit.id).equals(Set.of(user)));
     }
 
     /**
-     * Whether files are lost if a user is removed from this node, as no other node
+     * Whether files are lost if a user is removed from this device, as no other device
      * has them.
      */
     public boolean hasOnlyCopy(UserId user) {
-        return node.read(() -> foldersOnlyOf(user)
+        return device.read(() -> foldersOnlyOf(user)
                 .anyMatch(folder -> !folder.isJoining() && !folder.hasOtherParticipants()));
     }
 
     /**
-     * Removes a user from this node, once the folders no other user takes part in,
-     * and then the data of the user, have been passed on to another node.
+     * Removes a user from this device, once the folders no other user takes part in,
+     * and then the data of the user, have been passed on to another device.
      */
     public void startRemovingUser(UserId user) {
-        node.modify(() -> node.markUserRemoving(user, !node.findAnyUserSyncUnit(user).hasOtherParticipants()));
+        device.modify(() -> device.markUserRemoving(user, !device.findAnyUserSyncUnit(user).hasOtherParticipants()));
     }
 
     /**
@@ -366,10 +366,10 @@ public final class FolderService {
      * something has changed.
      */
     public void update() {
-        if (node.blockedBy() != null || node.isClosed() || !node.read(() -> applyDownloads(false)))
+        if (device.blockedBy() != null || device.isClosed() || !device.read(() -> applyDownloads(false)))
             return;
-        node.modify(() -> applyDownloads(true));
-        node.foldersChanged.trigger(node);
+        device.modify(() -> applyDownloads(true));
+        device.foldersChanged.trigger(device);
     }
 
     /**
@@ -380,10 +380,10 @@ public final class FolderService {
         boolean changes = false;
         var wanted = new HashSet<FullGuid>();
         boolean complete = true;
-        for (var user : node.localUsers()) {
+        for (var user : device.localUsers()) {
             if (user.config().getRemoving())
                 continue;
-            var unit = node.findUserSyncUnit(user.id());
+            var unit = device.findUserSyncUnit(user.id());
             if (unit == null)
                 complete = false; // its folders are not known yet
             else
@@ -392,20 +392,20 @@ public final class FolderService {
         }
         for (FullGuid id : wanted) {
             // if it is still being left, it is joined again afterwards
-            if (node.findAnyUnit(id) != null)
+            if (device.findAnyUnit(id) != null)
                 continue;
             changes = true;
             if (change)
-                node.joinFolder(id);
+                device.joinFolder(id);
         }
         for (FullGuid id : wanted) {
-            if (node.findFolder(id) != null)
-                changes |= updateUsers(node.findFolder(id), change);
+            if (device.findFolder(id) != null)
+                changes |= updateUsers(device.findFolder(id), change);
         }
         if (complete)
-            for (var unit : node.allFolders().filter(unit -> !wanted.contains(unit.id)).toList())
+            for (var unit : device.allFolders().filter(unit -> !wanted.contains(unit.id)).toList())
                 changes |= leave(unit, change);
-        for (var user : node.localUsers()) {
+        for (var user : device.localUsers()) {
             if (user.config().getRemoving())
                 changes |= removeUser(user.id(), user.config().getOnlyCopy(), change);
         }
@@ -413,14 +413,14 @@ public final class FolderService {
     }
 
     /**
-     * Updates which users of this node take part in a folder, while there is at
+     * Updates which users of this device take part in a folder, while there is at
      * least one.
      */
     private boolean updateUsers(SharedFolderSyncUnit unit, boolean change) {
         if (!unit.canRecord())
             return false;
         var users = unit.participantUsers(unit.participantId);
-        var localUsers = node.folderLocalUsers(unit.id).stream()
+        var localUsers = device.folderLocalUsers(unit.id).stream()
                 .filter(user -> unit.members.role(user) != null).collect(Collectors.toSet());
         boolean changes = false;
         for (var user : localUsers) {
@@ -438,12 +438,12 @@ public final class FolderService {
         for (var user : users) {
             if (localUsers.contains(user))
                 continue;
-            if (unit.userKey(user) != null && node.findUserSyncUnit(user) == null)
+            if (unit.userKey(user) != null && device.findUserSyncUnit(user) == null)
                 continue; // the folders of the user are not known yet
             changes = true;
             if (!change)
                 continue;
-            // the user has either removed the folder, or has been removed from this node
+            // the user has either removed the folder, or has been removed from this device
             if (unit.userKey(user) != null && unit.canRemoveMember(user, user))
                 unit.removeMember(user, user);
             else
@@ -461,15 +461,15 @@ public final class FolderService {
     }
 
     private boolean leave(SharedFolderSyncUnit unit, boolean change) {
-        var localUsers = node.folderLocalUsers(unit.id).stream()
+        var localUsers = device.folderLocalUsers(unit.id).stream()
                 .filter(user -> unit.isJoining() || unit.members.role(user) != null).collect(Collectors.toSet());
-        // Removed from all lists, so the other nodes remove it as well. They would wait
+        // Removed from all lists, so the other devices remove it as well. They would wait
         // for each other
         boolean deleted = localUsers.isEmpty()
                 && unit.members.users().stream().allMatch(user -> unit.userKey(user) != null);
         if (unit.isJoining() || unit.isExcluded() || deleted) {
             if (change)
-                node.removeFolderUnit(unit.id);
+                device.removeFolderUnit(unit.id);
         } else if (!unit.canRecord())
             return false; // has left, or has been removed and joins again
         else if (unit.hasOtherParticipants()) {
@@ -481,26 +481,26 @@ public final class FolderService {
             }
         } else if (localUsers.stream().allMatch(this::isRemoving)) {
             if (change)
-                node.removeFolderUnit(unit.id);
+                device.removeFolderUnit(unit.id);
         } else if (change)
-            // the other nodes have left concurrently, this is the only copy
+            // the other devices have left concurrently, this is the only copy
             setSelected(unit.id, true);
         return true;
     }
 
     private boolean isRemoving(UserId user) {
-        return node.localUsers().stream()
+        return device.localUsers().stream()
                 .anyMatch(local -> local.config().getRemoving() && local.id().equals(user));
     }
 
     /**
      * Continues removing a user, see {@link #startRemovingUser}.
      *
-     * @param onlyCopy whether the data has to be removed although no other node has
+     * @param onlyCopy whether the data has to be removed although no other device has
      *                 it
      */
     private boolean removeUser(UserId user, boolean onlyCopy, boolean change) {
-        var unit = node.findAnyUserSyncUnit(user);
+        var unit = device.findAnyUserSyncUnit(user);
         if (unit != null && !unit.isJoining() && unit.hasOtherParticipants()) {
             // the key is needed until the folders have been passed on
             if (unit.hasLeft() || foldersOnlyOf(user).findAny().isPresent())
@@ -510,15 +510,15 @@ public final class FolderService {
             return true;
         }
         if (unit != null && !unit.isJoining() && !onlyCopy) {
-            // the other nodes have left concurrently, this is the only one remaining
+            // the other devices have left concurrently, this is the only one remaining
             if (change)
-                node.cancelUserRemoving(user);
+                device.cancelUserRemoving(user);
             return true;
         }
         if (foldersOnlyOf(user).findAny().isPresent())
             return false;
         if (change)
-            node.removeUserData(user);
+            device.removeUserData(user);
         return true;
     }
 
@@ -528,7 +528,7 @@ public final class FolderService {
 
     /** Starts collecting changes of the content of a file. */
     public FileChange newChange(FullGuid folder) {
-        return new FileChange(node, folder, memoryLimit);
+        return new FileChange(device, folder, memoryLimit);
     }
 
     /**
@@ -543,7 +543,7 @@ public final class FolderService {
         String name = path.getFileName().toString();
         try {
             if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                var id = node.modify(() -> requireFolder(folder).files.createDirectory(user, directory, name));
+                var id = device.modify(() -> requireFolder(folder).files.createDirectory(user, directory, name));
                 try (var children = Files.newDirectoryStream(path)) {
                     for (Path child : children) {
                         if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
@@ -578,7 +578,7 @@ public final class FolderService {
             }
             return change.recordNew(user, directory, name, executable, modificationNanos);
         } finally {
-            if (node.blockedBy() == null)
+            if (device.blockedBy() == null)
                 change.discard();
         }
     }
@@ -592,7 +592,7 @@ public final class FolderService {
         long offset = 0;
         while (true) {
             long current = offset;
-            byte[] data = node.read(() -> requireFolder(folder).files.read(id, current, CHUNK_SIZE));
+            byte[] data = device.read(() -> requireFolder(folder).files.read(id, current, CHUNK_SIZE));
             if (data.length == 0)
                 return;
             out.write(data);
@@ -608,14 +608,14 @@ public final class FolderService {
      * @throws NoSuchElementException if the file does not exist anymore
      */
     public void exportFile(FullGuid folder, FullGuid id, Path path) {
-        var entry = node.read(() -> requireFolder(folder).files.require(id));
+        var entry = device.read(() -> requireFolder(folder).files.require(id));
         try {
             if (entry.directory()) {
                 Files.createDirectories(path);
                 long last = -1;
                 while (true) {
                     long after = last;
-                    var children = node.read(() -> requireFolder(folder).files.list(id, after, 100));
+                    var children = device.read(() -> requireFolder(folder).files.list(id, after, 100));
                     if (children.isEmpty())
                         return;
                     for (var child : children)
@@ -640,9 +640,9 @@ public final class FolderService {
      */
     public FullGuid saveAttachment(UserId user, MessageBox box, MessageKey message, FileAttachment attachment,
             FullGuid folder, FullGuid directory) {
-        return node.modify(() -> {
+        return device.modify(() -> {
             var unit = requireFolder(folder);
-            var messages = node.userSyncUnit(user).messages;
+            var messages = device.userSyncUnit(user).messages;
             String name = attachment.safeName();
             unit.files.checkCanCreate(user, directory, name);
             if (messages.contentLength(box, message, attachment.part()) != attachment.content().length())
@@ -658,9 +658,9 @@ public final class FolderService {
     }
 
     private SharedFolderSyncUnit requireFolder(FullGuid folder) {
-        var unit = node.findFolder(folder);
+        var unit = device.findFolder(folder);
         if (unit == null)
-            throw new NoSuchElementException("The folder is not available on this node");
+            throw new NoSuchElementException("The folder is not available on this device");
         return unit;
     }
 }

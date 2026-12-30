@@ -16,13 +16,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.DeviceState;
+import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.message.TestMessages;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.NodeState;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
@@ -32,7 +32,7 @@ import com.github.ruediste.p2psync.sync.SyncResult.Status;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
- * Tests removing operations from the log, with nodes connected over loopback
+ * Tests removing operations from the log, with devices connected over loopback
  * TCP. That the state is not affected is also tested by {@code MergeTest},
  * using random changes.
  */
@@ -42,21 +42,21 @@ public class TruncationTest {
     @TempDir
     Path tempDir;
 
-    private final Map<String, Node> nodes = new HashMap<>();
+    private final Map<String, Device> devices = new HashMap<>();
     private UserId alice;
     private byte[] aliceKeyPair;
 
     @AfterEach
     void tearDown() {
-        nodes.values().forEach(Node::close);
-        for (String name : nodes.keySet())
+        devices.values().forEach(Device::close);
+        for (String name : devices.keySet())
             allocatedBytes(name);
     }
 
-    /** Checks the database of a closed node and returns the space in use. */
+    /** Checks the database of a closed device and returns the space in use. */
     private long allocatedBytes(String name) {
         var storage = new DataStorage();
-        new NodeState(storage); // registers the root handles required by the check
+        new DeviceState(storage); // registers the root handles required by the check
         var report = StorageCheck.check(storage, file(name));
         assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
         return report.stats.values().stream().mapToLong(area -> area.blockSize * area.allocatedBlocks()).sum();
@@ -66,77 +66,77 @@ public class TruncationTest {
         return tempDir.resolve(name + ".db").toString();
     }
 
-    /** Starts a node which hosts alice, but has not joined yet. */
-    private Node startJoining(String name) {
-        Node node = new Node();
-        nodes.put(name, node);
-        node.start(file(name));
-        node.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+    /** Starts a device which hosts alice, but has not joined yet. */
+    private Device startJoining(String name) {
+        Device device = new Device();
+        devices.put(name, device);
+        device.start(file(name));
+        device.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
         if (alice == null) {
-            alice = node.createUser("Alice");
-            aliceKeyPair = node.exportUserKeyPair(alice);
+            alice = device.createUser("Alice");
+            aliceKeyPair = device.exportUserKeyPair(alice);
         } else
-            node.importUserKeyPair(aliceKeyPair);
-        return node;
+            device.importUserKeyPair(aliceKeyPair);
+        return device;
     }
 
-    /** Starts a node which joins using the source. */
-    private Node start(String name, Node source) {
-        Node node = startJoining(name);
-        sync(node, source);
-        assertTrue(node.hasUserSyncUnit(alice));
-        return node;
+    /** Starts a device which joins using the source. */
+    private Device start(String name, Device source) {
+        Device device = startJoining(name);
+        sync(device, source);
+        assertTrue(device.hasUserSyncUnit(alice));
+        return device;
     }
 
-    private static Connection connect(Node node, Node peer) {
-        node.network().peerFound(peer.network().self());
-        return node.network().connect(peer.network().self().getPeerId());
+    private static Connection connect(Device device, Device peer) {
+        device.network().peerFound(peer.network().self());
+        return device.network().connect(peer.network().self().getPeerId());
     }
 
     /** Retrieves and merges everything, and joins if necessary. */
-    private static void sync(Node target, Node source) {
+    private static void sync(Device target, Device source) {
         assertTrue(target.network().sync.retrieveAll(connect(target, source), () -> false));
     }
 
     /**
-     * Exchanges operations and acknowledgments between all nodes until each knows
+     * Exchanges operations and acknowledgments between all devices until each knows
      * what the others have, and removes operations.
      */
-    private static void maintain(Node... nodes) {
+    private static void maintain(Device... devices) {
         for (int i = 0; i < 3; i++) {
-            for (Node target : nodes) {
-                for (Node source : nodes) {
+            for (Device target : devices) {
+                for (Device source : devices) {
                     if (source != target)
                         sync(target, source);
                 }
                 target.network().sync.acknowledgeAll();
             }
         }
-        for (Node node : nodes)
-            node.network().sync.truncateAll();
+        for (Device device : devices)
+            device.network().sync.truncateAll();
     }
 
-    private UserSyncUnit unit(Node node) {
-        return node.findAnyUserSyncUnit(alice);
+    private UserSyncUnit unit(Device device) {
+        return device.findAnyUserSyncUnit(alice);
     }
 
-    private List<TimestampP2P> operations(Node node) {
-        return node.read(() -> TestSyncUnits.operations(unit(node)));
+    private List<TimestampP2P> operations(Device device) {
+        return device.read(() -> TestSyncUnits.operations(unit(device)));
     }
 
-    private void createContact(Node node, String name) {
-        node.modify(() -> unit(node).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
+    private void createContact(Device device, String name) {
+        device.modify(() -> unit(device).contacts.create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
-    private List<String> contacts(Node node) {
-        return node.read(() -> unit(node).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
+    private List<String> contacts(Device device) {
+        return device.read(() -> unit(device).contacts.list().stream().map(c -> c.data().getFirstName()).sorted()
                 .toList());
     }
 
-    /** The responses of a node, as if the requesting node had proven the user. */
-    private List<SyncResponseProto> respond(Node node, Node requester) {
+    /** The responses of a device, as if the requesting device had proven the user. */
+    private List<SyncResponseProto> respond(Device device, Device requester) {
         var result = new ArrayList<SyncResponseProto>();
-        new SyncResponseService(node).respond(
+        new SyncResponseService(device).respond(
                 SyncService.request(UserSyncUnit.syncUnitId(alice),
                         requester.read(() -> unit(requester).receivedClocks()), Map.of()),
                 users -> users, result::add);
@@ -144,10 +144,10 @@ public class TruncationTest {
     }
 
     /** The size of the largest part of all operations. */
-    private long largestPart(Node node) {
-        return node.read(() -> {
-            var log = unit(node).operations.log;
-            return TestSyncUnits.operations(unit(node)).stream()
+    private long largestPart(Device device) {
+        return device.read(() -> {
+            var log = unit(device).operations.log;
+            return TestSyncUnits.operations(unit(device)).stream()
                     .flatMapToLong(key -> log.parts(key).stream().mapToLong(part -> log.length(key, part))).max()
                     .orElse(0);
         });
@@ -156,15 +156,15 @@ public class TruncationTest {
     /**
      * A message with a large file is sent to oneself, and deleted from the inbox
      * and
-     * the sent messages, with two nodes.
-     * Verifies that the file occupies space on both nodes while its operation
+     * the sent messages, with two devices.
+     * Verifies that the file occupies space on both devices while its operation
      * exists, and that the space is freed once both have acknowledged the
      * operations and removed them. Contacts created before are kept.
      */
     @Test
     void contentOfDeletedMessageIsFreed() throws Exception {
-        Node a = startJoining("a");
-        Node b = start("b", a);
+        Device a = startJoining("a");
+        Device b = start("b", a);
         createContact(a, "contact");
         byte[] content = new byte[FILE_SIZE];
         new Random(1).nextBytes(content);
@@ -176,18 +176,18 @@ public class TruncationTest {
         });
         sync(b, a);
         a.network().sync.truncateAll(); // b has not acknowledged anything
-        for (Node node : List.of(a, b))
-            assertEquals(FILE_SIZE, largestPart(node));
+        for (Device device : List.of(a, b))
+            assertEquals(FILE_SIZE, largestPart(device));
 
         maintain(a, b);
-        for (Node node : List.of(a, b)) {
-            assertTrue(operations(node).size() < 5, operations(node).size() + " operations");
-            assertEquals(List.of("contact"), contacts(node));
-            assertTrue(largestPart(node) < 1000);
+        for (Device device : List.of(a, b)) {
+            assertTrue(operations(device).size() < 5, operations(device).size() + " operations");
+            assertEquals(List.of("contact"), contacts(device));
+            assertTrue(largestPart(device) < 1000);
             // blocks are released in the following transactions
             for (int i = 0; i < 5; i++)
-                createContact(node, "" + i);
-            node.close();
+                createContact(device, "" + i);
+            device.close();
         }
         for (String name : List.of("a", "b")) {
             long bytes = allocatedBytes(name);
@@ -196,53 +196,53 @@ public class TruncationTest {
     }
 
     /**
-     * One of three nodes is offline while the others create contacts and
-     * acknowledge them. Verifies that they keep these operations, that the node
+     * One of three devices is offline while the others create contacts and
+     * acknowledge them. Verifies that they keep these operations, that the device
      * receives all of them when it returns, and that they are removed afterwards.
      */
     @Test
-    void offlineNodeBlocksTruncation() {
-        Node a = startJoining("a");
-        Node b = start("b", a);
-        Node c = start("c", a);
+    void offlineDeviceBlocksTruncation() {
+        Device a = startJoining("a");
+        Device b = start("b", a);
+        Device c = start("c", a);
         maintain(a, b, c);
         for (int i = 0; i < 10; i++) {
             createContact(a, "a" + i);
             createContact(b, "b" + i);
         }
         maintain(a, b);
-        for (Node node : List.of(a, b)) {
-            assertTrue(operations(node).size() >= 20, operations(node).size() + " operations");
-            assertFalse(respond(node, c).getFirst().hasRejected());
+        for (Device device : List.of(a, b)) {
+            assertTrue(operations(device).size() >= 20, operations(device).size() + " operations");
+            assertFalse(respond(device, c).getFirst().hasRejected());
         }
 
         sync(c, a);
         assertEquals(20, contacts(c).size());
         assertEquals(contacts(a), contacts(c));
         maintain(a, b, c);
-        for (Node node : List.of(a, b, c)) {
-            assertTrue(operations(node).size() < 10, operations(node).size() + " operations");
-            assertEquals(20, contacts(node).size());
+        for (Device device : List.of(a, b, c)) {
+            assertTrue(operations(device).size() < 10, operations(device).size() + " operations");
+            assertEquals(20, contacts(device).size());
         }
     }
 
     /**
-     * A node which is offline misses an operation. Another node joins, whose
-     * snapshot contains this operation. Verifies that the new node rejects the
+     * A device which is offline misses an operation. Another device joins, whose
+     * snapshot contains this operation. Verifies that the new device rejects the
      * request instead of leaving a gap, and that the operation is received from the
-     * node which still has it.
+     * device which still has it.
      */
     @Test
-    void joinedNodeRejectsRequestForOperationsOfSnapshot() {
-        Node a = startJoining("a");
-        Node b = start("b", a);
+    void joinedDeviceRejectsRequestForOperationsOfSnapshot() {
+        Device a = startJoining("a");
+        Device b = start("b", a);
         maintain(a, b);
         createContact(a, "missed");
         // authored by b without knowing the contact, so the operation becomes stable
         for (int i = 0; i < 3; i++)
             createContact(b, "b" + i);
         sync(a, b);
-        Node c = start("c", a);
+        Device c = start("c", a);
         assertEquals(List.of(SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_TRUNCATED).build()),
                 respond(c, b));
         assertEquals(new SyncResult(Status.TRUNCATED, 0),
@@ -256,14 +256,14 @@ public class TruncationTest {
     }
 
     /**
-     * There is only a single node. Verifies that all operations are removed, even
+     * There is only a single device. Verifies that all operations are removed, even
      * though there are too few for a regular snapshot, that the state is kept, and
      * that a request for the operations is rejected.
      */
     @Test
-    void singleNodeRemovesAllOperations() {
-        Node a = startJoining("a");
-        Node b = startJoining("b"); // has nothing yet
+    void singleDeviceRemovesAllOperations() {
+        Device a = startJoining("a");
+        Device b = startJoining("b"); // has nothing yet
         for (int i = 0; i < 10; i++)
             createContact(a, "" + i);
         a.network().sync.truncateAll();
@@ -276,17 +276,17 @@ public class TruncationTest {
     }
 
     /**
-     * A node receives a snapshot. Another node does not know it yet, and has
+     * A device receives a snapshot. Another device does not know it yet, and has
      * removed
-     * an operation which is not contained in the snapshot. Verifies that this node
+     * an operation which is not contained in the snapshot. Verifies that this device
      * is not used while joining, that joining is completed by the supplier, and
      * that
-     * the new node is not missing any removed operation afterwards.
+     * the new device is not missing any removed operation afterwards.
      */
     @Test
     void joiningUsesOnlyTheSupplier() {
-        Node a = startJoining("a");
-        Node b = start("b", a);
+        Device a = startJoining("a");
+        Device b = start("b", a);
         maintain(a, b);
         createContact(b, "b");
         sync(a, b);
@@ -295,7 +295,7 @@ public class TruncationTest {
         sync(b, a);
         b.network().sync.truncateAll();
 
-        Node c = startJoining("c");
+        Device c = startJoining("c");
         var joinService = new JoinService(c, c.network().userProofs,
                 new JoinProtocol(new JoinResponseService(c), c.network().userProofs));
         Connection connection = connect(c, a);
@@ -313,8 +313,8 @@ public class TruncationTest {
         sync(c, b);
         assertEquals(List.of("a", "b", "b2"), contacts(c));
         sync(b, c);
-        // the nodes could be processing the changes in the background
-        assertEquals(b.read(() -> TestSyncUnits.describeNodes(unit(b))),
-                c.read(() -> TestSyncUnits.describeNodes(unit(c))));
+        // the devices could be processing the changes in the background
+        assertEquals(b.read(() -> TestSyncUnits.describeDevices(unit(b))),
+                c.read(() -> TestSyncUnits.describeDevices(unit(c))));
     }
 }

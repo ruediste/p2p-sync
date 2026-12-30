@@ -10,11 +10,11 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.ReceiveResult.Received;
 import com.github.ruediste.p2psync.message.ReceiveResult.Rejected;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.DeliveryResponseProto;
 import com.github.ruediste.p2psync.proto.Message.MessageChunkProto;
@@ -27,31 +27,31 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * Receives messages for the users of this node, see {@code doc/messages.md}:
+ * Receives messages for the users of this device, see {@code doc/messages.md}:
  * collects the data in partial messages, verifies the signature, and moves the
  * messages to the inbox. None of the methods may be called while holding the
- * node lock.
+ * device lock.
  *
  * <p>
  * Used by:
  * <ul>
- * <li>{@link MessageProtocol}, when another node delivers a message. The
+ * <li>{@link MessageProtocol}, when another device delivers a message. The
  * protocol is not known here, it passes callbacks to exchange data with the
- * other node.</li>
+ * other device.</li>
  * <li>{@link MessageService}, after sending a draft, and
  * {@link MessageDeliveryService}, for messages which are still pending: both
- * hand over the messages to users of this node.</li>
+ * hand over the messages to users of this device.</li>
  * </ul>
  * Uses:
  * <ul>
  * <li>{@link PartialMessageService} to discard the data after a failure</li>
  * <li>{@link MessageStore} of the recipient to store the partial message and to
- * add the message to the inbox, and that of a sender on this node to read the
+ * add the message to the inbox, and that of a sender on this device to read the
  * message and mark it as delivered</li>
  * <li>{@link MessageSignatures} and {@link DataPartsVerifier} to verify
  * messages
- * of other nodes</li>
- * <li>{@link Node} for the node lock and to find the users</li>
+ * of other devices</li>
+ * <li>{@link Device} for the device lock and to find the users</li>
  * </ul>
  */
 public final class MessageReceptionService {
@@ -66,21 +66,21 @@ public final class MessageReceptionService {
     private record Reception(UserId recipient, MessageKey key) {
     }
 
-    private final Node node;
+    private final Device device;
     private final PartialMessageService partialMessages;
 
-    public MessageReceptionService(Node node, PartialMessageService partialMessages) {
-        this.node = node;
+    public MessageReceptionService(Device device, PartialMessageService partialMessages) {
+        this.device = device;
         this.partialMessages = partialMessages;
     }
 
     // ------------------------------------------------------------------
-    // From the same node
+    // From the same device
     // ------------------------------------------------------------------
 
     /**
-     * Receives a pending message sent by another user of this node, and marks it as
-     * delivered. Does nothing if the recipient is not a user of this node. The
+     * Receives a pending message sent by another user of this device, and marks it as
+     * delivered. Does nothing if the recipient is not a user of this device. The
      * content is shared between the two users, not copied. If the reception fails,
      * the message remains pending and is tried again by
      * {@link MessageDeliveryService}.
@@ -90,8 +90,8 @@ public final class MessageReceptionService {
         UserId recipient = message.recipient();
         if (message.toOneself())
             return;
-        MessageReceptions receptions = node.read(() -> {
-            UserSyncUnit unit = node.findUserSyncUnit(recipient);
+        MessageReceptions receptions = device.read(() -> {
+            UserSyncUnit unit = device.findUserSyncUnit(recipient);
             return unit == null ? null : unit.messages.partialMessages.receptions;
         });
         if (receptions == null || !receptions.start(key))
@@ -99,12 +99,12 @@ public final class MessageReceptionService {
         try {
             MessageReceipt known = read(recipient, store -> store.receipt(key));
             if (known != null) {
-                node.modify(() -> markDelivered(known));
+                device.modify(() -> markDelivered(known));
                 return;
             }
             MessageProto object = modify(recipient, store -> {
                 // the message or the sender might have been removed
-                UserSyncUnit sender = node.findUserSyncUnit(key.sender());
+                UserSyncUnit sender = device.findUserSyncUnit(key.sender());
                 return sender != null && sender.messages.copyFromOutbox(key, store.partialMessages)
                         ? store.partialMessages.object(key)
                         : null;
@@ -112,44 +112,44 @@ public final class MessageReceptionService {
             if (object == null)
                 return;
             ByteString operation = MessageStore.receiveOperation(object, System.currentTimeMillis());
-            ReceiveResult result = node.modify(() -> {
-                ReceiveResult received = node.userSyncUnit(recipient).messages.receive(key, operation);
+            ReceiveResult result = device.modify(() -> {
+                ReceiveResult received = device.userSyncUnit(recipient).messages.receive(key, operation);
                 if (received instanceof Received accepted)
                     markDelivered(accepted.receipt());
                 return received;
             });
             if (result instanceof Rejected rejected) {
                 partialMessages.discard(recipient, key);
-                LOG.warn("Message {} was rejected by user {} of this node: {}", key.messageId(), recipient,
+                LOG.warn("Message {} was rejected by user {} of this device: {}", key.messageId(), recipient,
                         rejected.reason());
             }
         } catch (RuntimeException e) {
             partialMessages.discard(recipient, key, e);
-            LOG.warn("Delivery of message {} to user {} of this node failed", key.messageId(), recipient, e);
+            LOG.warn("Delivery of message {} to user {} of this device failed", key.messageId(), recipient, e);
         } finally {
             receptions.end(key);
         }
     }
 
-    /** The caller holds the node lock. */
+    /** The caller holds the device lock. */
     private void markDelivered(MessageReceipt receipt) {
         // the sender might have been removed in the meantime
-        UserSyncUnit sender = node.findUserSyncUnit(receipt.key().sender());
+        UserSyncUnit sender = device.findUserSyncUnit(receipt.key().sender());
         if (sender != null)
             sender.messages.markDelivered(receipt);
     }
 
     // ------------------------------------------------------------------
-    // From another node
+    // From another device
     // ------------------------------------------------------------------
 
     /**
-     * Receives a message from another node. The receipt is only sent after the
+     * Receives a message from another device. The receipt is only sent after the
      * message has been saved.
      *
-     * @param chunks    waits for the next chunk sent by the other node. If it
+     * @param chunks    waits for the next chunk sent by the other device. If it
      *                  throws an exception, the data received so far is kept.
-     * @param responses sends a response to the other node
+     * @param responses sends a response to the other device
      */
     void receive(MessageOfferProto offer, Supplier<MessageChunkProto> chunks,
             Consumer<DeliveryResponseProto> responses) {
@@ -171,10 +171,10 @@ public final class MessageReceptionService {
             return new Rejected(DeliveryRejectionProto.INVALID);
         UserId recipient = reception.recipient;
         MessageKey key = reception.key;
-        if (node.hostedUserKeys(List.of(recipient)).isEmpty())
+        if (device.hostedUserKeys(List.of(recipient)).isEmpty())
             return new Rejected(DeliveryRejectionProto.NOT_HOSTED);
-        MessageReceptions receptions = node.read(() -> {
-            UserSyncUnit unit = node.findUserSyncUnit(recipient);
+        MessageReceptions receptions = device.read(() -> {
+            UserSyncUnit unit = device.findUserSyncUnit(recipient);
             return unit == null ? null : unit.messages.partialMessages.receptions;
         });
         if (receptions == null)
@@ -343,18 +343,18 @@ public final class MessageReceptionService {
     /** Moves a partial message, which has been verified, to the inbox. */
     private ReceiveResult complete(Reception reception) {
         MessageKey key = reception.key;
-        return node.modify(() -> {
-            MessageStore store = node.userSyncUnit(reception.recipient).messages;
+        return device.modify(() -> {
+            MessageStore store = device.userSyncUnit(reception.recipient).messages;
             return store.receive(key,
                     MessageStore.receiveOperation(store.partialMessages.object(key), System.currentTimeMillis()));
         });
     }
 
     private <T> T read(UserId owner, Function<MessageStore, T> reader) {
-        return node.read(() -> reader.apply(node.userSyncUnit(owner).messages));
+        return device.read(() -> reader.apply(device.userSyncUnit(owner).messages));
     }
 
     private <T> T modify(UserId owner, Function<MessageStore, T> modification) {
-        return node.modifySilently(() -> modification.apply(node.userSyncUnit(owner).messages));
+        return device.modifySilently(() -> modification.apply(device.userSyncUnit(owner).messages));
     }
 }

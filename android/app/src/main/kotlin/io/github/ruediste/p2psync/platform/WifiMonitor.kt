@@ -13,7 +13,7 @@ import io.github.ruediste.p2psync.P2pSyncApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Finds out whether this phone is in a network in which other nodes can be found. */
+/** Finds out whether this phone is in a network in which other devices can be found. */
 class WifiMonitor(private val app: P2pSyncApp, private val onAddressesChanged: () -> Unit) {
     enum class Status {
         AVAILABLE,

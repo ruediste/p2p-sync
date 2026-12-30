@@ -94,7 +94,7 @@ message FolderMemberSetOperationProto {
 }
 
 // Removes a member. Only for managers, but everybody can leave. Has no effect if there
-// would not be a manager, or a node of another member, afterwards
+// would not be a manager, or a device of another member, afterwards
 message FolderMemberRemoveOperationProto {
   UserIdProto userId = 1;
 }
@@ -109,7 +109,7 @@ message FolderMemberProto {
 // state entry: a folder the user takes part in, by the id of its sync unit
 message FolderListEntryProto {
   string label = 1;
-  // The members at the time of the invitation, from whose nodes the folder can be joined
+  // The members at the time of the invitation, from whose devices the folder can be joined
   repeated UserIdProto members = 2;
 }
 

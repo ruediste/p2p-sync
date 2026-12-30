@@ -9,18 +9,18 @@ import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.FileTree;
 
 /**
- * Checks each entry of a tree of a snapshot received from another node,
- * including the references to other trees. Works in steps, so the node lock is
+ * Checks each entry of a tree of a snapshot received from another device,
+ * including the references to other trees. Works in steps, so the device lock is
  * not held for long.
  *
  * <p>
  * When operations are applied, each one is checked, and the trees are updated
  * together, so they always match. The entries of a snapshot are written
- * directly instead. If they did not match, joining would succeed, but the node
+ * directly instead. If they did not match, joining would succeed, but the device
  * would fail later. For example, removing an attachment assumes that its draft
  * exists. Otherwise, applying the operation throws an exception, which blocks
- * the node, and again after each restart. An invalid snapshot can be the result
- * of an error in the program or a damaged database of the other node.
+ * the device, and again after each restart. An invalid snapshot can be the result
+ * of an error in the program or a damaged database of the other device.
  *
  * <p>
  * There has to be exactly one check for each tree of the state.

@@ -5,8 +5,8 @@ import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
- * The protocol retrieving the operations of a sync unit from another node, see
- * {@code doc/core-concepts.md}. The requesting node sends what it has, and the
+ * The protocol retrieving the operations of a sync unit from another device, see
+ * {@code doc/core-concepts.md}. The requesting device sends what it has, and the
  * other one responds with everything which is missing.
  */
 public final class SyncProtocol extends UnitTransferProtocol<SyncRequestProto, SyncResponseProto> {

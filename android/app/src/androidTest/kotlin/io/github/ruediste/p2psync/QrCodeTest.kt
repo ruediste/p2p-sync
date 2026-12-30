@@ -8,7 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.github.ruediste.p2psync.user.NodeUserConfigs
+import com.github.ruediste.p2psync.user.DeviceUserConfigs
 import com.github.ruediste.p2psync.user.UserQrCode
 import io.github.ruediste.p2psync.ui.P2pSyncTheme
 import io.github.ruediste.p2psync.ui.QrCode
@@ -25,7 +25,7 @@ class QrCodeTest {
     /** Verifies that scanning what is painted on the screen results in the exported user. */
     @Test
     fun paintedCodeIsScanned() {
-        val exported = NodeUserConfigs.serialize(NodeUserConfigs.generate("Zoë"))
+        val exported = DeviceUserConfigs.serialize(DeviceUserConfigs.generate("Zoë"))
         compose.setContent { P2pSyncTheme { QrCode(UserQrCode.create(exported), Modifier.width(280.dp)) } }
         val image = compose.onNodeWithTag("userCode").captureToImage().asAndroidBitmap()
         val pixels = IntArray(image.width * image.height)

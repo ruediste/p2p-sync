@@ -25,12 +25,12 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.fuse.FuseMount;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.DesktopApp;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
@@ -42,7 +42,7 @@ public class FoldersUiIT {
     @TempDir
     Path tempDir;
 
-    private final Node node = new Node();
+    private final Device device = new Device();
     private UserId alice;
     private final CountDownLatch closed = new CountDownLatch(1);
     private DesktopApp app;
@@ -52,9 +52,9 @@ public class FoldersUiIT {
     @BeforeEach
     void setUp() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
-        node.start(tempDir.resolve("node.db").toString());
-        alice = node.createUser("Alice");
-        app = new DesktopApp(node, closed::countDown);
+        device.start(tempDir.resolve("device.db").toString());
+        alice = device.createUser("Alice");
+        app = new DesktopApp(device, closed::countDown);
         app.showWindow();
         server = SwingDriveServer.start(0, app::frame, app::saveInput);
         ui = new SwingDriveClient(server.port());
@@ -70,7 +70,7 @@ public class FoldersUiIT {
             app.close();
             assertTrue(closed.await(10, TimeUnit.SECONDS));
         }
-        node.close();
+        device.close();
     }
 
     private static void waitFor(BooleanSupplier condition) throws InterruptedException {
@@ -82,7 +82,7 @@ public class FoldersUiIT {
     }
 
     private List<FolderEntry> entries(FullGuid folder, FullGuid directory) {
-        return node.read(() -> node.findFolder(folder).files.list(directory, -1, 100));
+        return device.read(() -> device.findFolder(folder).files.list(directory, -1, 100));
     }
 
     /**
@@ -100,7 +100,7 @@ public class FoldersUiIT {
         ui.click("createFolder");
         ui.waitForText("folderHeading-0", "Documents");
         ui.waitForText("folderPath", "Documents/");
-        var folder = node.folders.list(alice).getFirst().id();
+        var folder = device.folders.list(alice).getFirst().id();
 
         ui.click("newDirectory");
         ui.waitForDialog("Name");
@@ -109,7 +109,7 @@ public class FoldersUiIT {
         waitFor(() -> entries(folder, FolderStore.ROOT).size() == 1);
         var directory = entries(folder, FolderStore.ROOT).getFirst();
         Path file = Files.writeString(tempDir.resolve("file.txt"), "content");
-        node.folders.importFile(alice, folder, directory.id(), file);
+        device.folders.importFile(alice, folder, directory.id(), file);
         select(0);
         ui.click("openDirectory");
         ui.waitForText("folderPath", "Documents/inner");
@@ -158,71 +158,71 @@ public class FoldersUiIT {
      */
     @Test
     void folderIsDeselectedAndRemoved() throws Exception {
-        var folder = node.folders.create(alice, "folder");
+        var folder = device.folders.create(alice, "folder");
         ui.waitForText("folderHeading-0", "folder");
         assertTrue(ui.query("selectFolder-0").isEmpty());
         ui.click("onlySelectedFolders");
-        waitFor(node.folders::isOnlySelected);
+        waitFor(device.folders::isOnlySelected);
         waitFor(() -> !ui.query("selectFolder-0").isEmpty());
         ui.click("selectFolder-0");
         ui.waitForDialog("The files are lost");
         ui.clickText("Cancel");
-        assertNotNull(node.read(() -> node.findFolder(folder)));
+        assertNotNull(device.read(() -> device.findFolder(folder)));
         ui.click("selectFolder-0");
         ui.waitForDialog("The files are lost");
         ui.clickText("OK");
         ui.waitForText("folderSyncStatus-0", "Not downloaded");
-        assertNull(node.read(() -> node.findFolder(folder)));
+        assertNull(device.read(() -> device.findFolder(folder)));
 
         ui.click("removeFolder-0");
-        ui.waitForDialog("all nodes");
+        ui.waitForDialog("all devices");
         ui.clickText("OK");
-        waitFor(() -> node.folders.list(alice).isEmpty());
+        waitFor(() -> device.folders.list(alice).isEmpty());
         waitFor(() -> ui.query("folderHeading-0").isEmpty());
     }
 
     /**
-     * Another node with a user, connected to the one of the window. Both users have
+     * Another device with a user, connected to the one of the window. Both users have
      * each other in the contacts.
      */
-    private UserId connectUser(Node other, String name) {
+    private UserId connectUser(Device other, String name) {
         other.start(tempDir.resolve(name + ".db").toString());
         var user = other.createUser(name);
-        addContact(node, alice, name, user);
+        addContact(device, alice, name, user);
         addContact(other, user, "Alice", alice);
-        for (Node started : List.of(node, other))
+        for (Device started : List.of(device, other))
             started.startNetwork(NetworkConfig.loopback());
-        node.network().peerFound(other.network().self());
+        device.network().peerFound(other.network().self());
         return user;
     }
 
-    private static void addContact(Node node, UserId owner, String name, UserId user) {
-        node.modify(() -> node.userSyncUnit(owner).contacts
+    private static void addContact(Device device, UserId owner, String name, UserId user) {
+        device.modify(() -> device.userSyncUnit(owner).contacts
                 .create(ContactProto.newBuilder().setFirstName(name).setUserId(user.toProto()).build()));
     }
 
     /**
      * Invites a contact, changes the role and removes the member. Verifies that the
-     * panel shows the member and its node after accepting the invitation, and that
-     * the changes arrive at the other node.
+     * panel shows the member and its device after accepting the invitation, and that
+     * the changes arrive at the other device.
      */
     @Test
     void membersAreManaged() throws Exception {
-        var folder = TestFolders.create(node, alice, "Documents");
-        try (var other = new Node()) {
+        var folder = TestFolders.create(device, alice, "Documents");
+        try (var other = new Device()) {
             var bob = connectUser(other, "Bob");
             ui.click("folderMembers-0");
             ui.waitForText("member-0", "You");
             ui.select("inviteContact", "Bob");
             ui.select("inviteRole", FolderRole.READER.label());
             ui.click("inviteMember");
-            ui.waitForText("memberNodes-1", "Has not accepted");
+            ui.waitForText("memberDevices-1", "Has not accepted");
             waitFor(() -> other.read(() -> other.userSyncUnit(bob).messages.unreadCount()) == 1);
             var message = other.read(() -> other.userSyncUnit(bob).messages.inbox(null, 1)).getFirst().message();
             var invite = ((InviteAttachment) message.attachments().getFirst()).invite();
             assertEquals(FolderRole.READER, invite.role());
             other.folders.accept(bob, invite);
-            ui.waitForText("memberNodes-1", "Nodes: ");
+            ui.waitForText("memberDevices-1", "Devices: ");
 
             ui.select("memberRole-1", FolderRole.WRITER.label());
             waitFor(() -> other.read(() -> other.findFolder(folder).canWrite(bob)));
@@ -242,7 +242,7 @@ public class FoldersUiIT {
      */
     @Test
     void invitationIsAccepted() throws Exception {
-        try (var other = new Node()) {
+        try (var other = new Device()) {
             var bob = connectUser(other, "Bob");
             var folder = TestFolders.create(other, bob, "Holidays");
             other.modify(() -> other.findFolder(folder).files.createDirectory(bob, FolderStore.ROOT, "Photos"));
@@ -255,7 +255,7 @@ public class FoldersUiIT {
             ui.waitForText("acceptInvite", "Accepted");
             ui.click("nav-folders");
             ui.waitForText("folderHeading-0", "Holidays");
-            waitFor(() -> node.folders.list(alice).getFirst().state() == FolderInfo.State.AVAILABLE);
+            waitFor(() -> device.folders.list(alice).getFirst().state() == FolderInfo.State.AVAILABLE);
             ui.click("openFolder-0");
             waitFor(() -> fileList() != null && fileList().getModel().getSize() == 1);
             assertEquals(false, ui.query("newDirectory").getFirst().get("enabled"));
@@ -269,50 +269,50 @@ public class FoldersUiIT {
      */
     @Test
     void copyIsReplacedAfterConfirmation() throws Exception {
-        try (var other = new Node()) {
+        try (var other = new Device()) {
             var bob = connectUser(other, "Bob");
             var folder = TestFolders.create(other, bob, "Holidays");
             other.folders.invite(bob, folder, alice, FolderRole.WRITER, "First");
             ui.click("nav-messages");
             ui.waitForText("messageList", "First");
-            node.folders.accept(alice, invite(node, alice));
-            waitFor(() -> node.folders.list(alice).getFirst().state() == FolderInfo.State.AVAILABLE);
+            device.folders.accept(alice, invite(device, alice));
+            waitFor(() -> device.folders.list(alice).getFirst().state() == FolderInfo.State.AVAILABLE);
             other.stopNetwork();
-            node.stopNetwork();
-            node.modify(() -> node.findFolder(folder).files.createDirectory(alice, FolderStore.ROOT, "offline"));
+            device.stopNetwork();
+            device.modify(() -> device.findFolder(folder).files.createDirectory(alice, FolderStore.ROOT, "offline"));
             other.folders.removeMember(bob, folder, alice);
-            for (Node started : List.of(node, other))
+            for (Device started : List.of(device, other))
                 started.startNetwork(NetworkConfig.loopback());
-            node.network().peerFound(other.network().self());
-            waitFor(() -> node.folders.list(alice).getFirst().state() == FolderInfo.State.EXCLUDED
-                    && node.folders.needsReplacementConfirmation(folder));
+            device.network().peerFound(other.network().self());
+            waitFor(() -> device.folders.list(alice).getFirst().state() == FolderInfo.State.EXCLUDED
+                    && device.folders.needsReplacementConfirmation(folder));
 
             ui.click("nav-messages");
             ui.select("messageList", "First");
             ui.click("acceptInvite");
             ui.waitForDialog("Replace the copy of");
             ui.clickText("Cancel");
-            assertTrue(node.folders.needsReplacementConfirmation(folder));
+            assertTrue(device.folders.needsReplacementConfirmation(folder));
 
             other.folders.invite(bob, folder, alice, FolderRole.WRITER, "Second");
             waitFor(() -> {
-                node.network().syncCtrl.syncNow();
-                return node.folders.list(alice).getFirst().state() == FolderInfo.State.REPLACEABLE;
+                device.network().syncCtrl.syncNow();
+                return device.folders.list(alice).getFirst().state() == FolderInfo.State.REPLACEABLE;
             });
             ui.click("nav-folders");
             ui.waitForText("folderSyncStatus-0", "can join again");
             ui.click("replaceCopy-0");
             ui.waitForDialog("Replace the copy of");
             ui.clickText("Replace copy");
-            waitFor(() -> node.folders.list(alice).getFirst().state() == FolderInfo.State.AVAILABLE);
+            waitFor(() -> device.folders.list(alice).getFirst().state() == FolderInfo.State.AVAILABLE);
             assertEquals(List.of(), entries(folder, FolderStore.ROOT));
             waitFor(() -> ui.query("replaceCopy-0").isEmpty());
         }
     }
 
-    private static FolderInvite invite(Node node, UserId user) throws InterruptedException {
-        waitFor(() -> !node.read(() -> node.userSyncUnit(user).messages.inbox(null, 1)).isEmpty());
-        var message = node.read(() -> node.userSyncUnit(user).messages.inbox(null, 1)).getFirst().message();
+    private static FolderInvite invite(Device device, UserId user) throws InterruptedException {
+        waitFor(() -> !device.read(() -> device.userSyncUnit(user).messages.inbox(null, 1)).isEmpty());
+        var message = device.read(() -> device.userSyncUnit(user).messages.inbox(null, 1)).getFirst().message();
         return ((InviteAttachment) message.attachments().getFirst()).invite();
     }
 
@@ -323,7 +323,7 @@ public class FoldersUiIT {
     @Test
     void foldersAreMounted() throws Exception {
         assumeTrue(FuseMount.unavailableReason().isEmpty());
-        TestFolders.create(node, alice, "Documents");
+        TestFolders.create(device, alice, "Documents");
         Path directory = tempDir.resolve("mount");
         ui.type("mountPath", directory.toString());
         ui.click("mountFolders");

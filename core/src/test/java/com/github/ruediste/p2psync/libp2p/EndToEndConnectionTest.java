@@ -41,8 +41,8 @@ public class EndToEndConnectionTest {
     private CopyOnWriteArrayList<Connection> connectionsOnA;
     private CopyOnWriteArrayList<Connection> connectionsOnB;
     private TrivialEchoProtocol echoProto;
-    private Host nodeA;
-    private Host nodeB;
+    private Host hostA;
+    private Host hostB;
     private Connection conn;
 
     @BeforeEach
@@ -51,52 +51,52 @@ public class EndToEndConnectionTest {
         connectionsOnB = new CopyOnWriteArrayList<>();
         echoProto = new TrivialEchoProtocol();
 
-        nodeA = new HostBuilder()
+        hostA = new HostBuilder()
                 .listenAddress("/ip4/127.0.0.1/tcp/0")
                 .connectionHandler(connectionsOnA::add)
                 .protocolHandler(echoProto)
                 .build();
 
-        nodeB = new HostBuilder()
+        hostB = new HostBuilder()
                 .listenAddress("/ip4/127.0.0.1/tcp/0")
                 .connectionHandler(connectionsOnB::add)
                 .build();
 
-        nodeA.start().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        nodeB.start().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        hostA.start().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        hostB.start().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
-        Multiaddr aAddr = nodeA.network().listenAddresses().get(0);
-        conn = nodeB.network().connect(nodeA.peerId(), aAddr)
+        Multiaddr aAddr = hostA.network().listenAddresses().get(0);
+        conn = hostB.network().connect(hostA.peerId(), aAddr)
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        // node A can complete the handshake later than node B
+        // host A can complete the handshake later than host B
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
         while (connectionsOnA.isEmpty() && System.nanoTime() < deadline)
             Thread.sleep(5);
-        assertEquals(1, connectionsOnA.size(), "nodeA should have 1 connection");
+        assertEquals(1, connectionsOnA.size(), "hostA should have 1 connection");
     }
 
     @AfterEach
     public void tearDown() throws Exception {
-        nodeA.stop().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        nodeB.stop().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        hostA.stop().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        hostB.stop().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     @Test
-    public void twoNodesConnectAndExchangeData() throws Exception {
+    public void twoHostsConnectAndExchangeData() throws Exception {
         assertNotNull(conn.secureSession(), "secureSession should be present");
         assertNotNull(conn.muxerSession(), "muxerSession should be present");
-        assertEquals(nodeA.peerId(), conn.secureSession().getRemoteId(), "remote peer id should match node A");
+        assertEquals(hostA.peerId(), conn.secureSession().getRemoteId(), "remote peer id should match host A");
 
-        assertEquals(1, connectionsOnA.size(), "nodeA should have 1 connection");
-        assertEquals(1, connectionsOnB.size(), "nodeB should have 1 connection");
+        assertEquals(1, connectionsOnA.size(), "hostA should have 1 connection");
+        assertEquals(1, connectionsOnB.size(), "hostB should have 1 connection");
 
-        assertEquals(nodeB.peerId(), connectionsOnA.get(0).secureSession().getRemoteId());
-        assertEquals(nodeA.peerId(), connectionsOnB.get(0).secureSession().getRemoteId());
+        assertEquals(hostB.peerId(), connectionsOnA.get(0).secureSession().getRemoteId());
+        assertEquals(hostA.peerId(), connectionsOnB.get(0).secureSession().getRemoteId());
     }
 
     @Test
     public void echoProtocolOverYamuxStream() throws Exception {
-        TrivialEchoProtocol.Controller echo = nodeB.newStream(List.of(echoProto), conn);
+        TrivialEchoProtocol.Controller echo = hostB.newStream(List.of(echoProto), conn);
 
         byte[] sent = "Hello, p2p-sync!".getBytes("UTF-8");
         echo.echo(sent);
@@ -110,11 +110,11 @@ public class EndToEndConnectionTest {
     }
 
     @Test
-    public void twoNodesMultipleEchoStreams() throws Exception {
+    public void twoHostsMultipleEchoStreams() throws Exception {
         int streamCount = 3;
         TrivialEchoProtocol.Controller[] echoes = new TrivialEchoProtocol.Controller[streamCount];
         for (int i = 0; i < streamCount; i++) {
-            echoes[i] = nodeB.newStream(List.of(echoProto), conn);
+            echoes[i] = hostB.newStream(List.of(echoProto), conn);
         }
 
         for (int i = 0; i < streamCount; i++) {
@@ -133,7 +133,7 @@ public class EndToEndConnectionTest {
     /**
      * The channel binding identifies a connection. Verifies that both ends, and
      * the application streams on both sides, see the same value, and that a second
-     * connection between the same nodes has a different one.
+     * connection between the same hosts has a different one.
      */
     @Test
     public void channelBindingIsSharedByBothEndsAndUniquePerConnection() throws Exception {
@@ -155,16 +155,16 @@ public class EndToEndConnectionTest {
                 return null;
             }
         };
-        nodeA.addProtocolHandler(binding);
+        hostA.addProtocolHandler(binding);
         byte[] expected = conn.secureSession().getChannelBinding();
         assertEquals(32, expected.length);
         assertArrayEquals(expected, connectionsOnA.get(0).secureSession().getChannelBinding());
-        P2PStream stream = nodeB.newStream(List.of(binding), conn);
+        P2PStream stream = hostB.newStream(List.of(binding), conn);
         assertArrayEquals(expected, stream.getRemotePeer().orElseThrow().channelBinding());
         assertArrayEquals(expected, responderBinding.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
 
-        nodeB.network().disconnect(conn).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        Connection second = nodeB.network().connect(nodeA.peerId(), nodeA.network().listenAddresses().get(0))
+        hostB.network().disconnect(conn).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        Connection second = hostB.network().connect(hostA.peerId(), hostA.network().listenAddresses().get(0))
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
         assertFalse(Arrays.equals(expected, second.secureSession().getChannelBinding()));
     }
@@ -181,9 +181,9 @@ public class EndToEndConnectionTest {
             Thread.sleep(5);
         assertTrue(conn.muxerSession().isClosed());
 
-        Connection second = nodeB.network().connect(nodeA.peerId(), nodeA.network().listenAddresses().get(0))
+        Connection second = hostB.network().connect(hostA.peerId(), hostA.network().listenAddresses().get(0))
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
         assertNotSame(conn, second);
-        assertEquals(List.of(second), nodeB.network().connections());
+        assertEquals(List.of(second), hostB.network().connections());
     }
 }

@@ -10,32 +10,32 @@
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       // "args": ["${input:fuseBackingFile}", "${input:fuseMountDirectory}"]
-      "args": ["node.db"]
+      "args": ["device.db"]
     },
     {
       "type": "java",
-      "name": "p2p-sync Node Desktop",
+      "name": "p2p-sync Desktop",
       "request": "launch",
       "mainClass": "com.github.ruediste.p2psync.ui.DesktopMain",
       "vmArgs": "--enable-native-access=ALL-UNNAMED",
       "projectName": "com.github.ruediste.p2psync-p2p-sync-desktop",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
-      // "args": ["${input:nodeDataDirectory}", "${input:nodeMountDirectory}"]
-      // "args": ["--drive", "9222", "node.db", "mount"]
+      // "args": ["${input:deviceDataDirectory}", "${input:deviceMountDirectory}"]
+      // "args": ["--drive", "9222", "device.db", "mount"]
       "args": ["--drive", "9222"]
     },
     {
       "type": "java",
-      "name": "p2p-sync Node Desktop2",
+      "name": "p2p-sync Desktop2",
       "request": "launch",
       "mainClass": "com.github.ruediste.p2psync.ui.DesktopMain",
       "vmArgs": "--enable-native-access=ALL-UNNAMED",
       "projectName": "com.github.ruediste.p2psync-p2p-sync-desktop",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
-      // "args": ["${input:nodeDataDirectory}", "${input:nodeMountDirectory}"]
-      "args": ["node2.db"]
+      // "args": ["${input:deviceDataDirectory}", "${input:deviceMountDirectory}"]
+      "args": ["device2.db"]
     },
     {
       // asks for the phone or emulator, then installs and starts the debug version
@@ -60,16 +60,16 @@
       "default": "mount"
     },
     {
-      "id": "nodeDataDirectory",
+      "id": "deviceDataDirectory",
       "type": "promptString",
-      "description": "Persistent node data directory",
-      "default": "node-data"
+      "description": "Persistent device data directory",
+      "default": "device-data"
     },
     {
-      "id": "nodeMountDirectory",
+      "id": "deviceMountDirectory",
       "type": "promptString",
       "description": "Existing or new user filesystem mount directory",
-      "default": "node-mount"
+      "default": "device-mount"
     }
   ]
 }

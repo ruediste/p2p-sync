@@ -15,10 +15,10 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.device.DeviceNetwork;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
-import com.github.ruediste.p2psync.node.NodeNetwork;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
@@ -26,7 +26,7 @@ import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.RetryDelayHelper;
 
 /**
- * Decides when operations are retrieved from which node, see
+ * Decides when operations are retrieved from which device, see
  * {@code doc/core-concepts.md}. A single thread calls the {@link SyncService}
  * for one peer after the other. It cycles through all known peers, with a pause
  * after each cycle. Peers which became available or have changes are preferred.
@@ -58,13 +58,13 @@ public final class SyncAppCtrl {
      * {@link #status}.
      */
     private static final class PeerState {
-        /** The units of this node which are hosted by the peer as well. */
+        /** The units of this device which are hosted by the peer as well. */
         final Set<FullGuid> hosted = new HashSet<>();
         /** Why the peer did not send the operations of a unit. */
         final Map<FullGuid, String> rejections = new HashMap<>();
     }
 
-    private final NodeNetwork network;
+    private final DeviceNetwork network;
     private final SyncService service;
     private final long intervalNanos;
     private final Thread thread;
@@ -84,7 +84,7 @@ public final class SyncAppCtrl {
     private long nextCycleAt = System.nanoTime();
     private final Map<PeerId, Skip> skips = new HashMap<>();
     private final Map<PeerId, PeerState> peerStates = new HashMap<>();
-    /** When all operations of another node have last been retrieved. */
+    /** When all operations of another device have last been retrieved. */
     private final Map<FullGuid, Instant> lastCompleted = new HashMap<>();
     /** The running transfer, {@code null} if nothing has been received yet. */
     private SyncStatus.Transfer transfer;
@@ -92,7 +92,7 @@ public final class SyncAppCtrl {
     private boolean stopped;
 
     /** @param interval the pause between two cycles */
-    public SyncAppCtrl(NodeNetwork network, SyncService service, Duration interval) {
+    public SyncAppCtrl(DeviceNetwork network, SyncService service, Duration interval) {
         this.network = network;
         this.service = service;
         intervalNanos = interval.toNanos();
@@ -110,8 +110,8 @@ public final class SyncAppCtrl {
     }
 
     /**
-     * Waits a moment for the thread to end. It does not access the node after the
-     * node was closed.
+     * Waits a moment for the thread to end. It does not access the device after the
+     * device was closed.
      */
     public void awaitStopped() {
         try {
@@ -130,7 +130,7 @@ public final class SyncAppCtrl {
     // ------------------------------------------------------------------
 
     /**
-     * Has to be called when a peer was discovered, or connected to this node.
+     * Has to be called when a peer was discovered, or connected to this device.
      * Retrieves its operations without waiting for the next cycle, also if it could
      * not be reached before. Peers which sent invalid data are ignored for some
      * time.
@@ -158,7 +158,7 @@ public final class SyncAppCtrl {
     }
 
     /**
-     * Has to be called when this node joins further units. Retrieves them without
+     * Has to be called when this device joins further units. Retrieves them without
      * waiting for the next cycle.
      */
     public synchronized void unitsAdded() {
@@ -185,8 +185,8 @@ public final class SyncAppCtrl {
     }
 
     /**
-     * Joins a unit using any node, instead of waiting for the one which
-     * has supplied it so far. What has been received is discarded once another node
+     * Joins a unit using any device, instead of waiting for the one which
+     * has supplied it so far. What has been received is discarded once another device
      * starts sending.
      */
     public void switchSupplier(FullGuid unit) {
@@ -198,7 +198,7 @@ public final class SyncAppCtrl {
         }
     }
 
-    /** Processes the notification of another node that it has changes. */
+    /** Processes the notification of another device that it has changes. */
     void unitChanged(PeerId peer, UnitChangedProto notification) {
         service.removeAfterLeaving(notification);
         if (!service.isMissingOperations(notification))
@@ -221,12 +221,12 @@ public final class SyncAppCtrl {
     }
 
     public SyncStatus status(FullGuid unit) {
-        // the node lock must not be requested while holding the one of this class
+        // the device lock must not be requested while holding the one of this class
         return status(unit, service.requiredSupplier(unit));
     }
 
     private synchronized SyncStatus status(FullGuid unit, Optional<JoinSupplierProto> supplier) {
-        int nodes = 0;
+        int devices = 0;
         String problem = null;
         String otherProblem = null;
         for (PeerId peer : network.peers()) {
@@ -234,18 +234,18 @@ public final class SyncAppCtrl {
             Skip skip = skips.get(peer);
             String error = skip != null ? skip.error : state != null ? state.rejections.get(unit) : null;
             if (error != null)
-                error = "Node " + peer.toBase58() + ": " + error;
+                error = "Device " + peer.toBase58() + ": " + error;
             if (state != null && state.hosted.contains(unit)) {
-                nodes++;
+                devices++;
                 if (error != null)
                     problem = error;
             } else if (state == null && error != null)
                 otherProblem = error;
         }
-        // the only node hosting the unit could be one which cannot be reached
-        if (nodes == 0)
+        // the only device hosting the unit could be one which cannot be reached
+        if (devices == 0)
             problem = otherProblem;
-        return new SyncStatus(nodes, unit.equals(transferUnit) ? transfer : null, lastCompleted.get(unit), problem,
+        return new SyncStatus(devices, unit.equals(transferUnit) ? transfer : null, lastCompleted.get(unit), problem,
                 supplier.map(value -> lostSupplier(unit, value)).orElse(null));
     }
 
@@ -264,7 +264,7 @@ public final class SyncAppCtrl {
                 && !skips.containsKey(peer) && peerStates.containsKey(peer)
                 && peerStates.get(peer).hosted.contains(unit));
         return new SyncStatus.LostSupplier(
-                supplier.getNodeName().isBlank() ? supplierId.toBase58() : supplier.getNodeName(), otherAvailable);
+                supplier.getDeviceName().isBlank() ? supplierId.toBase58() : supplier.getDeviceName(), otherAvailable);
     }
 
     /** Keeps track of the state of a peer while retrieving its operations. */
@@ -316,13 +316,13 @@ public final class SyncAppCtrl {
                     case UNIT_UNAVAILABLE -> state.rejections.put(unit,
                             "The data is not available there yet either");
                     case NOT_PROVEN -> state.rejections.put(unit,
-                            "It did not accept the proof that this node hosts the user");
+                            "It did not accept the proof that this device hosts the user");
                     case TRUNCATED -> state.rejections.put(unit,
-                            "It has removed changes which are missing on this node");
+                            "It has removed changes which are missing on this device");
                     case PEER_REMOVED -> state.rejections.put(unit,
-                            "It has been removed from the nodes, and has to join again");
+                            "It has been removed from the devices, and has to join again");
                     case PARTICIPANT_REMOVED -> state.rejections.put(unit,
-                            "This node has been removed from the nodes, and joins again");
+                            "This device has been removed from the devices, and joins again");
                     case USER_REMOVED -> state.rejections.put(unit,
                             "The user does not have access anymore");
                     case INVALID, BUSY -> {

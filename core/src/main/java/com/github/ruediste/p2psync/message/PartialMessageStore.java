@@ -20,7 +20,7 @@ import com.google.protobuf.ByteString;
  * data which is kept here until it is complete and an operation takes it over.
  * This is the text or a file the owner is adding to a draft, the text of a
  * draft being sent, or a message being received. Large data is written chunk by
- * chunk. Local to the node, not part of the replicated state.
+ * chunk. Local to the device, not part of the replicated state.
  */
 public final class PartialMessageStore {
     static final BlobPartMap.Config<MessageKey> MESSAGES_CONFIG = new BlobPartMap.Config<>(Area.META,
@@ -44,7 +44,7 @@ public final class PartialMessageStore {
 
     private final UserSyncUnit unit;
     final TypedBlobPartMap<MessageKey, MessageProto> messages;
-    /** The progress of the messages being received from other nodes. */
+    /** The progress of the messages being received from other devices. */
     private final BTree<MessageKey, PartialMessageStateProto> states;
     /** Ensures that each message is only received by one thread at a time. */
     final MessageReceptions receptions = new MessageReceptions();
@@ -141,8 +141,8 @@ public final class PartialMessageStore {
      * time.
      *
      * @param includeLocal whether to also remove the messages being created on this
-     *                     node, which have no saved progress. Only to be used when
-     *                     the node starts: nothing is going to complete them
+     *                     device, which have no saved progress. Only to be used when
+     *                     the device starts: nothing is going to complete them
      *                     anymore.
      */
     void removeAbandoned(long lastReceivedBefore, boolean includeLocal) {

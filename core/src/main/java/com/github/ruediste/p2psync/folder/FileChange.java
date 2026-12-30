@@ -10,16 +10,16 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.storage.FileTree;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
 
 /**
  * Collects the changes of the content of a file, which are then recorded as a
- * single operation. Thread safe. Must not be used while holding the node lock.
+ * single operation. Thread safe. Must not be used while holding the device lock.
  *
  * <p>
  * The data is only appended, so its hash is calculated while collecting it.
@@ -62,7 +62,7 @@ public final class FileChange {
     private record Segment(long length, long position) {
     }
 
-    private final Node node;
+    private final Device device;
     private final FullGuid folder;
     private final MemoryLimit memoryLimit;
 
@@ -93,14 +93,14 @@ public final class FileChange {
     private byte[] buffer = new byte[0];
     private int buffered;
 
-    FileChange(Node node, FullGuid folder, MemoryLimit memoryLimit) {
-        this.node = node;
+    FileChange(Device device, FullGuid folder, MemoryLimit memoryLimit) {
+        this.device = device;
         this.folder = folder;
         this.memoryLimit = memoryLimit;
     }
 
     /**
-     * Whether there is nothing to be recorded. Can be used while holding the node
+     * Whether there is nothing to be recorded. Can be used while holding the device
      * lock.
      */
     public boolean isEmpty() {
@@ -109,7 +109,7 @@ public final class FileChange {
 
     /**
      * When something has been added the last time, which becomes the modification
-     * time of the file. Can be used while holding the node lock.
+     * time of the file. Can be used while holding the device lock.
      */
     public long lastChangeNanos() {
         return lastChangeNanos;
@@ -222,7 +222,7 @@ public final class FileChange {
     /** Moves the data in memory to the storage. */
     public synchronized void store() {
         if (buffered > 0)
-            node.modifySilently(() -> {
+            device.modifySilently(() -> {
                 storeBuffer(unit());
                 return null;
             });
@@ -269,7 +269,7 @@ public final class FileChange {
 
     /**
      * The size of the file, given the one without this change. Can be used while
-     * holding the node lock.
+     * holding the device lock.
      */
     public long size(long size) {
         var change = sizeChange;
@@ -281,7 +281,7 @@ public final class FileChange {
      * requested at the end of the file.
      */
     public synchronized byte[] read(FullGuid file, long offset, int length) {
-        return node.read(() -> {
+        return device.read(() -> {
             var unit = unit();
             var entry = unit.files.require(file);
             byte[] result = new byte[(int) Math.max(0, Math.min(length, size(entry.size()) - offset))];
@@ -346,7 +346,7 @@ public final class FileChange {
     }
 
     private <T> T record(Consumer<SharedFolderSyncUnit> check, BiFunction<SharedFolderSyncUnit, DataPart, T> recorder) {
-        T result = node.modify(() -> {
+        T result = device.modify(() -> {
             var unit = unit();
             check.accept(unit);
             storeBuffer(unit);
@@ -360,10 +360,10 @@ public final class FileChange {
     /** Discards everything collected so far. */
     public synchronized void discard() {
         if (pendingKey != null)
-            node.modifySilently(() -> {
+            device.modifySilently(() -> {
                 // not available anymore if the folder has been removed
-                if (node.findFolder(folder) != null)
-                    node.findFolder(folder).removePending(pendingKey);
+                if (device.findFolder(folder) != null)
+                    device.findFolder(folder).removePending(pendingKey);
                 return null;
             });
         reset();
@@ -381,9 +381,9 @@ public final class FileChange {
     }
 
     private SharedFolderSyncUnit unit() {
-        var unit = node.findFolder(folder);
+        var unit = device.findFolder(folder);
         if (unit == null)
-            throw new NoSuchElementException("The folder is not available on this node");
+            throw new NoSuchElementException("The folder is not available on this device");
         return unit;
     }
 }

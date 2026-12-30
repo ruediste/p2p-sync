@@ -168,13 +168,13 @@ final class FolderBrowser extends JPanel {
     }
 
     private void refreshEntries() {
-        if (folder == null || actions.node.blockedBy() != null)
+        if (folder == null || actions.device.blockedBy() != null)
             return;
-        var shown = actions.node.read(() -> {
-            var unit = actions.node.findFolder(folder);
+        var shown = actions.device.read(() -> {
+            var unit = actions.device.findFolder(folder);
             if (unit == null)
                 return null;
-            // could have been deleted by another node
+            // could have been deleted by another device
             if (unit.files.get(directory) == null)
                 directory = FolderStore.ROOT;
             var names = new ArrayDeque<String>();
@@ -204,8 +204,8 @@ final class FolderBrowser extends JPanel {
     // ------------------------------------------------------------------
 
     private void up() {
-        var parent = actions.node.read(() -> {
-            var unit = actions.node.findFolder(folder);
+        var parent = actions.device.read(() -> {
+            var unit = actions.device.findFolder(folder);
             var entry = unit == null ? null : unit.files.get(directory);
             return entry == null ? FolderStore.ROOT : entry.parent();
         });
@@ -228,8 +228,8 @@ final class FolderBrowser extends JPanel {
     private void change(String failure, Consumer<FolderStore> change) {
         FullGuid changed = folder;
         try {
-            actions.node.modify(() -> {
-                var unit = actions.node.findFolder(changed);
+            actions.device.modify(() -> {
+                var unit = actions.device.findFolder(changed);
                 if (unit == null)
                     throw new NoSuchElementException("The folder is not available anymore");
                 change.accept(unit.files);
@@ -268,7 +268,7 @@ final class FolderBrowser extends JPanel {
             int answer = JOptionPane.showConfirmDialog(actions.frame(),
                     "<html><b>Delete \"" + Theme.escape(entry.name()) + "\""
                             + (entry.directory() ? " and everything in it" : "") + "?</b><br><br>"
-                            + "It is deleted on all nodes, and cannot be restored.</html>",
+                            + "It is deleted on all devices, and cannot be restored.</html>",
                     "Delete", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
             if (answer == JOptionPane.OK_OPTION)
                 change("Could not delete \"" + entry.name() + "\"", files -> files.delete(user, entry.id()));
@@ -288,7 +288,7 @@ final class FolderBrowser extends JPanel {
         FullGuid targetDirectory = directory;
         runInBackground("Importing", "Could not import the files", () -> {
             for (var file : files)
-                actions.node.folders.importFile(importingUser, target, targetDirectory, file.toPath());
+                actions.device.folders.importFile(importingUser, target, targetDirectory, file.toPath());
             return "Imported " + files.size() + (files.size() == 1 ? " file" : " files");
         });
     }
@@ -306,7 +306,7 @@ final class FolderBrowser extends JPanel {
                 return;
             FullGuid source = folder;
             runInBackground("Exporting", "Could not export \"" + entry.name() + "\"", () -> {
-                actions.node.folders.exportFile(source, entry.id(), target);
+                actions.device.folders.exportFile(source, entry.id(), target);
                 return "Exported " + target;
             });
         });

@@ -6,10 +6,10 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Join.JoinRequestProto;
 import com.github.ruediste.p2psync.proto.Join.JoinResponseProto;
 import com.github.ruediste.p2psync.proto.Join.JoinStartProto;
@@ -21,24 +21,24 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
 
 /**
- * Adds other nodes to a sync unit and supplies them with a snapshot, see
+ * Adds other devices to a sync unit and supplies them with a snapshot, see
  * {@code doc/core-concepts.md}. Called by the {@link JoinProtocol}. The
- * counterpart is the {@link JoinService} of the other node.
+ * counterpart is the {@link JoinService} of the other device.
  *
  * <p>
- * The node lock is only held to read a limited amount of data. It must not be
+ * The device lock is only held to read a limited amount of data. It must not be
  * held when calling this service.
  */
 public final class JoinResponseService {
-    /** The number of chunks read at once while holding the node lock. */
+    /** The number of chunks read at once while holding the device lock. */
     private static final int PAGE_SIZE = 200;
 
-    private final Node node;
+    private final Device device;
     private final UnitAccessService access;
 
-    public JoinResponseService(Node node) {
-        this.node = node;
-        access = new UnitAccessService(node);
+    public JoinResponseService(Device device) {
+        this.device = device;
+        access = new UnitAccessService(device);
     }
 
     /**
@@ -80,7 +80,7 @@ public final class JoinResponseService {
         var author = ParticipantId.fromBytes(added.getParticipantId().toByteArray());
         if (!access.read(unit, () -> unit.participantStore.contains(author)))
             access.modify(unit, () -> users.stream().filter(unit.accessUsers()::contains).sorted().findFirst()
-                    .ifPresent(user -> unit.addParticipant(author, added.getNodeName(), user)));
+                    .ifPresent(user -> unit.addParticipant(author, added.getDeviceName(), user)));
     }
 
     private void sendSnapshot(OperationBasedSyncUnit<?> unit, JoinStateProto state,
@@ -89,7 +89,7 @@ public final class JoinResponseService {
             boolean continued = state.hasPosition() && state.getSnapshot().equals(reader.id)
                     && access.read(unit, () -> reader.contains(state.getPosition()));
             responseSender.accept(JoinResponseProto.newBuilder().setStart(JoinStartProto.newBuilder()
-                    .setSnapshot(reader.id).setContinued(continued).setNodeName(node.name())
+                    .setSnapshot(reader.id).setContinued(continued).setDeviceName(device.name())
                     .addAllClocks(AuthorClocksHelper.toProto(reader.clocks))).build());
             SnapshotPositionProto position = continued ? state.getPosition() : null;
             while (true) {
@@ -104,7 +104,7 @@ public final class JoinResponseService {
         }
     }
 
-    /** Empty at the end of the snapshot. The caller holds the node lock. */
+    /** Empty at the end of the snapshot. The caller holds the device lock. */
     private static List<SnapshotChunkProto> readPage(SnapshotReader reader, SnapshotPositionProto position) {
         var result = new ArrayList<SnapshotChunkProto>();
         int bytes = 0;

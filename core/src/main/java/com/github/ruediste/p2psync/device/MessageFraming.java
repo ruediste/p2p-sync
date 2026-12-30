@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.device;
 
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
@@ -13,7 +13,7 @@ import com.google.protobuf.Parser;
 
 /**
  * Transfers protobuf messages over a stream, each preceded by its length (4
- * bytes, big endian). Used by all protocols exchanging data between nodes.
+ * bytes, big endian). Used by all protocols exchanging data between devices.
  */
 public final class MessageFraming {
     static final int MAX_MESSAGE_BYTES = 1024 * 1024 + 16 * 1024;

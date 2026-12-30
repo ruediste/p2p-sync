@@ -6,7 +6,7 @@ import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
  * The protocol joining a sync unit, see {@code doc/core-concepts.md}. The other
- * node adds the requesting one to the unit, and sends a snapshot.
+ * device adds the requesting one to the unit, and sends a snapshot.
  */
 public final class JoinProtocol extends UnitTransferProtocol<JoinRequestProto, JoinResponseProto> {
     public static final String PROTOCOL = "/p2p-sync/unit-join/1.0.0";

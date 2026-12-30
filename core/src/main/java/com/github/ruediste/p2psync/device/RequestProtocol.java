@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.node;
+package com.github.ruediste.p2psync.device;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -35,7 +35,7 @@ public abstract class RequestProtocol<R extends MessageLite>
     }
 
     /**
-     * Handles a request of another node. An exception ends the stream without a
+     * Handles a request of another device. An exception ends the stream without a
      * response.
      */
     protected abstract MessageLite handle(P2PStream stream, R request);
@@ -56,7 +56,7 @@ public abstract class RequestProtocol<R extends MessageLite>
     }
 
     /**
-     * Sends a request to the node at the other end of the session and waits for the
+     * Sends a request to the device at the other end of the session and waits for the
      * response.
      */
     protected final <T extends MessageLite> T exchange(MuxerSession session, R request,

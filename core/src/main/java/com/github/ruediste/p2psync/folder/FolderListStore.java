@@ -23,7 +23,7 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
  * The shared folders a user takes part in, in the current state of the
- * {@link UserSyncUnit}. As it is replicated, all nodes of the user know the
+ * {@link UserSyncUnit}. As it is replicated, all devices of the user know the
  * folders, also those which are not downloaded.
  */
 public final class FolderListStore {

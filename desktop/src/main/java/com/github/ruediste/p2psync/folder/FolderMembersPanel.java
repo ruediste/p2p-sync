@@ -22,7 +22,7 @@ import com.github.ruediste.p2psync.ui.Theme;
 import com.github.ruediste.p2psync.user.UserActions;
 
 /**
- * Shows the members of a shared folder with their nodes. Managers can invite
+ * Shows the members of a shared folder with their devices. Managers can invite
  * contacts, change the roles and remove members. Not visible if no folder is
  * shown. Must be used on the EDT.
  */
@@ -71,8 +71,8 @@ final class FolderMembersPanel extends JPanel {
             shown = null;
             return;
         }
-        var current = new Shown(user, info.get().label(), actions.node.folders.members(user, folder),
-                actions.node.folders.canManage(user, folder), names(user));
+        var current = new Shown(user, info.get().label(), actions.device.folders.members(user, folder),
+                actions.device.folders.canManage(user, folder), names(user));
         // keep the components while the user might be using them
         if (current.equals(shown))
             return;
@@ -83,7 +83,7 @@ final class FolderMembersPanel extends JPanel {
     /** The names of the users known to the current one. */
     private Map<UserId, String> names(UserId user) {
         var result = new LinkedHashMap<UserId, String>();
-        actions.node.read(() -> actions.node.userSyncUnit(user).contacts.list()).forEach(contact -> {
+        actions.device.read(() -> actions.device.userSyncUnit(user).contacts.list()).forEach(contact -> {
             if (contact.userId() != null)
                 result.putIfAbsent(contact.userId(), contact.displayName());
         });
@@ -132,7 +132,7 @@ final class FolderMembersPanel extends JPanel {
             role.setName("memberRole-" + index);
             role.addActionListener(event -> {
                 if (role.getSelectedItem() != member.role())
-                    run("Could not change the role", () -> actions.node.folders.setRole(shown.user, folder,
+                    run("Could not change the role", () -> actions.device.folders.setRole(shown.user, folder,
                             member.user(), (FolderRole) role.getSelectedItem()));
             });
             JButton remove = Theme.dangerButton("Remove\u2026");
@@ -144,10 +144,10 @@ final class FolderMembersPanel extends JPanel {
             role.setName("memberRole-" + index);
             add(left(UserActions.row(name, role)));
         }
-        var nodes = plain(Theme.muted(""), member.nodes().isEmpty() ? "Has not accepted the invitation yet"
-                : "Nodes: " + String.join(", ", member.nodes()));
-        nodes.setName("memberNodes-" + index);
-        add(left(nodes));
+        var devices = plain(Theme.muted(""), member.devices().isEmpty() ? "Has not accepted the invitation yet"
+                : "Devices: " + String.join(", ", member.devices()));
+        devices.setName("memberDevices-" + index);
+        add(left(devices));
     }
 
     private static JComboBox<FolderRole> roles(FolderRole selected) {
@@ -184,7 +184,7 @@ final class FolderMembersPanel extends JPanel {
         invite.setName("inviteMember");
         invite.addActionListener(event -> {
             var invitee = (Invitee) contact.getSelectedItem();
-            if (run("Could not invite " + invitee.name, () -> actions.node.folders.invite(shown.user, folder,
+            if (run("Could not invite " + invitee.name, () -> actions.device.folders.invite(shown.user, folder,
                     invitee.user, (FolderRole) role.getSelectedItem(),
                     "I would like to share the folder \"" + shown.label + "\" with you.")))
                 actions.status("Invited " + invitee.name + " to the folder \"" + shown.label + "\"");
@@ -196,11 +196,11 @@ final class FolderMembersPanel extends JPanel {
         String name = name(member.user());
         if (JOptionPane.showConfirmDialog(actions.frame(),
                 "<html><b>Remove " + Theme.escape(name) + " from the folder?</b><br><br>"
-                        + "The files already on the nodes of this member remain there, but further changes<br>"
+                        + "The files already on the devices of this member remain there, but further changes<br>"
                         + "are not exchanged anymore.</html>",
                 "Remove member", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.OK_OPTION)
             run("Could not remove the member",
-                    () -> actions.node.folders.removeMember(shown.user, folder, member.user()));
+                    () -> actions.device.folders.removeMember(shown.user, folder, member.user()));
     }
 
     private boolean run(String failure, Runnable action) {

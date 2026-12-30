@@ -4,9 +4,9 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings.Global
 import com.github.ruediste.p2psync.folder.FolderAccessAppCtrl
-import com.github.ruediste.p2psync.node.NetworkAppCtrl
-import com.github.ruediste.p2psync.node.NetworkConfig
-import com.github.ruediste.p2psync.node.Node
+import com.github.ruediste.p2psync.device.NetworkAppCtrl
+import com.github.ruediste.p2psync.device.NetworkConfig
+import com.github.ruediste.p2psync.device.Device
 import com.github.ruediste.p2psync.sync.SyncWindowAppCtrl
 import io.github.ruediste.p2psync.platform.FolderDocumentsProvider
 import io.github.ruediste.p2psync.platform.MessageNotifier
@@ -19,11 +19,11 @@ import java.time.Duration
 import java.util.function.Supplier
 
 /**
- * The node of this phone, with everything keeping it running. It remains open as long as the
+ * The device of this phone, with everything keeping it running. It remains open as long as the
  * process exists. The storage survives when the process is killed.
  */
-class PhoneNode(app: P2pSyncApp) {
-    val node = Node()
+class PhoneDevice(app: P2pSyncApp) {
+    val device = Device()
 
     /** Runs the network while the app is visible, and during sync windows. */
     val network: NetworkAppCtrl
@@ -35,26 +35,26 @@ class PhoneNode(app: P2pSyncApp) {
 
     private val mutableVersion = MutableStateFlow(0L)
 
-    /** Changes each time the data of the node or the state of the network changes. */
+    /** Changes each time the data of the device or the state of the network changes. */
     val version: StateFlow<Long> = mutableVersion
 
     init {
-        val database = File(app.filesDir, "node.db")
+        val database = File(app.filesDir, "device.db")
         val name = Global.getString(app.contentResolver, Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
             ?: Build.MODEL
         if (!database.exists())
             create(database, name)
         try {
-            node.start(database.path, name)
+            device.start(database.path, name)
         } catch (e: Exception) {
-            node.close()
+            device.close()
             throw e
         }
-        network = NetworkAppCtrl(node, NetworkConfig::localNetwork, Duration.ofSeconds(15))
-        syncWindow = SyncWindowAppCtrl(node, network)
-        folderAccess = FolderAccessAppCtrl(node)
+        network = NetworkAppCtrl(device, NetworkConfig::localNetwork, Duration.ofSeconds(15))
+        syncWindow = SyncWindowAppCtrl(device, network)
+        folderAccess = FolderAccessAppCtrl(device)
 
-        // Without it, the phone ignores the packets used to find other nodes
+        // Without it, the phone ignores the packets used to find other devices
         val multicast = app.getSystemService(WifiManager::class.java).createMulticastLock("p2psync:discovery")
         multicast.setReferenceCounted(false)
         network.changed.addListener {
@@ -62,8 +62,8 @@ class PhoneNode(app: P2pSyncApp) {
             changed()
         }
         wifi = WifiMonitor(app) { network.restart() }
-        node.changed.addListener { changed() }
-        node.blocked.addListener { changed() }
+        device.changed.addListener { changed() }
+        device.blocked.addListener { changed() }
         MessageNotifier(app, this).start()
         FolderDocumentsProvider.notifyChanges(app, this)
     }
@@ -75,7 +75,7 @@ class PhoneNode(app: P2pSyncApp) {
     private fun create(database: File, name: String) {
         val temporary = File(database.path + ".new")
         temporary.delete()
-        Node().use {
+        Device().use {
             it.start(temporary.path, name)
             // The storage of a phone is limited, so the user selects what is downloaded
             it.folders.isOnlySelected = true
@@ -89,8 +89,8 @@ class PhoneNode(app: P2pSyncApp) {
     }
 }
 
-/** Reads from the node while holding its lock. */
-fun <T> Node.reading(block: () -> T): T = read(Supplier { block() })
+/** Reads from the device while holding its lock. */
+fun <T> Device.reading(block: () -> T): T = read(Supplier { block() })
 
-/** Changes the node, see [Node.modify]. */
-fun <T> Node.modifying(block: () -> T): T = modify(Supplier { block() })
+/** Changes the device, see [Device.modify]. */
+fun <T> Device.modifying(block: () -> T): T = modify(Supplier { block() })

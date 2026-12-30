@@ -27,8 +27,8 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
  *
  * <p>
  * All times are passed as parameters, as the state has to be the same on all
- * nodes. For the same reason, nothing depends on the order of the
- * {@link ShortGuid}s, which differs between the nodes.
+ * devices. For the same reason, nothing depends on the order of the
+ * {@link ShortGuid}s, which differs between the devices.
  */
 public class FileTree {
     /** The root directory, which always exists. */
@@ -557,7 +557,7 @@ public class FileTree {
     }
 
     // ------------------------------------------------------------------
-    // Transfer to another node
+    // Transfer to another device
     // ------------------------------------------------------------------
 
     /** The key of the next tree entry, see {@link BTree#higherKey}. */
@@ -566,7 +566,7 @@ public class FileTree {
     }
 
     /**
-     * Whether a tree entry received from another node matches the others: each file
+     * Whether a tree entry received from another device matches the others: each file
      * or directory is in an existing directory, there are no cycles, the names are
      * valid, and the content is not longer than the file.
      *

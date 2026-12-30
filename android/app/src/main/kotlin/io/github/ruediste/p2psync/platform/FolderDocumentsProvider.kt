@@ -27,7 +27,7 @@ import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.UserId
 import io.github.ruediste.p2psync.BuildConfig
 import io.github.ruediste.p2psync.P2pSyncApp
-import io.github.ruediste.p2psync.PhoneNode
+import io.github.ruediste.p2psync.PhoneDevice
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.modifying
 import io.github.ruediste.p2psync.reading
@@ -62,15 +62,15 @@ class FolderDocumentsProvider : DocumentsProvider() {
 
     private val app get() = P2pSyncApp.of(context!!)
 
-    private fun phone(): PhoneNode = app.awaitNodeBlocking() ?: throw FileNotFoundException("The node is not available")
+    private fun phone(): PhoneDevice = app.awaitDeviceBlocking() ?: throw FileNotFoundException("The device is not available")
 
     override fun onCreate() = true
 
     /** Reads from a folder if the user has access to it. */
     private fun <T> read(id: DocumentId, block: (SharedFolderSyncUnit) -> T): T {
-        val node = phone().node
-        return node.reading {
-            val unit = node.findFolder(id.folder)
+        val device = phone().device
+        return device.reading {
+            val unit = device.findFolder(id.folder)
             if (unit == null || !unit.canRead(id.user))
                 throw FileNotFoundException("The folder is not available")
             block(unit)
@@ -84,12 +84,12 @@ class FolderDocumentsProvider : DocumentsProvider() {
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val result = MatrixCursor(projection ?: ROOT_COLUMNS)
-        val node = app.awaitNodeBlocking()?.node ?: return result
-        if (node.blockedBy() != null)
+        val device = app.awaitDeviceBlocking()?.device ?: return result
+        if (device.blockedBy() != null)
             return result
-        val free = node.databaseFile().toFile().usableSpace
-        for (user in node.localUsers()) {
-            for (folder in node.folders.list(user.id()).filter { it.readable() }) {
+        val free = device.databaseFile().toFile().usableSpace
+        for (user in device.localUsers()) {
+            for (folder in device.folders.list(user.id()).filter { it.readable() }) {
                 val id = DocumentId(user.id(), folder.id(), FolderStore.ROOT).toString()
                 result.newRow()
                     .add(Root.COLUMN_ROOT_ID, id)
@@ -117,7 +117,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
     }
 
     private fun rootLabel(id: DocumentId): String =
-        phone().node.findUserSyncUnit(id.user)?.folders?.get(id.folder)?.label() ?: app.getString(R.string.app_name)
+        phone().device.findUserSyncUnit(id.user)?.folders?.get(id.folder)?.label() ?: app.getString(R.string.app_name)
 
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?, sortOrder: String?):
             Cursor {
@@ -144,7 +144,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
         return result
     }
 
-    /** Has to be called while holding the node lock. */
+    /** Has to be called while holding the device lock. */
     private fun addRow(cursor: MatrixCursor, id: DocumentId, unit: SharedFolderSyncUnit, entry: FolderEntry, label: String?) {
         // a file which was just closed by another app could not have been recorded yet
         val attributes = phone().folderAccess.files.attributes(id.user, unit, entry)
@@ -192,10 +192,10 @@ class FolderDocumentsProvider : DocumentsProvider() {
 
     /** Changes a folder. The rules of the folder are checked by the core. */
     private fun <T> change(id: DocumentId, block: (SharedFolderSyncUnit) -> T): T {
-        val node = phone().node
+        val device = phone().device
         try {
-            return node.modifying {
-                val unit = node.findFolder(id.folder)
+            return device.modifying {
+                val unit = device.findFolder(id.folder)
                 if (unit == null || !unit.canWrite(id.user))
                     throw NoSuchElementException("The folder cannot be changed")
                 block(unit)
@@ -344,14 +344,14 @@ class FolderDocumentsProvider : DocumentsProvider() {
 
         private fun childrenUri(documentId: String): Uri = DocumentsContract.buildChildDocumentsUri(AUTHORITY, documentId)
 
-        /** Tells other apps about changes of the folders, also of those made by other nodes. */
-        fun notifyChanges(app: P2pSyncApp, phone: PhoneNode) {
+        /** Tells other apps about changes of the folders, also of those made by other devices. */
+        fun notifyChanges(app: P2pSyncApp, phone: PhoneDevice) {
             app.scope.launch(Dispatchers.IO) {
                 var roots: Any? = null
                 phone.version.collect {
-                    if (phone.node.blockedBy() == null) {
-                        val current = phone.node.localUsers()
-                            .map { user -> user.id() to phone.node.folders.list(user.id()).map { Triple(it.id(), it.label(), it.readable() to it.writable()) } }
+                    if (phone.device.blockedBy() == null) {
+                        val current = phone.device.localUsers()
+                            .map { user -> user.id() to phone.device.folders.list(user.id()).map { Triple(it.id(), it.label(), it.readable() to it.writable()) } }
                         if (current != roots)
                             app.contentResolver.notifyChange(DocumentsContract.buildRootsUri(AUTHORITY), null)
                         roots = current
@@ -368,13 +368,13 @@ class FolderDocumentsProvider : DocumentsProvider() {
         }
 
         /** `null` if the directory is not available anymore. */
-        private fun hash(phone: PhoneNode, documentId: String): Int? {
+        private fun hash(phone: PhoneDevice, documentId: String): Int? {
             val id = DocumentId.parse(documentId)
             var hash = 0
             var last = -1L
             while (true) {
-                val page = phone.node.reading {
-                    val unit = phone.node.findFolder(id.folder)
+                val page = phone.device.reading {
+                    val unit = phone.device.findFolder(id.folder)
                     if (unit?.files?.get(id.entry) == null) null else unit.files.list(id.entry, last, PAGE_SIZE)
                 } ?: return null
                 if (page.isEmpty())

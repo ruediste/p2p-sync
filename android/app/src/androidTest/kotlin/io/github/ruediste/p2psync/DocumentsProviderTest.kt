@@ -28,13 +28,13 @@ import java.io.ByteArrayOutputStream
 import java.util.Random
 
 /**
- * Accesses the files of a folder like another app would do, by the content resolver. Uses the node of
+ * Accesses the files of a folder like another app would do, by the content resolver. Uses the device of
  * the app, with a user which is removed afterwards.
  */
 @RunWith(AndroidJUnit4::class)
 class DocumentsProviderTest {
     private val app = P2pSyncApp.of(InstrumentationRegistry.getInstrumentation().targetContext)
-    private val node = app.awaitNodeBlocking()!!.node
+    private val device = app.awaitDeviceBlocking()!!.device
     private lateinit var user: UserId
     private lateinit var folder: FullGuid
     private lateinit var root: Uri
@@ -45,14 +45,14 @@ class DocumentsProviderTest {
         // the permission to access all documents, which the file picker has
         InstrumentationRegistry.getInstrumentation().uiAutomation
             .adoptShellPermissionIdentity("android.permission.MANAGE_DOCUMENTS")
-        user = node.createUser("Provider test")
-        folder = node.folders.create(user, "Documents")
+        user = device.createUser("Provider test")
+        folder = device.folders.create(user, "Documents")
         root = uri(FolderStore.ROOT)
     }
 
     @After
     fun tearDown() {
-        node.removeUser(user)
+        device.removeUser(user)
         InstrumentationRegistry.getInstrumentation().uiAutomation.dropShellPermissionIdentity()
     }
 
@@ -72,7 +72,7 @@ class DocumentsProviderTest {
 
     private fun stored(document: Uri): ByteArray {
         val out = ByteArrayOutputStream()
-        node.folders.writeFile(folder, DocumentId.parse(DocumentsContract.getDocumentId(document)).entry, out)
+        device.folders.writeFile(folder, DocumentId.parse(DocumentsContract.getDocumentId(document)).entry, out)
         return out.toByteArray()
     }
 
@@ -146,15 +146,15 @@ class DocumentsProviderTest {
     /** Verifies that a user without access cannot open a file. */
     @Test
     fun otherUserIsRefused() {
-        val file = node.folders.importFile(user, folder, FolderStore.ROOT, "secret.txt", false, 0,
+        val file = device.folders.importFile(user, folder, FolderStore.ROOT, "secret.txt", false, 0,
             ByteArrayInputStream(byteArrayOf(1)))
-        val other = node.createUser("Other")
+        val other = device.createUser("Other")
         try {
             val document = DocumentsContract.buildDocumentUri(FolderDocumentsProvider.AUTHORITY,
                 DocumentId(other, folder, file).toString())
             assertThrows(Exception::class.java) { resolver.openInputStream(document)!!.close() }
         } finally {
-            node.removeUser(other)
+            device.removeUser(other)
         }
         assertFalse(children(root).isEmpty())
     }

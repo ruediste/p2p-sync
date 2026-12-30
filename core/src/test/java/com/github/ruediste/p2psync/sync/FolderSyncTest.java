@@ -18,6 +18,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.folder.FileRange;
 import com.github.ruediste.p2psync.folder.FolderStore;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
@@ -26,9 +29,6 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
-import com.github.ruediste.p2psync.node.NetworkConfig;
-import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Join.SnapshotChunkProto;
@@ -43,17 +43,17 @@ class FolderSyncTest {
     @TempDir
     Path tempDir;
 
-    private final Map<String, Node> nodes = new HashMap<>();
+    private final Map<String, Device> devices = new HashMap<>();
     private UserId alice;
     private FullGuid folder;
 
     @AfterEach
     void tearDown() {
-        for (Node node : nodes.values())
-            node.close();
-        for (String name : nodes.keySet()) {
+        for (Device device : devices.values())
+            device.close();
+        for (String name : devices.keySet()) {
             var storage = new DataStorage();
-            TestNodes.registerRoots(storage);
+            TestDevices.registerRoots(storage);
             var report = StorageCheck.check(storage, file(name));
             assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
         }
@@ -63,40 +63,40 @@ class FolderSyncTest {
         return tempDir.resolve(name + ".db").toString();
     }
 
-    private Node start(String name) {
-        Node previous = nodes.get(name);
+    private Device start(String name) {
+        Device previous = devices.get(name);
         if (previous != null)
             previous.close();
-        Node node = new Node();
-        nodes.put(name, node);
-        node.start(file(name));
-        node.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
-        return node;
+        Device device = new Device();
+        devices.put(name, device);
+        device.start(file(name));
+        device.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        return device;
     }
 
-    private Node startFirst() {
-        Node node = start("a");
-        alice = node.createUser("Alice");
-        folder = TestFolders.create(node, alice, "folder");
-        return node;
+    private Device startFirst() {
+        Device device = start("a");
+        alice = device.createUser("Alice");
+        folder = TestFolders.create(device, alice, "folder");
+        return device;
     }
 
-    /** Starts a node which has the user already, but not the folder. */
-    private Node startSecond(Node first) {
-        Node node = start("b");
-        node.importUserKeyPair(first.exportUserKeyPair(alice));
-        assertTrue(retrieve(node, first, () -> false));
-        assertEquals("folder", node.read(() -> node.userSyncUnit(alice).folders.get(folder)).label());
-        node.modify(() -> node.joinFolder(folder));
-        return node;
+    /** Starts a device which has the user already, but not the folder. */
+    private Device startSecond(Device first) {
+        Device device = start("b");
+        device.importUserKeyPair(first.exportUserKeyPair(alice));
+        assertTrue(retrieve(device, first, () -> false));
+        assertEquals("folder", device.read(() -> device.userSyncUnit(alice).folders.get(folder)).label());
+        device.modify(() -> device.joinFolder(folder));
+        return device;
     }
 
-    private static Connection connect(Node node, Node peer) {
-        node.network().peerFound(peer.network().self());
-        return node.network().connect(peer.network().self().getPeerId());
+    private static Connection connect(Device device, Device peer) {
+        device.network().peerFound(peer.network().self());
+        return device.network().connect(peer.network().self().getPeerId());
     }
 
-    private static boolean retrieve(Node target, Node source, RetrievalObserver observer) {
+    private static boolean retrieve(Device target, Device source, RetrievalObserver observer) {
         return target.network().sync.retrieveAll(connect(target, source), observer);
     }
 
@@ -123,16 +123,16 @@ class FolderSyncTest {
     }
 
     /** Has package-private methods, which are only accessible in the base class. */
-    private OperationBasedSyncUnit<?> baseUnit(Node node) {
-        return node.findAnyUnit(folder);
+    private OperationBasedSyncUnit<?> baseUnit(Device device) {
+        return device.findAnyUnit(folder);
     }
 
-    private SharedFolderSyncUnit unit(Node node) {
-        return (SharedFolderSyncUnit) node.findAnyUnit(folder);
+    private SharedFolderSyncUnit unit(Device device) {
+        return (SharedFolderSyncUnit) device.findAnyUnit(folder);
     }
 
-    private FullGuid createFile(Node node, String name, byte[] content) {
-        return node.modify(() -> TestFolders.createFile(unit(node), alice, FolderStore.ROOT, name, content));
+    private FullGuid createFile(Device device, String name, byte[] content) {
+        return device.modify(() -> TestFolders.createFile(unit(device), alice, FolderStore.ROOT, name, content));
     }
 
     private static byte[] random(int size) {
@@ -141,25 +141,25 @@ class FolderSyncTest {
         return result;
     }
 
-    private void createContact(Node node, String name) {
-        node.modify(() -> node.userSyncUnit(alice).contacts
+    private void createContact(Device device, String name) {
+        device.modify(() -> device.userSyncUnit(alice).contacts
                 .create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
-    private String describe(Node node) {
-        return node.read(() -> TestFolders.describe(unit(node)));
+    private String describe(Device device) {
+        return device.read(() -> TestFolders.describe(unit(device)));
     }
 
     /**
-     * A node joins a folder with a large file and one with a hole. The transfer is
+     * A device joins a folder with a large file and one with a hole. The transfer is
      * interrupted several times, with a restart in between. Verifies that the
      * operation adding a contact in the meantime arrives anyway, that the transfer
-     * continues where it stopped, and that both nodes have the same files.
+     * continues where it stopped, and that both devices have the same files.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void joiningIsInterrupted() {
-        Node a = startFirst();
+        Device a = startFirst();
         createFile(a, "large", random(12_000_000));
         var sparse = createFile(a, "sparse", random(100_000));
         a.modify(() -> {
@@ -168,12 +168,12 @@ class FolderSyncTest {
             TestFolders.write(unit(a), alice, sparse, 5_000_000L, List.of(), new byte[0]);
         });
         a.modify(() -> unit(a).acknowledge(1));
-        Node b = startSecond(a);
+        Device b = startSecond(a);
         long previous = -1;
         int interruptions = 0;
         while (unit(b).isJoining()) {
             createContact(a, "contact" + interruptions);
-            Node target = b;
+            Device target = b;
             try {
                 retrieve(target, a, yieldAfter(3_000_000));
             } catch (SyncService.TransferYieldedException e) {
@@ -193,14 +193,14 @@ class FolderSyncTest {
     }
 
     /**
-     * Adds a large file to a folder both nodes have. The transfer of the operation
+     * Adds a large file to a folder both devices have. The transfer of the operation
      * is interrupted for a change of the user, and completed with the next one.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void largeOperationIsInterrupted() {
-        Node a = startFirst();
-        Node b = startSecond(a);
+        Device a = startFirst();
+        Device b = startSecond(a);
         assertTrue(retrieve(b, a, () -> false));
         assertNotNull(b.findFolder(folder));
         createFile(a, "large", random(10_000_000));
@@ -213,7 +213,7 @@ class FolderSyncTest {
         assertTrue(retrieve(b, a, () -> false));
         assertEquals(describe(a), describe(b));
 
-        // back to the first node
+        // back to the first device
         createFile(b, "small", random(100));
         assertTrue(retrieve(a, b, () -> false));
         assertEquals(describe(b), describe(a));
@@ -222,18 +222,18 @@ class FolderSyncTest {
     /**
      * Leaves out, repeats, or changes parts of the snapshot of a folder. Verifies
      * that the checks notice it, apart from missing or changed content, and that
-     * no exception is thrown which would block the node.
+     * no exception is thrown which would block the device.
      */
     @Test
     @Tag("integration") // takes longer than a second
     void damagedSnapshotsAreNoticed() throws Exception {
-        Node a = startFirst();
+        Device a = startFirst();
         a.modify(() -> {
             var directory = unit(a).files.createDirectory(alice, FolderStore.ROOT, "directory");
             TestFolders.createFile(unit(a), alice, directory, "file", random(100_000));
             TestFolders.createFile(unit(a), alice, directory, "file", random(10));
         });
-        Node b = startSecond(a);
+        Device b = startSecond(a);
         var chunks = new ArrayList<SnapshotChunkProto>();
         var clocks = new HashMap<ParticipantId, Long>();
         a.modify(() -> unit(a).addParticipant(unit(b).participantId, "b", alice));
@@ -264,10 +264,10 @@ class FolderSyncTest {
         assertEquals(describe(a), describe(b));
     }
 
-    /** Whether a node would accept a snapshot consisting of the chunks. */
-    private boolean isAccepted(Node node, List<SnapshotChunkProto> chunks, Map<ParticipantId, Long> clocks) {
-        return node.modify(() -> {
-            var unit = baseUnit(node);
+    /** Whether a device would accept a snapshot consisting of the chunks. */
+    private boolean isAccepted(Device device, List<SnapshotChunkProto> chunks, Map<ParticipantId, Long> clocks) {
+        return device.modify(() -> {
+            var unit = baseUnit(device);
             unit.startSnapshot(SnapshotIdProto.getDefaultInstance(), JoinSupplierProto.getDefaultInstance());
             try {
                 for (var chunk : chunks) {
@@ -291,13 +291,13 @@ class FolderSyncTest {
     }
 
     /**
-     * A node leaves a folder. Its files are only removed once the other node has
+     * A device leaves a folder. Its files are only removed once the other device has
      * received the last change.
      */
     @Test
     void leavingRemovesTheFolder() throws Exception {
-        Node a = startFirst();
-        Node b = startSecond(a);
+        Device a = startFirst();
+        Device b = startSecond(a);
         assertTrue(retrieve(b, a, () -> false));
         createFile(b, "last", random(10));
         b.folders.setOnlySelected(true);

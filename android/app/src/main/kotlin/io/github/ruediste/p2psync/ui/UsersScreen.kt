@@ -36,11 +36,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.UserId
-import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto
+import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit
 import com.github.ruediste.p2psync.sync.Participant
 import com.github.ruediste.p2psync.sync.SyncStatus
-import com.github.ruediste.p2psync.user.NodeUserConfigs
+import com.github.ruediste.p2psync.user.DeviceUserConfigs
 import com.github.ruediste.p2psync.user.UserSyncUnit
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.modifying
@@ -73,7 +73,7 @@ private fun AddUser(first: Boolean) {
             ui.run(R.string.import_failed, added) {
                 val data = ui.app.contentResolver.openInputStream(uri)?.use { it.readNBytes(MAX_KEY_FILE_BYTES) }
                     ?: throw IOException(ui.text(R.string.file_unavailable))
-                val user = ui.node.importUserKeyPair(data)
+                val user = ui.device.importUserKeyPair(data)
                 ui.app.settings.currentUser = user
             }
     }
@@ -88,7 +88,7 @@ private fun AddUser(first: Boolean) {
         Button(enabled = label.isNotBlank(), onClick = {
             val name = label.trim()
             ui.run(R.string.create_user_failed, { label = ""; added() }) {
-                ui.app.settings.currentUser = ui.node.createUser(name)
+                ui.app.settings.currentUser = ui.device.createUser(name)
             }
         }) { Text(stringResource(R.string.create_user)) }
     }
@@ -104,7 +104,7 @@ private fun AddUser(first: Boolean) {
         ScanUserDialog({ scanning = false }) { exported ->
             scanning = false
             ui.run(R.string.import_failed, { ui.message(ui.text(R.string.user_imported)); added() }) {
-                ui.app.settings.currentUser = ui.node.importUserKeyPair(exported)
+                ui.app.settings.currentUser = ui.device.importUserKeyPair(exported)
             }
         }
 }
@@ -115,11 +115,11 @@ private const val MAX_KEY_FILE_BYTES = 1024 * 1024
 @Composable
 fun UsersScreen(padding: PaddingValues) {
     val ui = LocalUi.current
-    val users by nodeValue(initial = emptyList<NodeUserConfigurationProto>()) { node.userConfigurations() }
-    val current by nodeValue<UserId?>(initial = null) { currentUser() }
+    val users by deviceValue(initial = emptyList<DeviceUserConfigurationProto>()) { device.userConfigurations() }
+    val current by deviceValue<UserId?>(initial = null) { currentUser() }
     ScrollColumn(padding) {
         for (config in users) {
-            val id = remember(config) { NodeUserConfigs.userId(config) }
+            val id = remember(config) { DeviceUserConfigs.userId(config) }
             User(id, config, id == current)
         }
         AddUser(first = false)
@@ -128,7 +128,7 @@ fun UsersScreen(padding: PaddingValues) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun User(id: UserId, config: NodeUserConfigurationProto, current: Boolean) {
+private fun User(id: UserId, config: DeviceUserConfigurationProto, current: Boolean) {
     val ui = LocalUi.current
     val name = displayName(ui, config)
     var dialog by rememberSaveable { mutableStateOf("") }
@@ -136,7 +136,7 @@ private fun User(id: UserId, config: NodeUserConfigurationProto, current: Boolea
         if (uri != null)
             ui.run(R.string.export_failed, { ui.message(ui.text(R.string.exported)) }) {
                 (ui.app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(ui.text(R.string.file_unavailable)))
-                    .use { it.write(ui.node.exportUserKeyPair(id)) }
+                    .use { it.write(ui.device.exportUserKeyPair(id)) }
             }
     }
     Section(name) {
@@ -161,7 +161,7 @@ private fun User(id: UserId, config: NodeUserConfigurationProto, current: Boolea
     val close = { dialog = "" }
     when (dialog) {
         "rename" -> NameDialog(stringResource(R.string.rename), config.userLabel, close) {
-            ui.run(R.string.rename_failed) { ui.node.setUserLabel(id, it) }
+            ui.run(R.string.rename_failed) { ui.device.setUserLabel(id, it) }
         }
         "export" -> AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.export_key)) },
             text = { Text(stringResource(R.string.export_warning)) },
@@ -178,61 +178,61 @@ private fun User(id: UserId, config: NodeUserConfigurationProto, current: Boolea
     }
 }
 
-private class Removal(val otherNodes: Boolean, val reachable: Boolean, val onlyCopy: Boolean)
+private class Removal(val otherDevices: Boolean, val reachable: Boolean, val onlyCopy: Boolean)
 
 @Composable
 private fun RemoveUserDialog(id: UserId, name: String, onDismiss: () -> Unit) {
     val ui = LocalUi.current
-    val state by nodeValue<Removal?>(id, initial = null) {
-        val network = node.network()
-        Removal(node.folders.hasOtherNodes(id), (network?.syncCtrl?.status(id)?.nodes() ?: 0) > 0,
-            node.folders.hasOnlyCopy(id))
+    val state by deviceValue<Removal?>(id, initial = null) {
+        val network = device.network()
+        Removal(device.folders.hasOtherDevices(id), (network?.syncCtrl?.status(id)?.devices() ?: 0) > 0,
+            device.folders.hasOnlyCopy(id))
     }
     val removal = state ?: return
-    val removeNow = { ui.run(R.string.remove_failed) { ui.node.removeUser(id) } }
+    val removeNow = { ui.run(R.string.remove_failed) { ui.device.removeUser(id) } }
     AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.remove_user_title, name)) },
         text = {
             Text(listOfNotNull(
                 stringResource(when {
-                    !removal.otherNodes -> R.string.remove_user_only
+                    !removal.otherDevices -> R.string.remove_user_only
                     removal.reachable -> R.string.remove_user_reachable
                     else -> R.string.remove_user_unreachable
                 }),
                 if (removal.onlyCopy) stringResource(R.string.folders_lost) else null).joinToString("\n\n"))
         },
         confirmButton = {
-            if (removal.otherNodes)
+            if (removal.otherDevices)
                 TextButton(onClick = {
                     onDismiss()
-                    ui.run(R.string.remove_failed) { ui.node.folders.startRemovingUser(id) }
+                    ui.run(R.string.remove_failed) { ui.device.folders.startRemovingUser(id) }
                 }) { Text(stringResource(if (removal.reachable) R.string.remove else R.string.wait)) }
-            if (!removal.otherNodes || !removal.reachable)
+            if (!removal.otherDevices || !removal.reachable)
                 TextButton(onClick = { onDismiss(); removeNow() }) {
-                    Text(stringResource(if (removal.otherNodes) R.string.remove_now else R.string.remove))
+                    Text(stringResource(if (removal.otherDevices) R.string.remove_now else R.string.remove))
                 }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
-private class UnitState(val joining: Boolean, val nodes: List<Participant>, val changeable: Set<Participant>,
+private class UnitState(val joining: Boolean, val devices: List<Participant>, val changeable: Set<Participant>,
     val status: SyncStatus?)
 
-/** Shows how the synchronization of a unit is going, and the nodes taking part in it. */
+/** Shows how the synchronization of a unit is going, and the devices taking part in it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UnitStatus(unitId: FullGuid, type: Int) {
     val ui = LocalUi.current
     val typeName = stringResource(type)
-    val state by nodeValue<UnitState?>(unitId, initial = null, poll = true) {
+    val state by deviceValue<UnitState?>(unitId, initial = null, poll = true) {
         val user = currentUser()
-        // must not be read while holding the node lock
-        val status = node.network()?.syncCtrl?.status(unitId)
-        node.reading {
-            val unit: OperationBasedSyncUnit<*>? = node.findAnyUnit(unitId)
-            val nodes = if (unit == null || unit.isJoining || unit.hasLeft() || unit.isExcluded) emptyList()
+        // must not be read while holding the device lock
+        val status = device.network()?.syncCtrl?.status(unitId)
+        device.reading {
+            val unit: OperationBasedSyncUnit<*>? = device.findAnyUnit(unitId)
+            val devices = if (unit == null || unit.isJoining || unit.hasLeft() || unit.isExcluded) emptyList()
                 else unit.participants()
-            UnitState(unit != null && unit.isJoining, nodes,
-                nodes.filter { !it.removing() && user != null &&
+            UnitState(unit != null && unit.isJoining, devices,
+                devices.filter { !it.removing() && user != null &&
                     unit!!.canChangeParticipant(it.id(), user) }.toSet(), status)
         }
     }
@@ -241,8 +241,8 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
         Text(stringResource(R.string.unit_joining, typeName))
     val status = current.status
     Muted(if (status == null) stringResource(R.string.not_connected)
-        else if (status.nodes() == 0) stringResource(R.string.no_other_node)
-        else pluralStringResource(R.plurals.other_nodes, status.nodes(), status.nodes()))
+        else if (status.devices() == 0) stringResource(R.string.no_other_device)
+        else pluralStringResource(R.plurals.other_devices, status.devices(), status.devices()))
     if (status != null) {
         status.transfer()?.let {
             Muted(stringResource(R.string.receiving, it.operations(), size(ui.app, it.bytes())))
@@ -251,55 +251,55 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
             Muted(stringResource(R.string.last_synchronized, dateTime(ui.app, it.toEpochMilli())))
         }
         status.lostSupplier()?.let { lost ->
-            Text(stringResource(R.string.lost_supplier, lost.nodeName()))
+            Text(stringResource(R.string.lost_supplier, lost.deviceName()))
             if (lost.otherAvailable())
                 OutlinedButton(onClick = {
-                    ui.run(R.string.action_failed) { ui.node.network()?.syncCtrl?.switchSupplier(unitId) }
-                }) { Text(stringResource(R.string.use_other_node)) }
+                    ui.run(R.string.action_failed) { ui.device.network()?.syncCtrl?.switchSupplier(unitId) }
+                }) { Text(stringResource(R.string.use_other_device)) }
         }
         status.problem()?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    if (current.nodes.isNotEmpty())
+    if (current.devices.isNotEmpty())
         TextButton(onClick = { expanded = !expanded }) {
-            Text(pluralStringResource(R.plurals.nodes, current.nodes.size, current.nodes.size))
+            Text(pluralStringResource(R.plurals.devices, current.devices.size, current.devices.size))
         }
     if (expanded)
-        current.nodes.forEach { Node(unitId, it, it in current.changeable, typeName) }
+        current.devices.forEach { Device(unitId, it, it in current.changeable, typeName) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Node(unitId: FullGuid, node: Participant, changeable: Boolean, typeName: String) {
+private fun Device(unitId: FullGuid, device: Participant, changeable: Boolean, typeName: String) {
     val ui = LocalUi.current
     var dialog by remember { mutableStateOf("") }
     fun change(failure: Int, action: (OperationBasedSyncUnit<*>, UserId) -> Unit) = ui.run(failure) {
         val user = ui.currentUser() ?: return@run
-        ui.node.modifying {
-            val unit: OperationBasedSyncUnit<*>? = ui.node.findAnyUnit(unitId)
+        ui.device.modifying {
+            val unit: OperationBasedSyncUnit<*>? = ui.device.findAnyUnit(unitId)
             require(unit != null && !unit.isJoining && !unit.hasLeft()) { ui.text(R.string.unit_unavailable) }
             action(unit, user)
         }
     }
-    Text(if (node.local()) stringResource(R.string.this_node, node.name()) else node.name())
-    if (!node.local() && node.acknowledgedMillis() != 0L)
-        Muted(stringResource(R.string.last_confirmed, dateTime(ui.app, node.acknowledgedMillis())))
-    if (node.removing())
-        Muted(stringResource(R.string.node_removing))
+    Text(if (device.local()) stringResource(R.string.this_device, device.name()) else device.name())
+    if (!device.local() && device.acknowledgedMillis() != 0L)
+        Muted(stringResource(R.string.last_confirmed, dateTime(ui.app, device.acknowledgedMillis())))
+    if (device.removing())
+        Muted(stringResource(R.string.device_removing))
     if (changeable)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { dialog = "rename" }) { Text(stringResource(R.string.rename)) }
-            if (!node.local())
+            if (!device.local())
                 TextButton(onClick = { dialog = "remove" }) { Text(stringResource(R.string.remove)) }
         }
     val close = { dialog = "" }
     when (dialog) {
-        "rename" -> NameDialog(stringResource(R.string.rename), node.name(), close) { name ->
-            change(R.string.rename_failed) { unit, user -> unit.renameParticipant(node.id(), name, user) }
+        "rename" -> NameDialog(stringResource(R.string.rename), device.name(), close) { name ->
+            change(R.string.rename_failed) { unit, user -> unit.renameParticipant(device.id(), name, user) }
         }
-        "remove" -> ConfirmDialog(stringResource(R.string.remove_node_title, node.name()),
-            stringResource(R.string.remove_node_text, typeName), stringResource(R.string.remove), close) {
-            change(R.string.remove_failed) { unit, user -> unit.removeParticipant(node.id(), user) }
+        "remove" -> ConfirmDialog(stringResource(R.string.remove_device_title, device.name()),
+            stringResource(R.string.remove_device_text, typeName), stringResource(R.string.remove), close) {
+            change(R.string.remove_failed) { unit, user -> unit.removeParticipant(device.id(), user) }
         }
     }
 }

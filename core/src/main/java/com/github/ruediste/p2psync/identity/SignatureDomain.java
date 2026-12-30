@@ -17,7 +17,7 @@ import com.google.protobuf.ByteString;
 public enum SignatureDomain {
     /** Operations of a sync unit */
     OPERATION,
-    /** Proofs that a node hosts a user */
+    /** Proofs that a device hosts a user */
     USER_PROOF,
     /** Direct messages, signed by the sender */
     MESSAGE,

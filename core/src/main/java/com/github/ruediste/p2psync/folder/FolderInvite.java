@@ -16,7 +16,7 @@ import com.github.ruediste.p2psync.proto.Message.FolderInviteProto;
  * @param label   the name the sender uses. Must not be trusted, see
  *                {@link #safeLabel()}
  * @param role    informational
- * @param members some of the members, from whose nodes the folder can be joined
+ * @param members some of the members, from whose devices the folder can be joined
  */
 public record FolderInvite(FullGuid folder, String label, FolderRole role, Set<UserId> members) {
     public static final int MAX_MEMBERS = 20;
