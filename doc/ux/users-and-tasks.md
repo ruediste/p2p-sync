@@ -24,7 +24,7 @@ The user interface is designed for them. They use P2P Sync because somebody they
 - They do not want to lose photos and documents if a device breaks, but rarely think about it before it happens.
 - Photos are often their most valuable data. They take them with the phone, have thousands of them, and are used to a backup which runs by itself.
 - They like that no company has their data, but do not accept much more effort for it.
-- They do not know what a node, a key pair or a peer-to-peer network is, and do not have to learn it.
+- They do not know what a key pair or a peer-to-peer network is, and do not have to learn it.
 - They expect it to work like the services they know: messages arrive at any time and from anywhere, and a lost password can be reset. **Neither is the case here**, so the app has to explain it at the right moment.
 - If something does not work, they ask the person who suggested the app, or stop using it.
 
@@ -32,7 +32,7 @@ The user interface is designed for them. They use P2P Sync because somebody they
 
 They choose P2P Sync for digital sovereignty, and want to be able to verify that it works without a server. Often, they also set it up for family and friends, and help them if there are problems.
 
-- They want to know what happens: which nodes are connected, what has been synchronized, and why something failed.
+- They want to know what happens: which devices are connected, what has been synchronized, and why something failed.
 - They use several devices, including desktops, and mount the folders to use them in other applications.
 - They have to find the cause of a problem on the device of somebody else, sometimes by phone.
 

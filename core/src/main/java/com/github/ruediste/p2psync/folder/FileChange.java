@@ -125,7 +125,7 @@ public final class FileChange {
      * recorded before, as the size of an operation is limited.
      */
     public synchronized boolean canWrite(long offset) {
-        return ranges.size() < FolderOperations.MAX_RANGES || continuesLastRange(offset);
+        return ranges.size() < SharedFolderOperations.MAX_RANGES || continuesLastRange(offset);
     }
 
     private boolean continuesLastRange(long offset) {
@@ -150,7 +150,7 @@ public final class FileChange {
             ranges.add(new FileRange(offset, data.length));
         addSegment(offset, new Segment(data.length, position));
         sizeChange = new SizeChange(sizeChange.truncateTo, Math.max(sizeChange.minimumSize, offset + data.length));
-        lastChangeNanos = FolderStore.nowNanos();
+        lastChangeNanos = SharedFolderStore.nowNanos();
     }
 
     private void addSegment(long offset, Segment segment) {
@@ -259,7 +259,7 @@ public final class FileChange {
         else if (!ranges.isEmpty() || sizeChange.truncateTo != null && size > sizeChange.truncateTo)
             return false;
         sizeChange = new SizeChange(size, 0);
-        lastChangeNanos = FolderStore.nowNanos();
+        lastChangeNanos = SharedFolderStore.nowNanos();
         return true;
     }
 

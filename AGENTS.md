@@ -12,6 +12,8 @@ If there is an issue with generating the protobuf java files, a `mvn clean` some
 
 Follow the [Design Blueprint](doc/design-blueprint.md) when adding or moving code. It describes the vertical slices, and how responsibilities are divided within a slice between the domain model, services, application controllers (`AppCtrl`) and network protocols.
 
+Use the [terms of the UX concept](doc/ux/concept.md#terms) in the code, the user interface and the documentation.
+
 ## Tests
 
 When writing a test, add a short description of the test's purpose and how it verifies the expected behavior.

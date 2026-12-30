@@ -13,18 +13,18 @@ import com.github.ruediste.p2psync.util.AppThreads;
  * Gives other applications access to the files of the folders without mounting
  * them, as on Android. Looks after the files while they are open.
  */
-public final class FolderAccessAppCtrl {
-    private static final Logger LOG = LoggerFactory.getLogger(FolderAccessAppCtrl.class);
+public final class SharedFolderAccessAppCtrl {
+    private static final Logger LOG = LoggerFactory.getLogger(SharedFolderAccessAppCtrl.class);
     private static final Duration IDLE = Duration.ofSeconds(1);
 
-    public final FolderFileSystem files;
+    public final SharedFolderFileSystem files;
     private final Device device;
     /** Guarded by this. {@code null} while no files are open. */
     private Thread thread;
 
-    public FolderAccessAppCtrl(Device device) {
+    public SharedFolderAccessAppCtrl(Device device) {
         this.device = device;
-        files = new FolderFileSystem(device);
+        files = new SharedFolderFileSystem(device);
         device.closing.addListener(ignored -> {
             if (device.blockedBy() == null)
                 files.recordAll();

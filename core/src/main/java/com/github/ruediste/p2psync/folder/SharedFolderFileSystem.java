@@ -38,8 +38,8 @@ import com.github.ruediste.p2psync.sync.DataPart;
  * already before. If another device changes a file while it is open, the current
  * content is shown, as if another application had written to it.
  */
-public final class FolderFileSystem implements VirtualFileSystem {
-    private static final Logger LOG = LoggerFactory.getLogger(FolderFileSystem.class);
+public final class SharedFolderFileSystem implements VirtualFileSystem {
+    private static final Logger LOG = LoggerFactory.getLogger(SharedFolderFileSystem.class);
     private static final int PAGE_SIZE = 100;
     /** The entries before those of a folder in a listing: . and .. */
     private static final int FIXED_ENTRIES = 2;
@@ -52,7 +52,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
     /** The same files, each once. Guarded by itself. */
     private final Map<Location, OpenFile> openFiles = new HashMap<>();
 
-    public FolderFileSystem(Device device) {
+    public SharedFolderFileSystem(Device device) {
         this.device = device;
     }
 
@@ -75,15 +75,15 @@ public final class FolderFileSystem implements VirtualFileSystem {
      * @param folder  {@code null} for the root directory and the one of a profile
      * @param entry   {@code null} if there is no folder
      */
-    private record Target(ProfileId profile, SharedFolderSyncUnit folder, FolderEntry entry) {
+    private record Target(ProfileId profile, SharedFolderSyncUnit folder, SharedFolderEntry entry) {
         Location location() {
             return new Location(profile, folder.id, entry.id());
         }
     }
 
     /** Where something is going to be created. */
-    private record NewEntry(ProfileId profile, SharedFolderSyncUnit folder, FolderEntry directory, String name) {
-        FolderEntry existing() {
+    private record NewEntry(ProfileId profile, SharedFolderSyncUnit folder, SharedFolderEntry directory, String name) {
+        SharedFolderEntry existing() {
             return folder.files.lookup(directory.id(), name);
         }
     }
@@ -115,7 +115,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         var labels = new LinkedHashMap<ProfileId, String>();
         for (var profile : device.localProfiles()) {
             String label = profile.config().getProfileName().replace('/', '_').replace('\0', '_').strip();
-            labels.put(profile.id(), FolderListStore.isValidLabel(label) ? label : "profile");
+            labels.put(profile.id(), SharedFolderListStore.isValidLabel(label) ? label : "profile");
         }
         return named(List.copyOf(labels.keySet()), labels::get);
     }
@@ -150,7 +150,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         if (names.size() == 1)
             return new Target(profile, null, null);
         var folder = find(folders(profile), names.get(1));
-        var entry = folder.files.get(FolderStore.ROOT);
+        var entry = folder.files.get(SharedFolderStore.ROOT);
         for (String name : names.subList(2, names.size())) {
             if (!entry.directory())
                 throw error(Error.NOT_A_DIRECTORY);
@@ -164,7 +164,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
     /** A file or directory which can be changed, thus not the root of a folder. */
     private Target resolveChangeable(String path) {
         var target = resolve(path);
-        if (target.folder == null || target.entry.id().equals(FolderStore.ROOT))
+        if (target.folder == null || target.entry.id().equals(SharedFolderStore.ROOT))
             throw error(Error.ACCESS_DENIED);
         checkCanWrite(target.profile, target.folder);
         return target;
@@ -242,7 +242,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
      * The attributes of an entry, including changes of open files which have not
      * been recorded yet. Has to be called while holding the device lock.
      */
-    public Attributes attributes(ProfileId profile, SharedFolderSyncUnit folder, FolderEntry entry) {
+    public Attributes attributes(ProfileId profile, SharedFolderSyncUnit folder, SharedFolderEntry entry) {
         return attributes(new Target(profile, folder, entry));
     }
 
@@ -295,8 +295,8 @@ public final class FolderFileSystem implements VirtualFileSystem {
         }
         if (target.profile != null)
             for (var folder : folders(target.profile))
-                result.add(new Named<>(folder.name, new Listed(inode(target.profile, folder.value.id, FolderStore.ROOT),
-                        true, result.size())));
+                result.add(new Named<>(folder.name, new Listed(inode(target.profile, folder.value.id,
+                        SharedFolderStore.ROOT), true, result.size())));
         else
             for (var profile : profiles())
                 result.add(new Named<>(profile.name, new Listed(inode(profile.value, null, null), true,
@@ -325,7 +325,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         });
     }
 
-    private static void checkEmpty(SharedFolderSyncUnit folder, FolderEntry directory) {
+    private static void checkEmpty(SharedFolderSyncUnit folder, SharedFolderEntry directory) {
         if (!folder.files.list(directory.id(), -1, 1).isEmpty())
             throw error(Error.NOT_EMPTY);
     }
@@ -357,7 +357,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
                 return null;
             if (existing != null && !replace)
                 throw error(Error.EXISTS);
-            for (var parent = target.directory; !parent.id().equals(FolderStore.ROOT); parent = files
+            for (var parent = target.directory; !parent.id().equals(SharedFolderStore.ROOT); parent = files
                     .get(parent.parent())) {
                 if (parent.id().equals(source.entry.id()))
                     throw error(Error.INVALID);
@@ -444,7 +444,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         /** Whether another file has taken its place. */
         volatile boolean replaced;
         final FileChange change;
-        /** The number of handles, guarded by {@link FolderFileSystem#openFiles}. */
+        /** The number of handles, guarded by {@link SharedFolderFileSystem#openFiles}. */
         int handles;
         /** The state known to the operating system. */
         volatile long shownModification;
@@ -671,7 +671,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
      * to the storage.
      */
     public void storeIdle(Duration idle) {
-        long limit = FolderStore.nowNanos() - idle.toNanos();
+        long limit = SharedFolderStore.nowNanos() - idle.toNanos();
         for (var open : openFiles()) {
             if (open.change.lastChangeNanos() < limit)
                 open.change.store();

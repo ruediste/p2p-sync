@@ -2,29 +2,29 @@ package com.github.ruediste.p2psync.folder;
 
 import java.util.Locale;
 
-import com.github.ruediste.p2psync.proto.Folder.FolderRoleProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderRoleProto;
 
 /** What a member of a folder can do. Each role includes the previous ones. */
-public enum FolderRole {
+public enum SharedFolderRole {
     /** Can read the files. */
-    READER(FolderRoleProto.READER),
+    VIEWER(SharedFolderRoleProto.VIEWER),
     /** Can change files. */
-    WRITER(FolderRoleProto.WRITER),
+    EDITOR(SharedFolderRoleProto.EDITOR),
     /** Can change the members. */
-    MANAGER(FolderRoleProto.MANAGER);
+    MANAGER(SharedFolderRoleProto.MANAGER);
 
-    private final FolderRoleProto proto;
+    private final SharedFolderRoleProto proto;
 
-    FolderRole(FolderRoleProto proto) {
+    SharedFolderRole(SharedFolderRoleProto proto) {
         this.proto = proto;
     }
 
-    public FolderRoleProto toProto() {
+    public SharedFolderRoleProto toProto() {
         return proto;
     }
 
     /** @throws IllegalArgumentException if the role is unknown */
-    public static FolderRole fromProto(FolderRoleProto proto) {
+    public static SharedFolderRole fromProto(SharedFolderRoleProto proto) {
         for (var role : values()) {
             if (role.proto == proto)
                 return role;
@@ -38,6 +38,6 @@ public enum FolderRole {
     }
 
     public boolean canWrite() {
-        return this != READER;
+        return this != VIEWER;
     }
 }

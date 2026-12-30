@@ -51,7 +51,7 @@ Severity:
 | 2026-12-30 | Backup, digital sovereignty and photos are main reasons to use the app.                                                         |
 | 2026-12-30 | The backup keeps photos which are deleted on the phone. Deleting them everywhere is a separate, explicit action.                |
 | 2026-12-30 | This round reviews the existing functions. The photo features are sketched alongside, and the navigation leaves room for them. |
-| 2026-12-30 | The [terms and the navigation](concept.md#terms) of the concept are used in both apps.                                          |
+| 2026-12-30 | The [terms and the navigation](concept.md#terms) of the concept are used in both apps, and in the code.                         |
 | 2026-12-30 | The name of the sender is sent with each message, and thus visible to every recipient.                                          |
 | 2026-12-30 | [Conversations](concept.md#conversations) replace inbox, drafts, outbox and sent.                                               |
 | 2026-12-30 | The access key may be transferred over the network to [add a device](concept.md#add-a-device). The existing device shows a PIN, which is entered on the new one, before the key is sent. |

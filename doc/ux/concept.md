@@ -4,21 +4,29 @@ Based on the [review](review-2026-12.md). **Status:** the terms, the navigation,
 
 ## Terms
 
-The left column is used in the code and the technical documentation, the right one in both apps.
+The code and the technical documentation use the same terms as both apps, so nobody has to translate between them. The apps leave out what is not needed, or describe it with a phrase.
 
-| Technical               | In the app                                             |
-| ----------------------- | ------------------------------------------------------ |
-| node                    | device ("this phone", "this computer")                 |
-| user                    | profile. Mostly not needed: "you", "your devices"      |
-| user label              | your name                                              |
-| user ID                 | contact code. The digits are in the details            |
-| key pair, private key   | access key: "gives full access to your profile"        |
-| import a user           | use your existing profile on this device               |
-| outbox, not delivered   | waiting for Ben's device                               |
-| no other node found     | none of your other devices can be reached              |
-| reader, writer, manager | can view, can change, can change and invite            |
-| import, export (files)  | add files, save a copy                                 |
-| directory               | folder. The shared one is called "shared folder"       |
+| Term in the code         | In the apps                                              |
+| ------------------------ | -------------------------------------------------------- |
+| device                   | device ("this phone", "this computer")                   |
+| profile                  | profile. Mostly not needed: "you", "your devices"        |
+| profile name             | your name                                                |
+| profile ID               | contact code. The digits are in the details              |
+| access key               | access key: "gives full access to your profile"          |
+| import a profile         | use your existing profile on this device                 |
+| outbox, not delivered    | waiting for Ben's device                                 |
+| no other device found    | none of your other devices can be reached                |
+| viewer, editor, manager  | can view, can change, can change and invite              |
+| add files, save a copy   | add files, save a copy                                   |
+| shared folder, directory | shared folder, folder                                    |
+
+These terms differ on purpose:
+
+- **User** is the person using the app, in comments and the documentation.
+- **Peer and key pair** are terms of the network protocol libp2p.
+- **Participant, author and sync unit** have a precise meaning, see [Core Concepts](../core-concepts.md), and do not appear in the apps.
+- **Directory** is used in the code, as "folder" would be confused with shared folders.
+- **Contact code** contains the ID and the name. It is not another name for the `ProfileId`.
 
 ## Navigation
 
@@ -87,7 +95,7 @@ Conversations replace inbox, drafts, outbox and sent.
 └──────────────────────────────┘   └──────────────────────────────┘
 ```
 
-- There is one conversation per person, identified by the user ID. The latest one is at the top.
+- There is one conversation per person, identified by the profile ID. The latest one is at the top.
 - **State:** each sent message is either waiting or delivered. The reason and the next attempt are in the details of the message.
 - **Name:** it is sent with each message. The name in the contacts takes precedence. For anybody else, the name is marked with "not in contacts", as everybody can choose any name. "Add to contacts" is offered in the conversation.
 - **Drafts:** a conversation has at most one draft, which is shown in the input field.
@@ -124,7 +132,7 @@ Requirements, to be checked in a security review before the implementation:
 - After a few wrong entries, the attempt ends and a new PIN is needed.
 - The PIN is never sent, and nothing is sent from which it could be guessed offline, such as its hash. A password-authenticated key exchange (PAKE) provides this.
 - The verification is bound to the encrypted connection, so that a device in between cannot forward it.
-- Without a verified PIN, the existing device sends nothing about the user, not even the name.
+- Without a verified PIN, the existing device sends nothing about the profile, not even the name.
 
 The QR code remains as a faster way to add a phone, and the exported file for technical users, in the details.
 
@@ -147,7 +155,7 @@ The QR code remains as a faster way to add a phone, and the exported file for te
 └──────────────────────────────┘
 ```
 
-_Details_ contains what technical users need: user ID, node names and IDs, connections, last windows, and errors.
+_Details_ contains what technical users need: profile ID, device names and IDs, connections, last windows, and errors.
 
 ## Photos
 
@@ -207,6 +215,6 @@ Decided: the backup keeps photos which are deleted on the phone.
 
 ## To Be Clarified in the Design
 
-- How existing messages of a person who changes the profile are shown, as they then have another user ID.
+- How existing messages of a person who changes the profile are shown, as they then have another profile ID.
 - What happens to several drafts for the same person, which are possible today.
 - Whether deleting an entire conversation is needed.

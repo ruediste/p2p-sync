@@ -184,7 +184,7 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
     NavHost(navigation, "messages") {
         composable("messages") { TabScreen(navigation) { MessagesScreen(it, navigation) } }
         composable("contacts") { TabScreen(navigation) { ContactsScreen(it, navigation) } }
-        composable("folders") { TabScreen(navigation) { FoldersScreen(it, navigation) } }
+        composable("folders") { TabScreen(navigation) { SharedFoldersScreen(it, navigation) } }
         composable("profiles") { TabScreen(navigation) { ProfilesScreen(it) } }
         composable("sync") { TabScreen(navigation) { SyncScreen(it) } }
         composable("message/{box}/{sender}/{id}") { entry ->

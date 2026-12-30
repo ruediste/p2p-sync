@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import com.github.ruediste.p2psync.folder.FolderProfiles;
+import com.github.ruediste.p2psync.folder.SharedFolderProfiles;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
 import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.FullGuid;
@@ -71,7 +71,7 @@ public class DeviceState {
     private List<LocalProfile> localProfiles;
 
     /** Passed to the folders. */
-    final FolderProfiles folderProfiles = new FolderProfiles() {
+    final SharedFolderProfiles folderProfiles = new SharedFolderProfiles() {
         @Override
         public PrivKey accessKey(ProfileId profile) {
             return DeviceState.this.accessKey(profile);

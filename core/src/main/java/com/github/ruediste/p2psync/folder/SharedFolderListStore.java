@@ -9,10 +9,10 @@ import java.util.stream.Collectors;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
-import com.github.ruediste.p2psync.proto.Folder.FolderListEntryProto;
-import com.github.ruediste.p2psync.proto.Folder.FolderListRemoveOperationProto;
-import com.github.ruediste.p2psync.proto.Folder.FolderListSetOperationProto;
 import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderListEntryProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderListRemoveOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderListSetOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -26,11 +26,11 @@ import com.github.ruediste.p2psync.sync.StateCheck;
  * {@link ProfileSyncUnit}. As it is replicated, all devices of the profile know the
  * folders, also those which are not downloaded.
  */
-public final class FolderListStore {
+public final class SharedFolderListStore {
     public static final int MAX_LABEL_BYTES = 255;
 
-    private static final BTreeConfig<FullGuid, FolderListEntryProto> CONFIG = BTreeConfig.create(Area.META,
-            FullGuid.KEY_TYPE, FolderListEntryProto.parser());
+    private static final BTreeConfig<FullGuid, SharedFolderListEntryProto> CONFIG = BTreeConfig.create(Area.META,
+            FullGuid.KEY_TYPE, SharedFolderListEntryProto.parser());
 
     /** The slots of a block referencing the list. */
     public static final class Slots {
@@ -49,16 +49,16 @@ public final class FolderListStore {
      * @param members the members known from the invitation, empty if there was none
      */
     public record Folder(FullGuid id, String label, Set<ProfileId> members) {
-        private static Folder of(FullGuid id, FolderListEntryProto entry) {
+        private static Folder of(FullGuid id, SharedFolderListEntryProto entry) {
             return new Folder(id, entry.getLabel(),
                     entry.getMembersList().stream().map(ProfileId::fromProto).collect(Collectors.toSet()));
         }
     }
 
     private final ProfileSyncUnit unit;
-    private final BTree<FullGuid, FolderListEntryProto> folders;
+    private final BTree<FullGuid, SharedFolderListEntryProto> folders;
 
-    public FolderListStore(DataStorage storage, ProfileSyncUnit unit) {
+    public SharedFolderListStore(DataStorage storage, ProfileSyncUnit unit) {
         this.unit = unit;
         folders = new BTree<>(storage, CONFIG, 0);
     }
@@ -76,8 +76,8 @@ public final class FolderListStore {
         checks.add(new StateCheck<>(folders, id -> isValid(folders.get(id))));
     }
 
-    private static boolean isValid(FolderListEntryProto entry) {
-        return isValidLabel(entry.getLabel()) && entry.getMembersCount() <= FolderInvite.MAX_MEMBERS
+    private static boolean isValid(SharedFolderListEntryProto entry) {
+        return isValidLabel(entry.getLabel()) && entry.getMembersCount() <= SharedFolderInvite.MAX_MEMBERS
                 && entry.getMembersList().stream().allMatch(member -> member.getData().size() == ProfileId.LENGTH);
     }
 
@@ -120,7 +120,7 @@ public final class FolderListStore {
         var existing = get(id);
         if (existing == null || !existing.label.equals(label) || !existing.members.containsAll(members))
             unit.record(ProfileSyncUnitOperationProto.newBuilder()
-                    .setFolderListSet(FolderListSetOperationProto.newBuilder().setFolderId(id.toProto())
+                    .setFolderListSet(SharedFolderListSetOperationProto.newBuilder().setFolderId(id.toProto())
                             .setLabel(label).addAllMembers(members.stream().sorted().map(ProfileId::toProto).toList()))
                     .build());
     }
@@ -129,7 +129,7 @@ public final class FolderListStore {
     public void remove(FullGuid id) {
         if (folders.contains(id))
             unit.record(ProfileSyncUnitOperationProto.newBuilder()
-                    .setFolderListRemove(FolderListRemoveOperationProto.newBuilder().setFolderId(id.toProto()))
+                    .setFolderListRemove(SharedFolderListRemoveOperationProto.newBuilder().setFolderId(id.toProto()))
                     .build());
     }
 
@@ -145,7 +145,7 @@ public final class FolderListStore {
                 var set = operation.getFolderListSet();
                 var id = FullGuid.fromProto(set.getFolderId());
                 var existing = folders.get(id);
-                var entry = FolderListEntryProto.newBuilder().setLabel(set.getLabel()).addAllMembers(
+                var entry = SharedFolderListEntryProto.newBuilder().setLabel(set.getLabel()).addAllMembers(
                         set.getMembersCount() == 0 && existing != null ? existing.getMembersList()
                                 : set.getMembersList())
                         .build();

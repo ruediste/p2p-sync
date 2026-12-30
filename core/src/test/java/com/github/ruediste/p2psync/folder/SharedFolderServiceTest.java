@@ -35,7 +35,7 @@ import com.github.ruediste.p2psync.message.TestMessages;
  * Tests creating, selecting and removing folders on two devices of a profile, which
  * are connected and synchronize automatically.
  */
-class FolderServiceTest {
+class SharedFolderServiceTest {
     @TempDir
     Path tempDir;
 
@@ -96,7 +96,7 @@ class FolderServiceTest {
         return device.read(() -> {
             var unit = device.findFolder(folder);
             return unit == null ? List.of()
-                    : unit.files.list(FolderStore.ROOT, -1, 100).stream().map(FolderEntry::name).toList();
+                    : unit.files.list(SharedFolderStore.ROOT, -1, 100).stream().map(SharedFolderEntry::name).toList();
         });
     }
 
@@ -104,9 +104,9 @@ class FolderServiceTest {
         return device.read(() -> device.allFolders().anyMatch(unit -> unit.id.equals(folder)));
     }
 
-    private static FolderInfo.State state(Device device, ProfileId profile, FullGuid folder) {
+    private static SharedFolderInfo.State state(Device device, ProfileId profile, FullGuid folder) {
         return device.folders.list(profile).stream().filter(info -> info.id().equals(folder)).findFirst()
-                .map(FolderInfo::state).orElse(null);
+                .map(SharedFolderInfo::state).orElse(null);
     }
 
     /**
@@ -118,14 +118,14 @@ class FolderServiceTest {
     @Tag("integration") // takes longer than a second
     void foldersAppearOnOtherDevices() throws Exception {
         var first = a.folders.create(alice, "first");
-        a.folders.importFile(alice, first, FolderStore.ROOT, file("1", "content"));
+        a.folders.addFile(alice, first, SharedFolderStore.ROOT, file("1", "content"));
         startSecond();
         waitFor(() -> names(b, first).equals(List.of("1")));
         var second = a.folders.create(alice, "second");
-        a.folders.importFile(alice, second, FolderStore.ROOT, file("2", "content"));
+        a.folders.addFile(alice, second, SharedFolderStore.ROOT, file("2", "content"));
         waitFor(() -> names(b, second).equals(List.of("2")));
 
-        b.folders.importFile(alice, second, FolderStore.ROOT, file("3", "content"));
+        b.folders.addFile(alice, second, SharedFolderStore.ROOT, file("3", "content"));
         b.folders.setLabel(alice, second, "renamed");
         waitFor(() -> names(a, second).equals(List.of("2", "3")));
         waitFor(() -> a.folders.list(alice).stream().anyMatch(info -> info.label().equals("renamed")));
@@ -147,32 +147,32 @@ class FolderServiceTest {
     void onlySelectedFoldersAreDownloaded() throws Exception {
         var first = a.folders.create(alice, "first");
         startSecond();
-        waitFor(() -> state(b, alice, first) == FolderInfo.State.AVAILABLE);
+        waitFor(() -> state(b, alice, first) == SharedFolderInfo.State.AVAILABLE);
         assertThrows(IllegalStateException.class, () -> b.folders.select(first, false));
         b.folders.setOnlySelected(true);
-        assertEquals(FolderInfo.State.AVAILABLE, state(b, alice, first));
+        assertEquals(SharedFolderInfo.State.AVAILABLE, state(b, alice, first));
 
         var second = a.folders.create(alice, "second");
-        a.folders.importFile(alice, second, FolderStore.ROOT, file("1", "content"));
-        waitFor(() -> state(b, alice, second) == FolderInfo.State.NOT_DOWNLOADED);
+        a.folders.addFile(alice, second, SharedFolderStore.ROOT, file("1", "content"));
+        waitFor(() -> state(b, alice, second) == SharedFolderInfo.State.NOT_DOWNLOADED);
         b.folders.select(second, true);
         waitFor(() -> names(b, second).equals(List.of("1")));
 
-        b.folders.importFile(alice, second, FolderStore.ROOT, file("2", "content"));
+        b.folders.addFile(alice, second, SharedFolderStore.ROOT, file("2", "content"));
         b.folders.select(second, false);
-        waitFor(() -> state(b, alice, second) == FolderInfo.State.NOT_DOWNLOADED);
+        waitFor(() -> state(b, alice, second) == SharedFolderInfo.State.NOT_DOWNLOADED);
         // the first device has received the file, but might not have merged it yet
         waitFor(() -> names(a, second).equals(List.of("1", "2")));
         waitFor(() -> !a.folders.list(alice).getLast().otherDevices() || !a.folders.list(alice).getFirst()
                 .otherDevices());
-        a.folders.importFile(alice, second, FolderStore.ROOT, file("3", "content"));
+        a.folders.addFile(alice, second, SharedFolderStore.ROOT, file("3", "content"));
         b.folders.select(second, true);
         waitFor(() -> names(b, second).equals(List.of("1", "2", "3")));
 
         var third = b.folders.create(alice, "third");
-        assertEquals(FolderInfo.State.AVAILABLE, state(b, alice, third));
+        assertEquals(SharedFolderInfo.State.AVAILABLE, state(b, alice, third));
         b.folders.setOnlySelected(false);
-        waitFor(() -> state(a, alice, third) == FolderInfo.State.AVAILABLE);
+        waitFor(() -> state(a, alice, third) == SharedFolderInfo.State.AVAILABLE);
     }
 
     /**
@@ -185,10 +185,10 @@ class FolderServiceTest {
     void removingProfilePassesOnFolders() throws Exception {
         var folder = a.folders.create(alice, "folder");
         startSecond();
-        waitFor(() -> state(b, alice, folder) == FolderInfo.State.AVAILABLE);
+        waitFor(() -> state(b, alice, folder) == SharedFolderInfo.State.AVAILABLE);
         b.stopNetwork();
         a.stopNetwork();
-        b.folders.importFile(alice, folder, FolderStore.ROOT, file("last", "content"));
+        b.folders.addFile(alice, folder, SharedFolderStore.ROOT, file("last", "content"));
         assertTrue(b.folders.hasOtherDevices(alice));
         assertFalse(b.folders.hasOnlyCopy(alice));
         b.folders.startRemovingProfile(alice);
@@ -213,14 +213,14 @@ class FolderServiceTest {
     @Tag("integration") // takes longer than a second
     void lastDeviceKeepsTheData() throws Exception {
         var folder = a.folders.create(alice, "folder");
-        a.folders.importFile(alice, folder, FolderStore.ROOT, file("1", "content"));
+        a.folders.addFile(alice, folder, SharedFolderStore.ROOT, file("1", "content"));
         startSecond();
         waitFor(() -> names(b, folder).equals(List.of("1")));
         for (Device device : devices) {
             device.stopNetwork();
             device.folders.setOnlySelected(true);
             device.folders.select(folder, false);
-            assertEquals(FolderInfo.State.LEAVING, state(device, alice, folder));
+            assertEquals(SharedFolderInfo.State.LEAVING, state(device, alice, folder));
         }
         startNetworks();
         waitFor(() -> devices.stream().filter(device -> hasUnit(device, folder)).count() == 1);
@@ -256,17 +256,17 @@ class FolderServiceTest {
         a.modify(() -> a.profileSyncUnit(bob).folders.set(folder, "of alice"));
         a.folders.startRemovingProfile(bob);
         assertEquals(1, a.profileConfigurations().size());
-        assertEquals(FolderInfo.State.AVAILABLE, state(a, alice, folder));
+        assertEquals(SharedFolderInfo.State.AVAILABLE, state(a, alice, folder));
         a.folders.remove(alice, folder);
         assertFalse(hasUnit(a, folder));
     }
 
     /**
-     * Imports a directory with a large, an empty and an executable file, and exports
+     * Adds a directory with a large, an empty and an executable file, and saves
      * it. All files have to be the same, including their modification times.
      */
     @Test
-    void importAndExport() throws Exception {
+    void addAndSaveCopy() throws Exception {
         Path source = Files.createDirectories(tempDir.resolve("source/inner")).getParent();
         byte[] large = new byte[5_000_000];
         new Random(1).nextBytes(large);
@@ -277,13 +277,13 @@ class FolderServiceTest {
         Files.setLastModifiedTime(script, FileTime.from(1_234_567_890_123_456_789L, TimeUnit.NANOSECONDS));
         Files.createSymbolicLink(source.resolve("link"), script);
         var folder = a.folders.create(alice, "folder");
-        var id = a.folders.importFile(alice, folder, FolderStore.ROOT, source);
+        var id = a.folders.addFile(alice, folder, SharedFolderStore.ROOT, source);
         var entry = a.read(() -> a.findFolder(folder).files.lookup(id, "script"));
         assertTrue(entry.executable());
         assertEquals(1_234_567_890_123_456_789L, entry.modificationNanos());
 
         Path target = tempDir.resolve("target");
-        a.folders.exportFile(folder, id, target);
+        a.folders.saveCopy(folder, id, target);
         assertArrayEquals(large, Files.readAllBytes(target.resolve("large")));
         assertEquals(0, Files.size(target.resolve("inner/empty")));
         assertEquals("x", Files.readString(target.resolve("script")));
@@ -299,10 +299,10 @@ class FolderServiceTest {
         var folder = a.folders.create(alice, "folder");
         var attachment = (FileAttachment) message.attachments().getFirst();
         var id = a.folders.saveAttachment(alice, MessageBox.INBOX, message.key(), attachment, folder,
-                FolderStore.ROOT);
+                SharedFolderStore.ROOT);
         a.modify(() -> a.profileSyncUnit(alice).messages.deleteInboxMessage(message.key()));
         Path target = tempDir.resolve("target");
-        a.folders.exportFile(folder, id, target);
+        a.folders.saveCopy(folder, id, target);
         assertEquals(content, Files.readString(target));
         assertEquals(List.of("attachment"), names(a, folder));
     }

@@ -21,8 +21,8 @@ The design of the file tree is described in [Shared Folders](doc/shared-folder-s
 1. **The last write wins.** Writes are applied in the order of their timestamps, each replacing the ranges it contains. No conflict copies are created. Most applications write the whole file when saving, so the later version replaces the earlier one completely. If two applications only write parts of the same file concurrently, the result contains the parts of both.
 2. **Deleting wins.** Operations on a file or directory which does not exist anymore have no effect. Deleting a directory also deletes what others have added to it concurrently. Changes made concurrently to a deletion are therefore lost, also if they are later. In return, neither a trash nor earlier versions have to be kept.
 3. **A folder unit is separate from the profiles, and defines their roles.** A device stores each unit once, also if several of its profiles are members.
-   - _Reader:_ can read the files.
-   - _Writer:_ can also change files.
+   - _Viewer:_ can read the files.
+   - _Editor:_ can also change files.
    - _Manager:_ can also add and remove profiles, and change their roles.
 4. **Each device is configured to download either all folders or only those selected explicitly.** This is a local setting of the device and not replicated. The participation list contains all folders of a profile in both cases.
 5. **Roles are checked by the receiving devices.** Every member can author operations technically. Those the role does not allow are ignored by all devices when applying them.
@@ -70,7 +70,7 @@ The operation object contains the length and the SHA-256 hash of each data part,
 ### Step 5: File Tree as Replicated State (done)
 
 - [x] The key signing an operation is not fixed per unit anymore: the operation object contains the public key of the profile, which determines the `ProfileId`. `ProfileSyncUnit` only accepts its owner.
-- [x] `SharedFolderSyncUnit` in a new package `folder`, with a `FolderStore` for the file tree, following the [Design Blueprint](doc/design-blueprint.md).
+- [x] `SharedFolderSyncUnit` in a new package `folder`, with a `SharedFolderStore` for the file tree, following the [Design Blueprint](doc/design-blueprint.md).
 - [x] Protobuf messages for the operations. Compared to the document:
   - `WRITE_FILE` contains a list of ranges and the new size. The data of the ranges is stored one after the other in a single data part, with a single hash, see step 4. The ranges are applied in the order of the list, so a later one replaces the overlapping data of an earlier one. Applying them references the data, see step 3, so the size of the operation hardly matters.
   - Truncating is part of `WRITE_FILE` too: an optional size the file is truncated to before applying the ranges. Thus emptying a file and writing it again is a single operation.
@@ -94,7 +94,7 @@ The operation object contains the length and the SHA-256 hash of each data part,
 - [x] A device joins the folder units to be downloaded whenever the participation lists or the setting change.
 - [x] When a folder is deselected, the device [leaves](doc/core-concepts.md#leaving) the unit, and removes the data once another device has received the last changes. The profile remains a member. If no other device has the folder, warn that the files are lost.
 - [x] Removing a profile from a device: leave the folders no other profile of the device takes part in. For the others, only remove the profile from the profiles of the device.
-- [x] Folders page: list, create, rename, select and deselect folders, with the synchronization status and the devices as on the profiles page. Folders which are not downloaded are listed too. Browse a folder, import and export files. Thus folders can be used without mounting them, also on systems without FUSE. Save message attachments to a folder without copying their data, see step 3.
+- [x] Folders page: list, create, rename, select and deselect folders, with the synchronization status and the devices as on the profiles page. Folders which are not downloaded are listed too. Browse a folder, add files and save copies. Thus folders can be used without mounting them, also on systems without FUSE. Save message attachments to a folder without copying their data, see step 3.
 - [x] Tests: a folder created on one device appears on another one including its files, or is only listed there if it is not selected; deselecting and selecting again while files are changed on another device; two profiles of the same device share a folder and one of them is removed; UI test.
 
 ### Step 7: Access via FUSE (done)
@@ -112,7 +112,7 @@ The operation object contains the length and the SHA-256 hash of each data part,
 - [x] Transfer of large operations to other devices: check that an interrupted transfer continues where it stopped, and that messages are not delayed, see step 2.
 - [x] Remote changes: decide whether an open file keeps the content it had when it was opened. Changes to a file which was deleted meanwhile are discarded, see decision 2. Notify the kernel, so it does not show outdated content.
 - [x] Saving via a temporary file: many applications write a new file and rename it to the existing name. Treat replacing a file by a rename as a write to the existing one, so its id is preserved. Otherwise, saving concurrently on two devices would result in two files with the same name.
-- [x] Several profiles of a device can take part in a folder with different roles. Changes are made on behalf of the profile whose directory is used, see above. The folder is read-only in the directory of a reader. A blocked device returns I/O errors instead of hanging.
+- [x] Several profiles of a device can take part in a folder with different roles. Changes are made on behalf of the profile whose directory is used, see above. The folder is read-only in the directory of a viewer. A blocked device returns I/O errors instead of hanging.
 - [x] Tests: file operations of `java.nio` on a real mount, skipped if FUSE is not available; random operations compared to a normal directory; editing while operations are merged; copying a large file results in a single operation and few transactions, with limited memory and without reading the data back; overwriting and truncating data collected already; more scattered writes than fit into one operation. Manual test with an office application, a text editor and `git`.
 
 ### Step 8: Members and Invitations (done)
@@ -125,7 +125,7 @@ The operation object contains the length and the SHA-256 hash of each data part,
 - [x] Removing a member also removes the profile from all devices. Devices without any remaining profile are removed, using the existing `PARTICIPANT_REMOVE`, and do not join again. They keep a read-only copy which is not synchronized anymore, as it cannot be taken away from them. Once the removal is completed, only the current state is kept, without the operations. If the profile is invited again, they join again without publishing old changes. If there are changes nobody has received, the user is asked before the copy is replaced.
 - [x] Invitation as message attachment, replacing the `SampleInvite`: contains the unit, the name of the folder and the role. Accepting it adds the folder to the participation list, and selects it on this device. The device then joins using a device of any member listed in the invitation. The contacts are not asked, as they should not learn about the folder.
 - [x] Members page of a folder: invite from the contacts, change roles, remove, show the devices of each member.
-- [x] Tests: a reader authors a change; a member is removed while changing files offline; two managers remove each other; accepting on two devices of the same profile; joining from a member other than the sender of the invitation; a member is removed while another member uses the same device.
+- [x] Tests: a viewer authors a change; a member is removed while changing files offline; two managers remove each other; accepting on two devices of the same profile; joining from a member other than the sender of the invitation; a member is removed while another member uses the same device.
 
 ### Step 9: Documentation and Overall Test
 

@@ -3,12 +3,12 @@ package io.github.ruediste.p2psync
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings.Global
-import com.github.ruediste.p2psync.folder.FolderAccessAppCtrl
+import com.github.ruediste.p2psync.folder.SharedFolderAccessAppCtrl
 import com.github.ruediste.p2psync.device.NetworkAppCtrl
 import com.github.ruediste.p2psync.device.NetworkConfig
 import com.github.ruediste.p2psync.device.Device
 import com.github.ruediste.p2psync.sync.SyncWindowAppCtrl
-import io.github.ruediste.p2psync.platform.FolderDocumentsProvider
+import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider
 import io.github.ruediste.p2psync.platform.MessageNotifier
 import io.github.ruediste.p2psync.platform.WifiMonitor
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +30,7 @@ class PhoneDevice(app: P2pSyncApp) {
     val syncWindow: SyncWindowAppCtrl
 
     /** The files opened by other apps. */
-    val folderAccess: FolderAccessAppCtrl
+    val folderAccess: SharedFolderAccessAppCtrl
     val wifi: WifiMonitor
 
     private val mutableVersion = MutableStateFlow(0L)
@@ -52,7 +52,7 @@ class PhoneDevice(app: P2pSyncApp) {
         }
         network = NetworkAppCtrl(device, NetworkConfig::localNetwork, Duration.ofSeconds(15))
         syncWindow = SyncWindowAppCtrl(device, network)
-        folderAccess = FolderAccessAppCtrl(device)
+        folderAccess = SharedFolderAccessAppCtrl(device)
 
         // Without it, the phone ignores the packets used to find other devices
         val multicast = app.getSystemService(WifiManager::class.java).createMulticastLock("p2psync:discovery")
@@ -65,7 +65,7 @@ class PhoneDevice(app: P2pSyncApp) {
         device.changed.addListener { changed() }
         device.blocked.addListener { changed() }
         MessageNotifier(app, this).start()
-        FolderDocumentsProvider.notifyChanges(app, this)
+        SharedFolderDocumentsProvider.notifyChanges(app, this)
     }
 
     /**

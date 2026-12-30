@@ -6,7 +6,7 @@ package com.github.ruediste.p2psync.proto;
 import "common.proto";
 import "contact.proto";
 import "draft.proto";
-import "folder.proto";
+import "shared_folder.proto";
 import "libp2p.proto";
 import "message.proto";
 import "unit.proto";
@@ -14,22 +14,22 @@ import "unit.proto";
 message ProfileSyncUnitOperationProto {
   oneof operation {
     // same field as in UnitOperationProto
-    CommonOperationProto                common                = 1;
-    ContactCreateOperationProto         create                = 2;
-    ContactUpdateOperationProto         update                = 3;
-    ContactDeleteOperationProto         delete                = 4;
-    MessageSendOperationProto           messageSend           = 5;
-    MessageDeliveredOperationProto      messageDelivered      = 6;
-    MessageReceiveOperationProto        messageReceive        = 7;
-    MessageMarkReadOperationProto       messageMarkRead       = 8;
-    MessageDeleteOperationProto         messageDelete         = 9;
-    DraftCreateOperationProto           draftCreate           = 10;
-    DraftUpdateOperationProto           draftUpdate           = 11;
-    DraftAddAttachmentOperationProto    draftAddAttachment    = 12;
-    DraftRemoveAttachmentOperationProto draftRemoveAttachment = 13;
-    DraftDeleteOperationProto           draftDelete           = 14;
-    FolderListSetOperationProto         folderListSet         = 15;
-    FolderListRemoveOperationProto      folderListRemove      = 16;
+    CommonOperationProto                 common                = 1;
+    ContactCreateOperationProto          create                = 2;
+    ContactUpdateOperationProto          update                = 3;
+    ContactDeleteOperationProto          delete                = 4;
+    MessageSendOperationProto            messageSend           = 5;
+    MessageDeliveredOperationProto       messageDelivered      = 6;
+    MessageReceiveOperationProto         messageReceive        = 7;
+    MessageMarkReadOperationProto        messageMarkRead       = 8;
+    MessageDeleteOperationProto          messageDelete         = 9;
+    DraftCreateOperationProto            draftCreate           = 10;
+    DraftUpdateOperationProto            draftUpdate           = 11;
+    DraftAddAttachmentOperationProto     draftAddAttachment    = 12;
+    DraftRemoveAttachmentOperationProto  draftRemoveAttachment = 13;
+    DraftDeleteOperationProto            draftDelete           = 14;
+    SharedFolderListSetOperationProto    folderListSet         = 15;
+    SharedFolderListRemoveOperationProto folderListRemove      = 16;
   }
 }
 

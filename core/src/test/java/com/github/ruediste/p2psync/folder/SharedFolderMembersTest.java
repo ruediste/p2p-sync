@@ -22,7 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
-import com.github.ruediste.p2psync.folder.FolderInfo.State;
+import com.github.ruediste.p2psync.folder.SharedFolderInfo.State;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -35,7 +35,7 @@ import com.github.ruediste.p2psync.storage.StorageCheck;
  * synchronize automatically while they are connected.
  */
 @Tag("integration") // takes longer than a second
-class FolderMembersTest {
+class SharedFolderMembersTest {
     @TempDir
     Path tempDir;
 
@@ -118,14 +118,14 @@ class FolderMembersTest {
     }
 
     /** The latest invitation received, {@code null} if there is none. */
-    private static FolderInvite invite(Device device, ProfileId profile) {
+    private static SharedFolderInvite invite(Device device, ProfileId profile) {
         return device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 10)).stream()
                 .flatMap(message -> message.message().attachments().stream())
                 .filter(InviteAttachment.class::isInstance).map(attachment -> ((InviteAttachment) attachment).invite())
                 .findFirst().orElse(null);
     }
 
-    private void join(Device device, ProfileId profile, FolderRole role) throws InterruptedException {
+    private void join(Device device, ProfileId profile, SharedFolderRole role) throws InterruptedException {
         a.folders.invite(alice, folder, profile, role, "");
         accept(device, profile);
         waitFor(() -> state(device, profile) == State.AVAILABLE);
@@ -133,10 +133,10 @@ class FolderMembersTest {
 
     private State state(Device device, ProfileId profile) {
         return device.folders.list(profile).stream().filter(info -> info.id().equals(folder)).findFirst()
-                .map(FolderInfo::state).orElse(null);
+                .map(SharedFolderInfo::state).orElse(null);
     }
 
-    private FolderRole role(Device device, ProfileId profile) {
+    private SharedFolderRole role(Device device, ProfileId profile) {
         return device.read(() -> {
             var unit = device.findFolder(folder);
             return unit == null ? null : unit.members.role(profile);
@@ -147,28 +147,29 @@ class FolderMembersTest {
         return device.read(() -> {
             var unit = device.findFolder(folder);
             return unit == null ? List.of()
-                    : unit.files.list(FolderStore.ROOT, -1, 100).stream().map(FolderEntry::name).sorted().toList();
+                    : unit.files.list(SharedFolderStore.ROOT, -1, 100).stream().map(SharedFolderEntry::name).sorted()
+                    .toList();
         });
     }
 
     private void createDirectory(Device device, ProfileId profile, String name) {
-        device.modify(() -> device.findFolder(folder).files.createDirectory(profile, FolderStore.ROOT, name));
+        device.modify(() -> device.findFolder(folder).files.createDirectory(profile, SharedFolderStore.ROOT, name));
     }
 
     /**
-     * Invites two profiles as writer and reader. Verifies that both get the files
+     * Invites two profiles as editor and viewer. Verifies that both get the files
      * under
-     * the name of the inviter, that the changes of the writer arrive at all, and
-     * that the reader can change neither files nor members. After changing the
+     * the name of the inviter, that the changes of the editor arrive at all, and
+     * that the viewer can change neither files nor members. After changing the
      * roles,
-     * the changes of the former reader are accepted, those of the former writer are
+     * the changes of the former viewer are accepted, those of the former editor are
      * not.
      */
     @Test
     void rolesLimitChanges() throws Exception {
         createDirectory(a, alice, "1");
-        join(b, bob, FolderRole.WRITER);
-        join(c, carol, FolderRole.READER);
+        join(b, bob, SharedFolderRole.EDITOR);
+        join(c, carol, SharedFolderRole.VIEWER);
         assertEquals("Documents", c.folders.list(carol).getFirst().label());
         assertEquals(List.of("1"), names(c));
         createDirectory(b, bob, "2");
@@ -176,24 +177,27 @@ class FolderMembersTest {
             waitFor(() -> names(device).equals(List.of("1", "2")));
         waitUntilKnown();
         assertThrows(IllegalStateException.class, () -> createDirectory(c, carol, "3"));
-        assertThrows(IllegalArgumentException.class, () -> c.folders.setRole(carol, folder, carol, FolderRole.WRITER));
+        assertThrows(IllegalArgumentException.class, () -> c.folders.setRole(carol, folder, carol,
+                SharedFolderRole.EDITOR));
         assertThrows(IllegalArgumentException.class, () -> b.folders.removeMember(bob, folder, carol));
-        assertThrows(IllegalArgumentException.class, () -> a.folders.setRole(alice, folder, alice, FolderRole.READER));
+        assertThrows(IllegalArgumentException.class, () -> a.folders.setRole(alice, folder, alice,
+                SharedFolderRole.VIEWER));
 
         // pretends to be allowed to make a change
         c.modify(() -> c.findFolder(folder)
-                .record(FolderOperations.create(new FullGuid(c.findFolder(folder).participantId, 1),
-                        FolderStore.ROOT, "forged", true, false, 1, null, null), carol, null));
-        c.modify(() -> c.findFolder(folder).record(FolderOperations.setMember(carol, FolderRole.MANAGER), carol, null));
+                .record(SharedFolderOperations.create(new FullGuid(c.findFolder(folder).participantId, 1),
+                        SharedFolderStore.ROOT, "forged", true, false, 1, null, null), carol, null));
+        c.modify(() -> c.findFolder(folder).record(SharedFolderOperations.setMember(carol, SharedFolderRole.MANAGER),
+                carol, null));
         assertEquals(List.of("1", "2"), names(c));
         // otherwise, the changes above could get a later timestamp than the new role
         var clocks = c.read(() -> c.findFolder(folder).receivedClocks());
         waitFor(() -> clocks.entrySet().stream().allMatch(entry -> a
                 .read(() -> a.findFolder(folder).receivedClock(entry.getKey())) >= entry.getValue()));
 
-        a.folders.setRole(alice, folder, carol, FolderRole.WRITER);
-        a.folders.setRole(alice, folder, bob, FolderRole.READER);
-        waitFor(() -> role(c, carol) == FolderRole.WRITER && role(b, bob) == FolderRole.READER);
+        a.folders.setRole(alice, folder, carol, SharedFolderRole.EDITOR);
+        a.folders.setRole(alice, folder, bob, SharedFolderRole.VIEWER);
+        waitFor(() -> role(c, carol) == SharedFolderRole.EDITOR && role(b, bob) == SharedFolderRole.VIEWER);
         assertThrows(IllegalStateException.class, () -> createDirectory(b, bob, "4"));
         createDirectory(c, carol, "5");
         for (Device device : devices)
@@ -210,8 +214,8 @@ class FolderMembersTest {
     @Test
     void joiningFromAnotherMember() throws Exception {
         createDirectory(a, alice, "1");
-        join(b, bob, FolderRole.WRITER);
-        a.folders.invite(alice, folder, carol, FolderRole.WRITER, "");
+        join(b, bob, SharedFolderRole.EDITOR);
+        a.folders.invite(alice, folder, carol, SharedFolderRole.EDITOR, "");
         waitFor(() -> invite(c, carol) != null && role(b, carol) != null);
         a.stopNetwork();
         accept(c, carol);
@@ -233,7 +237,7 @@ class FolderMembersTest {
         b2.importAccessKey(b.exportAccessKey(bob));
         connect();
         waitFor(() -> b2.hasProfileSyncUnit(bob));
-        a.folders.invite(alice, folder, bob, FolderRole.WRITER, "");
+        a.folders.invite(alice, folder, bob, SharedFolderRole.EDITOR, "");
         accept(b, bob);
         accept(b2, bob);
         waitFor(() -> state(b, bob) == State.AVAILABLE && state(b2, bob) == State.AVAILABLE);
@@ -256,8 +260,8 @@ class FolderMembersTest {
     @Test
     void memberIsRemovedAndReturns() throws Exception {
         createDirectory(a, alice, "1");
-        join(b, bob, FolderRole.WRITER);
-        join(c, carol, FolderRole.WRITER);
+        join(b, bob, SharedFolderRole.EDITOR);
+        join(c, carol, SharedFolderRole.EDITOR);
         disconnect();
         createDirectory(b, bob, "offline");
         a.folders.removeMember(alice, folder, bob);
@@ -272,7 +276,7 @@ class FolderMembersTest {
         assertEquals(List.of(), b.folders.members(bob, folder));
         assertFalse(b.folders.isAccepted(bob, invite(b, bob)));
 
-        a.folders.invite(alice, folder, bob, FolderRole.WRITER, "");
+        a.folders.invite(alice, folder, bob, SharedFolderRole.EDITOR, "");
         syncUntil(b, () -> state(b, bob) == State.REPLACEABLE);
         assertEquals(List.of("1", "offline"), names(b));
         assertFalse(b.folders.isAccepted(bob, invite(b, bob)));
@@ -302,8 +306,8 @@ class FolderMembersTest {
      */
     @Test
     void removedDeviceAsksBeforeLosingChanges() throws Exception {
-        join(b, bob, FolderRole.WRITER);
-        join(c, carol, FolderRole.WRITER);
+        join(b, bob, SharedFolderRole.EDITOR);
+        join(c, carol, SharedFolderRole.EDITOR);
         createDirectory(b, bob, "1");
         for (Device device : devices)
             waitFor(() -> names(device).equals(List.of("1")));
@@ -350,8 +354,8 @@ class FolderMembersTest {
      */
     @Test
     void removedDeviceJoinsAgainUsingOtherMember() throws Exception {
-        join(b, bob, FolderRole.WRITER);
-        join(c, carol, FolderRole.WRITER);
+        join(b, bob, SharedFolderRole.EDITOR);
+        join(c, carol, SharedFolderRole.EDITOR);
         createDirectory(b, bob, "1");
         for (Device device : devices)
             waitFor(() -> names(device).equals(List.of("1")));
@@ -378,12 +382,12 @@ class FolderMembersTest {
      */
     @Test
     void deviceOfflineDuringRemovalAndInvitationAsks() throws Exception {
-        join(b, bob, FolderRole.WRITER);
+        join(b, bob, SharedFolderRole.EDITOR);
         waitFor(() -> a.read(() -> a.findFolder(folder).participants().size()) == 2);
         disconnect();
         createDirectory(b, bob, "offline");
         a.folders.removeMember(alice, folder, bob);
-        a.folders.invite(alice, folder, bob, FolderRole.WRITER, "");
+        a.folders.invite(alice, folder, bob, SharedFolderRole.EDITOR, "");
         reconnect(a, b);
         syncUntil(b, () -> state(b, bob) == State.REPLACEABLE);
         assertEquals(List.of("offline"), names(b));
@@ -434,8 +438,8 @@ class FolderMembersTest {
      */
     @Test
     void historyIsRemovedOnceRemovalIsCompleted() throws Exception {
-        join(b, bob, FolderRole.WRITER);
-        join(c, carol, FolderRole.WRITER);
+        join(b, bob, SharedFolderRole.EDITOR);
+        join(c, carol, SharedFolderRole.EDITOR);
         createDirectory(b, bob, "1");
         for (Device device : devices)
             waitFor(() -> names(device).equals(List.of("1")));
@@ -455,7 +459,7 @@ class FolderMembersTest {
         assertFalse(b.folders.needsReplacementConfirmation(folder));
 
         createDirectory(a, alice, "2");
-        a.folders.invite(alice, folder, bob, FolderRole.WRITER, "");
+        a.folders.invite(alice, folder, bob, SharedFolderRole.EDITOR, "");
         syncUntil(b, () -> state(b, bob) == State.AVAILABLE);
         assertEquals(List.of("1", "2"), names(b));
     }
@@ -468,8 +472,8 @@ class FolderMembersTest {
      */
     @Test
     void earlierRemovalCancelsExclusion() throws Exception {
-        join(b, bob, FolderRole.WRITER);
-        join(c, carol, FolderRole.MANAGER);
+        join(b, bob, SharedFolderRole.EDITOR);
+        join(c, carol, SharedFolderRole.MANAGER);
         waitUntilKnown();
         disconnect();
         c.folders.removeMember(carol, folder, alice);
@@ -495,8 +499,8 @@ class FolderMembersTest {
      */
     @Test
     void managersRemoveEachOther() throws Exception {
-        join(b, bob, FolderRole.MANAGER);
-        join(c, carol, FolderRole.READER);
+        join(b, bob, SharedFolderRole.MANAGER);
+        join(c, carol, SharedFolderRole.VIEWER);
         waitUntilKnown();
         disconnect();
         a.folders.removeMember(alice, folder, bob);
@@ -513,7 +517,7 @@ class FolderMembersTest {
         ProfileId manager = aliceRemains ? alice : bob;
         ProfileId removed = aliceRemains ? bob : alice;
         for (Device device : List.of(remaining, c))
-            waitFor(() -> role(device, removed) == null && role(device, manager) == FolderRole.MANAGER);
+            waitFor(() -> role(device, removed) == null && role(device, manager) == SharedFolderRole.MANAGER);
         createDirectory(remaining, manager, "1");
         waitFor(() -> names(c).equals(List.of("1")));
         assertEquals(State.AVAILABLE, state(remaining, manager));
@@ -526,15 +530,15 @@ class FolderMembersTest {
      */
     @Test
     void memberLeaves() throws Exception {
-        join(b, bob, FolderRole.WRITER);
-        join(c, carol, FolderRole.WRITER);
+        join(b, bob, SharedFolderRole.EDITOR);
+        join(c, carol, SharedFolderRole.EDITOR);
         assertThrows(IllegalArgumentException.class, () -> a.folders.remove(alice, folder));
         b.folders.remove(bob, folder);
         waitFor(() -> b.read(() -> b.allFolders().findAny().isEmpty()));
         for (Device device : List.of(a, c))
             waitFor(() -> role(device, bob) == null);
-        a.folders.setRole(alice, folder, carol, FolderRole.MANAGER);
-        waitFor(() -> role(c, carol) == FolderRole.MANAGER);
+        a.folders.setRole(alice, folder, carol, SharedFolderRole.MANAGER);
+        waitFor(() -> role(c, carol) == SharedFolderRole.MANAGER);
         a.folders.remove(alice, folder);
         waitFor(() -> role(c, alice) == null);
         waitFor(() -> a.read(() -> a.allFolders().findAny().isEmpty()));
@@ -550,9 +554,9 @@ class FolderMembersTest {
      */
     @Test
     void twoMembersOnOneDevice() throws Exception {
-        join(b, bob, FolderRole.WRITER);
+        join(b, bob, SharedFolderRole.EDITOR);
         var dave = b.createProfile("Dave");
-        a.folders.invite(alice, folder, dave, FolderRole.WRITER, "");
+        a.folders.invite(alice, folder, dave, SharedFolderRole.EDITOR, "");
         accept(b, dave);
         waitFor(() -> b.read(() -> b.findFolder(folder).canWrite(dave)));
         createDirectory(b, dave, "dave");

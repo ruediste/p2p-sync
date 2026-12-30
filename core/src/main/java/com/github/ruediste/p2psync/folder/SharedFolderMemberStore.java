@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Set;
 
 import com.github.ruediste.p2psync.identity.ProfileId;
-import com.github.ruediste.p2psync.proto.Folder.FolderMemberProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -18,9 +18,9 @@ import com.github.ruediste.p2psync.sync.StateCheck;
  * The members in the current state of a {@link SharedFolderSyncUnit} with their
  * roles. In the initial state, the creator of the folder is the only one.
  */
-public final class FolderMemberStore {
-    private static final BTreeConfig<ProfileId, FolderMemberProto> CONFIG = BTreeConfig.create(Area.META,
-            ProfileId.KEY_TYPE, FolderMemberProto.parser());
+public final class SharedFolderMemberStore {
+    private static final BTreeConfig<ProfileId, SharedFolderMemberProto> CONFIG = BTreeConfig.create(Area.META,
+            ProfileId.KEY_TYPE, SharedFolderMemberProto.parser());
 
     /** The slots of a block referencing the members. */
     static final class Slots {
@@ -31,9 +31,9 @@ public final class FolderMemberStore {
         }
     }
 
-    private final BTree<ProfileId, FolderMemberProto> members;
+    private final BTree<ProfileId, SharedFolderMemberProto> members;
 
-    FolderMemberStore(DataStorage storage) {
+    SharedFolderMemberStore(DataStorage storage) {
         members = new BTree<>(storage, CONFIG, 0);
     }
 
@@ -47,23 +47,24 @@ public final class FolderMemberStore {
 
     /** See {@link SharedFolderSyncUnit#addChecks}. */
     void addChecks(List<StateCheck<?>> checks) {
-        checks.add(new StateCheck<>(members, profile -> FolderRole.fromProto(members.get(profile).getRole()) != null));
+        checks.add(new StateCheck<>(members, profile -> SharedFolderRole.fromProto(members.get(profile)
+                .getRole()) != null));
     }
 
     /** Creates the initial state. */
     void initialize(ProfileId creator) {
-        setRole(creator, FolderRole.MANAGER);
+        setRole(creator, SharedFolderRole.MANAGER);
     }
 
     /** The role of a profile, {@code null} if the profile is not a member. */
-    public FolderRole role(ProfileId profile) {
+    public SharedFolderRole role(ProfileId profile) {
         var member = members.get(profile);
-        return member == null ? null : FolderRole.fromProto(member.getRole());
+        return member == null ? null : SharedFolderRole.fromProto(member.getRole());
     }
 
     /** Adds a profile or changes the role. */
-    void setRole(ProfileId profile, FolderRole role) {
-        members.put(profile, FolderMemberProto.newBuilder().setRole(role.toProto()).build());
+    void setRole(ProfileId profile, SharedFolderRole role) {
+        members.put(profile, SharedFolderMemberProto.newBuilder().setRole(role.toProto()).build());
     }
 
     /**
@@ -71,14 +72,14 @@ public final class FolderMemberStore {
      *
      * @param role {@code null} to remove the profile
      */
-    private boolean hasManagerAfter(ProfileId profile, FolderRole role) {
-        return role == FolderRole.MANAGER || profiles().stream()
-                .anyMatch(other -> !other.equals(profile) && role(other) == FolderRole.MANAGER);
+    private boolean hasManagerAfter(ProfileId profile, SharedFolderRole role) {
+        return role == SharedFolderRole.MANAGER || profiles().stream()
+                .anyMatch(other -> !other.equals(profile) && role(other) == SharedFolderRole.MANAGER);
     }
 
     /** Whether a profile may add a member or change the role. */
-    boolean canSet(ProfileId profile, ProfileId member, FolderRole role) {
-        return role(profile) == FolderRole.MANAGER && hasManagerAfter(member, role);
+    boolean canSet(ProfileId profile, ProfileId member, SharedFolderRole role) {
+        return role(profile) == SharedFolderRole.MANAGER && hasManagerAfter(member, role);
     }
 
     /**
@@ -86,7 +87,7 @@ public final class FolderMemberStore {
      * a device of another member, see {@link SharedFolderSyncUnit#canRemoveMember}.
      */
     boolean canRemove(ProfileId profile, ProfileId member) {
-        return (role(profile) == FolderRole.MANAGER || profile.equals(member)) && role(member) != null
+        return (role(profile) == SharedFolderRole.MANAGER || profile.equals(member)) && role(member) != null
                 && hasManagerAfter(member, null);
     }
 

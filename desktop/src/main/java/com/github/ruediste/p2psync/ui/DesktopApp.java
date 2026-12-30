@@ -44,8 +44,8 @@ import javax.swing.border.EmptyBorder;
 import com.github.ruediste.p2psync.contact.ContactsPage;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.OverviewPage;
-import com.github.ruediste.p2psync.folder.FolderMountAppCtrl;
-import com.github.ruediste.p2psync.folder.FoldersPage;
+import com.github.ruediste.p2psync.folder.SharedFolderMountAppCtrl;
+import com.github.ruediste.p2psync.folder.SharedFoldersPage;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.MessagesPage;
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
@@ -62,7 +62,7 @@ public final class DesktopApp implements AutoCloseable {
     private final Runnable shutdown;
     private final Device device;
     /** Mounting the shared folders as a file system. */
-    public final FolderMountAppCtrl folderMount;
+    public final SharedFolderMountAppCtrl folderMount;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicBoolean refreshPending = new AtomicBoolean();
 
@@ -84,7 +84,7 @@ public final class DesktopApp implements AutoCloseable {
     public DesktopApp(Device device, Runnable shutdown) {
         this.device = Objects.requireNonNull(device);
         this.shutdown = Objects.requireNonNull(shutdown);
-        folderMount = new FolderMountAppCtrl(device);
+        folderMount = new SharedFolderMountAppCtrl(device);
         statusLabel.setName("status");
     }
 
@@ -131,7 +131,7 @@ public final class DesktopApp implements AutoCloseable {
         });
         addPage(contacts);
         addPage(messages);
-        var folders = new FoldersPage(actions, folderMount);
+        var folders = new SharedFoldersPage(actions, folderMount);
         addPage(folders);
         device.changed.addListener(ignored -> {
             // several changes in a row only cause a single refresh
@@ -275,7 +275,7 @@ public final class DesktopApp implements AutoCloseable {
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(MessagesPage.NAME, "Messages"));
         nav.add(Box.createVerticalStrut(2));
-        nav.add(navButton(FoldersPage.NAME, "Folders"));
+        nav.add(navButton(SharedFoldersPage.NAME, "Folders"));
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(ProfilesPage.NAME, "Profiles"));
         return nav;

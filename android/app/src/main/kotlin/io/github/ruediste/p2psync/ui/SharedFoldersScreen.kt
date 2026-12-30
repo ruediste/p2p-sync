@@ -47,36 +47,36 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import com.github.ruediste.p2psync.folder.FolderEntry
-import com.github.ruediste.p2psync.folder.FolderInfo
-import com.github.ruediste.p2psync.folder.FolderMember
-import com.github.ruediste.p2psync.folder.FolderRole
-import com.github.ruediste.p2psync.folder.FolderStore
+import com.github.ruediste.p2psync.folder.SharedFolderEntry
+import com.github.ruediste.p2psync.folder.SharedFolderInfo
+import com.github.ruediste.p2psync.folder.SharedFolderMember
+import com.github.ruediste.p2psync.folder.SharedFolderRole
+import com.github.ruediste.p2psync.folder.SharedFolderStore
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.modifying
-import io.github.ruediste.p2psync.platform.FolderDocumentsProvider
-import io.github.ruediste.p2psync.platform.FolderDocumentsProvider.DocumentId
+import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider
+import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider.DocumentId
 import io.github.ruediste.p2psync.reading
 import java.io.IOException
 
-fun roleName(ui: Ui, role: FolderRole): String = ui.text(when (role) {
-    FolderRole.READER -> R.string.role_reader
-    FolderRole.WRITER -> R.string.role_writer
-    FolderRole.MANAGER -> R.string.role_manager
+fun roleName(ui: Ui, role: SharedFolderRole): String = ui.text(when (role) {
+    SharedFolderRole.VIEWER -> R.string.role_viewer
+    SharedFolderRole.EDITOR -> R.string.role_editor
+    SharedFolderRole.MANAGER -> R.string.role_manager
 })
 
-private class FolderList(val profile: ProfileId, val folders: List<FolderInfo>, val onlySelected: Boolean, val free: Long)
+private class SharedFolderList(val profile: ProfileId, val folders: List<SharedFolderInfo>, val onlySelected: Boolean, val free: Long)
 
 @Composable
-fun FoldersScreen(padding: PaddingValues, navigation: NavController) {
+fun SharedFoldersScreen(padding: PaddingValues, navigation: NavController) {
     val ui = LocalUi.current
     var creating by rememberSaveable { mutableStateOf(false) }
-    val state by deviceValue<FolderList?>(initial = null) {
+    val state by deviceValue<SharedFolderList?>(initial = null) {
         val profile = currentProfile()
         if (profile == null || !device.hasProfileSyncUnit(profile)) null
-        else FolderList(profile, device.folders.list(profile), device.folders.isOnlySelected, device.databaseFile().toFile().usableSpace)
+        else SharedFolderList(profile, device.folders.list(profile), device.folders.isOnlySelected, device.databaseFile().toFile().usableSpace)
     }
     val available by deviceValue(initial = true) { currentProfile()?.let { device.hasProfileSyncUnit(it) } ?: false }
     if (!available) {
@@ -112,23 +112,23 @@ fun SettingSwitch(label: String, checked: Boolean, enabled: Boolean = true, onCh
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Folder(list: FolderList, folder: FolderInfo, navigation: NavController) {
+private fun Folder(list: SharedFolderList, folder: SharedFolderInfo, navigation: NavController) {
     val ui = LocalUi.current
     var dialog by rememberSaveable { mutableStateOf("") }
     Section(folder.label()) {
         folder.role()?.let { Muted(roleName(ui, it)) }
         when (folder.state()) {
-            FolderInfo.State.NOT_DOWNLOADED -> R.string.folder_not_downloaded
-            FolderInfo.State.LEAVING -> R.string.folder_leaving
-            FolderInfo.State.EXCLUDED -> R.string.folder_excluded
-            FolderInfo.State.REPLACEABLE -> R.string.folder_replaceable
+            SharedFolderInfo.State.NOT_DOWNLOADED -> R.string.folder_not_downloaded
+            SharedFolderInfo.State.LEAVING -> R.string.folder_leaving
+            SharedFolderInfo.State.EXCLUDED -> R.string.folder_excluded
+            SharedFolderInfo.State.REPLACEABLE -> R.string.folder_replaceable
             else -> null
         }?.let { Text(stringResource(it)) }
-        if (folder.state() != FolderInfo.State.NOT_DOWNLOADED)
+        if (folder.state() != SharedFolderInfo.State.NOT_DOWNLOADED)
             UnitStatus(folder.id(), R.string.unit_folder)
         if (list.onlySelected)
             SettingSwitch(stringResource(R.string.download_folder), folder.selected()) { selected ->
-                if (!selected && folder.state() == FolderInfo.State.AVAILABLE && !folder.otherDevices())
+                if (!selected && folder.state() == SharedFolderInfo.State.AVAILABLE && !folder.otherDevices())
                     dialog = "deselect"
                 else
                     ui.run(R.string.action_failed) { ui.device.folders.select(folder.id(), selected) }
@@ -136,11 +136,11 @@ private fun Folder(list: FolderList, folder: FolderInfo, navigation: NavControll
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (folder.readable())
                 Button(onClick = { navigation.navigate("files/${folder.id().hex()}") }) { Text(stringResource(R.string.files)) }
-            if (folder.state() == FolderInfo.State.AVAILABLE)
+            if (folder.state() == SharedFolderInfo.State.AVAILABLE)
                 OutlinedButton(onClick = { navigation.navigate("members/${folder.id().hex()}") }) {
                     Text(stringResource(R.string.members))
                 }
-            if (folder.state() == FolderInfo.State.REPLACEABLE)
+            if (folder.state() == SharedFolderInfo.State.REPLACEABLE)
                 OutlinedButton(onClick = { dialog = "replace" }) { Text(stringResource(R.string.replace_copy)) }
             TextButton(onClick = { dialog = "rename" }) { Text(stringResource(R.string.rename)) }
             TextButton(onClick = { dialog = "remove" }) { Text(stringResource(R.string.remove)) }
@@ -168,7 +168,7 @@ private fun Folder(list: FolderList, folder: FolderInfo, navigation: NavControll
 
 private const val PAGE_SIZE = 100
 
-private class Directory(val label: String, val path: String, val parent: FullGuid?, val entries: List<FolderEntry>,
+private class Directory(val label: String, val path: String, val parent: FullGuid?, val entries: List<SharedFolderEntry>,
     val hasMore: Boolean, val writable: Boolean)
 
 /** The files of a folder, one directory at a time. */
@@ -178,7 +178,7 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
     val context = LocalContext.current
     val profile = remember { ui.currentProfile() } ?: return
     var directory by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<FullGuid, String>(
-        { it.hex() }, { FullGuid.fromHex(it) })) { mutableStateOf(FolderStore.ROOT) }
+        { it.hex() }, { FullGuid.fromHex(it) })) { mutableStateOf(SharedFolderStore.ROOT) }
     // the positions after which the pages up to the shown one start
     var starts by remember(directory) { mutableStateOf(listOf<Long>()) }
     var creating by rememberSaveable { mutableStateOf(false) }
@@ -190,13 +190,13 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
             if (unit == null || shown == null || label == null || !unit.canRead(profile))
                 return@reading null
             val names = ArrayDeque<String>()
-            var current: FolderEntry = shown
-            while (current.id() != FolderStore.ROOT) {
+            var current: SharedFolderEntry = shown
+            while (current.id() != SharedFolderStore.ROOT) {
                 names.addFirst(current.name())
                 current = unit.files.get(current.parent())
             }
             val entries = unit.files.list(directory, starts.lastOrNull() ?: -1, PAGE_SIZE + 1)
-            Directory(label, names.joinToString("/"), if (directory == FolderStore.ROOT) null else shown.parent(),
+            Directory(label, names.joinToString("/"), if (directory == SharedFolderStore.ROOT) null else shown.parent(),
                 entries.take(PAGE_SIZE), entries.size > PAGE_SIZE, unit.canWrite(profile))
         }
     }
@@ -204,23 +204,23 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
     LaunchedEffect(loaded, current == null) {
         // deleted by another device, or the folder is not available anymore
         if (loaded && current == null)
-            if (directory == FolderStore.ROOT) onBack() else directory = FolderStore.ROOT
+            if (directory == SharedFolderStore.ROOT) onBack() else directory = SharedFolderStore.ROOT
     }
     BackHandler(current?.parent != null) { directory = current!!.parent!! }
 
-    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val target = directory
         if (uris.isNotEmpty()) {
             ui.message(ui.text(R.string.copying))
-            ui.run(R.string.import_file_failed, { ui.message(ui.text(R.string.imported)) }) {
-                uris.forEach { import(ui, profile, folder, target, it) }
+            ui.run(R.string.add_files_failed, { ui.message(ui.text(R.string.files_added)) }) {
+                uris.forEach { addFile(ui, profile, folder, target, it) }
             }
         }
     }
     DetailScreen(current?.label.orEmpty(), onBack, actions = {
         if (current?.writable == true) {
             ActionIcon(R.drawable.ic_new_folder, stringResource(R.string.new_directory), { creating = true })
-            ActionIcon(R.drawable.ic_add, stringResource(R.string.import_files), { importer.launch(arrayOf("*/*")) })
+            ActionIcon(R.drawable.ic_add, stringResource(R.string.add_files), { picker.launch(arrayOf("*/*")) })
         }
     }) { padding ->
         if (current == null)
@@ -238,13 +238,13 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
                         if (entry.directory())
                             directory = entry.id()
                         else {
-                            val uri = DocumentsContract.buildDocumentUri(FolderDocumentsProvider.AUTHORITY,
+                            val uri = DocumentsContract.buildDocumentUri(SharedFolderDocumentsProvider.AUTHORITY,
                                 DocumentId(profile, folder, entry.id()).toString())
                             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
                                     (if (current.writable) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
                             try {
                                 context.startActivity(Intent(Intent.ACTION_VIEW)
-                                    .setDataAndType(uri, FolderDocumentsProvider.mimeType(entry.name())).addFlags(flags))
+                                    .setDataAndType(uri, SharedFolderDocumentsProvider.mimeType(entry.name())).addFlags(flags))
                             } catch (e: ActivityNotFoundException) {
                                 ui.message(ui.text(R.string.no_app))
                             }
@@ -269,28 +269,28 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
         }
 }
 
-private fun files(ui: Ui, folder: FullGuid): FolderStore =
+private fun files(ui: Ui, folder: FullGuid): SharedFolderStore =
     (ui.device.findFolder(folder) ?: throw NoSuchElementException(ui.text(R.string.unit_unavailable))).files
 
-private fun import(ui: Ui, profile: ProfileId, folder: FullGuid, directory: FullGuid, uri: Uri) {
+private fun addFile(ui: Ui, profile: ProfileId, folder: FullGuid, directory: FullGuid, uri: Uri) {
     val resolver = ui.app.contentResolver
     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
     (resolver.openInputStream(uri) ?: throw IOException(ui.text(R.string.file_unavailable))).use {
-        ui.device.folders.importFile(profile, folder, directory, name.replace('/', '_'), false,
+        ui.device.folders.addFile(profile, folder, directory, name.replace('/', '_'), false,
             System.currentTimeMillis() * 1_000_000, it)
     }
 }
 
 @Composable
-private fun FileRow(profile: ProfileId, folder: FullGuid, entry: FolderEntry, writable: Boolean, onOpen: () -> Unit) {
+private fun FileRow(profile: ProfileId, folder: FullGuid, entry: SharedFolderEntry, writable: Boolean, onOpen: () -> Unit) {
     val ui = LocalUi.current
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
-    val export = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(FolderDocumentsProvider.mimeType(entry.name()))) { uri ->
+    val saveCopy = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(SharedFolderDocumentsProvider.mimeType(entry.name()))) { uri ->
         if (uri != null)
-            ui.run(R.string.export_failed, { ui.message(ui.text(R.string.exported)) }) {
+            ui.run(R.string.save_copy_failed, { ui.message(ui.text(R.string.copy_saved)) }) {
                 (ui.app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(ui.text(R.string.file_unavailable)))
                     .use { ui.device.folders.writeFile(folder, entry.id(), it) }
             }
@@ -309,7 +309,7 @@ private fun FileRow(profile: ProfileId, folder: FullGuid, entry: FolderEntry, wr
                 ActionIcon(R.drawable.ic_more, stringResource(R.string.more, entry.name()), { menu = true })
                 DropdownMenu(menu, { menu = false }) {
                     if (!entry.directory())
-                        DropdownMenuItem({ Text(stringResource(R.string.export)) }, { menu = false; export.launch(entry.name()) })
+                        DropdownMenuItem({ Text(stringResource(R.string.save_copy)) }, { menu = false; saveCopy.launch(entry.name()) })
                     if (writable) {
                         DropdownMenuItem({ Text(stringResource(R.string.rename)) }, { menu = false; dialog = "rename" })
                         DropdownMenuItem({ Text(stringResource(R.string.delete)) }, { menu = false; dialog = "delete" })
@@ -332,7 +332,7 @@ private fun FileRow(profile: ProfileId, folder: FullGuid, entry: FolderEntry, wr
     }
 }
 
-private class Members(val label: String, val members: List<FolderMember>, val canManage: Boolean,
+private class Members(val label: String, val members: List<SharedFolderMember>, val canManage: Boolean,
     val names: Map<ProfileId, String>)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -341,7 +341,7 @@ fun MembersScreen(folder: FullGuid, onBack: () -> Unit) {
     val ui = LocalUi.current
     val profile = remember { ui.currentProfile() } ?: return
     val state by deviceValue<Pair<Boolean, Members?>>(folder, initial = false to null) {
-        val info = device.folders.list(profile).find { it.id() == folder && it.state() == FolderInfo.State.AVAILABLE }
+        val info = device.folders.list(profile).find { it.id() == folder && it.state() == SharedFolderInfo.State.AVAILABLE }
         true to info?.let {
             Members(it.label(), device.folders.members(profile, folder), device.folders.canManage(profile, folder), names(profile))
         }
@@ -361,13 +361,13 @@ fun MembersScreen(folder: FullGuid, onBack: () -> Unit) {
 }
 
 @Composable
-private fun RoleChoice(role: FolderRole, onChange: (FolderRole) -> Unit) {
+private fun RoleChoice(role: SharedFolderRole, onChange: (SharedFolderRole) -> Unit) {
     val ui = LocalUi.current
     var expanded by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { expanded = true }) { Text(roleName(ui, role)) }
         DropdownMenu(expanded, { expanded = false }) {
-            for (value in FolderRole.entries)
+            for (value in SharedFolderRole.entries)
                 DropdownMenuItem({ Text(roleName(ui, value)) }, { expanded = false; if (value != role) onChange(value) })
         }
     }
@@ -375,7 +375,7 @@ private fun RoleChoice(role: FolderRole, onChange: (FolderRole) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Member(profile: ProfileId, folder: FullGuid, member: FolderMember, name: String, canManage: Boolean) {
+private fun Member(profile: ProfileId, folder: FullGuid, member: SharedFolderMember, name: String, canManage: Boolean) {
     val ui = LocalUi.current
     var removing by rememberSaveable { mutableStateOf(false) }
     Section(name) {
@@ -403,7 +403,7 @@ private fun Member(profile: ProfileId, folder: FullGuid, member: FolderMember, n
 private fun Invite(profile: ProfileId, folder: FullGuid, current: Members) {
     val ui = LocalUi.current
     val candidates = current.names.filterKeys { id -> current.members.none { it.profile() == id } }.toList()
-    var role by rememberSaveable { mutableStateOf(FolderRole.WRITER) }
+    var role by rememberSaveable { mutableStateOf(SharedFolderRole.EDITOR) }
     var expanded by remember { mutableStateOf(false) }
     var selection by remember { mutableIntStateOf(0) }
     Section(stringResource(R.string.invite)) {

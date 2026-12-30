@@ -51,10 +51,10 @@ import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.contact.Contact;
-import com.github.ruediste.p2psync.folder.FolderInfo;
-import com.github.ruediste.p2psync.folder.FolderInvite;
-import com.github.ruediste.p2psync.folder.FolderStore;
 import com.github.ruediste.p2psync.folder.ReplaceCopyDialog;
+import com.github.ruediste.p2psync.folder.SharedFolderInfo;
+import com.github.ruediste.p2psync.folder.SharedFolderInvite;
+import com.github.ruediste.p2psync.folder.SharedFolderStore;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
@@ -879,7 +879,7 @@ public final class MessagesPage extends Page {
                         file.safeName() + " (" + Theme.size(file.size()) + ")",
                         saveButton("saveAttachment", message, file.part(), file.safeName()),
                         saveToFolderButton(message, file));
-                case InviteAttachment(FolderInvite invite) -> {
+                case InviteAttachment(SharedFolderInvite invite) -> {
                     if (messageBox() == MessageBox.INBOX)
                         addAttachment(messageAttachments, describe(invite), acceptButton(invite));
                     else
@@ -891,11 +891,11 @@ public final class MessagesPage extends Page {
             messageAttachments.add(Box.createVerticalStrut(8));
     }
 
-    private static String describe(FolderInvite invite) {
+    private static String describe(SharedFolderInvite invite) {
         return "Invitation to the folder \"" + invite.safeLabel() + "\" as " + invite.role().label();
     }
 
-    private JButton acceptButton(FolderInvite invite) {
+    private JButton acceptButton(SharedFolderInvite invite) {
         ProfileId profile = actions.currentProfile();
         boolean accepted = actions.device.folders.isAccepted(profile, invite);
         JButton button = Theme.primaryButton(accepted ? "Accepted" : "Accept");
@@ -957,13 +957,13 @@ public final class MessagesPage extends Page {
     private void saveToFolder(MessageBox messageBox, MessageKey key, FileAttachment file) {
         ProfileId profile = actions.currentProfile();
         var folders = actions.device.folders.list(profile).stream()
-                .filter(FolderInfo::writable).toList();
+                .filter(SharedFolderInfo::writable).toList();
         if (folders.isEmpty()) {
             actions.reportRejection("Could not save the attachment",
                     "There is no folder on this device which you can change");
             return;
         }
-        var labels = folders.stream().map(FolderInfo::label).toArray(String[]::new);
+        var labels = folders.stream().map(SharedFolderInfo::label).toArray(String[]::new);
         var choice = new JComboBox<>(labels);
         choice.setName("targetFolder");
         if (JOptionPane.showConfirmDialog(actions.frame(), choice, "Save to folder", JOptionPane.OK_CANCEL_OPTION,
@@ -971,7 +971,7 @@ public final class MessagesPage extends Page {
             return;
         var folder = folders.get(choice.getSelectedIndex());
         try {
-            actions.device.folders.saveAttachment(profile, messageBox, key, file, folder.id(), FolderStore.ROOT);
+            actions.device.folders.saveAttachment(profile, messageBox, key, file, folder.id(), SharedFolderStore.ROOT);
             actions.status("Saved to the folder \"" + folder.label() + "\"");
         } catch (RuntimeException error) {
             actions.reportError("Could not save the attachment", error);
@@ -1062,7 +1062,7 @@ public final class MessagesPage extends Page {
             for (DraftAttachment attachment : draft.attachments())
                 addAttachment(composeAttachments, switch (attachment.content()) {
                     case FileAttachment file -> file.name() + " (" + Theme.size(file.size()) + ")";
-                    case InviteAttachment(FolderInvite invite) -> describe(invite);
+                    case InviteAttachment(SharedFolderInvite invite) -> describe(invite);
                 }, removeButton(draft.id(), attachment.id()));
         }
         composeAttachments.revalidate();

@@ -26,8 +26,8 @@ import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.proto.Folder.FileMoveOperationProto;
-import com.github.ruediste.p2psync.proto.Folder.FolderOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.FileMoveOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.StorageCheck;
@@ -39,7 +39,7 @@ import com.github.ruediste.p2psync.sync.TestSyncUnits;
  * operations. There is no network: they are transferred directly between the
  * sync units.
  */
-class FolderMergeTest {
+class SharedFolderMergeTest {
     @TempDir
     Path tempDir;
 
@@ -60,7 +60,7 @@ class FolderMergeTest {
             if (replicas.isEmpty()) {
                 alice = device.createProfile("Alice");
                 aliceAccessKey = device.exportAccessKey(alice);
-                folder = TestFolders.create(device, alice, "folder");
+                folder = TestSharedFolders.create(device, alice, "folder");
             } else {
                 var source = replicas.getFirst();
                 TestDevices.importAndJoin(device, aliceAccessKey, source.device);
@@ -114,11 +114,11 @@ class FolderMergeTest {
         }
 
         FullGuid file(FullGuid parent, String name, String content) {
-            return device.modify(() -> TestFolders.createFile(unit(), alice, parent, name, content.getBytes()));
+            return device.modify(() -> TestSharedFolders.createFile(unit(), alice, parent, name, content.getBytes()));
         }
 
         void write(FullGuid file, Long truncateTo, long offset, String data) {
-            device.modify(() -> TestFolders.write(unit(), alice, file, truncateTo,
+            device.modify(() -> TestSharedFolders.write(unit(), alice, file, truncateTo,
                     List.of(new FileRange(offset, data.length())), data.getBytes()));
         }
 
@@ -130,7 +130,7 @@ class FolderMergeTest {
             device.modify(() -> unit().files.delete(alice, id));
         }
 
-        FolderEntry get(FullGuid id) {
+        SharedFolderEntry get(FullGuid id) {
             return device.read(() -> unit().files.get(id));
         }
 
@@ -139,11 +139,12 @@ class FolderMergeTest {
         }
 
         List<String> names(FullGuid directory) {
-            return device.read(() -> unit().files.list(directory, -1, 1000).stream().map(FolderEntry::name).toList());
+            return device.read(() -> unit().files.list(directory, -1, 1000).stream().map(SharedFolderEntry::name)
+                    .toList());
         }
 
         String state() {
-            return device.read(() -> TestFolders.describe(unit()));
+            return device.read(() -> TestSharedFolders.describe(unit()));
         }
     }
 
@@ -182,8 +183,8 @@ class FolderMergeTest {
         var unit = replica.unit();
         var existing = replica.device.read(() -> ids.stream().map(unit.files::get).filter(Objects::nonNull).toList());
         var directories = new ArrayList<FullGuid>(
-                existing.stream().filter(FolderEntry::directory).map(FolderEntry::id).toList());
-        directories.add(FolderStore.ROOT);
+                existing.stream().filter(SharedFolderEntry::directory).map(SharedFolderEntry::id).toList());
+        directories.add(SharedFolderStore.ROOT);
         var files = existing.stream().filter(entry -> !entry.directory()).toList();
         String name = "name" + random.nextInt(8) + (random.nextBoolean() ? ".txt" : "");
         byte[] data = new byte[random.nextInt(8) == 0 ? random.nextInt(3_000_000) : random.nextInt(8000)];
@@ -191,7 +192,7 @@ class FolderMergeTest {
         switch (random.nextInt(10)) {
             case 0 -> ids.add(replica.directory(pick(random, directories), name));
             case 1, 2 -> ids.add(replica.device
-                    .modify(() -> TestFolders.createFile(unit, alice, pick(random, directories), name, data)));
+                    .modify(() -> TestSharedFolders.createFile(unit, alice, pick(random, directories), name, data)));
             case 3, 4, 5 -> {
                 if (files.isEmpty())
                     return;
@@ -203,7 +204,7 @@ class FolderMergeTest {
                     position += length;
                 }
                 Long truncate = random.nextBoolean() ? null : random.nextLong(file.size() + 10_000);
-                replica.device.modify(() -> TestFolders.write(unit, alice, file.id(), truncate, ranges, data));
+                replica.device.modify(() -> TestSharedFolders.write(unit, alice, file.id(), truncate, ranges, data));
             }
             case 6, 7 -> {
                 if (!existing.isEmpty())
@@ -277,15 +278,15 @@ class FolderMergeTest {
     void sameName() {
         var a = new Replica("a");
         var b = new Replica("b");
-        var first = a.file(FolderStore.ROOT, "file.txt", "a");
-        b.directory(FolderStore.ROOT, "other");
-        var second = b.file(FolderStore.ROOT, "file.txt", "b");
+        var first = a.file(SharedFolderStore.ROOT, "file.txt", "a");
+        b.directory(SharedFolderStore.ROOT, "other");
+        var second = b.file(SharedFolderStore.ROOT, "file.txt", "b");
         syncAll();
-        assertEquals(Set.of("file.txt", "file (2).txt", "other"), Set.copyOf(a.names(FolderStore.ROOT)));
+        assertEquals(Set.of("file.txt", "file (2).txt", "other"), Set.copyOf(a.names(SharedFolderStore.ROOT)));
         assertEquals("file.txt", a.get(first).name());
         assertEquals("file (2).txt", a.get(second).name());
-        assertEquals(second, a.device.read(() -> a.unit().files.lookup(FolderStore.ROOT, "file (2).txt")).id());
-        a.move(first, FolderStore.ROOT, "renamed");
+        assertEquals(second, a.device.read(() -> a.unit().files.lookup(SharedFolderStore.ROOT, "file (2).txt")).id());
+        a.move(first, SharedFolderStore.ROOT, "renamed");
         syncAll();
         assertEquals("file.txt", b.get(second).name());
     }
@@ -297,15 +298,15 @@ class FolderMergeTest {
     @Test
     void cycles() {
         var a = new Replica("a");
-        var x = a.directory(FolderStore.ROOT, "x");
-        var y = a.directory(FolderStore.ROOT, "y");
+        var x = a.directory(SharedFolderStore.ROOT, "x");
+        var y = a.directory(SharedFolderStore.ROOT, "y");
         var b = new Replica("b");
         a.move(x, y, "x");
         b.move(y, x, "y");
         syncAll();
-        assertEquals(1, a.names(FolderStore.ROOT).size());
+        assertEquals(1, a.names(SharedFolderStore.ROOT).size());
         boolean firstWins = a.get(x).parent().equals(y);
-        assertEquals(FolderStore.ROOT, a.get(firstWins ? y : x).parent());
+        assertEquals(SharedFolderStore.ROOT, a.get(firstWins ? y : x).parent());
         assertEquals(firstWins ? y : x, a.get(firstWins ? x : y).parent());
         assertThrows(IllegalArgumentException.class, () -> a.move(firstWins ? y : x, firstWins ? x : y, "z"));
     }
@@ -319,14 +320,14 @@ class FolderMergeTest {
     @Test
     void deletions() {
         var a = new Replica("a");
-        var directory = a.directory(FolderStore.ROOT, "directory");
+        var directory = a.directory(SharedFolderStore.ROOT, "directory");
         var changed = a.file(directory, "changed", "1");
-        var outside = a.file(FolderStore.ROOT, "outside", "2");
+        var outside = a.file(SharedFolderStore.ROOT, "outside", "2");
         var b = new Replica("b");
         a.delete(directory);
         // later than the deletion
         for (int i = 0; i < 5; i++)
-            b.file(FolderStore.ROOT, "other" + i, "");
+            b.file(SharedFolderStore.ROOT, "other" + i, "");
         b.write(changed, null, 0, "changed");
         var added = b.file(directory, "added", "3");
         b.move(outside, directory, "outside");
@@ -347,7 +348,7 @@ class FolderMergeTest {
     @Test
     void concurrentWrites() {
         var a = new Replica("a");
-        var file = a.file(FolderStore.ROOT, "file", "0123456789");
+        var file = a.file(SharedFolderStore.ROOT, "file", "0123456789");
         var b = new Replica("b");
         a.write(file, null, 1, "AA");
         b.write(file, null, 7, "BB");
@@ -355,12 +356,12 @@ class FolderMergeTest {
         assertEquals("0AA3456BB9", a.content(file));
 
         a.write(file, 0L, 0, "earlier version");
-        b.directory(FolderStore.ROOT, "so the clock is higher");
+        b.directory(SharedFolderStore.ROOT, "so the clock is higher");
         b.write(file, 0L, 0, "later");
         syncAll();
         assertEquals("later", a.content(file));
 
-        a.device.modify(() -> TestFolders.write(a.unit(), alice, file, null,
+        a.device.modify(() -> TestSharedFolders.write(a.unit(), alice, file, null,
                 List.of(new FileRange(0, 4), new FileRange(2, 3)), "abcdefg".getBytes()));
         syncAll();
         assertEquals("abefg", b.content(file));
@@ -390,12 +391,13 @@ class FolderMergeTest {
         new Random(1).nextBytes(content);
         var a = new Replica("a");
         var file = a.device.modify(
-                () -> TestFolders.createFile(a.unit(), alice, FolderStore.ROOT, "large", content));
+                () -> TestSharedFolders.createFile(a.unit(), alice, SharedFolderStore.ROOT, "large", content));
         assertEquals(1, dataSize(a) / (double) size, 0.1);
         var b = new Replica("b");
         assertArrayEquals(content, b.device.read(() -> b.unit().files.read(file, 0, size)));
         assertEquals(1, dataSize(b) / (double) size, 0.1);
-        a.device.modify(() -> TestFolders.write(a.unit(), alice, file, 0L, List.of(new FileRange(0, size)), content));
+        a.device.modify(() -> TestSharedFolders.write(a.unit(), alice, file, 0L, List.of(new FileRange(0, size)),
+                content));
         // the previous content is still part of an operation
         assertEquals(2, dataSize(a) / (double) size, 0.1);
         syncAll();
@@ -409,43 +411,45 @@ class FolderMergeTest {
     @Test
     void invalidOperationsAreIgnored() {
         var a = new Replica("a");
-        var directory = a.directory(FolderStore.ROOT, "directory");
+        var directory = a.directory(SharedFolderStore.ROOT, "directory");
         var file = a.file(directory, "file", "content");
         String before = a.state();
         var missing = new FullGuid(directory.participantId(), 999);
         var data = DataPart.of(new byte[10]);
-        var malformed = FolderOperationProto.newBuilder().setMove(FileMoveOperationProto.newBuilder().setName("x"))
+        var malformed = SharedFolderOperationProto.newBuilder().setMove(FileMoveOperationProto.newBuilder()
+                .setName("x"))
                 .build();
         a.device.modify(() -> {
             long counter = 1000;
             for (var operation : List.of(
-                    FolderOperationProto.getDefaultInstance(), malformed,
-                    FolderOperations.create(missing, file, "x", false, false, 1, null, null),
-                    FolderOperations.create(missing, missing, "x", false, false, 1, null, null),
-                    FolderOperations.create(missing, FolderStore.ROOT, "a/b", false, false, 1, null, null),
-                    FolderOperations.create(file, FolderStore.ROOT, "x", false, false, 1, null, null),
-                    FolderOperations.create(FolderStore.ROOT, FolderStore.ROOT, "x", true, false, 1, null, null),
-                    FolderOperations.write(directory, 5L, List.of(), null, 1),
-                    FolderOperations.write(missing, 5L, List.of(), null, 1),
-                    FolderOperations.modify(missing, 1L, true),
-                    FolderOperations.move(file, directory, "..", 1),
-                    FolderOperations.move(directory, directory, "x", 1),
-                    FolderOperations.delete(FolderStore.ROOT, 1),
-                    FolderOperations.delete(missing, 1)))
+                    SharedFolderOperationProto.getDefaultInstance(), malformed,
+                    SharedFolderOperations.create(missing, file, "x", false, false, 1, null, null),
+                    SharedFolderOperations.create(missing, missing, "x", false, false, 1, null, null),
+                    SharedFolderOperations.create(missing, SharedFolderStore.ROOT, "a/b", false, false, 1, null, null),
+                    SharedFolderOperations.create(file, SharedFolderStore.ROOT, "x", false, false, 1, null, null),
+                    SharedFolderOperations.create(SharedFolderStore.ROOT, SharedFolderStore.ROOT, "x", true, false, 1,
+                            null, null),
+                    SharedFolderOperations.write(directory, 5L, List.of(), null, 1),
+                    SharedFolderOperations.write(missing, 5L, List.of(), null, 1),
+                    SharedFolderOperations.modify(missing, 1L, true),
+                    SharedFolderOperations.move(file, directory, "..", 1),
+                    SharedFolderOperations.move(directory, directory, "x", 1),
+                    SharedFolderOperations.delete(SharedFolderStore.ROOT, 1),
+                    SharedFolderOperations.delete(missing, 1)))
                 TestSyncUnits.apply(a.unit(), new TimestampP2P(counter++, missing.participantId()), operation);
         });
         assertEquals(before, a.state());
 
         for (var operation : List.of(
-                FolderOperations.create(missing, FolderStore.ROOT, "x", true, false, 1, null, data),
-                FolderOperations.write(file, null, List.of(new FileRange(0, 10)), null, 1),
-                FolderOperations.write(file, null, List.of(), data, 1),
-                FolderOperations.write(file, null, List.of(new FileRange(0, 9)), data, 1),
-                FolderOperations.write(file, null, List.of(new FileRange(-1, 10)), data, 1),
-                FolderOperations.write(file, null, List.of(new FileRange(0, 11), new FileRange(0, -1)), data, 1),
-                FolderOperations.write(file, null, List.of(new FileRange(Long.MAX_VALUE, 10)), data, 1),
-                FolderOperations.write(file, -1L, List.of(), null, 1)))
-            assertThrows(IllegalArgumentException.class, () -> FolderOperations.dataParts(operation));
+                SharedFolderOperations.create(missing, SharedFolderStore.ROOT, "x", true, false, 1, null, data),
+                SharedFolderOperations.write(file, null, List.of(new FileRange(0, 10)), null, 1),
+                SharedFolderOperations.write(file, null, List.of(), data, 1),
+                SharedFolderOperations.write(file, null, List.of(new FileRange(0, 9)), data, 1),
+                SharedFolderOperations.write(file, null, List.of(new FileRange(-1, 10)), data, 1),
+                SharedFolderOperations.write(file, null, List.of(new FileRange(0, 11), new FileRange(0, -1)), data, 1),
+                SharedFolderOperations.write(file, null, List.of(new FileRange(Long.MAX_VALUE, 10)), data, 1),
+                SharedFolderOperations.write(file, -1L, List.of(), null, 1)))
+            assertThrows(IllegalArgumentException.class, () -> SharedFolderOperations.dataParts(operation));
     }
 
     /**
@@ -488,7 +492,7 @@ class FolderMergeTest {
                     case 2 -> replica.merge();
                     case 3 -> replica.device.modify(() -> unit.truncate(1 + random.nextInt(20)));
                     case 4, 5, 6 -> replica.device.modify(
-                            () -> unit.setMember(profile, member, pick(random, List.of(FolderRole.values()))));
+                            () -> unit.setMember(profile, member, pick(random, List.of(SharedFolderRole.values()))));
                     case 7 -> {
                         // otherwise, devices could be left without profiles. These are not
                         // synchronized anymore, which is not checked when transferring the
@@ -506,7 +510,7 @@ class FolderMergeTest {
                             unit.acknowledge(1);
                     });
                     default -> replica.device.modify(
-                            () -> unit.files.createDirectory(profile, FolderStore.ROOT, name));
+                            () -> unit.files.createDirectory(profile, SharedFolderStore.ROOT, name));
                 }
             } catch (IllegalArgumentException | IllegalStateException e) {
                 refused++; // not allowed for the profile
@@ -515,7 +519,7 @@ class FolderMergeTest {
         syncAll();
         assertTrue(refused > 0 && refused < 400, "refused: " + refused);
         String expected = replicas.getFirst().state();
-        assertTrue(expected.contains(FolderRole.MANAGER.toString()), expected);
+        assertTrue(expected.contains(SharedFolderRole.MANAGER.toString()), expected);
         for (Replica replica : replicas) {
             for (Replica other : replicas)
                 assertEquals(replicas.getFirst().unit().participantProfiles(other.unit().participantId),
@@ -534,13 +538,13 @@ class FolderMergeTest {
         var a = new Replica("a");
         var bob = a.device.createProfile("Bob");
         assertThrows(IllegalStateException.class,
-                () -> a.device.modify(() -> a.unit().files.createDirectory(bob, FolderStore.ROOT, "x")));
-        a.device.modify(() -> a.unit().record(FolderOperations.create(a.unit().nextGuid(), FolderStore.ROOT, "x", true,
-                false, 1, null, null), bob, null));
-        assertEquals(List.of(), a.names(FolderStore.ROOT));
+                () -> a.device.modify(() -> a.unit().files.createDirectory(bob, SharedFolderStore.ROOT, "x")));
+        a.device.modify(() -> a.unit().record(SharedFolderOperations.create(a.unit().nextGuid(), SharedFolderStore.ROOT,
+                "x", true, false, 1, null, null), bob, null));
+        assertEquals(List.of(), a.names(SharedFolderStore.ROOT));
         var b = new Replica("b");
         assertEquals(a.state(), b.state());
-        assertEquals(FolderRole.MANAGER, b.unit().members.role(alice));
+        assertEquals(SharedFolderRole.MANAGER, b.unit().members.role(alice));
     }
 
     /**
@@ -550,7 +554,7 @@ class FolderMergeTest {
     @Test
     void pendingDataIsDiscarded() {
         var a = new Replica("a");
-        long key = a.device.modify(() -> TestFolders.pending(a.unit(), new byte[1000]));
+        long key = a.device.modify(() -> TestSharedFolders.pending(a.unit(), new byte[1000]));
         assertEquals(1000, a.device.read(() -> a.unit().readPending(key, 0, 2000)).length);
         a.restart();
         assertThrows(NoSuchElementException.class, () -> a.device.read(() -> a.unit().readPending(key, 0, 2000)));

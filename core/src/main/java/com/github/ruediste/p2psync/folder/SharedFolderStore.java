@@ -9,11 +9,11 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.ProfileId;
-import com.github.ruediste.p2psync.proto.Folder.FileCreateOperationProto;
-import com.github.ruediste.p2psync.proto.Folder.FileModifyOperationProto;
-import com.github.ruediste.p2psync.proto.Folder.FileMoveOperationProto;
-import com.github.ruediste.p2psync.proto.Folder.FileWriteOperationProto;
-import com.github.ruediste.p2psync.proto.Folder.FolderOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.FileCreateOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.FileModifyOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.FileMoveOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.FileWriteOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.FileTree;
 import com.github.ruediste.p2psync.storage.SlotBlock;
@@ -33,7 +33,7 @@ import com.github.ruediste.p2psync.sync.StateCheck;
  * throw a {@link NoSuchElementException} in this case, before changing
  * anything.
  */
-public final class FolderStore {
+public final class SharedFolderStore {
     /** The root directory. Not used as id by any device. */
     public static final FullGuid ROOT = new FullGuid(ParticipantId.fromBytes(new byte[ParticipantId.LENGTH]), 0);
     private static final int CONTENT_PART = 1;
@@ -51,7 +51,7 @@ public final class FolderStore {
     private final ShortParticipantIdMap shortParticipantIds;
     private final FileTree files;
 
-    FolderStore(DataStorage storage, SharedFolderSyncUnit unit) {
+    SharedFolderStore(DataStorage storage, SharedFolderSyncUnit unit) {
         this.unit = unit;
         shortParticipantIds = unit.shortParticipantIds;
         files = new FileTree(storage);
@@ -79,7 +79,7 @@ public final class FolderStore {
     // ------------------------------------------------------------------
 
     /** The file or directory with the given id, {@code null} if it is missing. */
-    public FolderEntry get(FullGuid id) {
+    public SharedFolderEntry get(FullGuid id) {
         var entry = find(id);
         return entry == null ? null : toEntry(entry, files.name(entry));
     }
@@ -88,11 +88,11 @@ public final class FolderStore {
      * The entries of a directory in pages, in the order in which they were added.
      *
      * @param afterIndex only return entries after the one with this
-     *                   {@link FolderEntry#index()}, -1 to start with the first one
+     *                   {@link SharedFolderEntry#index()}, -1 to start with the first one
      * @param limit      the maximum number of entries
      * @return empty if the directory does not exist
      */
-    public List<FolderEntry> list(FullGuid directory, long afterIndex, int limit) {
+    public List<SharedFolderEntry> list(FullGuid directory, long afterIndex, int limit) {
         var shortId = findShort(directory);
         return shortId == null ? List.of()
                 : files.list(shortId, afterIndex, limit).stream().map(entry -> toEntry(entry.entry(), entry.name()))
@@ -100,7 +100,7 @@ public final class FolderStore {
     }
 
     /** The entry with the given name, {@code null} if there is none. */
-    public FolderEntry lookup(FullGuid directory, String name) {
+    public SharedFolderEntry lookup(FullGuid directory, String name) {
         var shortId = findShort(directory);
         var entry = shortId == null ? null : files.lookup(shortId, name);
         return entry == null ? null : toEntry(entry, name);
@@ -114,9 +114,9 @@ public final class FolderStore {
         return files.read(requireFile(file).guid(), offset, length);
     }
 
-    private FolderEntry toEntry(FileTree.Entry entry, String name) {
-        return new FolderEntry(toFull(entry.guid()), toFull(entry.parent()), name, entry.index(), entry.directory(),
-                entry.executable(), entry.size(), entry.creationTime(), entry.modificationTime());
+    private SharedFolderEntry toEntry(FileTree.Entry entry, String name) {
+        return new SharedFolderEntry(toFull(entry.guid()), toFull(entry.parent()), name, entry.index(),
+                entry.directory(), entry.executable(), entry.size(), entry.creationTime(), entry.modificationTime());
     }
 
     private FullGuid toFull(ShortGuid id) {
@@ -141,7 +141,7 @@ public final class FolderStore {
     }
 
     /** @throws NoSuchElementException if it does not exist */
-    FolderEntry require(FullGuid id) {
+    SharedFolderEntry require(FullGuid id) {
         var entry = requireEntry(id);
         return toEntry(entry, files.name(entry));
     }
@@ -186,8 +186,8 @@ public final class FolderStore {
             Long modificationNanos, Long pending, DataPart content) {
         checkCanCreate(profile, parent, name);
         var id = unit.nextGuid();
-        unit.record(FolderOperations.create(id, parent, name, directory, executable, nowNanos(), modificationNanos,
-                content), profile, pending);
+        unit.record(SharedFolderOperations.create(id, parent, name, directory, executable, nowNanos(),
+                modificationNanos, content), profile, pending);
         return id;
     }
 
@@ -197,7 +197,7 @@ public final class FolderStore {
      * @param truncateTo the size the file gets before writing the ranges,
      *                   {@code null} to keep it
      * @param ranges     written in order, at most
-     *                   {@link FolderOperations#MAX_RANGES}
+     *                   {@link SharedFolderOperations#MAX_RANGES}
      * @param pending    contains the data of the ranges one after the other, which
      *                   is taken over. {@code null} if there is none.
      * @param data       describes this data, {@code null} if there is none
@@ -206,14 +206,14 @@ public final class FolderStore {
     public void write(ProfileId profile, FullGuid file, Long truncateTo, List<FileRange> ranges, Long pending,
             DataPart data, long timeNanos) {
         checkCanWrite(profile, file);
-        unit.record(FolderOperations.write(file, truncateTo, ranges, data, timeNanos), profile, pending);
+        unit.record(SharedFolderOperations.write(file, truncateTo, ranges, data, timeNanos), profile, pending);
     }
 
     /** Changes the attributes which are not {@code null}. */
     public void modify(ProfileId profile, FullGuid id, Long modificationNanos, Boolean executable) {
         checkCanWrite(profile);
         require(id);
-        unit.record(FolderOperations.modify(id, modificationNanos, executable), profile, null);
+        unit.record(SharedFolderOperations.modify(id, modificationNanos, executable), profile, null);
     }
 
     /**
@@ -229,7 +229,7 @@ public final class FolderStore {
             if (parent.equals(id))
                 throw new IllegalArgumentException("A directory cannot be moved into itself");
         }
-        unit.record(FolderOperations.move(id, newParent, newName, nowNanos()), profile, null);
+        unit.record(SharedFolderOperations.move(id, newParent, newName, nowNanos()), profile, null);
     }
 
     /**
@@ -245,7 +245,8 @@ public final class FolderStore {
         if (id.equals(replaced))
             throw new IllegalArgumentException("A file cannot replace itself");
         var entry = require(replaced);
-        unit.record(FolderOperations.replace(replaced, entry.parent(), entry.name(), id, nowNanos()), profile, null);
+        unit.record(SharedFolderOperations.replace(replaced, entry.parent(), entry.name(), id, nowNanos()), profile,
+                null);
     }
 
     /** Deletes a file, or a directory with everything in it. */
@@ -254,7 +255,7 @@ public final class FolderStore {
         if (id.equals(ROOT))
             throw new IllegalArgumentException("The root directory cannot be deleted");
         require(id);
-        unit.record(FolderOperations.delete(id, nowNanos()), profile, null);
+        unit.record(SharedFolderOperations.delete(id, nowNanos()), profile, null);
     }
 
     /** Has to be called before storing the data of a new file. */
@@ -293,7 +294,7 @@ public final class FolderStore {
      * @throws IllegalArgumentException if the operation is malformed. Nothing is
      *                                  changed in this case.
      */
-    void apply(TimestampP2P timestamp, ProfileId profile, FolderOperationProto operation) {
+    void apply(TimestampP2P timestamp, ProfileId profile, SharedFolderOperationProto operation) {
         if (!unit.members.canWrite(profile))
             return;
         switch (operation.getOperationCase()) {
@@ -314,7 +315,7 @@ public final class FolderStore {
 
     private void applyCreate(TimestampP2P timestamp, FileCreateOperationProto create) {
         var fullId = FullGuid.fromProto(create.getId());
-        var parent = findShort(FolderOperations.parent(create.hasParentId(), create.getParentId()));
+        var parent = findShort(SharedFolderOperations.parent(create.hasParentId(), create.getParentId()));
         if (parent == null || fullId.equals(ROOT) || !FileTree.isValidName(create.getName()))
             return;
         var id = shortParticipantIds.toShort(fullId);
@@ -356,7 +357,7 @@ public final class FolderStore {
 
     private void applyMove(FileMoveOperationProto move) {
         var id = findShort(FullGuid.fromProto(move.getId()));
-        var parent = findShort(FolderOperations.parent(move.hasParentId(), move.getParentId()));
+        var parent = findShort(SharedFolderOperations.parent(move.hasParentId(), move.getParentId()));
         if (move.hasReplacedId()) {
             var replaced = findShort(FullGuid.fromProto(move.getReplacedId()));
             if (id != null && replaced != null && files.replace(replaced, id, move.getTimeNanos()))

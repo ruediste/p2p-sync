@@ -53,7 +53,7 @@ The attachment list describes all attachments in order. There are two kinds:
   hash of the content. The content is stored in a separate part: the first file is part 2, the second one part 3,
   and so on.
 - **Structured attachment**: small data interpreted by the application, stored directly
-  in the entry. The only one is the `FolderInvite`, an invitation to a
+  in the entry. The only one is the `SharedFolderInvite`, an invitation to a
   [shared folder](shared-folder-storage.md#inviting). It contains the id of the folder,
   its label, the role, and some of the members, whose devices can supply the folder.
 
@@ -645,7 +645,7 @@ classDiagram
     }
     class InviteAttachment {
         Invitation to a shared folder
-        +FolderInvite invite
+        +SharedFolderInvite invite
     }
     class MessageReceipt {
         Proof of the delivery, signed by the recipient
@@ -700,19 +700,19 @@ classDiagram
     Attachment <|.. InviteAttachment
 ```
 
-| Class             | Used for                                                                                                                                     | Protobuf message                                                                                |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `Message`         | Listing and showing messages, and as input for sending and delivering them. The text and the files are read separately, as they can be large | `MessageProto`; the text preview is read from part 1                                            |
-| `MessageKey`      | Referring to a message everywhere, as the message id is only unique per sender. Key of `inboxIndex` and `partialMessages`                    | none; the fields `sender` and `id` or `messageId` of several messages                           |
-| `Attachment`      | Handling all kinds of attachments the same way, in messages and drafts                                                                       | `MessageAttachmentProto`                                                                        |
-| `FileAttachment`  | Showing and saving a file. `part` tells where its data is stored, `safeName` suggests a file name                                            | `FileAttachmentProto`; `part` is not stored, but derived from the position in the list          |
-| `InviteAttachment`| Showing the invitation and accepting it, see `FolderInvite`                                                                                  | `FolderInviteProto`                                                                             |
-| `Draft`           | Listing and editing drafts. `MessageService.sendDraft` turns it into a `Message` with the same id                                            | `DraftProto`; the text preview is read from part 1                                              |
-| `DraftAttachment` | Removing a single attachment, and referring to its file when the draft is sent                                                               | `DraftAttachmentProto`                                                                          |
-| `InboxMessage`    | Showing the inbox, ordered by receive time, with unread messages highlighted                                                                 | `MessageProto`, and the state in `InboxIndexEntryProto`                                         |
-| `SentMessage`     | Showing the sent messages with the time of the delivery                                                                                      | `MessageProto`; the time is taken from its receipt, or is the send time for messages to oneself |
-| `MessageReceipt`  | Proving the delivery to the sender. `confirms` checks that it belongs to the message and its recipient                                       | `SignedMessageReceiptProto` containing a `MessageReceiptProto`                                  |
-| `DeliveryStatus`  | Showing in the outbox why a message has not been delivered yet                                                                               | none; not stored and lost when the network is stopped                                           |
+| Class              | Used for                                                                                                                                     | Protobuf message                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `Message`          | Listing and showing messages, and as input for sending and delivering them. The text and the files are read separately, as they can be large | `MessageProto`; the text preview is read from part 1                                            |
+| `MessageKey`       | Referring to a message everywhere, as the message id is only unique per sender. Key of `inboxIndex` and `partialMessages`                    | none; the fields `sender` and `id` or `messageId` of several messages                           |
+| `Attachment`       | Handling all kinds of attachments the same way, in messages and drafts                                                                       | `MessageAttachmentProto`                                                                        |
+| `FileAttachment`   | Showing and saving a file. `part` tells where its data is stored, `safeName` suggests a file name                                            | `FileAttachmentProto`; `part` is not stored, but derived from the position in the list          |
+| `InviteAttachment` | Showing the invitation and accepting it, see `SharedFolderInvite`                                                                            | `SharedFolderInviteProto`                                                                       |
+| `Draft`            | Listing and editing drafts. `MessageService.sendDraft` turns it into a `Message` with the same id                                            | `DraftProto`; the text preview is read from part 1                                              |
+| `DraftAttachment`  | Removing a single attachment, and referring to its file when the draft is sent                                                               | `DraftAttachmentProto`                                                                          |
+| `InboxMessage`     | Showing the inbox, ordered by receive time, with unread messages highlighted                                                                 | `MessageProto`, and the state in `InboxIndexEntryProto`                                         |
+| `SentMessage`      | Showing the sent messages with the time of the delivery                                                                                      | `MessageProto`; the time is taken from its receipt, or is the send time for messages to oneself |
+| `MessageReceipt`   | Proving the delivery to the sender. `confirms` checks that it belongs to the message and its recipient                                       | `SignedMessageReceiptProto` containing a `MessageReceiptProto`                                  |
+| `DeliveryStatus`   | Showing in the outbox why a message has not been delivered yet                                                                               | none; not stored and lost when the network is stopped                                           |
 
 ### Protobuf Messages
 
@@ -741,7 +741,7 @@ classDiagram
     class MessageAttachmentProto {
         Entry of an attachment list, one of the following
         +FileAttachmentProto file
-        +FolderInviteProto folderInvite
+        +SharedFolderInviteProto folderInvite
     }
     class FileAttachmentProto {
         Describes a file, the data is in its own part
@@ -749,11 +749,11 @@ classDiagram
         +string mediaType
         +DataPartProto content
     }
-    class FolderInviteProto {
+    class SharedFolderInviteProto {
         Complete content of an invitation
         +GuidProto folderId
         +string label
-        +FolderRoleProto role
+        +SharedFolderRoleProto role
         +repeated ProfileIdProto members
     }
     class SignedMessageReceiptProto {
@@ -791,7 +791,7 @@ classDiagram
     MessageProto --> "*" MessageAttachmentProto
     MessageProto --> "0..1" SignedMessageReceiptProto
     MessageAttachmentProto --> FileAttachmentProto
-    MessageAttachmentProto --> FolderInviteProto
+    MessageAttachmentProto --> SharedFolderInviteProto
     SignedMessageReceiptProto --> MessageReceiptProto : serialized in receipt
     DraftProto --> "*" DraftAttachmentProto : by id
     DraftAttachmentProto --> MessageAttachmentProto

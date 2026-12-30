@@ -12,7 +12,7 @@ import java.util.Objects;
 import java.util.function.Function;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.folder.FolderInvite;
+import com.github.ruediste.p2psync.folder.SharedFolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
@@ -128,7 +128,7 @@ public final class DraftService {
      * @throws NoSuchElementException   if the draft does not exist
      * @throws IllegalArgumentException if the draft has too many attachments
      */
-    public FullGuid addInvite(ProfileId owner, FullGuid draftId, FolderInvite invite) {
+    public FullGuid addInvite(ProfileId owner, FullGuid draftId, SharedFolderInvite invite) {
         return device.modify(() -> device.profileSyncUnit(owner).messages.drafts.addAttachment(draftId,
                 new InviteAttachment(invite)));
     }

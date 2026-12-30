@@ -4,7 +4,7 @@ syntax = "proto3";
 package com.github.ruediste.p2psync.proto;
 
 import "common.proto";
-import "folder.proto";
+import "shared_folder.proto";
 import "libp2p.proto";
 
 // The message object, part 0 of a message. Part 1 is the text, followed by a
@@ -30,8 +30,8 @@ message MessageProto {
 
 message MessageAttachmentProto {
   oneof content {
-    FileAttachmentProto file         = 1;
-    FolderInviteProto   folderInvite = 2;
+    FileAttachmentProto     file         = 1;
+    SharedFolderInviteProto folderInvite = 2;
   }
 }
 
@@ -44,10 +44,10 @@ message FileAttachmentProto {
 
 // Invites the recipient to a shared folder. The sender has added the recipient to the
 // members already
-message FolderInviteProto {
-  GuidProto       folderId = 1;
-  string          label    = 2; // the name the sender uses
-  FolderRoleProto role     = 3; // informational
+message SharedFolderInviteProto {
+  GuidProto             folderId = 1;
+  string                label    = 2; // the name the sender uses
+  SharedFolderRoleProto role     = 3; // informational
   // some of the members, from whose devices the folder can be joined
   repeated ProfileIdProto members = 4;
 }

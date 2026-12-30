@@ -56,13 +56,13 @@ import com.github.ruediste.p2psync.sync.TestSyncUnits;
  * Tests the file system by accessing a real mount using {@code java.nio}.
  * Skipped if FUSE is not available.
  */
-class FolderMountTest {
+class SharedFolderMountTest {
     @TempDir
     Path tempDir;
 
     private final List<Device> devices = new ArrayList<>();
     private Device device;
-    private FolderMountAppCtrl folderMount;
+    private SharedFolderMountAppCtrl folderMount;
     private ProfileId alice;
     private FullGuid folder;
     /** The folder within the mounted file system. */
@@ -72,9 +72,9 @@ class FolderMountTest {
     void setUp() {
         assumeTrue(FuseMount.unavailableReason().isEmpty(), () -> FuseMount.unavailableReason().get());
         device = start("device");
-        folderMount = new FolderMountAppCtrl(device);
+        folderMount = new SharedFolderMountAppCtrl(device);
         alice = device.createProfile("Alice");
-        folder = TestFolders.create(device, alice, "Documents");
+        folder = TestSharedFolders.create(device, alice, "Documents");
         mount();
     }
 
@@ -109,8 +109,8 @@ class FolderMountTest {
         return (SharedFolderSyncUnit) of.findAnyUnit(folder);
     }
 
-    private FolderEntry entry(String name) {
-        return device.read(() -> unit(device).files.lookup(FolderStore.ROOT, name));
+    private SharedFolderEntry entry(String name) {
+        return device.read(() -> unit(device).files.lookup(SharedFolderStore.ROOT, name));
     }
 
     private int operationCount() {
@@ -183,7 +183,7 @@ class FolderMountTest {
     void largeDirectoryIsListed() throws Exception {
         device.modify(() -> {
             for (int i = 0; i < 300; i++)
-                unit(device).files.createDirectory(alice, FolderStore.ROOT, "directory with a long name " + i);
+                unit(device).files.createDirectory(alice, SharedFolderStore.ROOT, "directory with a long name " + i);
         });
         assertEquals(300, new HashSet<>(names(root)).size());
         var inodes = inodes();
@@ -357,7 +357,7 @@ class FolderMountTest {
     @Tag("integration") // takes longer than a second
     void scatteredWritesUseSeveralOperations() throws Exception {
         Path file = Files.createFile(root.resolve("file"));
-        int count = FolderOperations.MAX_RANGES + 100;
+        int count = SharedFolderOperations.MAX_RANGES + 100;
         byte[] expected = new byte[(count - 1) * 10 + 1];
         int before = operationCount();
         try (var channel = FileChannel.open(file, StandardOpenOption.WRITE)) {
@@ -374,13 +374,13 @@ class FolderMountTest {
      * Takes part in a folder with two profiles of the device, one of them only reads it.
      * Verifies that both see it with the name they have given it, and that it can
      * be
-     * changed in the directory of the writer only.
+     * changed in the directory of the editor only.
      */
     @Test
     void readerCannotChange() throws Exception {
         var bob = device.createProfile("Bob");
         device.modify(() -> {
-            unit(device).setMember(alice, bob, FolderRole.READER);
+            unit(device).setMember(alice, bob, SharedFolderRole.VIEWER);
             device.profileSyncUnit(bob).folders.set(folder, "From Alice");
         });
         Files.writeString(root.resolve("file"), "content");
@@ -431,7 +431,7 @@ class FolderMountTest {
         var other = startOther();
         try (var channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
             assertEquals("one", read(channel));
-            other.modify(() -> TestFolders.write(unit(other), alice, id, 0L, List.of(new FileRange(0, 5)),
+            other.modify(() -> TestSharedFolders.write(unit(other), alice, id, 0L, List.of(new FileRange(0, 5)),
                     "three".getBytes()));
             sync(other, device);
             waitFor(() -> read(channel).equals("three"));
@@ -476,7 +476,7 @@ class FolderMountTest {
             });
             for (int i = 0; !editing.isDone(); i++) {
                 String name = "remote" + i;
-                other.modify(() -> TestFolders.createFile(unit(other), alice, FolderStore.ROOT, name,
+                other.modify(() -> TestSharedFolders.createFile(unit(other), alice, SharedFolderStore.ROOT, name,
                         random(1, 5000)));
                 sync(other, device);
                 sync(device, other);
@@ -487,8 +487,8 @@ class FolderMountTest {
             sync(other, device);
             sync(device, other);
         }
-        assertEquals(device.read(() -> TestFolders.describe(unit(device))),
-                other.read(() -> TestFolders.describe(unit(other))));
+        assertEquals(device.read(() -> TestSharedFolders.describe(unit(device))),
+                other.read(() -> TestSharedFolders.describe(unit(other))));
         for (int i = 280; i < 300; i++) {
             Path file = root.resolve(i % 7 == 0 ? "moved" + i : "local" + i % 20);
             assertArrayEquals(random(i, i * 100), Files.readAllBytes(file));
@@ -536,7 +536,7 @@ class FolderMountTest {
         Path directory = tempDir.resolve("crashed mount");
         var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"),
-                FolderMountTest.class.getName(), tempDir.resolve("crashed.db").toString(), directory.toString())
+                SharedFolderMountTest.class.getName(), tempDir.resolve("crashed.db").toString(), directory.toString())
                 .redirectError(ProcessBuilder.Redirect.DISCARD).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .start();
         try {
@@ -555,7 +555,7 @@ class FolderMountTest {
         var device = new Device();
         device.start(args[0]);
         device.createProfile("Bob");
-        new FolderMountAppCtrl(device).configure(Path.of(args[1]));
+        new SharedFolderMountAppCtrl(device).configure(Path.of(args[1]));
         Thread.sleep(60_000);
     }
 }

@@ -41,14 +41,14 @@ import com.github.ruediste.p2psync.ui.Theme;
  * Shows the files of a shared folder, one directory at a time, and allows
  * changing them. Not visible if no folder is shown. Must be used on the EDT.
  */
-final class FolderBrowser extends JPanel {
+final class SharedFolderBrowser extends JPanel {
     private static final int PAGE_SIZE = 200;
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT);
 
     private final ProfileActions actions;
     private final JLabel path = Theme.subheading("");
-    private final DefaultListModel<FolderEntry> entries = new DefaultListModel<>();
-    private final JList<FolderEntry> list = new JList<>(entries);
+    private final DefaultListModel<SharedFolderEntry> entries = new DefaultListModel<>();
+    private final JList<SharedFolderEntry> list = new JList<>(entries);
     private final JButton more = Theme.ghostButton("Show more");
     private final JButton up = Theme.secondaryButton("Up");
 
@@ -59,11 +59,11 @@ final class FolderBrowser extends JPanel {
     /** {@code null} if none is shown. */
     private FullGuid folder;
     private String label = "";
-    private FullGuid directory = FolderStore.ROOT;
+    private FullGuid directory = SharedFolderStore.ROOT;
     /** The number of entries to be shown. */
     private int limit = PAGE_SIZE;
 
-    FolderBrowser(ProfileActions actions) {
+    SharedFolderBrowser(ProfileActions actions) {
         super(new BorderLayout(0, 8));
         this.actions = actions;
         setOpaque(false);
@@ -80,8 +80,8 @@ final class FolderBrowser extends JPanel {
             public Component getListCellRendererComponent(JList<?> component, Object value, int index,
                     boolean selected, boolean focused) {
                 putClientProperty("html.disable", true);
-                return super.getListCellRendererComponent(component, describe((FolderEntry) value), index, selected,
-                        focused);
+                return super.getListCellRendererComponent(component, describe((SharedFolderEntry) value), index,
+                        selected, focused);
             }
         });
         list.addMouseListener(new MouseAdapter() {
@@ -104,8 +104,8 @@ final class FolderBrowser extends JPanel {
         // two rows, as there is not enough space in a small window
         top.add(left(ProfileActions.row(button(up, "folderUp", this::up),
                 button(Theme.secondaryButton("Open"), "openDirectory", this::open),
-                changing(button(Theme.secondaryButton("Import\u2026"), "importFiles", this::importFiles)),
-                button(Theme.secondaryButton("Export\u2026"), "exportFile", this::exportFile))));
+                changing(button(Theme.secondaryButton("Add files\u2026"), "addFiles", this::addFiles)),
+                button(Theme.secondaryButton("Save a copy\u2026"), "saveCopy", this::saveCopy))));
         top.add(Box.createVerticalStrut(8));
         top.add(left(ProfileActions.row(
                 changing(button(Theme.secondaryButton("New directory\u2026"), "newDirectory", this::createDirectory)),
@@ -132,7 +132,7 @@ final class FolderBrowser extends JPanel {
         return button;
     }
 
-    private static String describe(FolderEntry entry) {
+    private static String describe(SharedFolderEntry entry) {
         if (entry.directory())
             return entry.name() + "/";
         return entry.name() + "    " + Theme.size(entry.size()) + "    "
@@ -142,11 +142,11 @@ final class FolderBrowser extends JPanel {
     /** Shows the root directory of a folder. */
     void show(FullGuid folder) {
         this.folder = folder;
-        showDirectory(FolderStore.ROOT);
+        showDirectory(SharedFolderStore.ROOT);
     }
 
     /** @param folders those of the profile */
-    void refresh(ProfileId profile, List<FolderInfo> folders) {
+    void refresh(ProfileId profile, List<SharedFolderInfo> folders) {
         this.profile = profile;
         var info = folders.stream().filter(existing -> existing.id().equals(folder)
                 && existing.readable()).findFirst();
@@ -176,17 +176,19 @@ final class FolderBrowser extends JPanel {
                 return null;
             // could have been deleted by another device
             if (unit.files.get(directory) == null)
-                directory = FolderStore.ROOT;
+                directory = SharedFolderStore.ROOT;
             var names = new ArrayDeque<String>();
-            for (var current = unit.files.get(directory); !current.id().equals(FolderStore.ROOT); current = unit.files
-                    .get(current.parent()))
+            var current = unit.files.get(directory);
+            while (!current.id().equals(SharedFolderStore.ROOT)) {
                 names.addFirst(current.name());
+                current = unit.files.get(current.parent());
+            }
             path.setText(label + "/" + String.join("/", names));
             return unit.files.list(directory, -1, limit + 1);
         });
         if (shown == null)
             return;
-        up.setEnabled(!directory.equals(FolderStore.ROOT));
+        up.setEnabled(!directory.equals(SharedFolderStore.ROOT));
         more.setVisible(shown.size() > limit);
         var visible = shown.subList(0, Math.min(limit, shown.size()));
         if (Collections.list(entries.elements()).equals(visible))
@@ -207,7 +209,7 @@ final class FolderBrowser extends JPanel {
         var parent = actions.device.read(() -> {
             var unit = actions.device.findFolder(folder);
             var entry = unit == null ? null : unit.files.get(directory);
-            return entry == null ? FolderStore.ROOT : entry.parent();
+            return entry == null ? SharedFolderStore.ROOT : entry.parent();
         });
         showDirectory(parent);
     }
@@ -219,13 +221,13 @@ final class FolderBrowser extends JPanel {
     }
 
     /** The selected file or directory. Tells the user to select one if needed. */
-    private Optional<FolderEntry> selected() {
+    private Optional<SharedFolderEntry> selected() {
         if (list.getSelectedValue() == null)
             actions.status("Select a file or directory first");
         return Optional.ofNullable(list.getSelectedValue());
     }
 
-    private void change(String failure, Consumer<FolderStore> change) {
+    private void change(String failure, Consumer<SharedFolderStore> change) {
         FullGuid changed = folder;
         try {
             actions.device.modify(() -> {
@@ -275,39 +277,39 @@ final class FolderBrowser extends JPanel {
         });
     }
 
-    private void importFiles() {
+    private void addFiles() {
         var chooser = new JFileChooser();
-        chooser.setDialogTitle("Import files");
+        chooser.setDialogTitle("Add files");
         chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
         chooser.setMultiSelectionEnabled(true);
         if (chooser.showOpenDialog(actions.frame()) != JFileChooser.APPROVE_OPTION)
             return;
         var files = List.of(chooser.getSelectedFiles());
-        ProfileId importingProfile = profile;
+        ProfileId addingProfile = profile;
         FullGuid target = folder;
         FullGuid targetDirectory = directory;
-        runInBackground("Importing", "Could not import the files", () -> {
+        runInBackground("Adding files", "Could not add the files", () -> {
             for (var file : files)
-                actions.device.folders.importFile(importingProfile, target, targetDirectory, file.toPath());
-            return "Imported " + files.size() + (files.size() == 1 ? " file" : " files");
+                actions.device.folders.addFile(addingProfile, target, targetDirectory, file.toPath());
+            return "Added " + files.size() + (files.size() == 1 ? " file" : " files");
         });
     }
 
-    private void exportFile() {
+    private void saveCopy() {
         selected().ifPresent(entry -> {
             var chooser = new JFileChooser();
-            chooser.setDialogTitle("Export " + entry.name());
+            chooser.setDialogTitle("Save a copy of " + entry.name());
             chooser.setSelectedFile(new File(chooser.getCurrentDirectory(), entry.name()));
             if (chooser.showSaveDialog(actions.frame()) != JFileChooser.APPROVE_OPTION)
                 return;
             Path target = chooser.getSelectedFile().toPath();
             if (Files.exists(target) && JOptionPane.showConfirmDialog(actions.frame(), "Overwrite " + target + "?",
-                    "Export", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION)
+                    "Save a copy", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION)
                 return;
             FullGuid source = folder;
-            runInBackground("Exporting", "Could not export \"" + entry.name() + "\"", () -> {
-                actions.device.folders.exportFile(source, entry.id(), target);
-                return "Exported " + target;
+            runInBackground("Saving a copy", "Could not save a copy of \"" + entry.name() + "\"", () -> {
+                actions.device.folders.saveCopy(source, entry.id(), target);
+                return "Saved a copy to " + target;
             });
         });
     }

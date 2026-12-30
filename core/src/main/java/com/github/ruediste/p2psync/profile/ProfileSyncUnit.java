@@ -6,7 +6,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import com.github.ruediste.p2psync.contact.ContactStore;
-import com.github.ruediste.p2psync.folder.FolderListStore;
+import com.github.ruediste.p2psync.folder.SharedFolderListStore;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
@@ -55,7 +55,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     public final ContactStore contacts;
     public final MessageStore messages;
     /** The shared folders the owner takes part in. */
-    public final FolderListStore folders;
+    public final SharedFolderListStore folders;
 
     private final DataStorage storage;
 
@@ -69,7 +69,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         this.accessKey = Objects.requireNonNull(accessKey, "accessKey");
         contacts = new ContactStore(storage, this);
         messages = new MessageStore(storage, this);
-        folders = new FolderListStore(storage, this);
+        folders = new SharedFolderListStore(storage, this);
     }
 
     /**
@@ -274,7 +274,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
 
         final ContactStore.Slots contacts = new ContactStore.Slots(this);
         final MessageStore.Slots messages = new MessageStore.Slots(this);
-        final FolderListStore.Slots folders = new FolderListStore.Slots(this);
+        final SharedFolderListStore.Slots folders = new SharedFolderListStore.Slots(this);
 
         @Override
         public BlockType<StateBlock> getBlockType() {

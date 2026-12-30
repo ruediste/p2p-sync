@@ -10,8 +10,8 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.sync.DataPart;
 
 /** Helpers for tests with shared folders. */
-public final class TestFolders {
-    private TestFolders() {
+public final class TestSharedFolders {
+    private TestSharedFolders() {
     }
 
     /** Creates a folder and adds it to the list of the profile. */
@@ -45,7 +45,7 @@ public final class TestFolders {
     public static void write(SharedFolderSyncUnit unit, ProfileId profile, FullGuid file, Long truncateTo,
             List<FileRange> ranges, byte[] data) {
         unit.files.write(profile, file, truncateTo, ranges, pending(unit, data), describe(data),
-                FolderStore.nowNanos());
+                SharedFolderStore.nowNanos());
     }
 
     /**
@@ -53,9 +53,9 @@ public final class TestFolders {
      */
     public static String describe(SharedFolderSyncUnit unit) {
         var lines = new ArrayList<String>();
-        var root = unit.files.get(FolderStore.ROOT);
+        var root = unit.files.get(SharedFolderStore.ROOT);
         lines.add("root " + root.modificationNanos());
-        describe(unit, FolderStore.ROOT, lines);
+        describe(unit, SharedFolderStore.ROOT, lines);
         unit.members.profiles().stream().sorted().forEach(profile -> lines.add(profile + " "
                 + unit.members.role(profile)));
         return String.join("\n", lines);

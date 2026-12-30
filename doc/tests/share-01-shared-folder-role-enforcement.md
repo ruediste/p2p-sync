@@ -27,7 +27,7 @@ be changed, and that a removed member does not receive any further changes.
    echo Alice > $T/mount-a/alice/Team/notes.txt
    ```
 
-2. On Device A, click **Members** of the folder on the **Folders** page. Invite `bob` as **reader**.
+2. On Device A, click **Members** of the folder on the **Folders** page. Invite `bob` as **viewer**.
 
 3. On Device B, open the message on the **Messages** page and click **Accept**.
 
@@ -38,7 +38,7 @@ be changed, and that a removed member does not receive any further changes.
    echo Bob > $F/notes.txt; rm $F/notes.txt; touch $F/new.txt
    ```
 
-5. On Device A, change the role of `bob` to **writer**. Repeat the first command on Device B:
+5. On Device A, change the role of `bob` to **editor**. Repeat the first command on Device B:
 
    ```bash
    echo Bob > $F/notes.txt
@@ -47,10 +47,10 @@ be changed, and that a removed member does not receive any further changes.
 6. On Device A, remove `bob` from the folder. Change the file on Device A afterwards, and read it on
    Device B.
 
-7. Invite `bob` again as writer, and accept the invitation.
+7. Invite `bob` again as editor, and accept the invitation.
 
 8. Stop Device A. Create a file on Device B, and stop Device B. Start Device A, remove `bob`, and start
-   Device B. When Device B shows that the profile has been removed, invite `bob` again as writer.
+   Device B. When Device B shows that the profile has been removed, invite `bob` again as editor.
 
 9. On Device B, click **Replace copy…** of the folder on the **Folders** page, and confirm.
 

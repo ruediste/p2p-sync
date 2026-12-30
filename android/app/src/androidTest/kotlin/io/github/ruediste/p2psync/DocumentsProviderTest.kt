@@ -9,11 +9,11 @@ import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.github.ruediste.p2psync.folder.FolderStore
+import com.github.ruediste.p2psync.folder.SharedFolderStore
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
-import io.github.ruediste.p2psync.platform.FolderDocumentsProvider
-import io.github.ruediste.p2psync.platform.FolderDocumentsProvider.DocumentId
+import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider
+import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider.DocumentId
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -47,7 +47,7 @@ class DocumentsProviderTest {
             .adoptShellPermissionIdentity("android.permission.MANAGE_DOCUMENTS")
         profile = device.createProfile("Provider test")
         folder = device.folders.create(profile, "Documents")
-        root = uri(FolderStore.ROOT)
+        root = uri(SharedFolderStore.ROOT)
     }
 
     @After
@@ -57,8 +57,8 @@ class DocumentsProviderTest {
     }
 
     private fun uri(entry: FullGuid): Uri = DocumentsContract.buildDocumentUriUsingTree(
-        DocumentsContract.buildTreeDocumentUri(FolderDocumentsProvider.AUTHORITY,
-            DocumentId(profile, folder, FolderStore.ROOT).toString()), DocumentId(profile, folder, entry).toString())
+        DocumentsContract.buildTreeDocumentUri(SharedFolderDocumentsProvider.AUTHORITY,
+            DocumentId(profile, folder, SharedFolderStore.ROOT).toString()), DocumentId(profile, folder, entry).toString())
 
     private fun children(parent: Uri): Map<String, Long> {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(parent, DocumentsContract.getDocumentId(parent))
@@ -80,7 +80,7 @@ class DocumentsProviderTest {
     @Test
     fun folderIsRoot() {
         val titles = ArrayList<String>()
-        resolver.query(DocumentsContract.buildRootsUri(FolderDocumentsProvider.AUTHORITY),
+        resolver.query(DocumentsContract.buildRootsUri(SharedFolderDocumentsProvider.AUTHORITY),
             arrayOf(Root.COLUMN_TITLE, Root.COLUMN_SUMMARY), null, null, null)!!.use {
             while (it.moveToNext())
                 titles.add(it.getString(0) + "/" + it.getString(1))
@@ -146,11 +146,11 @@ class DocumentsProviderTest {
     /** Verifies that a profile without access cannot open a file. */
     @Test
     fun otherProfileIsRefused() {
-        val file = device.folders.importFile(profile, folder, FolderStore.ROOT, "secret.txt", false, 0,
+        val file = device.folders.addFile(profile, folder, SharedFolderStore.ROOT, "secret.txt", false, 0,
             ByteArrayInputStream(byteArrayOf(1)))
         val other = device.createProfile("Other")
         try {
-            val document = DocumentsContract.buildDocumentUri(FolderDocumentsProvider.AUTHORITY,
+            val document = DocumentsContract.buildDocumentUri(SharedFolderDocumentsProvider.AUTHORITY,
                 DocumentId(other, folder, file).toString())
             assertThrows(Exception::class.java) { resolver.openInputStream(document)!!.close() }
         } finally {

@@ -48,9 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import com.github.ruediste.p2psync.folder.FolderInfo
-import com.github.ruediste.p2psync.folder.FolderInvite
-import com.github.ruediste.p2psync.folder.FolderStore
+import com.github.ruediste.p2psync.folder.SharedFolderInfo
+import com.github.ruediste.p2psync.folder.SharedFolderInvite
+import com.github.ruediste.p2psync.folder.SharedFolderStore
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.Message
 import com.github.ruediste.p2psync.message.Message.Attachment
@@ -315,7 +315,7 @@ private fun SaveButton(profile: ProfileId, box: Mailbox, key: MessageKey, part: 
 private fun SaveToFolderButton(profile: ProfileId, box: Mailbox, key: MessageKey, file: FileAttachment) {
     val ui = LocalUi.current
     var choosing by remember { mutableStateOf(false) }
-    val folders by deviceValue(initial = emptyList<FolderInfo>()) { device.folders.list(profile).filter { it.writable() } }
+    val folders by deviceValue(initial = emptyList<SharedFolderInfo>()) { device.folders.list(profile).filter { it.writable() } }
     if (folders.isEmpty())
         return
     OutlinedButton(onClick = { choosing = true }) { Text(stringResource(R.string.save_to_folder)) }
@@ -327,7 +327,7 @@ private fun SaveToFolderButton(profile: ProfileId, box: Mailbox, key: MessageKey
                         ListItem({ Text(folder.label()) }, Modifier.clickable {
                             choosing = false
                             ui.run(R.string.save_failed, { ui.message(ui.text(R.string.saved, file.safeName())) }) {
-                                ui.device.folders.saveAttachment(profile, box.messageBox, key, file, folder.id(), FolderStore.ROOT)
+                                ui.device.folders.saveAttachment(profile, box.messageBox, key, file, folder.id(), SharedFolderStore.ROOT)
                             }
                         })
                     }
@@ -337,7 +337,7 @@ private fun SaveToFolderButton(profile: ProfileId, box: Mailbox, key: MessageKey
 }
 
 @Composable
-private fun Invite(profile: ProfileId, invite: FolderInvite, received: Boolean) {
+private fun Invite(profile: ProfileId, invite: SharedFolderInvite, received: Boolean) {
     val ui = LocalUi.current
     var confirm by remember { mutableStateOf(false) }
     val accepted by deviceValue(initial = true) { device.folders.isAccepted(profile, invite) }

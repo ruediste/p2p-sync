@@ -192,7 +192,7 @@ public class DraftsUiIT {
         ui.waitForText("status", "The message has been delivered");
         ui.waitForText("messageList", "with attachments");
         ui.select("messageList", "with attachments");
-        assertEquals(List.of("b.txt (2.9 KiB)", "Invitation to the folder \"join us\" as writer"),
+        assertEquals(List.of("b.txt (2.9 KiB)", "Invitation to the folder \"join us\" as editor"),
                 ui.texts("attachment"));
         ui.click("messages-drafts");
         assertEquals(List.of(), ui.items("messageList"));

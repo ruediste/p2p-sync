@@ -27,7 +27,7 @@ import com.github.ruediste.p2psync.identity.ProfileId;
  * Tests accessing files without mounting the folders, as done by Android: using
  * ids instead of paths, and streams instead of files.
  */
-class FolderAccessTest {
+class SharedFolderAccessTest {
     @TempDir
     Path tempDir;
     private Device device = new Device();
@@ -39,8 +39,8 @@ class FolderAccessTest {
     void setUp() throws Exception {
         device.start(tempDir.resolve("device.db").toString());
         alice = device.createProfile("Alice");
-        folder = TestFolders.create(device, alice, "Documents");
-        file = device.folders.importFile(alice, folder, FolderStore.ROOT, "a.txt", false, 1000,
+        folder = TestSharedFolders.create(device, alice, "Documents");
+        file = device.folders.addFile(alice, folder, SharedFolderStore.ROOT, "a.txt", false, 1000,
                 new ByteArrayInputStream(bytes("hello")));
     }
 
@@ -66,7 +66,7 @@ class FolderAccessTest {
     @Test
     void fileIsChangedById() throws Exception {
         assertEquals("hello", content());
-        var access = new FolderAccessAppCtrl(device);
+        var access = new SharedFolderAccessAppCtrl(device);
         long handle = access.files.open(alice, folder, file, true, false);
         access.opened();
         assertArrayEquals(bytes("ello"), access.files.read(handle, 1, 100));
@@ -89,7 +89,7 @@ class FolderAccessTest {
      */
     @Test
     void changesRemainVisibleWhileClosing() throws Exception {
-        var files = new FolderAccessAppCtrl(device).files;
+        var files = new SharedFolderAccessAppCtrl(device).files;
         var writer = CompletableFuture.runAsync(() -> {
             for (int size = 6; size <= 300; size++) {
                 long handle = files.open(alice, folder, file, true, false);
@@ -116,7 +116,7 @@ class FolderAccessTest {
      */
     @Test
     void openFilesAreRecordedWhenClosing() throws Exception {
-        var access = new FolderAccessAppCtrl(device);
+        var access = new SharedFolderAccessAppCtrl(device);
         long handle = access.files.open(alice, folder, file, true, false);
         access.files.write(handle, 0, ByteBuffer.wrap(bytes("J")));
         device.close();
@@ -128,11 +128,11 @@ class FolderAccessTest {
     /** Verifies that other profiles, directories and missing files are refused. */
     @Test
     void accessIsChecked() {
-        var files = new FolderAccessAppCtrl(device).files;
+        var files = new SharedFolderAccessAppCtrl(device).files;
         var bob = device.createProfile("Bob");
         assertThrows(VirtualFileSystemException.class, () -> files.open(bob, folder, file, false, false));
         assertThrows(VirtualFileSystemException.class,
-                () -> files.open(alice, folder, FolderStore.ROOT, false, false));
+                () -> files.open(alice, folder, SharedFolderStore.ROOT, false, false));
         device.modify(() -> device.findFolder(folder).files.delete(alice, file));
         assertThrows(VirtualFileSystemException.class, () -> files.open(alice, folder, file, false, false));
         assertTrue(!files.hasOpenFiles());

@@ -75,7 +75,7 @@
         </receiver>
 
         <provider
-            android:name=".platform.FolderDocumentsProvider"
+            android:name=".platform.SharedFolderDocumentsProvider"
             android:authorities="${applicationId}.documents"
             android:exported="true"
             android:grantUriPermissions="true"

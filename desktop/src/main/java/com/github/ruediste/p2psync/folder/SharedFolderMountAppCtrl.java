@@ -17,11 +17,11 @@ import com.github.ruediste.p2psync.fuse.FuseMount;
 
 /**
  * Mounts the shared folders of this device as a file system, if configured, see
- * {@link FolderFileSystem}. The state is protected by the lock of this object,
+ * {@link SharedFolderFileSystem}. The state is protected by the lock of this object,
  * which must not be requested while holding the device lock.
  */
-public final class FolderMountAppCtrl {
-    private static final Logger LOG = LoggerFactory.getLogger(FolderMountAppCtrl.class);
+public final class SharedFolderMountAppCtrl {
+    private static final Logger LOG = LoggerFactory.getLogger(SharedFolderMountAppCtrl.class);
     private static final Duration IDLE = Duration.ofSeconds(1);
 
     private final Device device;
@@ -29,7 +29,7 @@ public final class FolderMountAppCtrl {
     private final AtomicBoolean changed = new AtomicBoolean();
     private final Consumer<Device> changedListener = ignored -> changed.set(true);
 
-    private FolderFileSystem fileSystem;
+    private SharedFolderFileSystem fileSystem;
     /** {@code null} if not mounted. */
     private FuseMount mount;
     /** Why mounting failed, {@code null} if it did not. */
@@ -38,7 +38,7 @@ public final class FolderMountAppCtrl {
     private CountDownLatch unmounted;
 
     /** Unmounts the folders when the device is closed. */
-    public FolderMountAppCtrl(Device device) {
+    public SharedFolderMountAppCtrl(Device device) {
         this.device = device;
         device.closing.addListener(ignored -> stop());
     }
@@ -89,7 +89,7 @@ public final class FolderMountAppCtrl {
         var path = configuredPath();
         if (path.isEmpty() || mount != null)
             return;
-        fileSystem = new FolderFileSystem(device);
+        fileSystem = new SharedFolderFileSystem(device);
         try {
             mount = FuseMount.mount(path.get(), fileSystem);
         } catch (IOException | RuntimeException e) {
@@ -118,7 +118,7 @@ public final class FolderMountAppCtrl {
     }
 
     /** Regularly looks after the open files. */
-    private void run(CountDownLatch signal, FuseMount mount, FolderFileSystem fileSystem) {
+    private void run(CountDownLatch signal, FuseMount mount, SharedFolderFileSystem fileSystem) {
         try {
             while (!signal.await(IDLE.toMillis(), TimeUnit.MILLISECONDS)) {
                 try {

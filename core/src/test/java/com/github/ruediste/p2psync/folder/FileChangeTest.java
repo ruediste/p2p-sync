@@ -40,7 +40,8 @@ class FileChangeTest {
         device.start(tempDir.resolve("device.db").toString());
         alice = device.createProfile("Alice");
         folder = device.folders.create(alice, "folder");
-        file = device.modify(() -> TestFolders.createFile(unit(), alice, FolderStore.ROOT, "file", new byte[0]));
+        file = device.modify(() -> TestSharedFolders.createFile(unit(), alice, SharedFolderStore.ROOT, "file",
+                new byte[0]));
     }
 
     @AfterEach
@@ -141,9 +142,9 @@ class FileChangeTest {
     @Tag("integration") // takes longer than a second
     void numberOfRangesIsLimited() {
         var change = device.folders.newChange(folder);
-        for (int i = 0; i < FolderOperations.MAX_RANGES; i++)
+        for (int i = 0; i < SharedFolderOperations.MAX_RANGES; i++)
             change.write(2L * i, new byte[] { 1 });
-        long next = 2L * FolderOperations.MAX_RANGES;
+        long next = 2L * SharedFolderOperations.MAX_RANGES;
         assertFalse(change.canWrite(next));
         assertTrue(change.canWrite(next - 1)); // continues the last range
         change.record(alice, file);

@@ -7,8 +7,8 @@ import java.util.List;
 import java.util.Set;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.folder.FolderInvite;
-import com.github.ruediste.p2psync.folder.FolderRole;
+import com.github.ruediste.p2psync.folder.SharedFolderInvite;
+import com.github.ruediste.p2psync.folder.SharedFolderRole;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
@@ -26,7 +26,8 @@ public final class TestMessages {
     public static InviteAttachment invite(String label) {
         var profile = ProfileId.fromBytes(new byte[ProfileId.LENGTH]);
         return new InviteAttachment(
-                new FolderInvite(ProfileSyncUnit.syncUnitId(profile), label, FolderRole.WRITER, Set.of(profile)));
+                new SharedFolderInvite(ProfileSyncUnit.syncUnitId(profile), label, SharedFolderRole.EDITOR,
+                        Set.of(profile)));
     }
 
     public static Message send(Device device, ProfileId sender, ProfileId recipient, String text) {

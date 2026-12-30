@@ -24,40 +24,40 @@ import com.github.ruediste.p2psync.ui.Theme;
  * Manages the shared folders of the current profile: creates, renames and removes
  * them, and selects which are downloaded to this device. Shows how the
  * synchronization is going, and the files of a folder, see
- * {@link FolderBrowser}.
+ * {@link SharedFolderBrowser}.
  */
-public final class FoldersPage extends Page {
+public final class SharedFoldersPage extends Page {
     public static final String NAME = "folders";
 
     private static final int STATUS_INTERVAL_MILLIS = 500;
 
     private final ProfileActions actions;
-    private final FolderMountAppCtrl folderMount;
+    private final SharedFolderMountAppCtrl folderMount;
     private final JCheckBox onlySelected = new JCheckBox("Only download the selected folders to this device");
     private final JTextField newName = Theme.textField(24);
     private final JTextField mountPath = Theme.textField(32);
     private final JButton mount = Theme.secondaryButton("");
     private final JLabel mountStatus = Theme.muted("");
     private final JPanel foldersPanel = Theme.column();
-    private final FolderBrowser browser;
-    private final FolderMembersPanel membersPanel;
+    private final SharedFolderBrowser browser;
+    private final SharedFolderMembersPanel membersPanel;
     private final List<UnitStatusPanel> statusPanels = new ArrayList<>();
     private final Timer statusTimer = new Timer(STATUS_INTERVAL_MILLIS, event -> {
         if (isShowing())
             refreshStatus();
     });
     /** What is shown at the moment. */
-    private List<FolderInfo> shownFolders;
+    private List<SharedFolderInfo> shownFolders;
     private ProfileId shownProfile;
     private boolean shownOnlySelected;
 
-    public FoldersPage(ProfileActions actions, FolderMountAppCtrl folderMount) {
+    public SharedFoldersPage(ProfileActions actions, SharedFolderMountAppCtrl folderMount) {
         super(NAME, "Folders", "The shared folders of the current profile. Their files are the same on all devices "
                 + "of the profile on which they are downloaded.");
         this.actions = actions;
         this.folderMount = folderMount;
-        browser = new FolderBrowser(actions);
-        membersPanel = new FolderMembersPanel(actions);
+        browser = new SharedFolderBrowser(actions);
+        membersPanel = new SharedFolderMembersPanel(actions);
         onlySelected.setName("onlySelectedFolders");
         onlySelected.setFont(Theme.BODY);
         onlySelected.setOpaque(false);
@@ -152,7 +152,7 @@ public final class FoldersPage extends Page {
         }
     }
 
-    private void rename(FolderInfo folder) {
+    private void rename(SharedFolderInfo folder) {
         ProfileId profile = actions.currentProfile();
         Object name = JOptionPane.showInputDialog(actions.frame(), "Name of the folder", "Rename folder",
                 JOptionPane.PLAIN_MESSAGE, null, null, folder.label());
@@ -161,7 +161,7 @@ public final class FoldersPage extends Page {
                     () -> actions.device.folders.setLabel(profile, folder.id(), name.toString().strip()));
     }
 
-    private void remove(FolderInfo folder) {
+    private void remove(SharedFolderInfo folder) {
         ProfileId profile = actions.currentProfile();
         if (confirm("Remove the folder \"" + folder.label() + "\"?",
                 "The folder and its files are removed from <b>all devices</b> of this profile. If there are other<br>"
@@ -171,8 +171,8 @@ public final class FoldersPage extends Page {
             run("Could not remove the folder", () -> actions.device.folders.remove(profile, folder.id()));
     }
 
-    private void select(FolderInfo folder, boolean selected) {
-        if (!selected && folder.state() == FolderInfo.State.AVAILABLE && !folder.otherDevices()
+    private void select(SharedFolderInfo folder, boolean selected) {
+        if (!selected && folder.state() == SharedFolderInfo.State.AVAILABLE && !folder.otherDevices()
                 && !confirm("Remove the files of \"" + folder.label() + "\"?",
                         "No other device has this folder. <b>The files are lost.</b>", "Remove files")) {
             shownFolders = null; // restores the check box
@@ -193,7 +193,7 @@ public final class FoldersPage extends Page {
         if (actions.device.blockedBy() != null)
             return;
         ProfileId profile = actions.currentProfile();
-        List<FolderInfo> folders = profile == null ? List.of() : actions.device.folders.list(profile);
+        List<SharedFolderInfo> folders = profile == null ? List.of() : actions.device.folders.list(profile);
         browser.refresh(profile, folders);
         membersPanel.refresh(profile, folders);
         boolean selectable = actions.device.folders.isOnlySelected();
@@ -219,7 +219,7 @@ public final class FoldersPage extends Page {
         foldersPanel.repaint();
     }
 
-    private JPanel buildCard(int index, FolderInfo folder) {
+    private JPanel buildCard(int index, SharedFolderInfo folder) {
         Theme.RoundedPanel card = Theme.card();
         card.setName("folder-" + index);
         JLabel heading = Theme.subheading("");
@@ -238,7 +238,7 @@ public final class FoldersPage extends Page {
                     + "cannot be changed and are not synchronized.<br>";
             case REPLACEABLE -> "This device was removed from the folder, but can join again. Its copy contains "
                     + "changes no other device has received. They are lost when it is replaced with the current "
-                    + "files, so export what you need first.<br>";
+                    + "files, so save copies of what you need first.<br>";
             case JOINING, AVAILABLE -> "";
         });
         statusPanels.add(status);
@@ -263,7 +263,7 @@ public final class FoldersPage extends Page {
         JButton members = Theme
                 .secondaryButton(folder.members() > 1 ? "Members (" + folder.members() + ")" : "Share\u2026");
         members.setName("folderMembers-" + index);
-        members.setEnabled(folder.state() == FolderInfo.State.AVAILABLE);
+        members.setEnabled(folder.state() == SharedFolderInfo.State.AVAILABLE);
         members.addActionListener(event -> {
             membersPanel.show(folder.id());
             refresh();
@@ -275,7 +275,7 @@ public final class FoldersPage extends Page {
         remove.setName("removeFolder-" + index);
         remove.addActionListener(event -> remove(folder));
         card.add(ProfileActions.row(open, members, rename, remove));
-        if (folder.state() == FolderInfo.State.REPLACEABLE) {
+        if (folder.state() == SharedFolderInfo.State.REPLACEABLE) {
             JButton replace = Theme.secondaryButton("Replace copy\u2026");
             replace.setName("replaceCopy-" + index);
             replace.addActionListener(event -> replaceCopy(folder));
@@ -285,7 +285,7 @@ public final class FoldersPage extends Page {
         return card;
     }
 
-    private void replaceCopy(FolderInfo folder) {
+    private void replaceCopy(SharedFolderInfo folder) {
         if (ReplaceCopyDialog.confirm(actions.frame(), folder.label()))
             run("Could not replace the copy", () -> actions.device.folders.replaceCopy(folder.id()));
     }

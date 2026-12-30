@@ -14,7 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.DeviceState.LocalProfile;
-import com.github.ruediste.p2psync.folder.FolderService;
+import com.github.ruediste.p2psync.folder.SharedFolderService;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
 import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.FullGuid;
@@ -29,7 +29,7 @@ import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationsProto;
-import com.github.ruediste.p2psync.proto.Device.FolderSettingsProto;
+import com.github.ruediste.p2psync.proto.Device.SharedFolderSettingsProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.SaveArgs;
@@ -81,7 +81,7 @@ public class Device implements AutoCloseable {
     public final MessageService messages = new MessageService(this, partialMessages, messageReception);
 
     /** Managing the shared folders of the profiles. */
-    public final FolderService folders = new FolderService(this);
+    public final SharedFolderService folders = new SharedFolderService(this);
     /**
      * Triggered at the beginning of {@link #close()}, without holding the device
      * lock.
@@ -229,7 +229,7 @@ public class Device implements AutoCloseable {
     }
 
     /**
-     * Marks a profile as being removed, see {@link FolderService#startRemovingProfile}.
+     * Marks a profile as being removed, see {@link SharedFolderService#startRemovingProfile}.
      * Has to be called within {@link #modify(Supplier)}.
      *
      * @param onlyCopy whether no other device has the data of the profile
@@ -495,12 +495,12 @@ public class Device implements AutoCloseable {
     // ------------------------------------------------------------------
 
     /** Which folders are downloaded. */
-    public FolderSettingsProto folderSettings() {
+    public SharedFolderSettingsProto folderSettings() {
         return deviceState.deviceProfileConfigurations.getFolders();
     }
 
     /** Has to be called within {@link #modify(Supplier)}. */
-    public void setFolderSettings(FolderSettingsProto settings) {
+    public void setFolderSettings(SharedFolderSettingsProto settings) {
         updateProfileConfigurations(deviceState.deviceProfileConfigurations.toBuilder().setFolders(settings).build());
     }
 

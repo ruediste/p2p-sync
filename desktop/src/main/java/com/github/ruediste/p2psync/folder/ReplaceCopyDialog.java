@@ -8,7 +8,7 @@ import com.github.ruediste.p2psync.ui.Theme;
 
 /**
  * Asks whether the copy of a folder may be replaced, see
- * {@link FolderService#needsReplacementConfirmation}.
+ * {@link SharedFolderService#needsReplacementConfirmation}.
  */
 public final class ReplaceCopyDialog {
     private ReplaceCopyDialog() {
@@ -21,7 +21,7 @@ public final class ReplaceCopyDialog {
                 "<html><b>" + Theme.escape("Replace the copy of \"" + label + "\" on this device?") + "</b><br><br>"
                         + "It contains changes made on this device which no other device has received.<br>"
                         + "<b>They are lost</b> when the current files are downloaded. To keep them, cancel, and<br>"
-                        + "export the files on the folders page first.</html>",
+                        + "save copies of the files on the folders page first.</html>",
                 "Replace copy", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options,
                 options[1]) == 0;
     }

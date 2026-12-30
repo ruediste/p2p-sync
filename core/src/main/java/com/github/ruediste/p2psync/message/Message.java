@@ -7,7 +7,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Stream;
 
-import com.github.ruediste.p2psync.folder.FolderInvite;
+import com.github.ruediste.p2psync.folder.SharedFolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
@@ -43,7 +43,7 @@ public record Message(MessageKey key, ProfileId recipient, long sentAtMillis, Da
             return switch (proto.getContentCase()) {
                 case FILE -> new FileAttachment(proto.getFile().getName(), proto.getFile().getMediaType(),
                         DataPart.fromProto(proto.getFile().getContent()), part);
-                case FOLDERINVITE -> new InviteAttachment(FolderInvite.fromProto(proto.getFolderInvite()));
+                case FOLDERINVITE -> new InviteAttachment(SharedFolderInvite.fromProto(proto.getFolderInvite()));
                 default -> throw new IllegalArgumentException("Unknown attachment type");
             };
         }
@@ -90,7 +90,7 @@ public record Message(MessageKey key, ProfileId recipient, long sentAtMillis, Da
     }
 
     /** An invitation to a shared folder. */
-    public record InviteAttachment(FolderInvite invite) implements Attachment {
+    public record InviteAttachment(SharedFolderInvite invite) implements Attachment {
     }
 
     public Message {

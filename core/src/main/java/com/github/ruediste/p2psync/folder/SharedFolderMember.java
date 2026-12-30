@@ -11,5 +11,5 @@ import com.github.ruediste.p2psync.identity.ProfileId;
  *              empty
  *              if the member has not accepted the invitation yet
  */
-public record FolderMember(ProfileId profile, FolderRole role, List<String> devices) {
+public record SharedFolderMember(ProfileId profile, SharedFolderRole role, List<String> devices) {
 }

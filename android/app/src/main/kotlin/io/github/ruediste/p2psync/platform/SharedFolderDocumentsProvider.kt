@@ -19,9 +19,9 @@ import android.system.OsConstants
 import android.util.Log
 import android.webkit.MimeTypeMap
 import com.github.ruediste.p2psync.filesystem.VirtualFileSystemException
-import com.github.ruediste.p2psync.folder.FolderAccessAppCtrl
-import com.github.ruediste.p2psync.folder.FolderEntry
-import com.github.ruediste.p2psync.folder.FolderStore
+import com.github.ruediste.p2psync.folder.SharedFolderAccessAppCtrl
+import com.github.ruediste.p2psync.folder.SharedFolderEntry
+import com.github.ruediste.p2psync.folder.SharedFolderStore
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
@@ -44,7 +44,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Each folder of each profile is a root. The files are read and written directly, without copying
  * them.
  */
-class FolderDocumentsProvider : DocumentsProvider() {
+class SharedFolderDocumentsProvider : DocumentsProvider() {
     /** Consists of ids only, so it remains the same when a file is renamed or moved. */
     data class DocumentId(val profile: ProfileId, val folder: FullGuid, val entry: FullGuid) {
         override fun toString() = "${profile.hex()}:${folder.hex()}:${entry.hex()}"
@@ -77,7 +77,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
         }
     }
 
-    private fun entry(unit: SharedFolderSyncUnit, id: FullGuid): FolderEntry =
+    private fun entry(unit: SharedFolderSyncUnit, id: FullGuid): SharedFolderEntry =
         unit.files.get(id) ?: throw FileNotFoundException("The file does not exist anymore")
 
     // ---- queries ----
@@ -90,7 +90,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
         val free = device.databaseFile().toFile().usableSpace
         for (profile in device.localProfiles()) {
             for (folder in device.folders.list(profile.id()).filter { it.readable() }) {
-                val id = DocumentId(profile.id(), folder.id(), FolderStore.ROOT).toString()
+                val id = DocumentId(profile.id(), folder.id(), SharedFolderStore.ROOT).toString()
                 result.newRow()
                     .add(Root.COLUMN_ROOT_ID, id)
                     .add(Root.COLUMN_DOCUMENT_ID, id)
@@ -110,7 +110,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
         val id = DocumentId.parse(documentId)
         val result = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
         read(id) { unit ->
-            val label = if (id.entry == FolderStore.ROOT) rootLabel(id) else null
+            val label = if (id.entry == SharedFolderStore.ROOT) rootLabel(id) else null
             addRow(result, id, unit, entry(unit, id.entry), label)
         }
         return result
@@ -145,11 +145,11 @@ class FolderDocumentsProvider : DocumentsProvider() {
     }
 
     /** Has to be called while holding the device lock. */
-    private fun addRow(cursor: MatrixCursor, id: DocumentId, unit: SharedFolderSyncUnit, entry: FolderEntry, label: String?) {
+    private fun addRow(cursor: MatrixCursor, id: DocumentId, unit: SharedFolderSyncUnit, entry: SharedFolderEntry, label: String?) {
         // a file which was just closed by another app could not have been recorded yet
         val attributes = phone().folderAccess.files.attributes(id.profile, unit, entry)
         val writable = unit.canWrite(id.profile)
-        val isRoot = id.entry == FolderStore.ROOT
+        val isRoot = id.entry == SharedFolderStore.ROOT
         var flags = 0
         if (writable) {
             if (entry.directory())
@@ -180,7 +180,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
         val id = DocumentId.parse(documentId)
         parent.profile == id.profile && parent.folder == id.folder && read(id) { unit ->
             var current = entry(unit, id.entry)
-            while (current.id() != parent.entry && current.id() != FolderStore.ROOT)
+            while (current.id() != parent.entry && current.id() != SharedFolderStore.ROOT)
                 current = entry(unit, current.parent())
             current.id() == parent.entry
         }
@@ -286,7 +286,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
         }
     }
 
-    private class OpenDocument(private val access: FolderAccessAppCtrl, private val handle: Long,
+    private class OpenDocument(private val access: SharedFolderAccessAppCtrl, private val handle: Long,
         private val thread: HandlerThread) : ProxyFileDescriptorCallback() {
 
         private fun <T> io(name: String, block: () -> T): T = try {

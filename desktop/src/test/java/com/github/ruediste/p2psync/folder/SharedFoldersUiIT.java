@@ -38,7 +38,7 @@ import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
 /** Tests the folders page by operating the real window. */
 @Tag("integration")
-public class FoldersUiIT {
+public class SharedFoldersUiIT {
     @TempDir
     Path tempDir;
 
@@ -81,7 +81,7 @@ public class FoldersUiIT {
         }
     }
 
-    private List<FolderEntry> entries(FullGuid folder, FullGuid directory) {
+    private List<SharedFolderEntry> entries(FullGuid folder, FullGuid directory) {
         return device.read(() -> device.findFolder(folder).files.list(directory, -1, 100));
     }
 
@@ -106,10 +106,10 @@ public class FoldersUiIT {
         ui.waitForDialog("Name");
         ui.type("OptionPane.textField", "inner");
         ui.clickText("OK");
-        waitFor(() -> entries(folder, FolderStore.ROOT).size() == 1);
-        var directory = entries(folder, FolderStore.ROOT).getFirst();
+        waitFor(() -> entries(folder, SharedFolderStore.ROOT).size() == 1);
+        var directory = entries(folder, SharedFolderStore.ROOT).getFirst();
         Path file = Files.writeString(tempDir.resolve("file.txt"), "content");
-        device.folders.importFile(alice, folder, directory.id(), file);
+        device.folders.addFile(alice, folder, directory.id(), file);
         select(0);
         ui.click("openDirectory");
         ui.waitForText("folderPath", "Documents/inner");
@@ -208,29 +208,29 @@ public class FoldersUiIT {
      */
     @Test
     void membersAreManaged() throws Exception {
-        var folder = TestFolders.create(device, alice, "Documents");
+        var folder = TestSharedFolders.create(device, alice, "Documents");
         try (var other = new Device()) {
             var bob = connectProfile(other, "Bob");
             ui.click("folderMembers-0");
             ui.waitForText("member-0", "You");
             ui.select("inviteContact", "Bob");
-            ui.select("inviteRole", FolderRole.READER.label());
+            ui.select("inviteRole", SharedFolderRole.VIEWER.label());
             ui.click("inviteMember");
             ui.waitForText("memberDevices-1", "Has not accepted");
             waitFor(() -> other.read(() -> other.profileSyncUnit(bob).messages.unreadCount()) == 1);
             var message = other.read(() -> other.profileSyncUnit(bob).messages.inbox(null, 1)).getFirst().message();
             var invite = ((InviteAttachment) message.attachments().getFirst()).invite();
-            assertEquals(FolderRole.READER, invite.role());
+            assertEquals(SharedFolderRole.VIEWER, invite.role());
             other.folders.accept(bob, invite);
             ui.waitForText("memberDevices-1", "Devices: ");
 
-            ui.select("memberRole-1", FolderRole.WRITER.label());
+            ui.select("memberRole-1", SharedFolderRole.EDITOR.label());
             waitFor(() -> other.read(() -> other.findFolder(folder).canWrite(bob)));
             ui.click("removeMember-1");
             ui.waitForDialog("Remove Bob");
             ui.clickText("OK");
             waitFor(() -> ui.query("member-1").isEmpty());
-            waitFor(() -> other.folders.list(bob).getFirst().state() == FolderInfo.State.EXCLUDED);
+            waitFor(() -> other.folders.list(bob).getFirst().state() == SharedFolderInfo.State.EXCLUDED);
         }
     }
 
@@ -238,24 +238,24 @@ public class FoldersUiIT {
      * Another profile invites the one of the window. Verifies that the message shows
      * the invitation, and that the folder is available after accepting it. The
      * files
-     * cannot be changed as a reader.
+     * cannot be changed as a viewer.
      */
     @Test
     void invitationIsAccepted() throws Exception {
         try (var other = new Device()) {
             var bob = connectProfile(other, "Bob");
-            var folder = TestFolders.create(other, bob, "Holidays");
-            other.modify(() -> other.findFolder(folder).files.createDirectory(bob, FolderStore.ROOT, "Photos"));
-            other.folders.invite(bob, folder, alice, FolderRole.READER, "Have a look");
+            var folder = TestSharedFolders.create(other, bob, "Holidays");
+            other.modify(() -> other.findFolder(folder).files.createDirectory(bob, SharedFolderStore.ROOT, "Photos"));
+            other.folders.invite(bob, folder, alice, SharedFolderRole.VIEWER, "Have a look");
             ui.click("nav-messages");
             ui.waitForText("messageList", "Have a look");
             ui.select("messageList", "Have a look");
-            ui.waitForText("attachment", "Invitation to the folder \"Holidays\" as reader");
+            ui.waitForText("attachment", "Invitation to the folder \"Holidays\" as viewer");
             ui.click("acceptInvite");
             ui.waitForText("acceptInvite", "Accepted");
             ui.click("nav-folders");
             ui.waitForText("folderHeading-0", "Holidays");
-            waitFor(() -> device.folders.list(alice).getFirst().state() == FolderInfo.State.AVAILABLE);
+            waitFor(() -> device.folders.list(alice).getFirst().state() == SharedFolderInfo.State.AVAILABLE);
             ui.click("openFolder-0");
             waitFor(() -> fileList() != null && fileList().getModel().getSize() == 1);
             assertEquals(false, ui.query("newDirectory").getFirst().get("enabled"));
@@ -271,20 +271,21 @@ public class FoldersUiIT {
     void copyIsReplacedAfterConfirmation() throws Exception {
         try (var other = new Device()) {
             var bob = connectProfile(other, "Bob");
-            var folder = TestFolders.create(other, bob, "Holidays");
-            other.folders.invite(bob, folder, alice, FolderRole.WRITER, "First");
+            var folder = TestSharedFolders.create(other, bob, "Holidays");
+            other.folders.invite(bob, folder, alice, SharedFolderRole.EDITOR, "First");
             ui.click("nav-messages");
             ui.waitForText("messageList", "First");
             device.folders.accept(alice, invite(device, alice));
-            waitFor(() -> device.folders.list(alice).getFirst().state() == FolderInfo.State.AVAILABLE);
+            waitFor(() -> device.folders.list(alice).getFirst().state() == SharedFolderInfo.State.AVAILABLE);
             other.stopNetwork();
             device.stopNetwork();
-            device.modify(() -> device.findFolder(folder).files.createDirectory(alice, FolderStore.ROOT, "offline"));
+            device.modify(() -> device.findFolder(folder).files.createDirectory(alice, SharedFolderStore.ROOT,
+                    "offline"));
             other.folders.removeMember(bob, folder, alice);
             for (Device started : List.of(device, other))
                 started.startNetwork(NetworkConfig.loopback());
             device.network().peerFound(other.network().self());
-            waitFor(() -> device.folders.list(alice).getFirst().state() == FolderInfo.State.EXCLUDED
+            waitFor(() -> device.folders.list(alice).getFirst().state() == SharedFolderInfo.State.EXCLUDED
                     && device.folders.needsReplacementConfirmation(folder));
 
             ui.click("nav-messages");
@@ -294,23 +295,23 @@ public class FoldersUiIT {
             ui.clickText("Cancel");
             assertTrue(device.folders.needsReplacementConfirmation(folder));
 
-            other.folders.invite(bob, folder, alice, FolderRole.WRITER, "Second");
+            other.folders.invite(bob, folder, alice, SharedFolderRole.EDITOR, "Second");
             waitFor(() -> {
                 device.network().syncCtrl.syncNow();
-                return device.folders.list(alice).getFirst().state() == FolderInfo.State.REPLACEABLE;
+                return device.folders.list(alice).getFirst().state() == SharedFolderInfo.State.REPLACEABLE;
             });
             ui.click("nav-folders");
             ui.waitForText("folderSyncStatus-0", "can join again");
             ui.click("replaceCopy-0");
             ui.waitForDialog("Replace the copy of");
             ui.clickText("Replace copy");
-            waitFor(() -> device.folders.list(alice).getFirst().state() == FolderInfo.State.AVAILABLE);
-            assertEquals(List.of(), entries(folder, FolderStore.ROOT));
+            waitFor(() -> device.folders.list(alice).getFirst().state() == SharedFolderInfo.State.AVAILABLE);
+            assertEquals(List.of(), entries(folder, SharedFolderStore.ROOT));
             waitFor(() -> ui.query("replaceCopy-0").isEmpty());
         }
     }
 
-    private static FolderInvite invite(Device device, ProfileId profile) throws InterruptedException {
+    private static SharedFolderInvite invite(Device device, ProfileId profile) throws InterruptedException {
         waitFor(() -> !device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 1)).isEmpty());
         var message = device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 1)).getFirst().message();
         return ((InviteAttachment) message.attachments().getFirst()).invite();
@@ -323,7 +324,7 @@ public class FoldersUiIT {
     @Test
     void foldersAreMounted() throws Exception {
         assumeTrue(FuseMount.unavailableReason().isEmpty());
-        TestFolders.create(device, alice, "Documents");
+        TestSharedFolders.create(device, alice, "Documents");
         Path directory = tempDir.resolve("mount");
         ui.type("mountPath", directory.toString());
         ui.click("mountFolders");

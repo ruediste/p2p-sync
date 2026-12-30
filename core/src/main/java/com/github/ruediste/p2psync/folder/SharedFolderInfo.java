@@ -14,8 +14,8 @@ import com.github.ruediste.p2psync.identity.FullGuid;
  * @param writable     whether the profile can change the files on this device
  * @param members      the number of members, 0 if not known
  */
-public record FolderInfo(FullGuid id, String label, State state, boolean selected, boolean otherDevices,
-        FolderRole role, boolean writable, int members) {
+public record SharedFolderInfo(FullGuid id, String label, State state, boolean selected, boolean otherDevices,
+        SharedFolderRole role, boolean writable, int members) {
     public enum State {
         /** Only on other devices. */
         NOT_DOWNLOADED,
@@ -31,7 +31,7 @@ public record FolderInfo(FullGuid id, String label, State state, boolean selecte
          * Like {@link #EXCLUDED}, but the profile is a member again, or only this device has
          * been removed. The copy on this device contains changes nobody has received, so
          * the user has to agree before it is replaced, see
-         * {@link FolderService#replaceCopy}.
+         * {@link SharedFolderService#replaceCopy}.
          */
         REPLACEABLE,
         /** Is removed once another device has received the last changes. */

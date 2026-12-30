@@ -19,13 +19,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.github.ruediste.p2psync.folder.FolderStore
+import com.github.ruediste.p2psync.folder.SharedFolderStore
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.Message.FileAttachment
 import com.github.ruediste.p2psync.sync.SyncWindowRules
 import io.github.ruediste.p2psync.background.SyncScheduler
-import io.github.ruediste.p2psync.platform.FolderDocumentsProvider
-import io.github.ruediste.p2psync.platform.FolderDocumentsProvider.DocumentId
+import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider
+import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider.DocumentId
 import io.github.ruediste.p2psync.ui.MainActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -117,9 +117,9 @@ class AppTest {
     @Test
     fun sharedFileBecomesDraft() {
         val folder = device.folders.create(profile, "Source")
-        val file = device.folders.importFile(profile, folder, FolderStore.ROOT, "photo.jpg", false, 0,
+        val file = device.folders.addFile(profile, folder, SharedFolderStore.ROOT, "photo.jpg", false, 0,
             ByteArrayInputStream(ByteArray(300_000) { 5 }))
-        val uri: Uri = android.provider.DocumentsContract.buildDocumentUri(FolderDocumentsProvider.AUTHORITY,
+        val uri: Uri = android.provider.DocumentsContract.buildDocumentUri(SharedFolderDocumentsProvider.AUTHORITY,
             DocumentId(profile, folder, file).toString())
         launch(Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/jpeg")
             .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, "Look at this"))

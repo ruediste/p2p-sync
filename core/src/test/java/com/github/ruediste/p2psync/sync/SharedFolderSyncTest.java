@@ -22,9 +22,9 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.folder.FileRange;
-import com.github.ruediste.p2psync.folder.FolderStore;
+import com.github.ruediste.p2psync.folder.SharedFolderStore;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
-import com.github.ruediste.p2psync.folder.TestFolders;
+import com.github.ruediste.p2psync.folder.TestSharedFolders;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -39,7 +39,7 @@ import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.google.protobuf.ByteString;
 
 /** Tests synchronizing shared folders over the network. */
-class FolderSyncTest {
+class SharedFolderSyncTest {
     @TempDir
     Path tempDir;
 
@@ -77,7 +77,7 @@ class FolderSyncTest {
     private Device startFirst() {
         Device device = start("a");
         alice = device.createProfile("Alice");
-        folder = TestFolders.create(device, alice, "folder");
+        folder = TestSharedFolders.create(device, alice, "folder");
         return device;
     }
 
@@ -132,7 +132,8 @@ class FolderSyncTest {
     }
 
     private FullGuid createFile(Device device, String name, byte[] content) {
-        return device.modify(() -> TestFolders.createFile(unit(device), alice, FolderStore.ROOT, name, content));
+        return device.modify(() -> TestSharedFolders.createFile(unit(device), alice, SharedFolderStore.ROOT, name,
+                content));
     }
 
     private static byte[] random(int size) {
@@ -147,7 +148,7 @@ class FolderSyncTest {
     }
 
     private String describe(Device device) {
-        return device.read(() -> TestFolders.describe(unit(device)));
+        return device.read(() -> TestSharedFolders.describe(unit(device)));
     }
 
     /**
@@ -163,9 +164,9 @@ class FolderSyncTest {
         createFile(a, "large", random(12_000_000));
         var sparse = createFile(a, "sparse", random(100_000));
         a.modify(() -> {
-            TestFolders.write(unit(a), alice, sparse, 1L << 40, List.of(new FileRange(1L << 30, 5)), random(5));
+            TestSharedFolders.write(unit(a), alice, sparse, 1L << 40, List.of(new FileRange(1L << 30, 5)), random(5));
             // files which are read completely when comparing them
-            TestFolders.write(unit(a), alice, sparse, 5_000_000L, List.of(), new byte[0]);
+            TestSharedFolders.write(unit(a), alice, sparse, 5_000_000L, List.of(), new byte[0]);
         });
         a.modify(() -> unit(a).acknowledge(1));
         Device b = startSecond(a);
@@ -207,7 +208,7 @@ class FolderSyncTest {
         createContact(a, "contact");
         assertThrows(SyncService.TransferYieldedException.class, () -> retrieve(b, a, yieldAfter(3_000_000)));
         assertEquals(1, b.read(() -> b.profileSyncUnit(alice).contacts.list()).size());
-        assertEquals(0, b.read(() -> unit(b).files.list(FolderStore.ROOT, -1, 10)).size());
+        assertEquals(0, b.read(() -> unit(b).files.list(SharedFolderStore.ROOT, -1, 10)).size());
         var received = b.read(() -> unit(b).incompleteOperations());
         assertTrue(received.values().iterator().next().getOffset() >= 3_000_000);
         assertTrue(retrieve(b, a, () -> false));
@@ -229,9 +230,9 @@ class FolderSyncTest {
     void damagedSnapshotsAreNoticed() throws Exception {
         Device a = startFirst();
         a.modify(() -> {
-            var directory = unit(a).files.createDirectory(alice, FolderStore.ROOT, "directory");
-            TestFolders.createFile(unit(a), alice, directory, "file", random(100_000));
-            TestFolders.createFile(unit(a), alice, directory, "file", random(10));
+            var directory = unit(a).files.createDirectory(alice, SharedFolderStore.ROOT, "directory");
+            TestSharedFolders.createFile(unit(a), alice, directory, "file", random(100_000));
+            TestSharedFolders.createFile(unit(a), alice, directory, "file", random(10));
         });
         Device b = startSecond(a);
         var chunks = new ArrayList<SnapshotChunkProto>();
@@ -311,7 +312,7 @@ class FolderSyncTest {
                     .addAllClocks(AuthorClocksHelper.toProto(clocks)).build());
         }
         assertNull(b.read(() -> b.findAnyUnit(folder)));
-        assertEquals(1, a.read(() -> unit(a).files.list(FolderStore.ROOT, -1, 10)).size());
+        assertEquals(1, a.read(() -> unit(a).files.list(SharedFolderStore.ROOT, -1, 10)).size());
         assertEquals(1, a.read(() -> unit(a).participantStore.active()).size());
     }
 }

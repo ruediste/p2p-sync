@@ -8,7 +8,7 @@ import "unit.proto";
 
 // The operations of a SHARED_FOLDER sync unit. All times are in nanoseconds since
 // 1970-01-01, by the wall clock of the author.
-message FolderOperationProto {
+message SharedFolderOperationProto {
   oneof operation {
     // same field as in UnitOperationProto
     CommonOperationProto     common = 1;
@@ -17,8 +17,8 @@ message FolderOperationProto {
     FileModifyOperationProto modify = 4;
     FileMoveOperationProto   move   = 5;
     FileDeleteOperationProto delete = 6;
-    FolderMemberSetOperationProto    memberSet    = 7;
-    FolderMemberRemoveOperationProto memberRemove = 8;
+    SharedFolderMemberSetOperationProto    memberSet    = 7;
+    SharedFolderMemberRemoveOperationProto memberRemove = 8;
   }
 }
 
@@ -79,47 +79,47 @@ message FileDeleteOperationProto {
   int64     timeNanos = 2;
 }
 
-enum FolderRoleProto {
-  FOLDER_ROLE_UNSPECIFIED = 0;
-  READER                  = 1; // can read the files
-  WRITER                  = 2; // can also change files
+enum SharedFolderRoleProto {
+  SHARED_FOLDER_ROLE_UNSPECIFIED = 0;
+  VIEWER                  = 1; // can read the files
+  EDITOR                  = 2; // can also change files
   MANAGER                 = 3; // can also change the members
 }
 
 // Adds a member or changes the role. Only for managers. Has no effect if there would not
 // be a manager afterwards
-message FolderMemberSetOperationProto {
-  ProfileIdProto  profileId = 1;
-  FolderRoleProto role      = 2;
+message SharedFolderMemberSetOperationProto {
+  ProfileIdProto        profileId = 1;
+  SharedFolderRoleProto role      = 2;
 }
 
 // Removes a member. Only for managers, but everybody can leave. Has no effect if there
 // would not be a manager, or a device of another member, afterwards
-message FolderMemberRemoveOperationProto {
+message SharedFolderMemberRemoveOperationProto {
   ProfileIdProto profileId = 1;
 }
 
 // state entry: a member of a folder, by profile id
-message FolderMemberProto {
-  FolderRoleProto role = 1;
+message SharedFolderMemberProto {
+  SharedFolderRoleProto role = 1;
 }
 
 // The folders of a profile, part of the PROFILE sync unit
 
 // state entry: a folder the profile takes part in, by the id of its sync unit
-message FolderListEntryProto {
+message SharedFolderListEntryProto {
   string label = 1;
   // The members at the time of the invitation, from whose devices the folder can be joined
   repeated ProfileIdProto members = 2;
 }
 
-message FolderListSetOperationProto {
+message SharedFolderListSetOperationProto {
   GuidProto folderId = 1;
   string    label    = 2;
-  // see FolderListEntryProto, only when accepting an invitation
+  // see SharedFolderListEntryProto, only when accepting an invitation
   repeated ProfileIdProto members = 3;
 }
 
-message FolderListRemoveOperationProto {
+message SharedFolderListRemoveOperationProto {
   GuidProto folderId = 1;
 }

@@ -14,9 +14,9 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.MessageKey;
 import com.github.ruediste.p2psync.message.MessageStore;
-import com.github.ruediste.p2psync.proto.Folder.FolderMemberRemoveOperationProto;
-import com.github.ruediste.p2psync.proto.Folder.FolderMemberSetOperationProto;
-import com.github.ruediste.p2psync.proto.Folder.FolderOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberRemoveOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberSetOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.CommonOperationProto;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
@@ -39,16 +39,16 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * <p>
  * Several profiles of this device can take part in a folder. The operations contain
  * the profile which made the change, and are signed by this profile. They are only
- * applied if the profile has the necessary role, see {@link FolderRole}.
+ * applied if the profile has the necessary role, see {@link SharedFolderRole}.
  */
 public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFolderSyncUnit.StateBlock> {
     private static final int DATA_PART = 1;
 
-    public final FolderStore files;
-    public final FolderMemberStore members;
+    public final SharedFolderStore files;
+    public final SharedFolderMemberStore members;
 
     private final DataStorage storage;
-    private final FolderProfiles profiles;
+    private final SharedFolderProfiles profiles;
     /**
      * Data of local changes which is collected before recording the operation. Not
      * part of the replicated state, and discarded when the device is restarted.
@@ -56,12 +56,12 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     private final BlobPartMap<Long> pending;
 
     private SharedFolderSyncUnit(DataStorage storage, FullGuid id, ParticipantId participantId,
-            FolderProfiles profiles) {
+            SharedFolderProfiles profiles) {
         super(SyncUnitType.SHARED_FOLDER, storage, StateBlock.STATE_TYPE, id, participantId);
         this.storage = storage;
         this.profiles = profiles;
-        files = new FolderStore(storage, this);
-        members = new FolderMemberStore(storage);
+        files = new SharedFolderStore(storage, this);
+        members = new SharedFolderMemberStore(storage);
         pending = new BlobPartMap<>(storage, RootBlock.PENDING_CONFIG);
     }
 
@@ -85,7 +85,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
      * @param joining    whether the folder exists on other devices already
      * @param deviceName the name of this device shown to the user
      */
-    public static SharedFolderSyncUnit create(DataStorage storage, FullGuid id, FolderProfiles profiles,
+    public static SharedFolderSyncUnit create(DataStorage storage, FullGuid id, SharedFolderProfiles profiles,
             boolean joining, String deviceName) {
         var unit = new SharedFolderSyncUnit(storage, id, ParticipantId.generate(), profiles);
         if (!joining)
@@ -95,7 +95,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     }
 
     /** Loads a sync unit saved by {@link #save}. */
-    public static SharedFolderSyncUnit load(DataStorage storage, FullGuid id, FolderProfiles profiles,
+    public static SharedFolderSyncUnit load(DataStorage storage, FullGuid id, SharedFolderProfiles profiles,
             long rootBlockOffset) {
         var rootBlock = storage.readBlock(rootBlockOffset, RootBlock.TYPE);
         var unit = new SharedFolderSyncUnit(storage, id, participantId(rootBlock.common), profiles);
@@ -149,7 +149,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
 
     /** Devices can be changed by their own profiles and by managers. */
     private boolean canChange(ByteString device, ProfileId profile) {
-        return members.role(profile) == FolderRole.MANAGER
+        return members.role(profile) == SharedFolderRole.MANAGER
                 || participantProfiles(ParticipantId.fromBytes(device.toByteArray())).contains(profile);
     }
 
@@ -166,7 +166,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     /**
      * Whether operations of a profile of this device have an effect at the moment. It
      * can take a moment after the profile has added the folder to the list, see
-     * {@link FolderService#update()}.
+     * {@link SharedFolderService#update()}.
      */
     boolean isParticipating(ProfileId profile) {
         return canRecord() && participantProfiles(participantId).contains(profile);
@@ -183,11 +183,11 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
 
     /** Whether a profile of this device may add members and change their roles. */
     public boolean canManage(ProfileId profile) {
-        return isParticipating(profile) && members.role(profile) == FolderRole.MANAGER;
+        return isParticipating(profile) && members.role(profile) == SharedFolderRole.MANAGER;
     }
 
     /** Whether a profile of this device may do this. */
-    boolean canSetMember(ProfileId profile, ProfileId member, FolderRole role) {
+    boolean canSetMember(ProfileId profile, ProfileId member, SharedFolderRole role) {
         return isParticipating(profile) && members.canSet(profile, member, role);
     }
 
@@ -205,11 +205,11 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
      *
      * @throws IllegalArgumentException if the profile may not do this
      */
-    void setMember(ProfileId profile, ProfileId member, FolderRole role) {
+    void setMember(ProfileId profile, ProfileId member, SharedFolderRole role) {
         if (!canSetMember(profile, member, role))
             throw new IllegalArgumentException("Only a manager can change the members, and one has to remain");
         if (members.role(member) != role)
-            record(FolderOperations.setMember(member, role), profile, null);
+            record(SharedFolderOperations.setMember(member, role), profile, null);
     }
 
     /**
@@ -223,18 +223,18 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
         if (!canRemoveMember(profile, member))
             throw new IllegalArgumentException(
                     "Only a manager can remove other members, and a manager with a device has to remain");
-        record(FolderOperations.removeMember(member), profile, null);
+        record(SharedFolderOperations.removeMember(member), profile, null);
     }
 
-    private void applySetMember(ProfileId profile, FolderMemberSetOperationProto operation) {
+    private void applySetMember(ProfileId profile, SharedFolderMemberSetOperationProto operation) {
         var member = ProfileId.fromProto(operation.getProfileId());
-        var role = FolderRole.fromProto(operation.getRole());
+        var role = SharedFolderRole.fromProto(operation.getRole());
         if (members.canSet(profile, member, role))
             members.setRole(member, role);
     }
 
     private void applyRemoveMember(TimestampP2P timestamp, ProfileId profile,
-            FolderMemberRemoveOperationProto operation) {
+            SharedFolderMemberRemoveOperationProto operation) {
         var member = ProfileId.fromProto(operation.getProfileId());
         if (!members.canRemove(profile, member) || !hasOtherParticipantProfiles(member))
             return;
@@ -312,7 +312,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     // ------------------------------------------------------------------
 
     /** @param pending the data taken over, {@code null} if there is none */
-    void record(FolderOperationProto operation, ProfileId profile, Long pending) {
+    void record(SharedFolderOperationProto operation, ProfileId profile, Long pending) {
         if (pending == null)
             record(operation.toByteString(), profile);
         else {
@@ -324,7 +324,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     @Override
     protected List<DataPart> dataParts(ByteString data) {
         try {
-            return FolderOperations.dataParts(FolderOperationProto.parseFrom(data));
+            return SharedFolderOperations.dataParts(SharedFolderOperationProto.parseFrom(data));
         } catch (InvalidProtocolBufferException e) {
             throw new IllegalArgumentException("Malformed operation", e);
         }
@@ -336,7 +336,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
             // the signature only proves that the profile has made the change
             if (!participantProfiles(timestamp.participantId()).contains(profile))
                 return;
-            var operation = FolderOperationProto.parseFrom(data);
+            var operation = SharedFolderOperationProto.parseFrom(data);
             switch (operation.getOperationCase()) {
                 case MEMBERSET -> applySetMember(profile, operation.getMemberSet());
                 case MEMBERREMOVE -> applyRemoveMember(timestamp, profile, operation.getMemberRemove());
@@ -412,8 +412,8 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
         static final SlotBlockType<StateBlock> TYPE = new SlotBlockType<>(Area.DATA, false, StateBlock::new);
         static final StateType<StateBlock> STATE_TYPE = new StateType<>(TYPE);
 
-        final FolderMemberStore.Slots members = new FolderMemberStore.Slots(this);
-        final FolderStore.Slots files = new FolderStore.Slots(this);
+        final SharedFolderMemberStore.Slots members = new SharedFolderMemberStore.Slots(this);
+        final SharedFolderStore.Slots files = new SharedFolderStore.Slots(this);
 
         @Override
         public BlockType<StateBlock> getBlockType() {

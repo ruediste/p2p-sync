@@ -23,11 +23,11 @@ message DeviceConfigurationProto {
 
 message DeviceProfileConfigurationsProto {
   repeated DeviceProfileConfigurationProto configs = 1;
-  FolderSettingsProto                      folders = 2;
+  SharedFolderSettingsProto                folders = 2;
 }
 
 // Which shared folders are downloaded to this device
-message FolderSettingsProto {
+message SharedFolderSettingsProto {
   // Otherwise, all folders of the profiles are
   bool               onlySelected = 1;
   repeated GuidProto selected     = 2;

@@ -33,13 +33,13 @@ import com.github.ruediste.p2psync.sync.Participant;
  * with
  * the file system. The methods must not be called while holding the device lock.
  */
-public final class FolderService {
+public final class SharedFolderService {
     private static final int CHUNK_SIZE = 1024 * 1024;
 
     private final Device device;
     private final FileChange.MemoryLimit memoryLimit = new FileChange.MemoryLimit(64 * 1024 * 1024);
 
-    public FolderService(Device device) {
+    public SharedFolderService(Device device) {
         this.device = device;
     }
 
@@ -48,7 +48,7 @@ public final class FolderService {
     // ------------------------------------------------------------------
 
     /** All folders of a profile, also those which are not downloaded. */
-    public List<FolderInfo> list(ProfileId profile) {
+    public List<SharedFolderInfo> list(ProfileId profile) {
         return device.read(() -> {
             var profileUnit = device.findProfileSyncUnit(profile);
             return profileUnit == null ? List.of()
@@ -56,27 +56,27 @@ public final class FolderService {
         });
     }
 
-    private FolderInfo info(ProfileId profile, FolderListStore.Folder folder) {
+    private SharedFolderInfo info(ProfileId profile, SharedFolderListStore.Folder folder) {
         var unit = (SharedFolderSyncUnit) device.findAnyUnit(folder.id());
         var state = state(profile, unit);
-        boolean available = state == FolderInfo.State.AVAILABLE;
-        return new FolderInfo(folder.id(), folder.label(), state, isSelected(folder.id()),
+        boolean available = state == SharedFolderInfo.State.AVAILABLE;
+        return new SharedFolderInfo(folder.id(), folder.label(), state, isSelected(folder.id()),
                 available && unit.hasOtherParticipants(), available ? unit.members.role(profile) : null,
                 available && unit.canWrite(profile), available ? unit.members.profiles().size() : 0);
     }
 
     /** @param unit {@code null} if the folder is not on this device */
-    private static FolderInfo.State state(ProfileId profile, SharedFolderSyncUnit unit) {
+    private static SharedFolderInfo.State state(ProfileId profile, SharedFolderSyncUnit unit) {
         if (unit == null)
-            return FolderInfo.State.NOT_DOWNLOADED;
+            return SharedFolderInfo.State.NOT_DOWNLOADED;
         if (unit.isJoining())
-            return FolderInfo.State.JOINING;
+            return SharedFolderInfo.State.JOINING;
         if (unit.hasLeft())
-            return FolderInfo.State.LEAVING;
+            return SharedFolderInfo.State.LEAVING;
         if (unit.isAccessRestored() && unit.needsReplacementConfirmation())
-            return FolderInfo.State.REPLACEABLE;
-        return unit.isExcluded() || unit.members.role(profile) == null ? FolderInfo.State.EXCLUDED
-                : FolderInfo.State.AVAILABLE;
+            return SharedFolderInfo.State.REPLACEABLE;
+        return unit.isExcluded() || unit.members.role(profile) == null ? SharedFolderInfo.State.EXCLUDED
+                : SharedFolderInfo.State.AVAILABLE;
     }
 
     /**
@@ -97,7 +97,7 @@ public final class FolderService {
     }
 
     private static void checkLabel(String label) {
-        if (!FolderListStore.isValidLabel(label))
+        if (!SharedFolderListStore.isValidLabel(label))
             throw new IllegalArgumentException("The name must not be empty, too long, or contain a slash");
     }
 
@@ -141,7 +141,7 @@ public final class FolderService {
      * device or the
      * profile is not a member.
      */
-    public List<FolderMember> members(ProfileId profile, FullGuid folder) {
+    public List<SharedFolderMember> members(ProfileId profile, FullGuid folder) {
         return device.read(() -> {
             var unit = device.findFolder(folder);
             if (unit == null || unit.isExcluded() || unit.members.role(profile) == null)
@@ -150,7 +150,7 @@ public final class FolderService {
             return unit.members.profiles().stream()
                     .sorted(Comparator.comparing((ProfileId member) -> !member.equals(profile))
                             .thenComparing(Comparator.naturalOrder()))
-                    .map(member -> new FolderMember(member, unit.members.role(member),
+                    .map(member -> new SharedFolderMember(member, unit.members.role(member),
                             devices.stream().filter(other -> other.profiles().contains(member) && !other.removing())
                                     .map(Participant::name).toList()))
                     .toList();
@@ -168,7 +168,7 @@ public final class FolderService {
      *
      * @throws IllegalArgumentException if the profile may not do this
      */
-    public void invite(ProfileId profile, FullGuid folder, ProfileId invited, FolderRole role, String text) {
+    public void invite(ProfileId profile, FullGuid folder, ProfileId invited, SharedFolderRole role, String text) {
         var invite = device.modify(() -> {
             var unit = requireFolder(folder);
             var label = device.profileSyncUnit(profile).folders.get(folder).label();
@@ -179,8 +179,8 @@ public final class FolderService {
             // the sender is always contained
             var members = Stream.concat(Stream.of(profile), unit.members.profiles().stream()
                     .filter(member -> !member.equals(profile) && !member.equals(invited)).sorted())
-                    .limit(FolderInvite.MAX_MEMBERS).collect(Collectors.toSet());
-            return new FolderInvite(folder, label, unit.members.role(invited), members);
+                    .limit(SharedFolderInvite.MAX_MEMBERS).collect(Collectors.toSet());
+            return new SharedFolderInvite(folder, label, unit.members.role(invited), members);
         });
         var draft = device.drafts.create(profile, invited, text);
         device.drafts.addInvite(profile, draft, invite);
@@ -189,9 +189,10 @@ public final class FolderService {
     }
 
     /** Whether the folder is in the list of the profile, and still accessible. */
-    public boolean isAccepted(ProfileId profile, FolderInvite invite) {
+    public boolean isAccepted(ProfileId profile, SharedFolderInvite invite) {
         return list(profile).stream().anyMatch(folder -> folder.id().equals(invite.folder())
-                && folder.state() != FolderInfo.State.EXCLUDED && folder.state() != FolderInfo.State.REPLACEABLE);
+                && folder.state() != SharedFolderInfo.State.EXCLUDED
+                && folder.state() != SharedFolderInfo.State.REPLACEABLE);
     }
 
     /**
@@ -223,7 +224,7 @@ public final class FolderService {
      * Adds the folder to the list of the profile, and downloads it to this device. See
      * {@link #needsReplacementConfirmation}, which should be checked before.
      */
-    public void accept(ProfileId profile, FolderInvite invite) {
+    public void accept(ProfileId profile, SharedFolderInvite invite) {
         device.modify(() -> {
             var list = device.profileSyncUnit(profile).folders;
             var existing = list.get(invite.folder());
@@ -236,7 +237,7 @@ public final class FolderService {
     }
 
     /** @throws IllegalArgumentException if the profile may not do this */
-    public void setRole(ProfileId profile, FullGuid folder, ProfileId member, FolderRole role) {
+    public void setRole(ProfileId profile, FullGuid folder, ProfileId member, SharedFolderRole role) {
         device.modify(() -> {
             var unit = requireFolder(folder);
             if (unit.members.role(member) == null)
@@ -289,7 +290,7 @@ public final class FolderService {
     /**
      * Selects a folder to be downloaded or not. The files of a folder which is
      * deselected are removed once another device has received the last changes. They
-     * are lost if there is none, see {@link FolderInfo#otherDevices()}.
+     * are lost if there is none, see {@link SharedFolderInfo#otherDevices()}.
      *
      * @throws IllegalStateException if all folders are downloaded
      */
@@ -388,7 +389,7 @@ public final class FolderService {
             if (unit == null)
                 complete = false; // its folders are not known yet
             else
-                unit.folders.list().stream().map(FolderListStore.Folder::id).filter(this::isSelected)
+                unit.folders.list().stream().map(SharedFolderListStore.Folder::id).filter(this::isSelected)
                         .forEach(wanted::add);
         }
         for (FullGuid id : wanted) {
@@ -540,7 +541,7 @@ public final class FolderService {
      * @throws UncheckedIOException   if the file cannot be read
      * @throws NoSuchElementException if the directory does not exist
      */
-    public FullGuid importFile(ProfileId profile, FullGuid folder, FullGuid directory, Path path) {
+    public FullGuid addFile(ProfileId profile, FullGuid folder, FullGuid directory, Path path) {
         String name = path.getFileName().toString();
         try {
             if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -549,13 +550,13 @@ public final class FolderService {
                     for (Path child : children) {
                         if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
                                 || Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS))
-                            importFile(profile, folder, id, child);
+                            addFile(profile, folder, id, child);
                     }
                 }
                 return id;
             }
             try (InputStream in = Files.newInputStream(path)) {
-                return importFile(profile, folder, directory, name, Files.isExecutable(path),
+                return addFile(profile, folder, directory, name, Files.isExecutable(path),
                         Files.getLastModifiedTime(path).to(TimeUnit.NANOSECONDS), in);
             }
         } catch (IOException e) {
@@ -568,7 +569,7 @@ public final class FolderService {
      *
      * @throws NoSuchElementException if the directory does not exist
      */
-    public FullGuid importFile(ProfileId profile, FullGuid folder, FullGuid directory, String name, boolean executable,
+    public FullGuid addFile(ProfileId profile, FullGuid folder, FullGuid directory, String name, boolean executable,
             long modificationNanos, InputStream in) throws IOException {
         var change = newChange(folder);
         try {
@@ -608,7 +609,7 @@ public final class FolderService {
      * @throws UncheckedIOException   if it cannot be written
      * @throws NoSuchElementException if the file does not exist anymore
      */
-    public void exportFile(FullGuid folder, FullGuid id, Path path) {
+    public void saveCopy(FullGuid folder, FullGuid id, Path path) {
         var entry = device.read(() -> requireFolder(folder).files.require(id));
         try {
             if (entry.directory()) {
@@ -620,7 +621,7 @@ public final class FolderService {
                     if (children.isEmpty())
                         return;
                     for (var child : children)
-                        exportFile(folder, child.id(), path.resolve(child.name()));
+                        saveCopy(folder, child.id(), path.resolve(child.name()));
                     last = children.get(children.size() - 1).index();
                 }
             }

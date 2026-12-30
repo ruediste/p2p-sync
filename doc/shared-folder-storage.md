@@ -6,11 +6,11 @@ This document describes how users access the files, who may do what, how concurr
 
 ## Folders of a Profile
 
-Each profile has a list of folders. It is part of the [`PROFILE` sync unit](core-concepts.md#profile-syncunits), so all devices of the profile know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this profile (`FolderListStore`).
+Each profile has a list of folders. It is part of the [`PROFILE` sync unit](core-concepts.md#profile-syncunits), so all devices of the profile know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this profile (`SharedFolderListStore`).
 
 Not every device has to download all folders. A local setting of the device, which is not replicated, defines whether it downloads all folders of its profiles or only the selected ones. When changing from all to selected, those downloaded so far are selected, so nothing is removed. A folder created or accepted on a device is always selected there.
 
-The device compares the lists and the setting with the folders it has, and joins or [leaves](core-concepts.md#leaving) units accordingly (`FolderService.update`):
+The device compares the lists and the setting with the folders it has, and joins or [leaves](core-concepts.md#leaving) units accordingly (`SharedFolderService.update`):
 
 - If a folder is not selected anymore, the device leaves the unit. Its data is removed once another device has received the last changes. If no other device has the folder, the user is warned that the files are lost.
 - Removing a folder from the list also ends the membership of the profile. If there is no other member, the folder is deleted.
@@ -20,21 +20,21 @@ A device stores each folder once, also if several of its profiles are members.
 
 ## Members and Roles
 
-The members and their roles are part of the state of the folder (`FolderMemberStore`):
+The members and their roles are part of the state of the folder (`SharedFolderMemberStore`):
 
 | Role    | Read files | Change files | Change members |
 | ------- | ---------- | ------------ | -------------- |
-| Reader  | yes        |              |                |
-| Writer  | yes        | yes          |                |
+| Viewer  | yes        |              |                |
+| Editor  | yes        | yes          |                |
 | Manager | yes        | yes          | yes            |
 
 The profile which creates the folder is its first manager. The profile id is contained in the id of the sync unit, so every device knows it without trusting anybody. Everybody can end their own membership. There is always at least one manager: an operation removing the last one, or giving them another role, has no effect.
 
-Every member is technically able to author any operation. Therefore, each device checks the role of the profile when applying an operation, and ignores the operation if the role does not allow it. As all devices apply the operations in the same order, they arrive at the same result. The role at this position of the order counts: if a member loses the role of a writer, changes made concurrently can turn out to have no effect.
+Every member is technically able to author any operation. Therefore, each device checks the role of the profile when applying an operation, and ignores the operation if the role does not allow it. As all devices apply the operations in the same order, they arrive at the same result. The role at this position of the order counts: if a member loses the role of an editor, changes made concurrently can turn out to have no effect.
 
 ### Inviting
 
-A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `FolderInvite` attachment. It contains the id, the label and the role, and up to 20 members including the sender. After accepting the invitation, the folder is added to the list of the profile, and the devices of the profile join it.
+A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `SharedFolderInvite` attachment. It contains the id, the label and the role, and up to 20 members including the sender. After accepting the invitation, the folder is added to the list of the profile, and the devices of the profile join it.
 
 A device which joins does not know the members yet. It retrieves the folder from any device which proves to host one of the members listed in the invitation. Thus joining also works if the sender is offline. Other contacts are not asked, as they should not learn about the folder.
 
@@ -44,7 +44,7 @@ Removing a member removes the profile from all devices. Devices without any othe
 
 The files on the devices of the removed member cannot be taken away. They remain there and can be read, but not changed. The copy does not receive any further changes. Once all other devices have confirmed the removal, only the current state of the files is kept, without the operations.
 
-If the profile is invited again, the device joins again and replaces the copy with the current files. Changes nobody has received, usually because the device was offline when the profile was removed, are lost. Therefore, the user is asked first, either when accepting the invitation or on the folders page, and can export the files before. A copy without such changes is replaced without asking.
+If the profile is invited again, the device joins again and replaces the copy with the current files. Changes nobody has received, usually because the device was offline when the profile was removed, are lost. Therefore, the user is asked first, either when accepting the invitation or on the folders page, and can save copies of the files before. A copy without such changes is replaced without asking.
 
 The same applies if only the device has been removed, but not the profile, and if a device was offline during both the removal and the new invitation. The question is then shown on the folders page, see [Returning Devices](core-concepts.md#returning-devices).
 
@@ -58,11 +58,11 @@ Users access the files through a FUSE mount provided by the device, if enabled o
 - **No change detection.** All local changes pass through the mount and are recorded directly as operations. There is no need to watch or scan a directory.
 - **Random access.** Applications read and write arbitrary ranges of a file. A request only touches the affected blocks, and never loads the whole file into memory.
 - **Locking.** Handling a request acquires the device lock when accessing the device state (see [Device State Locking](core-concepts.md#device-state-locking)). It does not wait for the network.
-- **Errors.** If the device is blocked because of an error, requests return an I/O error. In the directory of a reader, changes are refused with "permission denied".
+- **Errors.** If the device is blocked because of an error, requests return an I/O error. In the directory of a viewer, changes are refused with "permission denied".
 
-The mount uses `libfuse3` directly, by the foreign function API of Java (`FuseMount` in the package `fuse`). No other library is needed. Java has to be started with `--enable-native-access=ALL-UNNAMED` to avoid a warning. This has only been tested on Linux with the x86-64 architecture. If FUSE is not available, files can still be imported and exported on the folders page. The remains of a mount after a crash are unmounted at the next start.
+The mount uses `libfuse3` directly, by the foreign function API of Java (`FuseMount` in the package `fuse`). No other library is needed. Java has to be started with `--enable-native-access=ALL-UNNAMED` to avoid a warning. This has only been tested on Linux with the x86-64 architecture. If FUSE is not available, files can still be added and saved on the folders page. The remains of a mount after a crash are unmounted at the next start.
 
-`FolderFileSystem` implements the file system, and `FolderMountAppCtrl` starts and stops it.
+`SharedFolderFileSystem` implements the file system, and `SharedFolderMountAppCtrl` starts and stops it.
 
 ### Writing
 
@@ -180,7 +180,7 @@ The `DIR_ITEM` finds an entry by its name. The offset consists of the first 32 b
 
 ### Operations
 
-The operations are stored in the operation list, see [Operation Storage and Synchronization](core-concepts.md#operation-storage-and-synchronization). Each one consists of a `FolderOperationProto`, optionally followed by a data part (see [Operation Parts](core-concepts.md#operation-parts)). They are defined in [folder.proto](../core/src/main/proto/folder.proto):
+The operations are stored in the operation list, see [Operation Storage and Synchronization](core-concepts.md#operation-storage-and-synchronization). Each one consists of a `SharedFolderOperationProto`, optionally followed by a data part (see [Operation Parts](core-concepts.md#operation-parts)). They are defined in [shared_folder.proto](../core/src/main/proto/shared_folder.proto):
 
 | Operation      | Effect                                                              | Data part                 |
 | -------------- | ------------------------------------------------------------------- | ------------------------- |
@@ -209,7 +209,7 @@ Measured in December 2026 with two devices on the same computer, connected by th
 
 | Case                                                         | Result                                            |
 | ------------------------------------------------------------ | ------------------------------------------------- |
-| Importing files of 1 GiB                                     | about 290 MB/s                                    |
+| Adding files of 1 GiB                                        | about 290 MB/s                                    |
 | Joining a folder with 6 GiB                                  | 53 s, about 120 MB/s                              |
 | Space for 6 GiB                                              | 6.2 GB on both devices                            |
 | Creating 100000 files of 2 KB, 50 per transaction            | 390 s                                             |
