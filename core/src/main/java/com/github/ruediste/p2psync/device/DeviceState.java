@@ -9,16 +9,18 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import com.github.ruediste.p2psync.folder.FolderUsers;
+import com.github.ruediste.p2psync.folder.FolderProfiles;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
 import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Device.DeviceConfigurationProto;
-import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto;
-import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationsProto;
+import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
+import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationsProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTree.NodeBlock;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
@@ -31,14 +33,12 @@ import com.github.ruediste.p2psync.storage.DataStorage.RootRefHandle;
 import com.github.ruediste.p2psync.sync.SaveArgs;
 import com.github.ruediste.p2psync.sync.SyncUnit;
 import com.github.ruediste.p2psync.sync.SyncUnitType;
-import com.github.ruediste.p2psync.user.DeviceUserConfigs;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 public class DeviceState {
 
-    public boolean deviceUserConfigurationsChanged;
-    public DeviceUserConfigurationsProto deviceUserConfigurations;
+    public boolean deviceProfileConfigurationsChanged;
+    public DeviceProfileConfigurationsProto deviceProfileConfigurations;
 
     /**
      * The device configuration. Never changes after the device database was created.
@@ -60,40 +60,41 @@ public class DeviceState {
     public Set<FullGuid> removedSyncUnits = new HashSet<>();
     public BTree<FullGuid, SyncUnitEntry> syncUnitTree;
 
-    /** A user of this device. */
-    public record LocalUser(UserId id, PrivKey key, DeviceUserConfigurationProto config) {
+    /** A profile of this device. */
+    public record LocalProfile(ProfileId id, PrivKey key, DeviceProfileConfigurationProto config) {
     }
 
     /**
-     * Derived from {@link #deviceUserConfigurations}, as this takes some time.
+     * Derived from {@link #deviceProfileConfigurations}, as this takes some time.
      * {@code null} if not known yet.
      */
-    private List<LocalUser> localUsers;
+    private List<LocalProfile> localProfiles;
 
     /** Passed to the folders. */
-    final FolderUsers folderUsers = new FolderUsers() {
+    final FolderProfiles folderProfiles = new FolderProfiles() {
         @Override
-        public PrivKey userKey(UserId user) {
-            return DeviceState.this.userKey(user);
+        public PrivKey accessKey(ProfileId profile) {
+            return DeviceState.this.accessKey(profile);
         }
 
         @Override
-        public Set<UserId> localUsers(FullGuid folderId) {
-            return DeviceState.this.localUsers().stream().map(LocalUser::id)
-                    .filter(user -> syncUnits.get(UserSyncUnit.syncUnitId(user)) instanceof UserSyncUnit unit
+        public Set<ProfileId> localProfiles(FullGuid folderId) {
+            return DeviceState.this.localProfiles().stream().map(LocalProfile::id)
+                    .filter(profile -> syncUnits.get(ProfileSyncUnit.syncUnitId(
+                            profile)) instanceof ProfileSyncUnit unit
                             && unit.folders.get(folderId) != null)
                     .collect(Collectors.toSet());
         }
 
         @Override
-        public Set<UserId> invitingMembers(FullGuid folderId) {
-            return localUsers(folderId).stream()
-                    .map(user -> (UserSyncUnit) syncUnits.get(UserSyncUnit.syncUnitId(user)))
+        public Set<ProfileId> invitingMembers(FullGuid folderId) {
+            return localProfiles(folderId).stream()
+                    .map(profile -> (ProfileSyncUnit) syncUnits.get(ProfileSyncUnit.syncUnitId(profile)))
                     .flatMap(unit -> unit.folders.get(folderId).members().stream()).collect(Collectors.toSet());
         }
     };
 
-    public RootRefHandle<?> deviceUserConfigurationsRef;
+    public RootRefHandle<?> deviceProfileConfigurationsRef;
     public RootRefHandle<NodeBlock> syncUnitMapRef;
     public RootRefHandle<?> deviceConfigurationRef;
     private DataStorage storage;
@@ -101,7 +102,7 @@ public class DeviceState {
     public DeviceState(DataStorage storage) {
         this.storage = storage;
         syncUnitTree = new BTree<>(storage, syncUnitTreeConfig, 0);
-        deviceUserConfigurationsRef = storage.getRootRefHandle(1, BlockChain.TYPE);
+        deviceProfileConfigurationsRef = storage.getRootRefHandle(1, BlockChain.TYPE);
         syncUnitMapRef = storage.getRootRefHandle(2, DeviceState.syncUnitTreeConfig.blockType);
         deviceConfigurationRef = storage.getRootRefHandle(3, BlockChain.TYPE);
     }
@@ -112,29 +113,29 @@ public class DeviceState {
      * before {@link #load()}; the storage commits the result. Must not commit.
      *
      * <p>
-     * A new device starts without users (the application asks to create or import
+     * A new device starts without profiles (the application asks to create or import
      * one) and without sync units, both represented by root offsets of 0. The device
      * key pair is generated here and never changes afterwards.
      */
     void initializeNewStorage() {
-        deviceUserConfigurationsRef.blockOffset = 0;
+        deviceProfileConfigurationsRef.blockOffset = 0;
         syncUnitMapRef.blockOffset = 0;
         var config = DeviceConfigurationProto.newBuilder()
-                .setKeyPair(DeviceUserConfigs.toProto(PrivKey.generate(KeyType.ED25519)))
+                .setKeyPair(DeviceProfileConfigs.toProto(PrivKey.generate(KeyType.ED25519)))
                 .build();
         deviceConfigurationRef.blockOffset = BlockChain.write(storage, config.toByteArray());
     }
 
     void load() {
         // Offset 0 stands for an empty configuration list, which serializes to no
-        // bytes. A fresh device has no users: the application asks to create a new
-        // user or to import one.
-        if (deviceUserConfigurationsRef.blockOffset == 0) {
-            deviceUserConfigurations = DeviceUserConfigurationsProto.getDefaultInstance();
+        // bytes. A fresh device has no profiles: the application asks to create a new
+        // profile or to import one.
+        if (deviceProfileConfigurationsRef.blockOffset == 0) {
+            deviceProfileConfigurations = DeviceProfileConfigurationsProto.getDefaultInstance();
         } else {
             try {
-                deviceUserConfigurations = DeviceUserConfigurationsProto.parseFrom(
-                        BlockChain.read(storage, deviceUserConfigurationsRef.blockOffset));
+                deviceProfileConfigurations = DeviceProfileConfigurationsProto.parseFrom(
+                        BlockChain.read(storage, deviceProfileConfigurationsRef.blockOffset));
             } catch (InvalidProtocolBufferException e) {
                 throw new UncheckedIOException(e);
             }
@@ -147,51 +148,52 @@ public class DeviceState {
         } catch (InvalidProtocolBufferException e) {
             throw new UncheckedIOException(e);
         }
-        devicePrivateKey = DeviceUserConfigs.privateKey(deviceConfiguration.getKeyPair());
+        devicePrivateKey = DeviceProfileConfigs.privateKey(deviceConfiguration.getKeyPair());
         deviceId = DeviceId.fromPublicKey(devicePrivateKey.publicKey());
 
         syncUnitTree.rootOffset = syncUnitMapRef.blockOffset;
         syncUnits.clear();
         removedSyncUnits.clear();
-        localUsersChanged();
+        localProfilesChanged();
         for (var entry : syncUnitTree) {
             switch (entry.value.type()) {
-                case USER -> {
-                    var owner = UserSyncUnit.owner(entry.key);
-                    var userKey = userKey(owner);
-                    if (userKey == null)
-                        throw new IllegalStateException("The device database contains the USER sync unit of user "
-                                + owner + ", which is not a user of this device");
+                case PROFILE -> {
+                    var owner = ProfileSyncUnit.owner(entry.key);
+                    var accessKey = accessKey(owner);
+                    if (accessKey == null)
+                        throw new IllegalStateException("The device database contains the PROFILE sync unit of profile "
+                                + owner + ", which is not a profile of this device");
                     syncUnits.put(entry.key,
-                            UserSyncUnit.load(storage, owner, userKey, entry.value.rootBlockOffset()));
+                            ProfileSyncUnit.load(storage, owner, accessKey, entry.value.rootBlockOffset()));
                 }
                 case SHARED_FOLDER -> syncUnits.put(entry.key,
-                        SharedFolderSyncUnit.load(storage, entry.key, folderUsers, entry.value.rootBlockOffset()));
+                        SharedFolderSyncUnit.load(storage, entry.key, folderProfiles, entry.value.rootBlockOffset()));
             }
         }
     }
 
     /**
-     * The private key of the given user, or {@code null} if this device has no such
-     * user.
+     * The access key of the given profile, or {@code null} if this device has no such
+     * profile.
      */
-    public PrivKey userKey(UserId userId) {
-        return localUsers().stream().filter(user -> user.id.equals(userId)).map(LocalUser::key).findFirst()
+    public PrivKey accessKey(ProfileId profileId) {
+        return localProfiles().stream().filter(profile -> profile.id.equals(profileId)).map(LocalProfile::key)
+                .findFirst()
                 .orElse(null);
     }
 
-    /** Has to be called when {@link #deviceUserConfigurations} changed. */
-    void localUsersChanged() {
-        localUsers = null;
+    /** Has to be called when {@link #deviceProfileConfigurations} changed. */
+    void localProfilesChanged() {
+        localProfiles = null;
     }
 
-    List<LocalUser> localUsers() {
-        if (localUsers == null)
-            localUsers = deviceUserConfigurations.getConfigsList().stream()
-                    .map(config -> new LocalUser(DeviceUserConfigs.userId(config),
-                            DeviceUserConfigs.privateKey(config.getKeyPair()), config))
+    List<LocalProfile> localProfiles() {
+        if (localProfiles == null)
+            localProfiles = deviceProfileConfigurations.getConfigsList().stream()
+                    .map(config -> new LocalProfile(DeviceProfileConfigs.profileId(config),
+                            DeviceProfileConfigs.privateKey(config.getAccessKey()), config))
                     .toList();
-        return localUsers;
+        return localProfiles;
     }
 
     /**
@@ -199,16 +201,16 @@ public class DeviceState {
      * {@link #save}.
      */
     boolean hasUnsavedChanges() {
-        return deviceUserConfigurationsChanged || !removedSyncUnits.isEmpty()
+        return deviceProfileConfigurationsChanged || !removedSyncUnits.isEmpty()
                 || syncUnits.values().stream().anyMatch(SyncUnit::hasUnsavedChanges);
     }
 
     public void save(SaveArgs args) {
-        // update user configs
-        if (deviceUserConfigurationsChanged) {
-            byte[] data = deviceUserConfigurations.toByteArray();
-            deviceUserConfigurationsRef.blockOffset = data.length == 0 ? 0 : BlockChain.write(storage, data);
-            deviceUserConfigurationsChanged = false;
+        // update profile configs
+        if (deviceProfileConfigurationsChanged) {
+            byte[] data = deviceProfileConfigurations.toByteArray();
+            deviceProfileConfigurationsRef.blockOffset = data.length == 0 ? 0 : BlockChain.write(storage, data);
+            deviceProfileConfigurationsChanged = false;
         }
 
         // save sync units
@@ -249,8 +251,8 @@ public class DeviceState {
                 @Override
                 public List<BlockRef> getReferencedBlocks(Object key, SyncUnitEntry value, DataStorage storage) {
                     switch (value.type) {
-                        case USER:
-                            return List.of(new BlockRef(value.rootBlockOffset, UserSyncUnit.rootBlockType()));
+                        case PROFILE:
+                            return List.of(new BlockRef(value.rootBlockOffset, ProfileSyncUnit.rootBlockType()));
                         case SHARED_FOLDER:
                             return List.of(
                                     new BlockRef(value.rootBlockOffset, SharedFolderSyncUnit.rootBlockType()));

@@ -14,7 +14,7 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
@@ -26,6 +26,7 @@ import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageDeliveryService;
 import com.github.ruediste.p2psync.message.MessageProtocol;
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
 import com.github.ruediste.p2psync.sync.JoinProtocol;
 import com.github.ruediste.p2psync.sync.JoinResponseService;
 import com.github.ruediste.p2psync.sync.JoinService;
@@ -36,7 +37,6 @@ import com.github.ruediste.p2psync.sync.SyncProtocol;
 import com.github.ruediste.p2psync.sync.SyncResponseService;
 import com.github.ruediste.p2psync.sync.SyncService;
 import com.github.ruediste.p2psync.sync.UnitChangedProtocol;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
  * The networking of a running device: the libp2p host, using the device key pair as
@@ -49,7 +49,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
     private static final long STOP_TIMEOUT_SECONDS = 10;
     private static final long CONNECT_TIMEOUT_SECONDS = 10;
 
-    public final UserProofProtocol userProofs;
+    public final ProfileProofProtocol profileProofs;
     public final MessageProtocol messageProtocol;
     /** Retrieving operations from other devices. */
     public final SyncService sync;
@@ -61,7 +61,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
     /** {@code null} if operations are not retrieved automatically. */
     private final LogMaintenanceAppCtrl logMaintenance;
     private final Device device;
-    private final Consumer<UserId> userImportedListener = this::userImported;
+    private final Consumer<ProfileId> profileImportedListener = this::profileImported;
     private final Consumer<Device> foldersChangedListener = ignored -> foldersChanged();
     private final Host host;
     private final boolean discoverPeers;
@@ -72,14 +72,15 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
     DeviceNetwork(Device device, PrivKey deviceKey, NetworkConfig config) {
         this.device = device;
         discoverPeers = config.discoverPeers();
-        userProofs = new UserProofProtocol(device);
-        messageProtocol = new MessageProtocol(device, device.messageReception, userProofs);
+        profileProofs = new ProfileProofProtocol(device);
+        messageProtocol = new MessageProtocol(device, device.messageReception, profileProofs);
         messageDelivery = new MessageDeliveryAppCtrl(device, device.messages, device.partialMessages,
-                new MessageDeliveryService(device, this, device.messageReception, userProofs, messageProtocol));
-        var syncProtocol = new SyncProtocol(new SyncResponseService(device), userProofs);
-        var joinProtocol = new JoinProtocol(new JoinResponseService(device), userProofs);
-        sync = new SyncService(device, userProofs, syncProtocol, new JoinService(device, userProofs, joinProtocol));
-        sync.merged.addListener(user -> messageDelivery.messagesMerged());
+                new MessageDeliveryService(device, this, device.messageReception, profileProofs, messageProtocol));
+        var syncProtocol = new SyncProtocol(new SyncResponseService(device), profileProofs);
+        var joinProtocol = new JoinProtocol(new JoinResponseService(device), profileProofs);
+        sync = new SyncService(device, profileProofs, syncProtocol, new JoinService(device, profileProofs,
+                joinProtocol));
+        sync.merged.addListener(profile -> messageDelivery.messagesMerged());
         if (config.syncInterval() == null) {
             syncCtrl = null;
             unitChangedProtocol = null;
@@ -88,13 +89,13 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
         } else {
             syncCtrl = new SyncAppCtrl(this, sync, config.syncInterval());
             unitChangedProtocol = new UnitChangedProtocol(syncCtrl);
-            syncNotification = new SyncNotificationAppCtrl(device, this, sync, userProofs, unitChangedProtocol);
+            syncNotification = new SyncNotificationAppCtrl(device, this, sync, profileProofs, unitChangedProtocol);
             logMaintenance = new LogMaintenanceAppCtrl(device, sync, config.logMaintenanceDelay());
         }
         var builder = new HostBuilder()
                 .privateKey(deviceKey)
                 .listenAddress(config.listenAddress())
-                .protocolHandler(userProofs)
+                .protocolHandler(profileProofs)
                 .protocolHandler(messageProtocol)
                 .protocolHandler(syncProtocol)
                 .protocolHandler(joinProtocol)
@@ -120,7 +121,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
                 syncNotification.start();
                 logMaintenance.start();
                 syncCtrl.start();
-                device.userImported.addListener(userImportedListener);
+                device.profileImported.addListener(profileImportedListener);
                 device.foldersChanged.addListener(foldersChangedListener);
             }
         } catch (RuntimeException e) {
@@ -143,13 +144,13 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
         if (previous == null || !Set.copyOf(previous.getAddresses()).equals(Set.copyOf(peer.getAddresses()))) {
             LOG.info("{} peer {} at {}", previous == null ? "Discovered" : "Updated addresses of", peer.getPeerId(),
                     peer.getAddresses());
-            userProofs.forgetNotHosted(peer.getPeerId());
+            profileProofs.forgetNotHosted(peer.getPeerId());
             peerAvailable(peer.getPeerId());
         }
     }
 
-    private void userImported(UserId user) {
-        syncCtrl.userImported(user);
+    private void profileImported(ProfileId profile) {
+        syncCtrl.profileImported(profile);
     }
 
     private void foldersChanged() {
@@ -219,7 +220,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
 
     @Override
     public void close() {
-        device.userImported.removeListener(userImportedListener);
+        device.profileImported.removeListener(profileImportedListener);
         device.foldersChanged.removeListener(foldersChangedListener);
         messageDelivery.stop();
         if (syncCtrl != null) {
@@ -234,7 +235,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
             LOG.warn("Could not stop the network cleanly", e);
         }
         messageProtocol.close();
-        userProofs.close();
+        profileProofs.close();
         messageDelivery.awaitStopped();
         if (syncCtrl != null) {
             unitChangedProtocol.close();

@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Sync.ParticipantRemovalProto;
 import com.github.ruediste.p2psync.proto.Unit.AcknowledgeOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.CommonOperationProto;
@@ -23,8 +23,8 @@ import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantLeaveOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantRemoveOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantRenameOperationProto;
-import com.github.ruediste.p2psync.proto.Unit.ParticipantUserAddOperationProto;
-import com.github.ruediste.p2psync.proto.Unit.ParticipantUserRemoveOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.ParticipantProfileAddOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.ParticipantProfileRemoveOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantStatusProto;
 import com.github.ruediste.p2psync.storage.BTree;
@@ -147,47 +147,47 @@ public final class ParticipantStore {
     }
 
     /**
-     * The users of a device who take part in the unit. If the device is not active
+     * The profiles of a device which take part in the unit. If the device is not active
      * anymore, the last ones.
      */
-    Set<UserId> users(ParticipantId id) {
+    Set<ProfileId> profiles(ParticipantId id) {
         ParticipantProto participant = entries.get(id);
-        return participant == null ? Set.of() : users(participant);
+        return participant == null ? Set.of() : profiles(participant);
     }
 
-    private static Set<UserId> users(ParticipantProto participant) {
-        return participant.getUsersList().stream().map(UserId::fromProto).collect(Collectors.toSet());
+    private static Set<ProfileId> profiles(ParticipantProto participant) {
+        return participant.getProfilesList().stream().map(ProfileId::fromProto).collect(Collectors.toSet());
     }
 
-    /** The users of the devices which are not active anymore. */
-    Set<UserId> usersOfInactive() {
-        var result = new HashSet<UserId>();
+    /** The profiles of the devices which are not active anymore. */
+    Set<ProfileId> profilesOfInactive() {
+        var result = new HashSet<ProfileId>();
         entries.forEach((id, participant) -> {
             if (!isActive(participant))
-                result.addAll(users(participant));
+                result.addAll(profiles(participant));
         });
         return result;
     }
 
-    /** The users of the devices which are being removed, or have left. */
-    Set<UserId> usersOfRemovingAndLeft() {
-        var result = new HashSet<UserId>();
+    /** The profiles of the devices which are being removed, or have left. */
+    Set<ProfileId> profilesOfRemovingAndLeft() {
+        var result = new HashSet<ProfileId>();
         entries.forEach((id, participant) -> {
             if (isRemoving(participant) || participant.getStatus() == ParticipantStatusProto.PARTICIPANT_LEFT)
-                result.addAll(users(participant));
+                result.addAll(profiles(participant));
         });
         return result;
     }
 
-    /** Whether there is an active device with another user. */
-    boolean hasOtherUsers(UserId user) {
+    /** Whether there is an active device with another profile. */
+    boolean hasOtherProfiles(ProfileId profile) {
         return active().stream()
-                .anyMatch(participant -> users(participant).stream().anyMatch(other -> !other.equals(user)));
+                .anyMatch(participant -> profiles(participant).stream().anyMatch(other -> !other.equals(profile)));
     }
 
-    /** The users of the devices being removed. */
-    Set<UserId> usersOfRemoving() {
-        return removing().stream().flatMap(participant -> users(participant).stream()).collect(Collectors.toSet());
+    /** The profiles of the devices being removed. */
+    Set<ProfileId> profilesOfRemoving() {
+        return removing().stream().flatMap(participant -> profiles(participant).stream()).collect(Collectors.toSet());
     }
 
     /** The participants being removed, see {@link #completeRemovals()}. */
@@ -248,7 +248,7 @@ public final class ParticipantStore {
         var result = new ArrayList<Participant>();
         entries.forEach((id, participant) -> {
             if (isApplied(participant))
-                result.add(new Participant(id, participant.getName(), users(participant), id.equals(self),
+                result.add(new Participant(id, participant.getName(), profiles(participant), id.equals(self),
                         isRemoving(participant),
                         participant.getAcknowledgedAtMillis(), !id.equals(self) && isMissingAcknowledgment(id)));
         });
@@ -299,7 +299,8 @@ public final class ParticipantStore {
             // all operations applied are contained in the snapshot
             return isValidName(participant.getName()) && participant.getLastClock() >= 0
                     && participant.getLastClock() <= clocks.getOrDefault(id, 0L)
-                    && isValidRemoval(participant) && hasValidUsers(participant) && switch (participant.getStatus()) {
+                    && isValidRemoval(participant) && hasValidProfiles(participant)
+                    && switch (participant.getStatus()) {
                         case PARTICIPANT_ACTIVE, PARTICIPANT_REMOVED, PARTICIPANT_LEFT, PARTICIPANT_REMOVING -> true;
                         default -> false;
                     };
@@ -308,9 +309,9 @@ public final class ParticipantStore {
                 key -> entries.contains(key.participant()) && entries.contains(key.author())));
     }
 
-    private static boolean hasValidUsers(ParticipantProto participant) {
+    private static boolean hasValidProfiles(ParticipantProto participant) {
         try {
-            return !users(participant).isEmpty();
+            return !profiles(participant).isEmpty();
         } catch (IllegalArgumentException e) {
             return false;
         }
@@ -342,26 +343,28 @@ public final class ParticipantStore {
     // ------------------------------------------------------------------
 
     /** @throws IllegalArgumentException if the name is too long */
-    static CommonOperationProto participantAddOperation(ParticipantId participant, String deviceName, UserId user) {
+    static CommonOperationProto participantAddOperation(ParticipantId participant, String deviceName,
+            ProfileId profile) {
         Objects.requireNonNull(deviceName, "deviceName");
         if (!isValidName(deviceName))
             throw new IllegalArgumentException("The device name is too long");
         return CommonOperationProto.newBuilder().setParticipantAdd(ParticipantAddOperationProto.newBuilder()
 
                 .setParticipantId(ByteString.copyFrom(participant.bytes())).setDeviceName(deviceName)
-                .setUserId(user.toProto()))
+                .setProfileId(profile.toProto()))
                 .build();
     }
 
-    static CommonOperationProto participantUserAddOperation() {
+    static CommonOperationProto participantProfileAddOperation() {
         return CommonOperationProto.newBuilder()
-                .setParticipantUserAdd(ParticipantUserAddOperationProto.getDefaultInstance())
+                .setParticipantProfileAdd(ParticipantProfileAddOperationProto.getDefaultInstance())
                 .build();
     }
 
-    static CommonOperationProto participantUserRemoveOperation(UserId user) {
+    static CommonOperationProto participantProfileRemoveOperation(ProfileId profile) {
         return CommonOperationProto.newBuilder()
-                .setParticipantUserRemove(ParticipantUserRemoveOperationProto.newBuilder().setUserId(user.toProto()))
+                .setParticipantProfileRemove(ParticipantProfileRemoveOperationProto.newBuilder()
+                        .setProfileId(profile.toProto()))
                 .build();
     }
 
@@ -429,12 +432,12 @@ public final class ParticipantStore {
      * Has to be called for each operation of the unit when it is applied. Malformed
      * operations have no effect.
      *
-     * @param user      who has signed the operation
+     * @param profile   the one which has signed the operation
      * @param operation {@code null} if it is an operation of the subclass of the
      *                  unit
      * @return false if the author is not active, so the operation has to be ignored
      */
-    boolean apply(TimestampP2P timestamp, UserId user, CommonOperationProto operation) {
+    boolean apply(TimestampP2P timestamp, ProfileId profile, CommonOperationProto operation) {
         ParticipantId author = timestamp.participantId();
         if (operation != null && operation.hasParticipantAdd())
             addParticipant(author, operation.getParticipantAdd());
@@ -458,53 +461,53 @@ public final class ParticipantStore {
             removeParticipant(timestamp, operation.getParticipantRemove());
         if (operation != null && operation.hasParticipantRename() && isActive(participant))
             renameParticipant(operation.getParticipantRename());
-        if (operation != null && operation.hasParticipantUserAdd() && isActive(participant))
-            addUser(author, user);
-        if (operation != null && operation.hasParticipantUserRemove() && isActive(participant))
-            removeUser(author, operation.getParticipantUserRemove());
+        if (operation != null && operation.hasParticipantProfileAdd() && isActive(participant))
+            addProfile(author, profile);
+        if (operation != null && operation.hasParticipantProfileRemove() && isActive(participant))
+            removeProfile(author, operation.getParticipantProfileRemove());
         if (operation != null)
             completeRemovals();
         return true;
     }
 
-    private void addUser(ParticipantId author, UserId user) {
+    private void addProfile(ParticipantId author, ProfileId profile) {
         ParticipantProto participant = entries.get(author);
-        if (isActive(participant) && !users(participant).contains(user))
-            entries.put(author, participant.toBuilder().addUsers(user.toProto()).build());
+        if (isActive(participant) && !profiles(participant).contains(profile))
+            entries.put(author, participant.toBuilder().addProfiles(profile.toProto()).build());
     }
 
-    private void removeUser(ParticipantId author, ParticipantUserRemoveOperationProto operation) {
+    private void removeProfile(ParticipantId author, ParticipantProfileRemoveOperationProto operation) {
         ParticipantProto participant = entries.get(author);
         try {
-            var user = UserId.fromProto(operation.getUserId());
-            if (isActive(participant) && participant.getUsersCount() > 1)
-                entries.put(author, withoutUser(participant, user));
+            var profile = ProfileId.fromProto(operation.getProfileId());
+            if (isActive(participant) && participant.getProfilesCount() > 1)
+                entries.put(author, withoutProfile(participant, profile));
         } catch (IllegalArgumentException e) {
             // malformed
         }
     }
 
-    private static ParticipantProto withoutUser(ParticipantProto participant, UserId user) {
-        return participant.toBuilder().clearUsers()
-                .addAllUsers(participant.getUsersList().stream()
-                        .filter(other -> !other.equals(user.toProto())).toList())
+    private static ParticipantProto withoutProfile(ParticipantProto participant, ProfileId profile) {
+        return participant.toBuilder().clearProfiles()
+                .addAllProfiles(participant.getProfilesList().stream()
+                        .filter(other -> !other.equals(profile.toProto())).toList())
                 .build();
     }
 
     /**
-     * Has to be called when applying an operation after which a user may not access
-     * the unit anymore. The devices of which this was the only user are removed. If
+     * Has to be called when applying an operation after which a profile may not access
+     * the unit anymore. The devices of which this was the only profile are removed. If
      * the operation has been authored by one of them, that device has left: it still
-     * passes on the operation. There must be an active device with another user, see
-     * {@link #hasOtherUsers}.
+     * passes on the operation. There must be an active device with another profile, see
+     * {@link #hasOtherProfiles}.
      */
-    void removeUser(TimestampP2P timestamp, UserId user) {
+    void removeProfile(TimestampP2P timestamp, ProfileId profile) {
         for (ParticipantId id : active()) {
             ParticipantProto participant = entries.get(id);
-            if (!users(participant).contains(user))
+            if (!profiles(participant).contains(profile))
                 continue;
-            if (participant.getUsersCount() > 1)
-                entries.put(id, withoutUser(participant, user));
+            if (participant.getProfilesCount() > 1)
+                entries.put(id, withoutProfile(participant, profile));
             else if (id.equals(timestamp.participantId()))
                 entries.put(id, participant.toBuilder().setStatus(ParticipantStatusProto.PARTICIPANT_LEFT).build());
             else
@@ -570,10 +573,10 @@ public final class ParticipantStore {
 
     private void addParticipant(ParticipantId author, ParticipantAddOperationProto operation) {
         ParticipantId added;
-        UserId user;
+        ProfileId profile;
         try {
             added = ParticipantId.fromBytes(operation.getParticipantId().toByteArray());
-            user = UserId.fromProto(operation.getUserId());
+            profile = ProfileId.fromProto(operation.getProfileId());
         } catch (IllegalArgumentException e) {
             return;
         }
@@ -585,7 +588,7 @@ public final class ParticipantStore {
                 || !first && !isApplied(entries.get(author)))
             return;
         entries.put(added, ParticipantProto.newBuilder().setStatus(ParticipantStatusProto.PARTICIPANT_ACTIVE)
-                .setName(operation.getDeviceName()).addUsers(user.toProto()).build());
+                .setName(operation.getDeviceName()).addProfiles(profile.toProto()).build());
     }
 
     private void acknowledge(TimestampP2P timestamp, AcknowledgeOperationProto operation) {

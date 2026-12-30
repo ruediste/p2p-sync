@@ -89,35 +89,35 @@ enum FolderRoleProto {
 // Adds a member or changes the role. Only for managers. Has no effect if there would not
 // be a manager afterwards
 message FolderMemberSetOperationProto {
-  UserIdProto     userId = 1;
-  FolderRoleProto role   = 2;
+  ProfileIdProto  profileId = 1;
+  FolderRoleProto role      = 2;
 }
 
 // Removes a member. Only for managers, but everybody can leave. Has no effect if there
 // would not be a manager, or a device of another member, afterwards
 message FolderMemberRemoveOperationProto {
-  UserIdProto userId = 1;
+  ProfileIdProto profileId = 1;
 }
 
-// state entry: a member of a folder, by user id
+// state entry: a member of a folder, by profile id
 message FolderMemberProto {
   FolderRoleProto role = 1;
 }
 
-// The folders of a user, part of the USER sync unit
+// The folders of a profile, part of the PROFILE sync unit
 
-// state entry: a folder the user takes part in, by the id of its sync unit
+// state entry: a folder the profile takes part in, by the id of its sync unit
 message FolderListEntryProto {
   string label = 1;
   // The members at the time of the invitation, from whose devices the folder can be joined
-  repeated UserIdProto members = 2;
+  repeated ProfileIdProto members = 2;
 }
 
 message FolderListSetOperationProto {
   GuidProto folderId = 1;
   string    label    = 2;
   // see FolderListEntryProto, only when accepting an invitation
-  repeated UserIdProto members = 3;
+  repeated ProfileIdProto members = 3;
 }
 
 message FolderListRemoveOperationProto {

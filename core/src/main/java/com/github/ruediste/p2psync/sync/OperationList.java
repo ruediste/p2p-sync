@@ -79,9 +79,9 @@ public final class OperationList implements Iterable<OperationList.Entry> {
     }
 
     /** Signs and adds an operation without data parts. */
-    public void append(TimestampP2P timestamp, ByteString data, PrivKey userKey) {
+    public void append(TimestampP2P timestamp, ByteString data, PrivKey accessKey) {
         checkNew(timestamp);
-        log.writeObject(timestamp, SignedOperations.sign(timestamp, data, userKey));
+        log.writeObject(timestamp, SignedOperations.sign(timestamp, data, accessKey));
     }
 
     /**
@@ -92,14 +92,14 @@ public final class OperationList implements Iterable<OperationList.Entry> {
      * @param parts  the data parts expected according to the operation
      * @throws IllegalArgumentException if the source does not have these parts
      */
-    public <S> void append(TimestampP2P timestamp, ByteString data, PrivKey userKey, BlobPartMap<S> source,
+    public <S> void append(TimestampP2P timestamp, ByteString data, PrivKey accessKey, BlobPartMap<S> source,
             S sourceKey, List<DataPart> parts) {
         checkNew(timestamp);
         if (!DataPart.areStored(parts, source, sourceKey))
             throw new IllegalArgumentException("The data parts do not match the operation");
         for (int part = 1; part <= parts.size(); part++)
             log.copyFrom(source, sourceKey, part, timestamp, part);
-        log.writeObject(timestamp, SignedOperations.sign(timestamp, data, userKey));
+        log.writeObject(timestamp, SignedOperations.sign(timestamp, data, accessKey));
     }
 
     private void checkNew(TimestampP2P timestamp) {

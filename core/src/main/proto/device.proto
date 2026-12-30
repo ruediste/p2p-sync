@@ -6,10 +6,10 @@ package com.github.ruediste.p2psync.proto;
 import "common.proto";
 import "libp2p.proto";
 
-message DeviceUserConfigurationProto {
-  KeyPairProto keyPair   = 1;
-  string       userLabel = 2;
-  // The user is removed once the data has been passed on to another device
+message DeviceProfileConfigurationProto {
+  KeyPairProto accessKey   = 1;
+  string       profileName = 2;
+  // The profile is removed once the data has been passed on to another device
   bool removing = 3;
   // No other device had the data when the removal was started
   bool onlyCopy = 4;
@@ -21,14 +21,14 @@ message DeviceConfigurationProto {
   KeyPairProto keyPair = 1;
 }
 
-message DeviceUserConfigurationsProto {
-  repeated DeviceUserConfigurationProto configs = 1;
-  FolderSettingsProto                   folders = 2;
+message DeviceProfileConfigurationsProto {
+  repeated DeviceProfileConfigurationProto configs = 1;
+  FolderSettingsProto                      folders = 2;
 }
 
 // Which shared folders are downloaded to this device
 message FolderSettingsProto {
-  // Otherwise, all folders of the users are
+  // Otherwise, all folders of the profiles are
   bool               onlySelected = 1;
   repeated GuidProto selected     = 2;
   // The directory at which the folders are mounted, empty if they are not

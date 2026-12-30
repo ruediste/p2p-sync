@@ -35,19 +35,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.github.ruediste.p2psync.identity.FullGuid
-import com.github.ruediste.p2psync.identity.UserId
-import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto
+import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.profile.DeviceProfileConfigs
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit
+import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit
 import com.github.ruediste.p2psync.sync.Participant
 import com.github.ruediste.p2psync.sync.SyncStatus
-import com.github.ruediste.p2psync.user.DeviceUserConfigs
-import com.github.ruediste.p2psync.user.UserSyncUnit
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.modifying
 import io.github.ruediste.p2psync.reading
 import java.io.IOException
 
-/** Shown until there is a user. */
+/** Shown until there is a profile. */
 @Composable
 fun SetupScreen() {
     val ui = LocalUi.current
@@ -55,45 +55,45 @@ fun SetupScreen() {
         ScrollColumn(padding) {
             Text(stringResource(R.string.welcome), style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
             Text(stringResource(R.string.welcome_text))
-            AddUser(first = true)
+            AddProfile(first = true)
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddUser(first: Boolean) {
+private fun AddProfile(first: Boolean) {
     val ui = LocalUi.current
     // explained by the welcome text
     val requestPermissions = permissionRequest()
     val added = { if (first) requestPermissions() }
-    var label by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null)
             ui.run(R.string.import_failed, added) {
                 val data = ui.app.contentResolver.openInputStream(uri)?.use { it.readNBytes(MAX_KEY_FILE_BYTES) }
                     ?: throw IOException(ui.text(R.string.file_unavailable))
-                val user = ui.device.importUserKeyPair(data)
-                ui.app.settings.currentUser = user
+                val profile = ui.device.importAccessKey(data)
+                ui.app.settings.currentProfile = profile
             }
     }
     var scanning by rememberSaveable { mutableStateOf(false) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) scanning = true else ui.message(ui.text(R.string.scan_not_permitted))
     }
-    Section(stringResource(R.string.create_user)) {
-        Muted(stringResource(R.string.create_user_text))
-        OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth().testTag("userLabel"),
+    Section(stringResource(R.string.create_profile)) {
+        Muted(stringResource(R.string.create_profile_text))
+        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().testTag("profileName"),
             label = { Text(stringResource(R.string.name)) }, singleLine = true)
-        Button(enabled = label.isNotBlank(), onClick = {
-            val name = label.trim()
-            ui.run(R.string.create_user_failed, { label = ""; added() }) {
-                ui.app.settings.currentUser = ui.device.createUser(name)
+        Button(enabled = name.isNotBlank(), onClick = {
+            val trimmed = name.trim()
+            ui.run(R.string.create_profile_failed, { name = ""; added() }) {
+                ui.app.settings.currentProfile = ui.device.createProfile(trimmed)
             }
-        }) { Text(stringResource(R.string.create_user)) }
+        }) { Text(stringResource(R.string.create_profile)) }
     }
-    Section(stringResource(R.string.import_user)) {
-        Muted(stringResource(R.string.import_user_text))
+    Section(stringResource(R.string.import_profile)) {
+        Muted(stringResource(R.string.import_profile_text))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (ui.app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
                 Button(onClick = { camera.launch(Manifest.permission.CAMERA) }) { Text(stringResource(R.string.scan_code)) }
@@ -101,10 +101,10 @@ private fun AddUser(first: Boolean) {
         }
     }
     if (scanning)
-        ScanUserDialog({ scanning = false }) { exported ->
+        ScanProfileDialog({ scanning = false }) { exported ->
             scanning = false
-            ui.run(R.string.import_failed, { ui.message(ui.text(R.string.user_imported)); added() }) {
-                ui.app.settings.currentUser = ui.device.importUserKeyPair(exported)
+            ui.run(R.string.import_failed, { ui.message(ui.text(R.string.profile_imported)); added() }) {
+                ui.app.settings.currentProfile = ui.device.importAccessKey(exported)
             }
         }
 }
@@ -113,22 +113,22 @@ private const val MAX_KEY_FILE_BYTES = 1024 * 1024
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun UsersScreen(padding: PaddingValues) {
+fun ProfilesScreen(padding: PaddingValues) {
     val ui = LocalUi.current
-    val users by deviceValue(initial = emptyList<DeviceUserConfigurationProto>()) { device.userConfigurations() }
-    val current by deviceValue<UserId?>(initial = null) { currentUser() }
+    val profiles by deviceValue(initial = emptyList<DeviceProfileConfigurationProto>()) { device.profileConfigurations() }
+    val current by deviceValue<ProfileId?>(initial = null) { currentProfile() }
     ScrollColumn(padding) {
-        for (config in users) {
-            val id = remember(config) { DeviceUserConfigs.userId(config) }
-            User(id, config, id == current)
+        for (config in profiles) {
+            val id = remember(config) { DeviceProfileConfigs.profileId(config) }
+            Profile(id, config, id == current)
         }
-        AddUser(first = false)
+        AddProfile(first = false)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun User(id: UserId, config: DeviceUserConfigurationProto, current: Boolean) {
+private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, current: Boolean) {
     val ui = LocalUi.current
     val name = displayName(ui, config)
     var dialog by rememberSaveable { mutableStateOf("") }
@@ -136,22 +136,22 @@ private fun User(id: UserId, config: DeviceUserConfigurationProto, current: Bool
         if (uri != null)
             ui.run(R.string.export_failed, { ui.message(ui.text(R.string.exported)) }) {
                 (ui.app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(ui.text(R.string.file_unavailable)))
-                    .use { it.write(ui.device.exportUserKeyPair(id)) }
+                    .use { it.write(ui.device.exportAccessKey(id)) }
             }
     }
     Section(name) {
         if (current)
-            Text(stringResource(R.string.current_user), color = androidx.compose.material3.MaterialTheme.colorScheme.primary)
+            Text(stringResource(R.string.current_profile), color = androidx.compose.material3.MaterialTheme.colorScheme.primary)
         SelectionContainer { Muted(id.hex()) }
         if (config.removing)
-            Text(stringResource(R.string.user_removing))
-        UnitStatus(UserSyncUnit.syncUnitId(id), R.string.unit_user)
+            Text(stringResource(R.string.profile_removing))
+        UnitStatus(ProfileSyncUnit.syncUnitId(id), R.string.unit_profile)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!current)
-                Button(onClick = { ui.app.settings.currentUser = id }) { Text(stringResource(R.string.select_user)) }
+                Button(onClick = { ui.app.settings.currentProfile = id }) { Text(stringResource(R.string.select_profile)) }
             OutlinedButton(onClick = {
                 ui.app.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText(ui.text(R.string.user_id), id.hex()))
+                    .setPrimaryClip(ClipData.newPlainText(ui.text(R.string.profile_id), id.hex()))
             }) { Text(stringResource(R.string.copy_id)) }
             OutlinedButton(onClick = { dialog = "rename" }) { Text(stringResource(R.string.rename)) }
             OutlinedButton(onClick = { dialog = "export" }) { Text(stringResource(R.string.export_key)) }
@@ -160,8 +160,8 @@ private fun User(id: UserId, config: DeviceUserConfigurationProto, current: Bool
     }
     val close = { dialog = "" }
     when (dialog) {
-        "rename" -> NameDialog(stringResource(R.string.rename), config.userLabel, close) {
-            ui.run(R.string.rename_failed) { ui.device.setUserLabel(id, it) }
+        "rename" -> NameDialog(stringResource(R.string.rename), config.profileName, close) {
+            ui.run(R.string.rename_failed) { ui.device.setProfileName(id, it) }
         }
         "export" -> AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.export_key)) },
             text = { Text(stringResource(R.string.export_warning)) },
@@ -173,15 +173,15 @@ private fun User(id: UserId, config: DeviceUserConfigurationProto, current: Bool
                 }) { Text(stringResource(R.string.save_file)) }
             },
             dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } })
-        "code" -> UserCodeDialog(id, name, close)
-        "remove" -> RemoveUserDialog(id, name, close)
+        "code" -> AccessKeyDialog(id, name, close)
+        "remove" -> RemoveProfileDialog(id, name, close)
     }
 }
 
 private class Removal(val otherDevices: Boolean, val reachable: Boolean, val onlyCopy: Boolean)
 
 @Composable
-private fun RemoveUserDialog(id: UserId, name: String, onDismiss: () -> Unit) {
+private fun RemoveProfileDialog(id: ProfileId, name: String, onDismiss: () -> Unit) {
     val ui = LocalUi.current
     val state by deviceValue<Removal?>(id, initial = null) {
         val network = device.network()
@@ -189,14 +189,14 @@ private fun RemoveUserDialog(id: UserId, name: String, onDismiss: () -> Unit) {
             device.folders.hasOnlyCopy(id))
     }
     val removal = state ?: return
-    val removeNow = { ui.run(R.string.remove_failed) { ui.device.removeUser(id) } }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.remove_user_title, name)) },
+    val removeNow = { ui.run(R.string.remove_failed) { ui.device.removeProfile(id) } }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.remove_profile_title, name)) },
         text = {
             Text(listOfNotNull(
                 stringResource(when {
-                    !removal.otherDevices -> R.string.remove_user_only
-                    removal.reachable -> R.string.remove_user_reachable
-                    else -> R.string.remove_user_unreachable
+                    !removal.otherDevices -> R.string.remove_profile_only
+                    removal.reachable -> R.string.remove_profile_reachable
+                    else -> R.string.remove_profile_unreachable
                 }),
                 if (removal.onlyCopy) stringResource(R.string.folders_lost) else null).joinToString("\n\n"))
         },
@@ -204,7 +204,7 @@ private fun RemoveUserDialog(id: UserId, name: String, onDismiss: () -> Unit) {
             if (removal.otherDevices)
                 TextButton(onClick = {
                     onDismiss()
-                    ui.run(R.string.remove_failed) { ui.device.folders.startRemovingUser(id) }
+                    ui.run(R.string.remove_failed) { ui.device.folders.startRemovingProfile(id) }
                 }) { Text(stringResource(if (removal.reachable) R.string.remove else R.string.wait)) }
             if (!removal.otherDevices || !removal.reachable)
                 TextButton(onClick = { onDismiss(); removeNow() }) {
@@ -224,7 +224,7 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
     val ui = LocalUi.current
     val typeName = stringResource(type)
     val state by deviceValue<UnitState?>(unitId, initial = null, poll = true) {
-        val user = currentUser()
+        val profile = currentProfile()
         // must not be read while holding the device lock
         val status = device.network()?.syncCtrl?.status(unitId)
         device.reading {
@@ -232,8 +232,8 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
             val devices = if (unit == null || unit.isJoining || unit.hasLeft() || unit.isExcluded) emptyList()
                 else unit.participants()
             UnitState(unit != null && unit.isJoining, devices,
-                devices.filter { !it.removing() && user != null &&
-                    unit!!.canChangeParticipant(it.id(), user) }.toSet(), status)
+                devices.filter { !it.removing() && profile != null &&
+                    unit!!.canChangeParticipant(it.id(), profile) }.toSet(), status)
         }
     }
     val current = state ?: return
@@ -273,12 +273,12 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
 private fun Device(unitId: FullGuid, device: Participant, changeable: Boolean, typeName: String) {
     val ui = LocalUi.current
     var dialog by remember { mutableStateOf("") }
-    fun change(failure: Int, action: (OperationBasedSyncUnit<*>, UserId) -> Unit) = ui.run(failure) {
-        val user = ui.currentUser() ?: return@run
+    fun change(failure: Int, action: (OperationBasedSyncUnit<*>, ProfileId) -> Unit) = ui.run(failure) {
+        val profile = ui.currentProfile() ?: return@run
         ui.device.modifying {
             val unit: OperationBasedSyncUnit<*>? = ui.device.findAnyUnit(unitId)
             require(unit != null && !unit.isJoining && !unit.hasLeft()) { ui.text(R.string.unit_unavailable) }
-            action(unit, user)
+            action(unit, profile)
         }
     }
     Text(if (device.local()) stringResource(R.string.this_device, device.name()) else device.name())
@@ -295,11 +295,11 @@ private fun Device(unitId: FullGuid, device: Participant, changeable: Boolean, t
     val close = { dialog = "" }
     when (dialog) {
         "rename" -> NameDialog(stringResource(R.string.rename), device.name(), close) { name ->
-            change(R.string.rename_failed) { unit, user -> unit.renameParticipant(device.id(), name, user) }
+            change(R.string.rename_failed) { unit, profile -> unit.renameParticipant(device.id(), name, profile) }
         }
         "remove" -> ConfirmDialog(stringResource(R.string.remove_device_title, device.name()),
             stringResource(R.string.remove_device_text, typeName), stringResource(R.string.remove), close) {
-            change(R.string.remove_failed) { unit, user -> unit.removeParticipant(device.id(), user) }
+            change(R.string.remove_failed) { unit, profile -> unit.removeParticipant(device.id(), profile) }
         }
     }
 }

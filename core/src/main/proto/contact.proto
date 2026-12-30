@@ -6,25 +6,25 @@ package com.github.ruediste.p2psync.proto;
 import "common.proto";
 
 message ContactProto {
-  optional UserIdProto userId    = 1;
-  string               firstName = 2;
-  string               lastName  = 3;
-  string               email     = 4;
-  string               phone     = 5;
-  string               notes     = 6;
+  optional ProfileIdProto profileId = 1;
+  string                  firstName = 2;
+  string                  lastName  = 3;
+  string                  email     = 4;
+  string                  phone     = 5;
+  string                  notes     = 6;
 }
 
 // Updates individual fields of a contact. Only the fields which are present
-// are changed. The user id is changed if hasUserId is set; it is cleared if
-// userId is absent or empty.
+// are changed. The profile id is changed if hasProfileId is set; it is cleared if
+// profileId is absent or empty.
 message ContactUpdateProto {
-  bool                 hasUserId = 1;
-  optional UserIdProto userId    = 2;
-  optional string      firstName = 3;
-  optional string      lastName  = 4;
-  optional string      email     = 5;
-  optional string      phone     = 6;
-  optional string      notes     = 7;
+  bool                    hasProfileId = 1;
+  optional ProfileIdProto profileId    = 2;
+  optional string         firstName    = 3;
+  optional string         lastName     = 4;
+  optional string         email        = 5;
+  optional string         phone        = 6;
+  optional string         notes        = 7;
 }
 
 message ContactCreateOperationProto{

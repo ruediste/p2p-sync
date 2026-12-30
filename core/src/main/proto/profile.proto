@@ -1,4 +1,4 @@
-// The USER sync unit and user proofs, see doc/core-concepts.md
+// The PROFILE sync unit and profile proofs, see doc/core-concepts.md
 syntax = "proto3";
 
 package com.github.ruediste.p2psync.proto;
@@ -11,7 +11,7 @@ import "libp2p.proto";
 import "message.proto";
 import "unit.proto";
 
-message UserSyncUnitOperationProto {
+message ProfileSyncUnitOperationProto {
   oneof operation {
     // same field as in UnitOperationProto
     CommonOperationProto                common                = 1;
@@ -33,22 +33,22 @@ message UserSyncUnitOperationProto {
   }
 }
 
-// protocol /p2p-sync/user-proof/1.0.0
+// protocol /p2p-sync/profile-proof/1.0.0
 
-// Asks the peer to prove that it hosts the given users
-message UserProofRequestProto {
-  bytes                nonce   = 1; // 32 random bytes, fresh for every request
-  repeated UserIdProto userIds = 2;
+// Asks the peer to prove that it hosts the given profiles
+message ProfileProofRequestProto {
+  bytes                   nonce      = 1; // 32 random bytes, fresh for every request
+  repeated ProfileIdProto profileIds = 2;
 }
 
-// Contains proofs only for the hosted users
-message UserProofResponseProto {
-  repeated UserProofProto proofs = 1;
+// Contains proofs only for the hosted profiles
+message ProfileProofResponseProto {
+  repeated ProfileProofProto proofs = 1;
 }
 
-message UserProofProto {
-  UserPublicKeyProto userPublicKey = 1;
-  // over "p2p-sync:user-proof:v1:" || channelBinding || verifierDeviceId ||
-  // proverDeviceId || nonce || userId
+message ProfileProofProto {
+  ProfilePublicKeyProto profilePublicKey = 1;
+  // over "p2p-sync:profile-proof:v1:" || channelBinding || verifierDeviceId ||
+  // proverDeviceId || nonce || profileId
   SignatureProto signature = 2;
 }

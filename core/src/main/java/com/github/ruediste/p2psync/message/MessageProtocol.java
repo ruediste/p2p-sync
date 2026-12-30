@@ -13,12 +13,12 @@ import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.DeliveryResponseProto;
 import com.github.ruediste.p2psync.proto.Message.MessageChunkProto;
 import com.github.ruediste.p2psync.proto.Message.MessageOfferProto;
 import com.github.ruediste.p2psync.proto.Message.MessagePositionProto;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.util.AppThreads;
 
 /**
@@ -39,13 +39,13 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
 
     private final Device device;
     private final MessageReceptionService reception;
-    private final UserProofProtocol userProofs;
+    private final ProfileProofProtocol profileProofs;
     private final ExecutorService executor = AppThreads.newExecutor();
 
-    public MessageProtocol(Device device, MessageReceptionService reception, UserProofProtocol userProofs) {
+    public MessageProtocol(Device device, MessageReceptionService reception, ProfileProofProtocol profileProofs) {
         this.device = device;
         this.reception = reception;
-        this.userProofs = userProofs;
+        this.profileProofs = profileProofs;
     }
 
     @Override
@@ -73,13 +73,13 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
      *
      * @throws IllegalStateException            if the recipient has not been proven
      *                                          on this connection using
-     *                                          {@link UserProofProtocol#hostedUsers}.
+     *                                          {@link ProfileProofProtocol#hostedProfiles}.
      *                                          Nothing is sent in this case.
      * @throws java.util.NoSuchElementException if the message has been deleted
      */
     public Outcome deliver(Connection connection, Message message) {
-        if (!userProofs.isProven(connection, message.recipient()))
-            throw new IllegalStateException("The peer has not proven that it hosts user " + message.recipient());
+        if (!profileProofs.isProven(connection, message.recipient()))
+            throw new IllegalStateException("The peer has not proven that it hosts profile " + message.recipient());
         // Closing the connection wakes this thread, whatever it is waiting for
         try (var watchdog = new TransferWatchdog(connection::close);
                 P2PStream stream = connection.muxerSession().createStream(this)) {
@@ -142,7 +142,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
     }
 
     private <T> T read(Message message, Function<MessageStore, T> reader) {
-        return device.read(() -> reader.apply(device.userSyncUnit(message.sender()).messages));
+        return device.read(() -> reader.apply(device.profileSyncUnit(message.sender()).messages));
     }
 
     private Outcome outcome(Connection connection, Message message, DeliveryResponseProto response) {
@@ -157,7 +157,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
             return new Outcome(null, "The receipt of the recipient is not valid");
         }
         if (response.getRejected() == DeliveryRejectionProto.NOT_HOSTED)
-            userProofs.forgetProof(connection, message.recipient());
+            profileProofs.forgetProof(connection, message.recipient());
         return new Outcome(null, switch (response.getRejected()) {
             case NOT_HOSTED -> "The device does not host the recipient anymore";
             case UNIT_UNAVAILABLE -> "The data of the recipient is not available on the device yet";

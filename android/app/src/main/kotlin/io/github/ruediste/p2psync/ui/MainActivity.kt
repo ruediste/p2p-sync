@@ -43,7 +43,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.github.ruediste.p2psync.identity.FullGuid
-import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.MessageKey
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.P2pSyncApp.DeviceState
@@ -81,8 +81,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent) {
-        intent.getStringExtra(EXTRA_USER)?.let {
-            P2pSyncApp.of(this).settings.currentUser = UserId.fromBytes(HexFormat.of().parseHex(it))
+        intent.getStringExtra(EXTRA_PROFILE)?.let {
+            P2pSyncApp.of(this).settings.currentProfile = ProfileId.fromBytes(HexFormat.of().parseHex(it))
         }
         val files = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val EXTRA_USER = "user"
+        const val EXTRA_PROFILE = "profile"
 
         /** Whether the user is looking at the app. */
         @Volatile
@@ -144,7 +144,7 @@ private val TABS = listOf(
     Tab("messages", R.string.messages, R.drawable.ic_mail),
     Tab("contacts", R.string.contacts, R.drawable.ic_contacts),
     Tab("folders", R.string.folders, R.drawable.ic_folder),
-    Tab("users", R.string.users, R.drawable.ic_person),
+    Tab("profiles", R.string.profiles, R.drawable.ic_person),
     Tab("sync", R.string.sync, R.drawable.ic_sync),
 )
 
@@ -160,8 +160,8 @@ private fun Main(app: P2pSyncApp, phone: PhoneDevice, shared: SharedContent?, on
             return@CompositionLocalProvider
         }
         // null while reading
-        val hasUser by deviceValue<Boolean?>(initial = null) { currentUser() != null }
-        when (hasUser) {
+        val hasProfile by deviceValue<Boolean?>(initial = null) { currentProfile() != null }
+        when (hasProfile) {
             null -> {}
             false -> SetupScreen()
             true -> Navigation(shared, onSharedHandled)
@@ -185,12 +185,12 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         composable("messages") { TabScreen(navigation) { MessagesScreen(it, navigation) } }
         composable("contacts") { TabScreen(navigation) { ContactsScreen(it, navigation) } }
         composable("folders") { TabScreen(navigation) { FoldersScreen(it, navigation) } }
-        composable("users") { TabScreen(navigation) { UsersScreen(it) } }
+        composable("profiles") { TabScreen(navigation) { ProfilesScreen(it) } }
         composable("sync") { TabScreen(navigation) { SyncScreen(it) } }
         composable("message/{box}/{sender}/{id}") { entry ->
             val arguments = entry.arguments!!
             MessageScreen(Mailbox.valueOf(arguments.getString("box")!!), MessageKey(
-                UserId.fromBytes(HexFormat.of().parseHex(arguments.getString("sender"))),
+                ProfileId.fromBytes(HexFormat.of().parseHex(arguments.getString("sender"))),
                 FullGuid.fromHex(arguments.getString("id"))), navigation)
         }
         composable("compose?draft={draft}&to={to}", listOf(
@@ -209,7 +209,7 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
 private fun TabScreen(navigation: NavHostController, content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit) {
     val entry by navigation.currentBackStackEntryAsState()
     val unread by deviceValue(initial = 0) {
-        val unit = currentUser()?.let { device.findUserSyncUnit(it) }
+        val unit = currentProfile()?.let { device.findProfileSyncUnit(it) }
         if (unit == null) 0 else read(unit.owner) { it.messages.unreadCount() }
     }
     // there is not enough space for five labels with a large font

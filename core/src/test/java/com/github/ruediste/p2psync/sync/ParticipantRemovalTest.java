@@ -28,15 +28,15 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.identity.ParticipantId;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
  * Tests devices leaving a sync unit, and removing lost ones, with devices connected
@@ -47,8 +47,8 @@ public class ParticipantRemovalTest {
     Path tempDir;
 
     private final Map<String, Device> devices = new LinkedHashMap<>();
-    private UserId alice;
-    private byte[] aliceKeyPair;
+    private ProfileId alice;
+    private byte[] aliceAccessKey;
 
     @AfterEach
     void tearDown() {
@@ -79,17 +79,17 @@ public class ParticipantRemovalTest {
 
     /**
      * Starts a device hosting alice, which joins using the source. The first one
-     * creates the user.
+     * creates the profile.
      */
     private Device start(String name, Device source) {
         Device device = restart(name);
         if (source == null) {
-            alice = device.createUser("Alice");
-            aliceKeyPair = device.exportUserKeyPair(alice);
+            alice = device.createProfile("Alice");
+            aliceAccessKey = device.exportAccessKey(alice);
         } else {
-            device.importUserKeyPair(aliceKeyPair);
+            device.importAccessKey(aliceAccessKey);
             sync(device, source);
-            assertTrue(device.hasUserSyncUnit(alice));
+            assertTrue(device.hasProfileSyncUnit(alice));
         }
         return device;
     }
@@ -135,8 +135,8 @@ public class ParticipantRemovalTest {
         return result;
     }
 
-    private UserSyncUnit unit(Device device) {
-        return device.findAnyUserSyncUnit(alice);
+    private ProfileSyncUnit unit(Device device) {
+        return device.findAnyProfileSyncUnit(alice);
     }
 
     private ParticipantId participantId(Device device) {
@@ -178,7 +178,7 @@ public class ParticipantRemovalTest {
 
     /**
      * A device leaves after creating a contact. Verifies that it cannot record
-     * anything anymore, that the user is only removed once a notification shows
+     * anything anymore, that the profile is only removed once a notification shows
      * that
      * another device has received everything, also after a restart, that the others
      * do
@@ -191,23 +191,23 @@ public class ParticipantRemovalTest {
         Device c = start("c", a);
         createContact(c, "last");
         c.modify(() -> unit(c).leave());
-        assertFalse(c.hasUserSyncUnit(alice));
-        assertThrows(IllegalStateException.class, () -> c.userSyncUnit(alice));
+        assertFalse(c.hasProfileSyncUnit(alice));
+        assertThrows(IllegalStateException.class, () -> c.profileSyncUnit(alice));
         notifyClocks(c, a);
-        assertTrue(c.findAnyUserSyncUnit(alice) != null);
+        assertTrue(c.findAnyProfileSyncUnit(alice) != null);
 
         Device c2 = restart("c");
         sync(a, c2);
         notifyClocks(c2, a);
-        assertNull(c2.findAnyUserSyncUnit(alice));
-        assertTrue(c2.userConfigurations().isEmpty());
+        assertNull(c2.findAnyProfileSyncUnit(alice));
+        assertTrue(c2.profileConfigurations().isEmpty());
         settle(a, b);
         assertEquals(List.of("last"), contacts(b));
         assertSame(a, b);
         a.network().sync.truncateAll();
         assertTrue(a.read(() -> TestSyncUnits.operations(unit(a)).size()) < 5);
 
-        c2.importUserKeyPair(aliceKeyPair);
+        c2.importAccessKey(aliceAccessKey);
         sync(c2, b);
         settle(a, b, c2);
         assertSame(a, b, c2);
@@ -217,7 +217,7 @@ public class ParticipantRemovalTest {
     private void notifyClocks(Device device, Device peer) {
         var clocks = peer.read(() -> unit(peer).receivedClocks());
         device.network().sync.removeAfterLeaving(UnitChangedProto.newBuilder()
-                .setUnitId(UserSyncUnit.syncUnitId(alice).toProto())
+                .setUnitId(ProfileSyncUnit.syncUnitId(alice).toProto())
                 .addAllClocks(AuthorClocksHelper.toProto(clocks)).build());
     }
 
@@ -442,7 +442,7 @@ public class ParticipantRemovalTest {
                         restart(name);
                 }
                 case 8 -> {
-                    if (random.nextInt(3) > 0 || !device.hasUserSyncUnit(alice))
+                    if (random.nextInt(3) > 0 || !device.hasProfileSyncUnit(alice))
                         continue;
                     var others = activeParticipants(device).stream()
                             .filter(author -> !author.equals(participantId(device))).toList();
@@ -451,7 +451,7 @@ public class ParticipantRemovalTest {
                     }
                 }
                 default -> {
-                    if (device.hasUserSyncUnit(alice)) {
+                    if (device.hasProfileSyncUnit(alice)) {
                         createContact(device, "" + i);
                         created.add("" + i);
                     }

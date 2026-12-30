@@ -16,7 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.DesktopApp;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
@@ -33,7 +33,7 @@ public class ContactsUiIT {
     Path tempDir;
 
     private Device device;
-    private UserId alice;
+    private ProfileId alice;
     private FullGuid bob;
     private DesktopApp app;
     private SwingDriveServer server;
@@ -45,7 +45,7 @@ public class ContactsUiIT {
         SwingDriveClient.assumeDisplayAvailable();
         device = new Device();
         device.start(tempDir.resolve("device.db").toString());
-        alice = device.createUser("Alice");
+        alice = device.createProfile("Alice");
         bob = create("Bob");
         app = new DesktopApp(device, closed::countDown);
         app.showWindow();
@@ -71,17 +71,17 @@ public class ContactsUiIT {
     }
 
     private FullGuid create(String name) {
-        return device.modify(() -> device.userSyncUnit(alice).contacts
+        return device.modify(() -> device.profileSyncUnit(alice).contacts
                 .create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
     private ContactProto stored(FullGuid id) {
-        return device.read(() -> device.userSyncUnit(alice).contacts.get(id).data());
+        return device.read(() -> device.profileSyncUnit(alice).contacts.get(id).data());
     }
 
     /**
      * Adds a contact and changes the shown one while the user is editing it.
-     * Verifies that the changes appear, except in the field edited by the user, and
+     * Verifies that the changes appear, except in the field edited by the profile, and
      * that saving keeps the changes of both.
      */
     @Test
@@ -90,7 +90,7 @@ public class ContactsUiIT {
         ui.waitForText("contactList", "Carol");
         ui.type("contactFirstName", "Robert");
         ContactProto theirs = ContactProto.newBuilder().setFirstName("Bobby").setEmail("bob@example.org").build();
-        device.modify(() -> device.userSyncUnit(alice).contacts.update(bob, theirs));
+        device.modify(() -> device.profileSyncUnit(alice).contacts.update(bob, theirs));
         ui.waitForText("contactEmail", "bob@example.org");
         assertEquals(List.of("Robert"), ui.texts("contactFirstName"));
 
@@ -109,7 +109,7 @@ public class ContactsUiIT {
     @Test
     void contactIsDeletedWhileEditing() {
         ui.type("contactNotes", "important");
-        device.modify(() -> device.userSyncUnit(alice).contacts.delete(bob));
+        device.modify(() -> device.profileSyncUnit(alice).contacts.delete(bob));
         ui.waitForText("contactDeletedNotice", "This contact was deleted");
         create("Carol"); // refreshes the page again
         ui.waitForText("contactList", "Carol");
@@ -118,10 +118,10 @@ public class ContactsUiIT {
 
         ui.click("saveContact");
         assertEquals(List.of(), ui.texts("contactDeletedNotice"));
-        var added = device.read(() -> device.userSyncUnit(alice).contacts.list()).get(0);
+        var added = device.read(() -> device.profileSyncUnit(alice).contacts.list()).get(0);
         assertEquals("important", added.data().getNotes());
 
-        device.modify(() -> device.userSyncUnit(alice).contacts.delete(added.id()));
+        device.modify(() -> device.profileSyncUnit(alice).contacts.delete(added.id()));
         ui.waitForText("contactHeading", "Carol");
         assertEquals(List.of(), ui.texts("contactDeletedNotice"));
     }

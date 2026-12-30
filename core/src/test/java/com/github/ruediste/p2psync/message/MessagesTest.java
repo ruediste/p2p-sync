@@ -30,29 +30,29 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.InboxStateProto;
 import com.github.ruediste.p2psync.proto.Message.MessageDeliveredOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.proto.Message.MessageReceiveOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageSendOperationProto;
-import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
  * Verifies direct messages without a network: signatures of messages and
  * receipts, the outbox, sent messages and inbox of
- * {@link UserSyncUnit} including replay and persistence, and the delivery
- * between users of the same device.
+ * {@link ProfileSyncUnit} including replay and persistence, and the delivery
+ * between profiles of the same device.
  */
 public class MessagesTest {
     @TempDir
@@ -60,17 +60,17 @@ public class MessagesTest {
 
     private String dbPath;
     private Device device;
-    private UserId alice;
-    /** A user who is not hosted by the device. */
+    private ProfileId alice;
+    /** A profile which is not hosted by the device. */
     private final PrivKey bobKey = PrivKey.generate(KeyType.ED25519);
-    private final UserId bob = UserId.fromPublicKey(bobKey.publicKey());
+    private final ProfileId bob = ProfileId.fromPublicKey(bobKey.publicKey());
 
     @BeforeEach
     void setUp() {
         dbPath = tempDir.resolve("device.db").toString();
         device = new Device();
         device.start(dbPath);
-        alice = device.createUser("Alice");
+        alice = device.createProfile("Alice");
     }
 
     @AfterEach
@@ -86,11 +86,11 @@ public class MessagesTest {
         device.start(dbPath);
     }
 
-    private UserSyncUnit unit() {
-        return device.userSyncUnit(alice);
+    private ProfileSyncUnit unit() {
+        return device.profileSyncUnit(alice);
     }
 
-    private Message send(UserId recipient, String text) {
+    private Message send(ProfileId recipient, String text) {
         return TestMessages.send(device, alice, recipient, text);
     }
 
@@ -132,17 +132,19 @@ public class MessagesTest {
     }
 
     private List<String> sentTexts() {
-        return device.read(() -> unit().messages.sent(null, 1000).stream().map(m -> m.message().textPreview()).toList());
+        return device.read(() -> unit().messages.sent(null, 1000).stream().map(m -> m.message().textPreview())
+                .toList());
     }
 
     private List<String> inboxTexts() {
-        return device.read(() -> unit().messages.inbox(null, 1000).stream().map(m -> m.message().textPreview()).toList());
+        return device.read(() -> unit().messages.inbox(null, 1000).stream().map(m -> m.message().textPreview())
+                .toList());
     }
 
     /**
      * Signs a message and a receipt. Verifies that both verify unmodified, but not
      * if the content was changed or the public key was replaced by the one of
-     * another user.
+     * another profile.
      */
     @Test
     void tamperedMessagesAndReceiptsAreRejected() {
@@ -169,7 +171,7 @@ public class MessagesTest {
     }
 
     /**
-     * Sends messages to a user on another device, one of them with a text larger than
+     * Sends messages to a profile on another device, one of them with a text larger than
      * the chunks used to write it. Verifies that they are in the outbox,
      * move to the sent messages with the receipt of the recipient but not with one
      * of somebody else, and that all of this survives restarts with a consistent
@@ -203,7 +205,7 @@ public class MessagesTest {
 
     /**
      * Sends a message without text but with an empty file, a file of several
-     * chunks, and an invite to another user of the device. Verifies that the
+     * chunks, and an invite to another profile of the device. Verifies that the
      * recipient can save identical files, even after the sender deleted the message
      * and the device was restarted, and that the storage is consistent.
      */
@@ -213,13 +215,13 @@ public class MessagesTest {
         new Random(1).nextBytes(content);
         Path empty = Files.createFile(tempDir.resolve("empty.txt"));
         Path large = Files.write(tempDir.resolve("large.bin"), content);
-        UserId carol = device.createUser("Carol");
+        ProfileId carol = device.createProfile("Carol");
         Message sent = TestMessages.send(device, alice, carol, "", List.of(empty, large),
                 TestMessages.invite("join us"));
         device.modify(() -> unit().messages.deleteOutgoingMessage(sent.key().messageId()));
         restartDevice();
 
-        Message received = device.read(() -> device.userSyncUnit(carol).messages.inbox(null, 1000)).get(0).message();
+        Message received = device.read(() -> device.profileSyncUnit(carol).messages.inbox(null, 1000)).get(0).message();
         assertEquals("", received.textPreview());
         assertEquals(TestMessages.invite("join us"), received.attachments().get(2));
         assertEquals(List.of("empty.txt", "large.bin"), received.files().stream().map(FileAttachment::name).toList());
@@ -231,7 +233,7 @@ public class MessagesTest {
         device.messages.saveContent(carol, MessageBox.INBOX, received.key(), received.files().get(1).part(), target);
         assertArrayEquals(content, Files.readAllBytes(target));
 
-        device.modify(() -> device.userSyncUnit(carol).messages.deleteInboxMessage(received.key()));
+        device.modify(() -> device.profileSyncUnit(carol).messages.deleteInboxMessage(received.key()));
         assertThrows(NoSuchElementException.class, () -> device.messages.saveContent(carol, MessageBox.INBOX,
                 received.key(), Message.TEXT_PART, target));
         checkStorage();
@@ -425,7 +427,7 @@ public class MessagesTest {
     }
 
     /**
-     * Sends a message to another user of the device whose inbox cannot be read.
+     * Sends a message to another profile of the device whose inbox cannot be read.
      * Verifies that the message counts as sent and remains pending, that it does
      * not prevent the delivery to others, and that it is delivered once the inbox
      * can be read again.
@@ -434,8 +436,8 @@ public class MessagesTest {
     void failedLocalDeliveryIsRetried() {
         // the network is not used to process the pending messages
         var delivery = new MessageDeliveryService(device, null, device.messageReception, null, null);
-        UserId carol = device.createUser("Carol");
-        var inboxIndex = device.read(() -> device.userSyncUnit(carol).messages.inboxIndex);
+        ProfileId carol = device.createProfile("Carol");
+        var inboxIndex = device.read(() -> device.profileSyncUnit(carol).messages.inboxIndex);
         long rootOffset = inboxIndex.rootOffset;
         inboxIndex.rootOffset = Long.MAX_VALUE;
 
@@ -451,7 +453,8 @@ public class MessagesTest {
         delivery.forEachPendingMessage(message -> true);
         assertEquals(List.of("to bob"), outboxTexts());
         assertEquals(List.of("to carol"), sentTexts());
-        assertEquals("to carol", device.read(() -> device.userSyncUnit(carol).messages.inbox(null, 10)).get(0).message()
+        assertEquals("to carol", device.read(() -> device.profileSyncUnit(carol).messages.inbox(null, 10)).get(0)
+                .message()
                 .textPreview());
         checkStorage();
     }
@@ -551,8 +554,8 @@ public class MessagesTest {
     @Test
     void invalidMessagesAreRejectedWithoutChanges() {
         var valid = fromBob(1, "text", 1);
-        var other = SignedMessage.create(bobKey, 2, UserId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey()),
-                1, "text");
+        var other = SignedMessage.create(bobKey, 2, ProfileId.fromPublicKey(PrivKey.generate(KeyType.ED25519)
+                .publicKey()), 1, "text");
         var file = new Message(fromBob(3, "", 1).key(), alice, 1, EMPTY, "",
                 List.of(new FileAttachment("a", "", DataPart.of(new byte[5]), 2)));
         device.modify(() -> {
@@ -576,16 +579,16 @@ public class MessagesTest {
     }
 
     /**
-     * Sends a message to another user of the same device. Verifies that it is
+     * Sends a message to another profile of the same device. Verifies that it is
      * delivered without a network.
      */
     @Test
-    void messageToUserOfSameDeviceIsDelivered() {
-        UserId carol = device.createUser("Carol");
+    void messageToProfileOfSameDeviceIsDelivered() {
+        ProfileId carol = device.createProfile("Carol");
         TestMessages.send(device, alice, carol, "hi");
         assertEquals(List.of(), outboxTexts());
         assertEquals(List.of("hi"), sentTexts());
-        var inbox = device.read(() -> device.userSyncUnit(carol).messages.inbox(null, 1000));
+        var inbox = device.read(() -> device.profileSyncUnit(carol).messages.inbox(null, 1000));
         assertEquals("hi", inbox.get(0).message().textPreview());
         assertEquals(alice, inbox.get(0).message().sender());
     }
@@ -624,10 +627,10 @@ public class MessagesTest {
             applyReceive(toAlice, 20); // received by another device as well
             applyReceive(toBob, 10);
             applyReceive(toAlice.withObject(MessageProto.getDefaultInstance()), 10);
-            apply(UserSyncUnitOperationProto.newBuilder()
+            apply(ProfileSyncUnitOperationProto.newBuilder()
                     .setMessageSend(MessageSendOperationProto.newBuilder().setMessage(toBob.object())).build(),
                     toBob.parts());
-            apply(UserSyncUnitOperationProto.newBuilder()
+            apply(ProfileSyncUnitOperationProto.newBuilder()
                     .setMessageDelivered(MessageDeliveredOperationProto.newBuilder()
                             .setReceipt(MessageReceipt.create(sent.key(), 5, carolKey).signed()))
                     .build(), List.of());
@@ -640,12 +643,12 @@ public class MessagesTest {
     }
 
     private void applyReceive(SignedMessage message, long receivedAt) {
-        apply(UserSyncUnitOperationProto.newBuilder().setMessageReceive(MessageReceiveOperationProto.newBuilder()
+        apply(ProfileSyncUnitOperationProto.newBuilder().setMessageReceive(MessageReceiveOperationProto.newBuilder()
                 .setMessage(message.object()).setReceivedAtMillis(receivedAt)).build(), message.parts());
     }
 
     /** Applies an operation of another device with the given data parts. */
-    private void apply(UserSyncUnitOperationProto operation, List<byte[]> parts) {
+    private void apply(ProfileSyncUnitOperationProto operation, List<byte[]> parts) {
         var timestamp = new TimestampP2P(1000, randomDevice());
         for (int i = 0; i < parts.size(); i++)
             unit().operations.log.write(timestamp, i + 1, 0, parts.get(i));

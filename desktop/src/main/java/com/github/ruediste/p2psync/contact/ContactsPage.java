@@ -32,18 +32,18 @@ import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 import javax.swing.text.JTextComponent;
 
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
-import com.github.ruediste.p2psync.user.UserActions;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
- * The contact list of the current user as a master-detail view: the contacts
+ * The contact list of the current profile as a master-detail view: the contacts
  * are listed on the left, the selected contact is edited on the right. "New
  * contact" switches the detail to an empty form for adding a contact. Each
- * change is recorded as an operation signed by the current user. Changes of
+ * change is recorded as an operation signed by the current profile. Changes of
  * other devices are shown immediately, but do not replace what has been entered
  * and not saved yet.
  */
@@ -51,7 +51,7 @@ public final class ContactsPage extends Page {
     public static final String NAME = "contacts";
     private static final String NEW_HEADING = "New contact";
 
-    private final UserActions actions;
+    private final ProfileActions actions;
     private final JLabel owner = Theme.subheading("");
 
     private final DefaultListModel<Contact> listModel = new DefaultListModel<>();
@@ -59,8 +59,8 @@ public final class ContactsPage extends Page {
     private final JLabel emptyList = Theme.muted("No contacts yet.");
     private final JButton newContact = Theme.secondaryButton("New contact");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
-    private final JLabel unavailable = Theme.muted("<html><div>The contacts of this user are not available on "
-            + "this device yet. They are downloaded once another device hosting the user is running and can be "
+    private final JLabel unavailable = Theme.muted("<html><div>The contacts of this profile are not available on "
+            + "this device yet. They are downloaded once another device hosting the profile is running and can be "
             + "reached, and appear when this has been completed.</div></html>");
 
     private final JLabel detailHeading = Theme.subheading("");
@@ -75,20 +75,20 @@ public final class ContactsPage extends Page {
 
     /** The contact shown in the detail; {@code null} while adding a new contact. */
     private Contact selected;
-    /** The user whose contacts are shown. */
-    private UserId shownUser;
+    /** The profile whose contacts are shown. */
+    private ProfileId shownProfile;
     /** Set while the list is rebuilt, to ignore the resulting selection events. */
     private boolean refreshing;
 
-    /** @param composeMessage opens the form for writing a message to a user */
-    public ContactsPage(UserActions actions, Consumer<UserId> composeMessage) {
-        super(NAME, "Contacts", "The contact list of the current user. Contacts are replicated with the user, "
-                + "not with the device. Link a contact to a user by entering its user ID.");
+    /** @param composeMessage opens the form for writing a message to a profile */
+    public ContactsPage(ProfileActions actions, Consumer<ProfileId> composeMessage) {
+        super(NAME, "Contacts", "The contact list of the current profile. Contacts are replicated with the profile, "
+                + "not with the device. Link a contact to a profile by entering its profile ID.");
         this.actions = actions;
         sendMessage.setName("sendMessageToContact");
         sendMessage.addActionListener(event -> {
-            if (selected != null && selected.userId() != null)
-                composeMessage.accept(selected.userId());
+            if (selected != null && selected.profileId() != null)
+                composeMessage.accept(selected.profileId());
         });
 
         owner.setName("contacts-owner");
@@ -175,7 +175,7 @@ public final class ContactsPage extends Page {
         save.addActionListener(event -> save());
         delete.setName("deleteContact");
         delete.addActionListener(event -> deleteSelected());
-        card.add(UserActions.row(save, sendMessage, delete));
+        card.add(ProfileActions.row(save, sendMessage, delete));
         return card;
     }
 
@@ -183,17 +183,17 @@ public final class ContactsPage extends Page {
     public void refresh() {
         if (actions.device.blockedBy() != null)
             return; // keep the content of the form visible
-        var config = actions.currentUserConfiguration();
-        owner.setText(config == null ? "No current user"
-                : "<html>Contacts of " + Theme.escape(UserActions.displayName(config)) + "</html>");
-        boolean available = config != null && actions.device.hasUserSyncUnit(actions.currentUser());
+        var config = actions.currentProfileConfiguration();
+        owner.setText(config == null ? "No current profile"
+                : "<html>Contacts of " + Theme.escape(ProfileActions.displayName(config)) + "</html>");
+        boolean available = config != null && actions.device.hasProfileSyncUnit(actions.currentProfile());
         unavailable.setVisible(config != null && !available);
         masterDetail.setVisible(available);
         newContact.setVisible(available);
         if (!available) {
             listModel.clear();
             selected = null;
-            shownUser = null;
+            shownProfile = null;
             return;
         }
         List<Contact> contacts = read(unit -> unit.contacts.list());
@@ -209,14 +209,14 @@ public final class ContactsPage extends Page {
         }
         emptyList.setVisible(contacts.isEmpty());
 
-        UserId user = actions.currentUser();
-        boolean userChanged = !Objects.equals(user, shownUser);
-        shownUser = user;
-        if (!userChanged && selected == null && detailHeading.getText().equals(NEW_HEADING)) {
+        ProfileId profile = actions.currentProfile();
+        boolean profileChanged = !Objects.equals(profile, shownProfile);
+        shownProfile = profile;
+        if (!profileChanged && selected == null && detailHeading.getText().equals(NEW_HEADING)) {
             // adding a new contact: keep the entered values
             return;
         }
-        if (!userChanged && selected != null) {
+        if (!profileChanged && selected != null) {
             Contact current = contacts.stream().filter(c -> c.id().equals(selected.id())).findFirst().orElse(null);
             if (current != null) {
                 form.merge(current.data());
@@ -267,7 +267,7 @@ public final class ContactsPage extends Page {
         detailId.setToolTipText(contact.id().hex());
         detailId.setVisible(true);
         save.setText("Save");
-        sendMessage.setVisible(contact.userId() != null);
+        sendMessage.setVisible(contact.profileId() != null);
         delete.setVisible(true);
         revalidate();
         repaint();
@@ -287,7 +287,7 @@ public final class ContactsPage extends Page {
         detailHeading.setText(NEW_HEADING);
         detailId.setVisible(false);
         save.setText("Add contact");
-        save.setEnabled(actions.currentUser() != null);
+        save.setEnabled(actions.currentProfile() != null);
         sendMessage.setVisible(false);
         delete.setVisible(false);
         revalidate();
@@ -302,8 +302,8 @@ public final class ContactsPage extends Page {
     }
 
     private void createContact() {
-        UserId user = actions.currentUser();
-        if (user == null)
+        ProfileId profile = actions.currentProfile();
+        if (profile == null)
             return;
         try {
             ContactProto values = form.read();
@@ -364,21 +364,21 @@ public final class ContactsPage extends Page {
     }
 
     /**
-     * Reads from the USER sync unit of the current user while holding the device
+     * Reads from the PROFILE sync unit of the current profile while holding the device
      * lock.
      */
-    private <T> T read(Function<UserSyncUnit, T> reader) {
-        UserId user = actions.currentUser();
-        return actions.device.read(() -> reader.apply(actions.device.userSyncUnit(user)));
+    private <T> T read(Function<ProfileSyncUnit, T> reader) {
+        ProfileId profile = actions.currentProfile();
+        return actions.device.read(() -> reader.apply(actions.device.profileSyncUnit(profile)));
     }
 
     /**
-     * Modifies the USER sync unit of the current user while holding the device lock,
+     * Modifies the PROFILE sync unit of the current profile while holding the device lock,
      * then saves the device.
      */
-    private <T> T modify(Function<UserSyncUnit, T> modification) {
-        UserId user = actions.currentUser();
-        return actions.device.modify(() -> modification.apply(actions.device.userSyncUnit(user)));
+    private <T> T modify(Function<ProfileSyncUnit, T> modification) {
+        ProfileId profile = actions.currentProfile();
+        return actions.device.modify(() -> modification.apply(actions.device.profileSyncUnit(profile)));
     }
 
     /**
@@ -390,10 +390,10 @@ public final class ContactsPage extends Page {
         final JTextField lastName = Theme.textField(10);
         final JTextField email = Theme.textField(10);
         final JTextField phone = Theme.textField(10);
-        final JTextField userId = Theme.textField(10);
+        final JTextField profileId = Theme.textField(10);
         final JTextArea notes = Theme.textArea(4, 10);
         final JPanel panel = new JPanel(new GridBagLayout());
-        private final List<JTextComponent> fields = List.of(firstName, lastName, email, phone, userId, notes);
+        private final List<JTextComponent> fields = List.of(firstName, lastName, email, phone, profileId, notes);
         /**
          * The stored values the user has seen, to find out what has been entered since.
          */
@@ -406,8 +406,8 @@ public final class ContactsPage extends Page {
             lastName.setName(prefix + "LastName");
             email.setName(prefix + "Email");
             phone.setName(prefix + "Phone");
-            userId.setName(prefix + "UserId");
-            userId.setFont(Theme.MONO);
+            profileId.setName(prefix + "ProfileId");
+            profileId.setFont(Theme.MONO);
             notes.setName(prefix + "Notes");
 
             panel.setOpaque(false);
@@ -415,7 +415,7 @@ public final class ContactsPage extends Page {
             add(1, 0, 1, field("Last name", lastName));
             add(0, 1, 1, field("Email", email));
             add(1, 1, 1, field("Phone number", phone));
-            add(0, 2, 2, field("User ID (64 hex digits, optional)", userId));
+            add(0, 2, 2, field("Profile ID (64 hex digits, optional)", profileId));
             add(0, 3, 2, field("Notes", Theme.scroll(notes)));
         }
 
@@ -437,8 +437,8 @@ public final class ContactsPage extends Page {
         /** The texts of the {@link #fields} for the given values. */
         private static List<String> texts(ContactProto contact) {
             return List.of(contact.getFirstName(), contact.getLastName(), contact.getEmail(), contact.getPhone(),
-                    contact.hasUserId() ? HexFormat.of().formatHex(contact.getUserId().getData().toByteArray()) : "",
-                    contact.getNotes());
+                    contact.hasProfileId() ? HexFormat.of().formatHex(contact.getProfileId().getData().toByteArray())
+                    : "", contact.getNotes());
         }
 
         private List<String> entered() {
@@ -453,7 +453,7 @@ public final class ContactsPage extends Page {
             shownTexts = texts(contact);
             for (int i = 0; i < fields.size(); i++)
                 fields.get(i).setText(shownTexts.get(i));
-            userId.setCaretPosition(0);
+            profileId.setCaretPosition(0);
         }
 
         /** Shows the new values, except for the fields changed by the user. */
@@ -481,8 +481,8 @@ public final class ContactsPage extends Page {
         /**
          * The entered values.
          *
-         * @throws IllegalArgumentException if the user id is not a valid hex
-         *                                  encoded user id
+         * @throws IllegalArgumentException if the profile id is not a valid hex
+         *                                  encoded profile id
          */
         ContactProto read() {
             var builder = ContactProto.newBuilder()
@@ -491,18 +491,18 @@ public final class ContactsPage extends Page {
                     .setEmail(email.getText())
                     .setPhone(phone.getText())
                     .setNotes(notes.getText());
-            String hex = userId.getText().strip();
+            String hex = profileId.getText().strip();
             if (!hex.isEmpty()) {
                 byte[] bytes;
                 try {
                     bytes = HexFormat.of().parseHex(hex);
                 } catch (IllegalArgumentException e) {
-                    throw new IllegalArgumentException("The user ID must be hex encoded", e);
+                    throw new IllegalArgumentException("The profile ID must be hex encoded", e);
                 }
-                if (bytes.length != UserId.LENGTH)
+                if (bytes.length != ProfileId.LENGTH)
                     throw new IllegalArgumentException(
-                            "The user ID must consist of " + 2 * UserId.LENGTH + " hex digits");
-                builder.setUserId(UserId.fromBytes(bytes).toProto());
+                            "The profile ID must consist of " + 2 * ProfileId.LENGTH + " hex digits");
+                builder.setProfileId(ProfileId.fromBytes(bytes).toProto());
             }
             return builder.build();
         }

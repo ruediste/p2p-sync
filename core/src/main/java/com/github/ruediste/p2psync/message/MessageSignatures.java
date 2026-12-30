@@ -1,17 +1,17 @@
 package com.github.ruediste.p2psync.message;
 
 import com.github.ruediste.p2psync.identity.DomainSignatures;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.SignatureDomain;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.profile.ProfileSignatures;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.sync.DataPart;
-import com.github.ruediste.p2psync.user.UserSignatures;
 import com.google.protobuf.ByteString;
 
 /**
  * Signing and verification of direct messages, see {@code doc/messages.md} and
- * {@link UserSignatures}. Receipts are signed by {@link MessageReceipt}.
+ * {@link ProfileSignatures}. Receipts are signed by {@link MessageReceipt}.
  */
 public final class MessageSignatures {
     private MessageSignatures() {
@@ -25,7 +25,7 @@ public final class MessageSignatures {
 
     public static MessageProto sign(MessageProto object, PrivKey senderKey) {
         return object.toBuilder()
-                .setSenderPublicKey(UserSignatures.toProto(senderKey.publicKey()))
+                .setSenderPublicKey(ProfileSignatures.toProto(senderKey.publicKey()))
                 .setSignature(DomainSignatures.sign(SignatureDomain.MESSAGE, signedData(object), senderKey))
                 .build();
     }
@@ -38,7 +38,7 @@ public final class MessageSignatures {
      *                                  signature is not valid
      */
     public static void verify(MessageProto object) {
-        UserSignatures.verify(SignatureDomain.MESSAGE, signedData(object), object.getSenderPublicKey(),
-                object.getSignature(), UserId.fromProto(object.getSender()));
+        ProfileSignatures.verify(SignatureDomain.MESSAGE, signedData(object), object.getSenderPublicKey(),
+                object.getSignature(), ProfileId.fromProto(object.getSender()));
     }
 }

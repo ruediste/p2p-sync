@@ -35,7 +35,7 @@ class NetworkAppCtrlTest {
     @BeforeEach
     void setUp() {
         device.start(tempDir.resolve("device.db").toString());
-        device.createUser("Alice");
+        device.createProfile("Alice");
     }
 
     @AfterEach

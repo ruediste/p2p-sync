@@ -4,19 +4,19 @@ A shared folder is a directory tree which is synchronized between the devices of
 
 This document describes how users access the files, who may do what, how concurrent changes are merged, and how the files and the operations are stored. The underlying B-trees and blocks are described in [Data Storage](data-storage.md).
 
-## Folders of a User
+## Folders of a Profile
 
-Each user has a list of folders. It is part of the [`USER` sync unit](core-concepts.md#user-syncunits), so all devices of the user know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this user (`FolderListStore`).
+Each profile has a list of folders. It is part of the [`PROFILE` sync unit](core-concepts.md#profile-syncunits), so all devices of the profile know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this profile (`FolderListStore`).
 
-Not every device has to download all folders. A local setting of the device, which is not replicated, defines whether it downloads all folders of its users or only the selected ones. When changing from all to selected, those downloaded so far are selected, so nothing is removed. A folder created or accepted on a device is always selected there.
+Not every device has to download all folders. A local setting of the device, which is not replicated, defines whether it downloads all folders of its profiles or only the selected ones. When changing from all to selected, those downloaded so far are selected, so nothing is removed. A folder created or accepted on a device is always selected there.
 
 The device compares the lists and the setting with the folders it has, and joins or [leaves](core-concepts.md#leaving) units accordingly (`FolderService.update`):
 
 - If a folder is not selected anymore, the device leaves the unit. Its data is removed once another device has received the last changes. If no other device has the folder, the user is warned that the files are lost.
-- Removing a folder from the list also ends the membership of the user. If there is no other member, the folder is deleted.
-- If a user is removed from a device, the device leaves the folders no other user of the device takes part in.
+- Removing a folder from the list also ends the membership of the profile. If there is no other member, the folder is deleted.
+- If a profile is removed from a device, the device leaves the folders no other profile of the device takes part in.
 
-A device stores each folder once, also if several of its users are members.
+A device stores each folder once, also if several of its profiles are members.
 
 ## Members and Roles
 
@@ -28,31 +28,31 @@ The members and their roles are part of the state of the folder (`FolderMemberSt
 | Writer  | yes        | yes          |                |
 | Manager | yes        | yes          | yes            |
 
-The user who creates the folder is its first manager. The user id is contained in the id of the sync unit, so every device knows it without trusting anybody. Everybody can end their own membership. There is always at least one manager: an operation removing the last one, or giving them another role, has no effect.
+The profile which creates the folder is its first manager. The profile id is contained in the id of the sync unit, so every device knows it without trusting anybody. Everybody can end their own membership. There is always at least one manager: an operation removing the last one, or giving them another role, has no effect.
 
-Every member is technically able to author any operation. Therefore, each device checks the role of the user when applying an operation, and ignores the operation if the role does not allow it. As all devices apply the operations in the same order, they arrive at the same result. The role at this position of the order counts: if a member loses the role of a writer, changes made concurrently can turn out to have no effect.
+Every member is technically able to author any operation. Therefore, each device checks the role of the profile when applying an operation, and ignores the operation if the role does not allow it. As all devices apply the operations in the same order, they arrive at the same result. The role at this position of the order counts: if a member loses the role of a writer, changes made concurrently can turn out to have no effect.
 
 ### Inviting
 
-A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `FolderInvite` attachment. It contains the id, the label and the role, and up to 20 members including the sender. After accepting the invitation, the folder is added to the list of the user, and the devices of the user join it.
+A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `FolderInvite` attachment. It contains the id, the label and the role, and up to 20 members including the sender. After accepting the invitation, the folder is added to the list of the profile, and the devices of the profile join it.
 
 A device which joins does not know the members yet. It retrieves the folder from any device which proves to host one of the members listed in the invitation. Thus joining also works if the sender is offline. Other contacts are not asked, as they should not learn about the folder.
 
 ### Removing a Member
 
-Removing a member removes the user from all devices. Devices without any other member are removed from the unit too, as described in [Removing Lost Devices](core-concepts.md#removing-lost-devices), see [Excluded Devices](core-concepts.md#excluded-devices).
+Removing a member removes the profile from all devices. Devices without any other member are removed from the unit too, as described in [Removing Lost Devices](core-concepts.md#removing-lost-devices), see [Excluded Devices](core-concepts.md#excluded-devices).
 
 The files on the devices of the removed member cannot be taken away. They remain there and can be read, but not changed. The copy does not receive any further changes. Once all other devices have confirmed the removal, only the current state of the files is kept, without the operations.
 
-If the user is invited again, the device joins again and replaces the copy with the current files. Changes nobody has received, usually because the device was offline when the user was removed, are lost. Therefore, the user is asked first, either when accepting the invitation or on the folders page, and can export the files before. A copy without such changes is replaced without asking.
+If the profile is invited again, the device joins again and replaces the copy with the current files. Changes nobody has received, usually because the device was offline when the profile was removed, are lost. Therefore, the user is asked first, either when accepting the invitation or on the folders page, and can export the files before. A copy without such changes is replaced without asking.
 
-The same applies if only the device has been removed, but not the user, and if a device was offline during both the removal and the new invitation. The question is then shown on the folders page, see [Returning Devices](core-concepts.md#returning-devices).
+The same applies if only the device has been removed, but not the profile, and if a device was offline during both the removal and the new invitation. The question is then shown on the folders page, see [Returning Devices](core-concepts.md#returning-devices).
 
 If two managers remove each other concurrently, the earlier operation wins. A removal has no effect if no active device of another member would remain, as the files would be lost.
 
 ## Access via FUSE
 
-Users access the files through a FUSE mount provided by the device, if enabled on the folders page. There is one mount per device. It contains a directory for each user, with the folders of this user inside: `<mount>/<user>/<folder>/...`. The user directory determines on whose behalf changes are made, and with which role. If several users of the device are members of a folder, it is visible in each of their directories.
+Users access the files through a FUSE mount provided by the device, if enabled on the folders page. There is one mount per device. It contains a directory for each profile, with the folders of this profile inside: `<mount>/<profile>/<folder>/...`. The profile directory determines on whose behalf changes are made, and with which role. If several profiles of the device are members of a folder, it is visible in each of their directories.
 
 - **Single copy.** The files are stored in the `device.db` only. They are not additionally kept in a regular directory on disk, and can only be accessed by other applications while mounted.
 - **No change detection.** All local changes pass through the mount and are recorded directly as operations. There is no need to watch or scan a directory.

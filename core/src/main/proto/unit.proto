@@ -15,8 +15,8 @@ message SignedOperationProto{
 	// over "p2p-sync:operation:v1:" || timestamp || SHA-256(data)
   SignatureProto signature = 2;
 
-	// of the user on whose behalf the operation was authored
-  UserPublicKeyProto userPublicKey = 3;
+	// of the profile on whose behalf the operation was authored
+  ProfilePublicKeyProto profilePublicKey = 3;
 }
 
 // State of an operation which was retrieved from another device and is not merged yet
@@ -37,13 +37,13 @@ message UnitOperationProto {
 // Operations concerning the participants of a sync unit, see doc/core-concepts.md
 message CommonOperationProto {
   oneof operation {
-    ParticipantAddOperationProto        participantAdd        = 1;
-    AcknowledgeOperationProto           acknowledge           = 2;
-    ParticipantLeaveOperationProto      participantLeave      = 3;
-    ParticipantRemoveOperationProto     participantRemove     = 4;
-    ParticipantRenameOperationProto     participantRename     = 5;
-    ParticipantUserAddOperationProto    participantUserAdd    = 6;
-    ParticipantUserRemoveOperationProto participantUserRemove = 7;
+    ParticipantAddOperationProto           participantAdd           = 1;
+    AcknowledgeOperationProto              acknowledge              = 2;
+    ParticipantLeaveOperationProto         participantLeave         = 3;
+    ParticipantRemoveOperationProto        participantRemove        = 4;
+    ParticipantRenameOperationProto        participantRename        = 5;
+    ParticipantProfileAddOperationProto    participantProfileAdd    = 6;
+    ParticipantProfileRemoveOperationProto participantProfileRemove = 7;
   }
 }
 
@@ -65,17 +65,17 @@ message ParticipantRenameOperationProto {
 message ParticipantAddOperationProto {
   bytes  participantId = 1;
   string deviceName    = 2; // shown to the user
-  // the first user of the device, who has been proven to the author of the operation. Not set
-  // in a request to join: there, the other device chooses one of the users proven
-  UserIdProto userId = 3;
+  // the first profile of the device, which has been proven to the author of the operation. Not set
+  // in a request to join: there, the other device chooses one of the profiles proven
+  ProfileIdProto profileId = 3;
 }
 
-// Adds the user who has signed the operation to the author
-message ParticipantUserAddOperationProto {}
+// Adds the profile which has signed the operation to the author
+message ParticipantProfileAddOperationProto {}
 
-// Removes a user from the author, unless it is the only one
-message ParticipantUserRemoveOperationProto {
-  UserIdProto userId = 1;
+// Removes a profile from the author, unless it is the only one
+message ParticipantProfileRemoveOperationProto {
+  ProfileIdProto profileId = 1;
 }
 
 // What the author has received
@@ -100,7 +100,7 @@ enum ParticipantStatusProto {
   PARTICIPANT_REMOVING           = 4;
 }
 
-// Stored in a unit which the users of this device may not access anymore. Not sent to
+// Stored in a unit which the profiles of this device may not access anymore. Not sent to
 // other devices
 message ExclusionProto {
   bool excluded = 1;
@@ -110,7 +110,7 @@ message ExclusionProto {
   bool completed = 3;
   // this device has made changes which have no effect on the others
   bool unpublishedChanges = 4;
-  // a user of this device may access the unit again
+  // a profile of this device may access the unit again
   bool accessRestored = 5;
   // the user agreed to lose the unpublished changes
   bool replacementConfirmed = 6;
@@ -130,7 +130,7 @@ message ParticipantProto {
   uint64 acknowledgeClock = 6;
   // the operation which removed the device
   optional P2PTimestampProto removedBy = 7;
-  // The users of the device who take part in the unit. If a device is not active anymore, the
+  // The profiles of the device which take part in the unit. If a device is not active anymore, the
   // last ones
-  repeated UserIdProto users = 8;
+  repeated ProfileIdProto profiles = 8;
 }

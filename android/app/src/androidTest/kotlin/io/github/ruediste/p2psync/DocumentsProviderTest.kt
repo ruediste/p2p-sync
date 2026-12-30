@@ -11,7 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.ruediste.p2psync.folder.FolderStore
 import com.github.ruediste.p2psync.identity.FullGuid
-import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.identity.ProfileId
 import io.github.ruediste.p2psync.platform.FolderDocumentsProvider
 import io.github.ruediste.p2psync.platform.FolderDocumentsProvider.DocumentId
 import org.junit.After
@@ -29,13 +29,13 @@ import java.util.Random
 
 /**
  * Accesses the files of a folder like another app would do, by the content resolver. Uses the device of
- * the app, with a user which is removed afterwards.
+ * the app, with a profile which is removed afterwards.
  */
 @RunWith(AndroidJUnit4::class)
 class DocumentsProviderTest {
     private val app = P2pSyncApp.of(InstrumentationRegistry.getInstrumentation().targetContext)
     private val device = app.awaitDeviceBlocking()!!.device
-    private lateinit var user: UserId
+    private lateinit var profile: ProfileId
     private lateinit var folder: FullGuid
     private lateinit var root: Uri
     private val resolver: ContentResolver get() = app.contentResolver
@@ -45,20 +45,20 @@ class DocumentsProviderTest {
         // the permission to access all documents, which the file picker has
         InstrumentationRegistry.getInstrumentation().uiAutomation
             .adoptShellPermissionIdentity("android.permission.MANAGE_DOCUMENTS")
-        user = device.createUser("Provider test")
-        folder = device.folders.create(user, "Documents")
+        profile = device.createProfile("Provider test")
+        folder = device.folders.create(profile, "Documents")
         root = uri(FolderStore.ROOT)
     }
 
     @After
     fun tearDown() {
-        device.removeUser(user)
+        device.removeProfile(profile)
         InstrumentationRegistry.getInstrumentation().uiAutomation.dropShellPermissionIdentity()
     }
 
     private fun uri(entry: FullGuid): Uri = DocumentsContract.buildDocumentUriUsingTree(
         DocumentsContract.buildTreeDocumentUri(FolderDocumentsProvider.AUTHORITY,
-            DocumentId(user, folder, FolderStore.ROOT).toString()), DocumentId(user, folder, entry).toString())
+            DocumentId(profile, folder, FolderStore.ROOT).toString()), DocumentId(profile, folder, entry).toString())
 
     private fun children(parent: Uri): Map<String, Long> {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(parent, DocumentsContract.getDocumentId(parent))
@@ -143,18 +143,18 @@ class DocumentsProviderTest {
         assertArrayEquals(expected, stored(file))
     }
 
-    /** Verifies that a user without access cannot open a file. */
+    /** Verifies that a profile without access cannot open a file. */
     @Test
-    fun otherUserIsRefused() {
-        val file = device.folders.importFile(user, folder, FolderStore.ROOT, "secret.txt", false, 0,
+    fun otherProfileIsRefused() {
+        val file = device.folders.importFile(profile, folder, FolderStore.ROOT, "secret.txt", false, 0,
             ByteArrayInputStream(byteArrayOf(1)))
-        val other = device.createUser("Other")
+        val other = device.createProfile("Other")
         try {
             val document = DocumentsContract.buildDocumentUri(FolderDocumentsProvider.AUTHORITY,
                 DocumentId(other, folder, file).toString())
             assertThrows(Exception::class.java) { resolver.openInputStream(document)!!.close() }
         } finally {
-            device.removeUser(other)
+            device.removeProfile(other)
         }
         assertFalse(children(root).isEmpty())
     }

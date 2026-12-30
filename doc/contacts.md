@@ -1,16 +1,16 @@
 # Contacts
 
-This document describes the per-user contact list: its data model,
+This document describes the per-profile contact list: its data model,
 replication, conflict handling, API, and desktop UI integration.
 
 ## Overview
 
-Each user has a contact list that is replicated with the user's User SyncUnit.
-Contacts are not device-local and are not shared with other users on the same
+Each profile has a contact list that is replicated with the profile's Profile SyncUnit.
+Contacts are not device-local and are not shared with other profiles on the same
 device. They are used to identify recipients for mail and direct chat, to invite
-users to SyncUnits, and to display user names throughout the desktop UI.
+profiles to SyncUnits, and to display profile names throughout the desktop UI.
 
-A contact may be linked to a network user through a user ID or may exist only as
+A contact may be linked to a network profile through a profile ID or may exist only as
 a descriptive address-book entry with an email address, phone number, or notes.
 
 ## Data Model
@@ -20,7 +20,7 @@ Each contact has a stable internal contact ID and the following fields:
 | Field        | Required | Description                                     |
 | ------------ | -------- | ----------------------------------------------- |
 | contact ID   | yes      | Internal GUID                                   |
-| user ID      | no       | `UserId`                                        |
+| profile ID   | no       | `ProfileId`                                     |
 | first name   | no       | Free-form text                                  |
 | last name    | no       | Free-form text                                  |
 | email        | no       | Free-form text; not used as a transport address |
@@ -30,7 +30,7 @@ Each contact has a stable internal contact ID and the following fields:
 The contact ID is generated like file and directory entity IDs: the 32-byte
 `ParticipantId` followed by a per-SyncUnit counter. Local edits trim leading and
 trailing whitespace from text fields. Empty values are stored as empty strings;
-an unset user ID is stored as `null`.
+an unset profile ID is stored as `null`.
 
 A contact must have at least one non-empty field. Empty local creates and
 updates that would clear the last field are rejected. An update replayed from a
@@ -47,14 +47,14 @@ different fields cannot result in a contact which is too large.
 
 ### Uniqueness
 
-Within one user's contact list:
+Within one profile's contact list:
 
 - Contact IDs are unique.
-- At most one contact may have a given non-empty user ID.
+- At most one contact may have a given non-empty profile ID.
 - Any number of contacts may be unlinked.
-- A contact must not reference the owner's own user ID.
+- A contact must not reference the owner's own profile ID.
 
-Local mutations reject duplicate or self-referencing user IDs. Replay resolves
+Local mutations reject duplicate or self-referencing profile IDs. Replay resolves
 conflicts deterministically as described below.
 
 ### Display Name
@@ -64,15 +64,15 @@ The display name is derived and not stored:
 1. First name and last name, omitting empty parts.
 2. Email address.
 3. Phone number.
-4. `User <short user ID>` when a user ID is present.
+4. `Profile <short profile ID>` when a profile ID is present.
 5. `Contact <short contact ID>` for an otherwise empty contact.
 
-Search uses the individual fields plus the contact and user IDs, so a match is
+Search uses the individual fields plus the contact and profile IDs, so a match is
 possible even when the matching text is not part of the display name.
 
 ## Replication
 
-Contact changes are User SyncUnit operations authored by the owning user. The
+Contact changes are Profile SyncUnit operations authored by the owning profile. The
 operation kinds are:
 
 - `CONTACT_CREATE`: creates a contact with its initial field values. The
@@ -81,8 +81,8 @@ operation kinds are:
 - `CONTACT_UPDATE`: updates individual fields of an existing contact
   (`ContactUpdateProto`). Only the fields present in the update are changed; a
   local edit records only the fields that actually changed. A text field is
-  cleared with an empty value. The user ID is changed if `hasUserId` is set, and
-  cleared if `userId` is absent or empty. Updates to different fields are
+  cleared with an empty value. The profile ID is changed if `hasProfileId` is set, and
+  cleared if `profileId` is absent or empty. Updates to different fields are
   independent.
 - `CONTACT_DELETE`: deletes the contact with the given contact ID. Deleting a
   missing contact is a no-op.
@@ -103,27 +103,27 @@ Operations are applied in the existing total order: Lamport clock first, then
 - Concurrent updates to the same field: the later value wins.
 - Concurrent updates to different fields: both changes survive.
 - updates to a deleted contact: ignored
-- Concurrent operations that assign the same non-empty user ID to different
-  contacts: the later operation keeps the user ID, and the earlier contact
+- Concurrent operations that assign the same non-empty profile ID to different
+  contacts: the later operation keeps the profile ID, and the earlier contact
   becomes unlinked while retaining its other fields.
 
 Malformed contact operations are ignored during replay so that they cannot break
-processing of the rest of the user's history. A replayed contact that references
-the owner's own user ID is treated as unlinked.
+processing of the rest of the profile's history. A replayed contact that references
+the owner's own profile ID is treated as unlinked.
 
 The operations are exchanged between the devices as described in
 [Operation Storage and Synchronization](core-concepts.md#operation-storage-and-synchronization).
 
 ## Desktop UI
 
-The desktop application has the concept of a **current user**. It is shown in
-the sidebar above the navigation and is selected on the Users page ("Make
-current"). It defaults to the first user of the device and is not persisted.
+The desktop application has the concept of a **current profile**. It is shown in
+the sidebar above the navigation and is selected on the Profiles page ("Make
+current"). It defaults to the first profile of the device and is not persisted.
 
-The Contacts page shows the contact list of the current user as a
+The Contacts page shows the contact list of the current profile as a
 master-detail view. The list on the left shows the contacts ordered by display
 name; the detail on the right edits the selected contact (first and last name,
-email, phone number, user ID as 64 hex digits, notes). Saving records a
+email, phone number, profile ID as 64 hex digits, notes). Saving records a
 `CONTACT_UPDATE` with the changed fields, deleting a `CONTACT_DELETE`. "New
 contact" switches the detail to an empty form; adding records a
 `CONTACT_CREATE` and selects the new contact.

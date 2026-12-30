@@ -14,7 +14,7 @@ killed abruptly, and that previously committed operations are preserved.
 ## Prerequisites
 
 - Common prerequisites from [README.md](README.md) are met.
-- Device A is running with a user `alice`.
+- Device A is running with a profile `alice`.
 - A folder `Documents` has been created and mounted, see the
   [two-device setup](README.md#two-device-setup).
 - The tester can kill the Java process abruptly (for example `kill -9`).
@@ -35,7 +35,7 @@ killed abruptly, and that previously committed operations are preserved.
 
 4. Restart Device A with the same `device.db` path.
 
-5. Verify that the device opens, the user list is present, and the file is
+5. Verify that the device opens, the profile list is present, and the file is
    readable.
 
 6. Stop Device A cleanly and run the storage check:
@@ -49,7 +49,7 @@ killed abruptly, and that previously committed operations are preserved.
 ## Expected Result
 
 - Device A opens without a storage-format, root-block, or reference-count error.
-- User `alice` is still configured and the device peer ID is unchanged.
+- Profile `alice` is still configured and the device peer ID is unchanged.
 - The folders are mounted again. The remains of the previous mount do not have to be removed
   manually.
 - `crash.txt` contains `Committed before crash`, because the change is recorded when the file

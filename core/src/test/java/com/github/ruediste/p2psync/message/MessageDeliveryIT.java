@@ -33,19 +33,19 @@ public class MessageDeliveryIT {
         try (Device a = new Device(); Device b = new Device()) {
             a.start(tempDir.resolve("a.db").toString());
             b.start(tempDir.resolve("b.db").toString());
-            var alice = a.createUser("Alice");
-            var bob = b.createUser("Bob");
+            var alice = a.createProfile("Alice");
+            var bob = b.createProfile("Bob");
             TestMessages.send(a, alice, bob, "hello");
             a.startNetwork(config);
             b.startNetwork(config);
 
             long deadline = System.currentTimeMillis() + 25_000;
             while (System.currentTimeMillis() < deadline
-                    && a.read(() -> a.userSyncUnit(alice).messages.sent(null, 1000).isEmpty()))
+                    && a.read(() -> a.profileSyncUnit(alice).messages.sent(null, 1000).isEmpty()))
                 Thread.sleep(50);
-            assertEquals(1, a.read(() -> a.userSyncUnit(alice).messages.sent(null, 1000).size()));
+            assertEquals(1, a.read(() -> a.profileSyncUnit(alice).messages.sent(null, 1000).size()));
             assertEquals(List.of("hello"),
-                    b.read(() -> b.userSyncUnit(bob).messages.inbox(null, 1000).stream()
+                    b.read(() -> b.profileSyncUnit(bob).messages.inbox(null, 1000).stream()
                             .map(m -> m.message().textPreview()).toList()));
         }
     }

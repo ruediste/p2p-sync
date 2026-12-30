@@ -74,7 +74,7 @@ public final class TestSyncUnits {
     /** Whether the signature and the stored data parts are valid. */
     public static boolean isValid(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp) {
         return isValid(unit.operations, timestamp, unit::expectedParts)
-                && unit.acceptsOperationsOf(SignedOperations.user(unit.operations.get(timestamp)));
+                && unit.acceptsOperationsOf(SignedOperations.profile(unit.operations.get(timestamp)));
     }
 
     /** @param expectedParts determines the data parts from the operation */
@@ -154,7 +154,7 @@ public final class TestSyncUnits {
 
     /** Adds another device, without any operations of it. */
     public static void addParticipant(OperationBasedSyncUnit<?> unit, ParticipantId author) {
-        unit.addParticipant(author, "test", unit.defaultUser());
+        unit.addParticipant(author, "test", unit.defaultProfile());
     }
 
     /** Describes the active devices and their acknowledgments. */
@@ -207,6 +207,6 @@ public final class TestSyncUnits {
      */
     public static void apply(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp, MessageLite operation) {
         unit.markChanged();
-        unit.applyOperation(timestamp, unit.defaultUser(), operation.toByteString());
+        unit.applyOperation(timestamp, unit.defaultProfile(), operation.toByteString());
     }
 }

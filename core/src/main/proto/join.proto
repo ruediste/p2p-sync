@@ -58,9 +58,9 @@ message JoinSupplierProto {
   string deviceName = 2;
   // the user agreed to start again with another device
   bool switchAllowed = 3;
-  // the users who had access before this device was removed and joins again. Kept when
+  // the profiles which had access before this device was removed and joins again. Kept when
   // the supplier changes
-  repeated UserIdProto previousUsers = 4;
+  repeated ProfileIdProto previousProfiles = 4;
 }
 
 // The snapshot is sent in the order of the trees, the keys and the parts, without gaps.

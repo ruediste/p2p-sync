@@ -15,12 +15,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.RetryDelayHelper;
 
 /**
- * Decides when the pending messages of the users of the device are delivered, see
+ * Decides when the pending messages of the profiles of the device are delivered, see
  * {@code doc/messages.md}, and knows the outcome. A single thread calls the
  * {@link MessageDeliveryService} whenever a message is sent, a peer becomes
  * available, or a retry is due. Active while the network is running.
@@ -36,7 +36,7 @@ public final class MessageDeliveryAppCtrl {
     private record Backoff(int attempts, long retryAt) {
     }
 
-    private record Failure(UserId recipient, String reason) {
+    private record Failure(ProfileId recipient, String reason) {
     }
 
     private final Device device;
@@ -48,7 +48,7 @@ public final class MessageDeliveryAppCtrl {
      * The outcome of the last attempt for the recipients which have pending
      * messages.
      */
-    private final Map<UserId, DeliveryStatus> statuses = new ConcurrentHashMap<>();
+    private final Map<ProfileId, DeliveryStatus> statuses = new ConcurrentHashMap<>();
     /**
      * Why messages were not delivered although a device hosting the recipient was
      * found. Limited, as there can be any number of pending messages.
@@ -78,7 +78,7 @@ public final class MessageDeliveryAppCtrl {
     private final Thread thread;
 
     // guarded by this
-    private final Map<UserId, Backoff> backoffs = new HashMap<>();
+    private final Map<ProfileId, Backoff> backoffs = new HashMap<>();
     private boolean woken = true;
     private boolean stopped;
     /** Incremented by each event which makes a retry worthwhile. */
@@ -207,15 +207,15 @@ public final class MessageDeliveryAppCtrl {
         synchronized (this) {
             eventsBefore = events;
         }
-        Set<UserId> recipients = service.pendingRecipients(progress);
+        Set<ProfileId> recipients = service.pendingRecipients(progress);
         if (isStopped())
             return;
         statuses.keySet().retainAll(recipients);
-        var due = new HashSet<UserId>();
+        var due = new HashSet<ProfileId>();
         synchronized (this) {
             backoffs.keySet().retainAll(recipients);
             long now = System.nanoTime();
-            for (UserId recipient : recipients) {
+            for (ProfileId recipient : recipients) {
                 Backoff backoff = backoffs.get(recipient);
                 if (backoff == null || backoff.retryAt - now <= 0)
                     due.add(recipient);
@@ -226,12 +226,12 @@ public final class MessageDeliveryAppCtrl {
 
         // the reasons of the previous attempt do not apply anymore
         failures.values().removeIf(failure -> due.contains(failure.recipient()));
-        Set<UserId> remaining = service.deliver(due, progress);
+        Set<ProfileId> remaining = service.deliver(due, progress);
         if (isStopped())
             return;
 
         synchronized (this) {
-            for (UserId recipient : due) {
+            for (ProfileId recipient : due) {
                 Backoff previous = backoffs.remove(recipient);
                 // after an event during the attempt, try again immediately
                 if (remaining.contains(recipient) && events == eventsBefore) {
@@ -241,10 +241,10 @@ public final class MessageDeliveryAppCtrl {
                 }
             }
             Instant now = Instant.now();
-            for (UserId recipient : remaining) {
+            for (ProfileId recipient : remaining) {
                 Backoff backoff = backoffs.get(recipient);
                 Instant next = backoff == null ? now : now.plusNanos(backoff.retryAt - System.nanoTime());
-                LOG.info("Not all messages to user {} delivered, next attempt at {}", recipient, next);
+                LOG.info("Not all messages to profile {} delivered, next attempt at {}", recipient, next);
                 statuses.put(recipient, new DeliveryStatus(now, next, NOT_FOUND));
             }
         }

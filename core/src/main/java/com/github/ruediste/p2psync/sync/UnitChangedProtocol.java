@@ -29,7 +29,7 @@ public final class UnitChangedProtocol extends RequestProtocol<UnitChangedProto>
      * Notifies the device at the other end of the connection, and waits until it has
      * processed the notification.
      *
-     * @param unitId only sent to devices hosting a user who may access the unit
+     * @param unitId only sent to devices hosting a profile which may access the unit
      * @param clocks see {@link OperationBasedSyncUnit#receivedClocks()}
      */
     void send(Connection connection, FullGuid unitId, Map<ParticipantId, Long> clocks) {

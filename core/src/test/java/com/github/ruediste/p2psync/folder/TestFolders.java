@@ -6,7 +6,7 @@ import java.util.List;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.sync.DataPart;
 
 /** Helpers for tests with shared folders. */
@@ -14,11 +14,11 @@ public final class TestFolders {
     private TestFolders() {
     }
 
-    /** Creates a folder and adds it to the list of the user. */
-    public static FullGuid create(Device device, UserId user, String label) {
+    /** Creates a folder and adds it to the list of the profile. */
+    public static FullGuid create(Device device, ProfileId profile, String label) {
         return device.modify(() -> {
-            var unit = device.createFolder(user);
-            device.userSyncUnit(user).folders.set(unit.id, label);
+            var unit = device.createFolder(profile);
+            device.profileSyncUnit(profile).folders.set(unit.id, label);
             return unit.id;
         });
     }
@@ -36,15 +36,15 @@ public final class TestFolders {
         return data.length == 0 ? null : DataPart.of(data);
     }
 
-    public static FullGuid createFile(SharedFolderSyncUnit unit, UserId user, FullGuid parent, String name,
+    public static FullGuid createFile(SharedFolderSyncUnit unit, ProfileId profile, FullGuid parent, String name,
             byte[] content) {
-        return unit.files.createFile(user, parent, name, false, null, pending(unit, content), describe(content));
+        return unit.files.createFile(profile, parent, name, false, null, pending(unit, content), describe(content));
     }
 
     /** @param data the data of all ranges one after the other */
-    public static void write(SharedFolderSyncUnit unit, UserId user, FullGuid file, Long truncateTo,
+    public static void write(SharedFolderSyncUnit unit, ProfileId profile, FullGuid file, Long truncateTo,
             List<FileRange> ranges, byte[] data) {
-        unit.files.write(user, file, truncateTo, ranges, pending(unit, data), describe(data),
+        unit.files.write(profile, file, truncateTo, ranges, pending(unit, data), describe(data),
                 FolderStore.nowNanos());
     }
 
@@ -56,7 +56,8 @@ public final class TestFolders {
         var root = unit.files.get(FolderStore.ROOT);
         lines.add("root " + root.modificationNanos());
         describe(unit, FolderStore.ROOT, lines);
-        unit.members.users().stream().sorted().forEach(user -> lines.add(user + " " + unit.members.role(user)));
+        unit.members.profiles().stream().sorted().forEach(profile -> lines.add(profile + " "
+                + unit.members.role(profile)));
         return String.join("\n", lines);
     }
 

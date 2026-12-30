@@ -31,13 +31,14 @@ import com.github.ruediste.p2psync.device.MessageFraming;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.ParticipantId;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
@@ -48,7 +49,6 @@ import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedResponseProto;
 import com.github.ruediste.p2psync.sync.SimulatedPeer.RawProtocol;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
@@ -66,8 +66,8 @@ public class SyncAppCtrlTest {
 
     private final List<Device> devices = new ArrayList<>();
     private final List<Host> hosts = new ArrayList<>();
-    private UserId alice;
-    private byte[] aliceKeyPair;
+    private ProfileId alice;
+    private byte[] aliceAccessKey;
 
     @AfterEach
     void tearDown() throws Exception {
@@ -88,12 +88,12 @@ public class SyncAppCtrlTest {
         devices.add(device);
         device.start(tempDir.resolve(name + ".db").toString());
         if (alice == null) {
-            alice = device.createUser("Alice");
-            aliceKeyPair = device.exportUserKeyPair(alice);
+            alice = device.createProfile("Alice");
+            aliceAccessKey = device.exportAccessKey(alice);
         } else if (join)
-            TestDevices.importAndJoin(device, aliceKeyPair, devices.get(0));
+            TestDevices.importAndJoin(device, aliceAccessKey, devices.get(0));
         else
-            device.importUserKeyPair(aliceKeyPair);
+            device.importAccessKey(aliceAccessKey);
         return device;
     }
 
@@ -118,7 +118,7 @@ public class SyncAppCtrlTest {
      * @param changed called for each notification
      */
     private Host startPeer(Consumer<P2PStream> syncResponder, Consumer<UnitChangedProto> changed) throws Exception {
-        PrivKey key = devices.get(0).hostedUserKeys(List.of(alice)).get(0);
+        PrivKey key = devices.get(0).hostedAccessKeys(List.of(alice)).get(0);
         Host host = SimulatedPeer.start(key, context -> context,
                 new RawProtocol(SyncProtocol.PROTOCOL, stream -> {
                     MessageFraming.read(stream.getIn(), SyncRequestProto.parser());
@@ -141,14 +141,14 @@ public class SyncAppCtrlTest {
                 SyncResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
     }
 
-    private static void sendNotification(Host from, Device to, UserId user, Map<ParticipantId, Long> clocks)
+    private static void sendNotification(Host from, Device to, ProfileId profile, Map<ParticipantId, Long> clocks)
             throws Exception {
         var peer = to.network().self();
         var connection = from.network().connect(peer.getPeerId()).get(10, TimeUnit.SECONDS);
         try (var stream = connection.muxerSession()
                 .createStream(new RawProtocol(UnitChangedProtocol.PROTOCOL, P2PStream::close))) {
             MessageFraming.write(stream.getOut(), UnitChangedProto.newBuilder()
-                    .setUnitId(UserSyncUnit.syncUnitId(user).toProto())
+                    .setUnitId(ProfileSyncUnit.syncUnitId(profile).toProto())
                     .addAllClocks(AuthorClocksHelper.toProto(clocks)).build());
             MessageFraming.read(stream.getIn(), UnitChangedResponseProto.parser());
         }
@@ -163,12 +163,13 @@ public class SyncAppCtrlTest {
     }
 
     private void createContact(Device device, String name) {
-        device.modify(() -> device.userSyncUnit(alice).contacts
+        device.modify(() -> device.profileSyncUnit(alice).contacts
                 .create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
     private List<String> contacts(Device device) {
-        return device.read(() -> device.userSyncUnit(alice).contacts.list().stream().map(c -> c.data().getFirstName())
+        return device.read(() -> device.profileSyncUnit(alice).contacts.list().stream()
+                .map(c -> c.data().getFirstName())
                 .sorted().toList());
     }
 
@@ -179,7 +180,7 @@ public class SyncAppCtrlTest {
     /**
      * Three devices in a chain, of which the first and the last one do not know each
      * other. Verifies that contacts created before connecting, and at both ends
-     * afterwards, arrive at all devices. Then sends a message to a user hosted by the
+     * afterwards, arrive at all devices. Then sends a message to a profile hosted by the
      * last device only, which has to be delivered by the device in the middle. Verifies
      * that the sending device learns that it was delivered.
      */
@@ -189,7 +190,7 @@ public class SyncAppCtrlTest {
         Device a = start("a");
         Device b = start("b");
         Device c = start("c");
-        UserId bob = c.createUser("Bob");
+        ProfileId bob = c.createProfile("Bob");
         createContact(a, "1");
         createContact(c, "2");
         introduce(a, b);
@@ -203,8 +204,8 @@ public class SyncAppCtrlTest {
 
         TestMessages.send(a, alice, bob, "hello");
         waitFor("the message is delivered",
-                () -> a.read(() -> a.userSyncUnit(alice).messages.sent(null, 10).size()) == 1);
-        assertEquals(1, c.read(() -> c.userSyncUnit(bob).messages.inbox(null, 10).size()));
+                () -> a.read(() -> a.profileSyncUnit(alice).messages.sent(null, 10).size()) == 1);
+        assertEquals(1, c.read(() -> c.profileSyncUnit(bob).messages.inbox(null, 10).size()));
     }
 
     /**
@@ -268,7 +269,7 @@ public class SyncAppCtrlTest {
         for (int i = 1; i <= 50; i++)
             createContact(a, "" + i);
         waitFor("all contacts", () -> contacts(b).size() == 51);
-        var clocks = a.read(() -> a.userSyncUnit(alice).receivedClocks());
+        var clocks = a.read(() -> a.profileSyncUnit(alice).receivedClocks());
         waitFor("the latest clocks", () -> !notifications.isEmpty()
                 && AuthorClocksHelper.fromProto(notifications.getLast().getClocksList()).equals(clocks));
         int count = notifications.size();
@@ -332,7 +333,7 @@ public class SyncAppCtrlTest {
     /**
      * Sends notifications to a device. Verifies that it only retrieves operations if
      * the notification contains a clock which is higher than its own, and not for
-     * unknown users.
+     * unknown profiles.
      */
     @Test
     void onlyUsefulNotificationsCauseARequest() throws Exception {
@@ -346,9 +347,9 @@ public class SyncAppCtrlTest {
         });
         a.network().peerFound(SimulatedPeer.info(peer));
         waitFor("the first request", () -> requests.get() == 1);
-        var clocks = a.read(() -> a.userSyncUnit(alice).receivedClocks());
+        var clocks = a.read(() -> a.profileSyncUnit(alice).receivedClocks());
         sendNotification(peer, a, alice, clocks);
-        sendNotification(peer, a, UserId.fromPublicKey(
+        sendNotification(peer, a, ProfileId.fromPublicKey(
                 PrivKey.generate(KeyType.ED25519).publicKey()),
                 Map.of(ParticipantId.generate(), 1L));
         Thread.sleep(200);
@@ -358,15 +359,15 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Removes the user while its operations are being retrieved. Verifies that this
+     * Removes the profile while its operations are being retrieved. Verifies that this
      * is not considered to be a failure of the peer, and that the device keeps
      * working.
      */
     @Test
-    void userCanBeRemovedDuringTransfer() throws Exception {
+    void profileCanBeRemovedDuringTransfer() throws Exception {
         Device a = start("a", null);
         Host peer = startPeer(stream -> {
-            a.removeUser(alice);
+            a.removeProfile(alice);
             respondEmpty(stream);
         }, notification -> {
         });
@@ -388,7 +389,7 @@ public class SyncAppCtrlTest {
         Device a = startOffline("a");
         Device b = startOffline("b");
         createContact(a, "1");
-        b.modify(() -> TestSyncUnits.transfer(a.userSyncUnit(alice), b.userSyncUnit(alice), Integer.MAX_VALUE));
+        b.modify(() -> TestSyncUnits.transfer(a.profileSyncUnit(alice), b.profileSyncUnit(alice), Integer.MAX_VALUE));
         assertEquals(List.of(), contacts(b));
         b.startNetwork(NetworkConfig.loopback());
         waitForContacts(b, "1");
@@ -398,7 +399,7 @@ public class SyncAppCtrlTest {
     // Joining
     // ------------------------------------------------------------------
 
-    /** Starts a device without users, which knows another one. */
+    /** Starts a device without profiles, which knows another one. */
     private Device startEmpty(String name, Device peer) {
         Device device = new Device();
         devices.add(device);
@@ -409,24 +410,24 @@ public class SyncAppCtrlTest {
     }
 
     private void waitForUnit(Device device) throws InterruptedException {
-        waitFor("the unit is available", () -> device.hasUserSyncUnit(alice));
+        waitFor("the unit is available", () -> device.hasProfileSyncUnit(alice));
     }
 
     /**
-     * Imports a user on a running device which is connected already. Verifies that
+     * Imports a profile on a running device which is connected already. Verifies that
      * its unit only becomes available with all contacts, and that both devices
-     * receive the changes of the other one afterwards. Then removes the user from
+     * receive the changes of the other one afterwards. Then removes the profile from
      * the second device and imports it again. Verifies that it is joined again with a
      * new participant id, and that new contacts of both devices still arrive.
      */
     @Test
     @Tag("integration") // takes longer than a second
-    void importedUserIsJoined() throws Exception {
+    void importedProfileIsJoined() throws Exception {
         Device a = start("a");
         for (String name : List.of("1", "2", "3"))
             createContact(a, name);
         Device b = startEmpty("b", a);
-        b.importUserKeyPair(aliceKeyPair);
+        b.importAccessKey(aliceAccessKey);
         waitForUnit(b);
         assertEquals(List.of("1", "2", "3"), contacts(b));
         createContact(b, "4");
@@ -434,11 +435,11 @@ public class SyncAppCtrlTest {
         waitForContacts(a, "1", "2", "3", "4", "5");
         waitForContacts(b, "1", "2", "3", "4", "5");
 
-        ParticipantId previous = b.userSyncUnit(alice).participantId;
-        b.removeUser(alice);
-        b.importUserKeyPair(aliceKeyPair);
+        ParticipantId previous = b.profileSyncUnit(alice).participantId;
+        b.removeProfile(alice);
+        b.importAccessKey(aliceAccessKey);
         waitForUnit(b);
-        assertNotEquals(previous, b.userSyncUnit(alice).participantId);
+        assertNotEquals(previous, b.profileSyncUnit(alice).participantId);
         assertEquals(contacts(a), contacts(b));
         createContact(b, "6");
         waitForContacts(a, "1", "2", "3", "4", "5", "6");
@@ -447,7 +448,7 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Imports a user without any operations on a device which is connected to another
+     * Imports a profile without any operations on a device which is connected to another
      * one and idle. Verifies that its unit becomes available. As there are no
      * changes and no further cycles, only the import can have started this.
      */
@@ -457,7 +458,7 @@ public class SyncAppCtrlTest {
         Device b = startEmpty("b", a);
         waitFor("the devices are connected", () -> !b.network().connections().isEmpty());
         Thread.sleep(300); // the first request has been completed
-        b.importUserKeyPair(aliceKeyPair);
+        b.importAccessKey(aliceAccessKey);
         waitForUnit(b);
         assertEquals(List.of(), contacts(b));
     }
@@ -476,18 +477,18 @@ public class SyncAppCtrlTest {
         Device b = new Device();
         devices.add(b);
         b.start(tempDir.resolve("b.db").toString());
-        b.importUserKeyPair(aliceKeyPair);
+        b.importAccessKey(aliceAccessKey);
         b.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
         assertEquals(Map.of(), b.network().sync.receivedClocks());
         Device c = startEmpty("c", b);
-        c.importUserKeyPair(aliceKeyPair);
+        c.importAccessKey(aliceAccessKey);
         assertEquals(SyncResult.Status.UNIT_UNAVAILABLE, c.network().sync
-                .retrieve(c.network().connect(b.network().self().getPeerId()), UserSyncUnit.syncUnitId(alice))
+                .retrieve(c.network().connect(b.network().self().getPeerId()), ProfileSyncUnit.syncUnitId(alice))
                 .status());
-        assertFalse(c.hasUserSyncUnit(alice));
+        assertFalse(c.hasProfileSyncUnit(alice));
 
         // bob is hosted by c only, and a does not know c
-        UserId bob = c.createUser("Bob");
+        ProfileId bob = c.createProfile("Bob");
         TestMessages.send(a, alice, bob, "hello");
         a.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
         introduce(b, a);
@@ -496,7 +497,7 @@ public class SyncAppCtrlTest {
         waitForUnit(c);
         waitForContacts(c, "1");
         waitFor("the message is delivered",
-                () -> c.read(() -> c.userSyncUnit(bob).messages.inbox(null, 10).size()) == 1);
+                () -> c.read(() -> c.profileSyncUnit(bob).messages.inbox(null, 10).size()) == 1);
     }
 
     /**
@@ -513,16 +514,17 @@ public class SyncAppCtrlTest {
         Device c = startOffline("c", false);
         var supplier = JoinSupplierProto.newBuilder().setDeviceName("laptop")
                 .setPeerId(ByteString.copyFrom(a.network().self().getPeerId().getBytes())).build();
-        a.modify(() -> a.userSyncUnit(alice).addParticipant(c.findAnyUserSyncUnit(alice).participantId, "c", alice));
-        assertTrue(c.modify(() -> a.read(() -> TestSyncUnits.transferSnapshot(a.userSyncUnit(alice),
-                c.findAnyUserSyncUnit(alice), supplier))));
+        a.modify(() -> a.profileSyncUnit(alice).addParticipant(c.findAnyProfileSyncUnit(alice).participantId, "c",
+                alice));
+        assertTrue(c.modify(() -> a.read(() -> TestSyncUnits.transferSnapshot(a.profileSyncUnit(alice),
+                c.findAnyProfileSyncUnit(alice), supplier))));
         c.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
         assertEquals(new SyncStatus.LostSupplier("laptop", false), c.network().syncCtrl.status(alice).lostSupplier());
         introduce(c, b);
         waitFor("the alternative is reported", () -> new SyncStatus.LostSupplier("laptop", true)
                 .equals(c.network().syncCtrl.status(alice).lostSupplier()));
         Thread.sleep(200);
-        assertFalse(c.hasUserSyncUnit(alice));
+        assertFalse(c.hasProfileSyncUnit(alice));
 
         introduce(c, a);
         waitForUnit(c);
@@ -555,12 +557,13 @@ public class SyncAppCtrlTest {
     // ------------------------------------------------------------------
 
     private long highestClock(Device device) {
-        return device.read(() -> device.userSyncUnit(alice).receivedClocks().values().stream().mapToLong(c -> c).max()
+        return device.read(() -> device.profileSyncUnit(alice).receivedClocks().values().stream().mapToLong(c -> c)
+                .max()
                 .getAsLong());
     }
 
     private int operationCount(Device device) {
-        return device.read(() -> TestSyncUnits.operations(device.userSyncUnit(alice)).size());
+        return device.read(() -> TestSyncUnits.operations(device.profileSyncUnit(alice)).size());
     }
 
     /**
@@ -579,17 +582,17 @@ public class SyncAppCtrlTest {
         for (Device device : devices)
             device.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE)
                     .withLogMaintenanceDelay(Duration.ofMillis(500)));
-        ParticipantId participantA = a.userSyncUnit(alice).participantId;
-        ParticipantId participantB = b.userSyncUnit(alice).participantId;
+        ParticipantId participantA = a.profileSyncUnit(alice).participantId;
+        ParticipantId participantB = b.profileSyncUnit(alice).participantId;
         introduce(b, a);
         for (int i = 0; i < 50; i++)
             createContact(a, "" + i);
         createContact(b, "b");
-        long lastChange = a.read(() -> a.userSyncUnit(alice).receivedClock(participantA));
+        long lastChange = a.read(() -> a.profileSyncUnit(alice).receivedClock(participantA));
 
         for (Device device : devices) {
             waitFor("the acknowledgments arrive", () -> device.read(() -> {
-                var active = device.userSyncUnit(alice).participantStore;
+                var active = device.profileSyncUnit(alice).participantStore;
                 return active.acknowledged(participantB, participantA) >= lastChange
                         && active.acknowledged(participantA, participantB) > 0;
             }));
@@ -616,7 +619,7 @@ public class SyncAppCtrlTest {
     /**
      * A device knows a peer which sends invalid data, one which rejects the request
      * and another device. Verifies the number of devices and the problem reported for
-     * each of them, that a peer known to not host the user is not counted, and that
+     * each of them, that a peer known to not host the profile is not counted, and that
      * synchronizing on request also uses the invalid peer again, which works this
      * time.
      */
@@ -669,7 +672,7 @@ public class SyncAppCtrlTest {
 
     /**
      * The only known peer cannot be reached. Verifies that this is reported,
-     * although it is not known whether it hosts the user.
+     * although it is not known whether it hosts the profile.
      */
     @Test
     void unreachablePeerIsReported() throws Exception {

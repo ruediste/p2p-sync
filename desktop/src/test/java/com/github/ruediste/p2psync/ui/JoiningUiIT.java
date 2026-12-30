@@ -23,7 +23,7 @@ import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 import com.google.protobuf.ByteString;
 
 /**
- * Tests what the application shows for a user which was imported. Requires a
+ * Tests what the application shows for a profile which was imported. Requires a
  * display.
  */
 @Tag("integration")
@@ -32,22 +32,22 @@ public class JoiningUiIT {
     Path tempDir;
 
     /**
-     * Shows the contacts of an imported user, before another device hosting the user
+     * Shows the contacts of an imported profile, before another device hosting the profile
      * is known. Verifies that the page tells that they are not available, and that
      * they appear once such a device is found, while the page remains open. Also
-     * verifies the synchronization status on the users page before and afterwards.
+     * verifies the synchronization status on the profiles page before and afterwards.
      */
     @Test
     void contactsAppearAfterJoining() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
         try (Device other = new Device(); Device device = new Device()) {
             other.start(tempDir.resolve("other.db").toString());
-            var alice = other.createUser("Alice");
-            other.modify(() -> other.userSyncUnit(alice).contacts
+            var alice = other.createProfile("Alice");
+            other.modify(() -> other.profileSyncUnit(alice).contacts
                     .create(ContactProto.newBuilder().setFirstName("Bob").build()));
             other.startNetwork(NetworkConfig.loopback());
             device.start(tempDir.resolve("device.db").toString());
-            device.importUserKeyPair(other.exportUserKeyPair(alice));
+            device.importAccessKey(other.exportAccessKey(alice));
             device.startNetwork(NetworkConfig.loopback());
 
             var closed = new CountDownLatch(1);
@@ -60,23 +60,23 @@ public class JoiningUiIT {
                     assertTrue(System.nanoTime() < deadline, "The window did not appear");
                     Thread.sleep(10);
                 }
-                ui.click("nav-users");
-                ui.waitForText("userSyncStatus-0", "not available on this device yet");
-                ui.waitForText("userSyncStatus-0", "No other device");
+                ui.click("nav-profiles");
+                ui.waitForText("profileSyncStatus-0", "not available on this device yet");
+                ui.waitForText("profileSyncStatus-0", "No other device");
                 ui.click("syncNow");
                 ui.waitForText("status", "No other device has been found");
                 ui.click("nav-contacts");
                 ui.waitForText("contacts-unavailable", "not available on this device yet");
-                assertFalse(device.hasUserSyncUnit(alice));
+                assertFalse(device.hasProfileSyncUnit(alice));
 
                 device.network().peerFound(other.network().self());
                 ui.waitForText("contactList", "Bob");
                 assertEquals(1, ui.items("contactList").size());
 
-                ui.click("nav-users");
-                ui.waitForText("userSyncStatus-0", "Last synchronized");
-                ui.waitForText("userSyncStatus-0", "1 other device");
-                ui.waitForNoText("userSyncStatus-0", "not available");
+                ui.click("nav-profiles");
+                ui.waitForText("profileSyncStatus-0", "Last synchronized");
+                ui.waitForText("profileSyncStatus-0", "1 other device");
+                ui.waitForNoText("profileSyncStatus-0", "not available");
                 ui.click("syncNow");
                 ui.waitForText("status", "Synchronizing with 1 device");
             } finally {
@@ -88,25 +88,25 @@ public class JoiningUiIT {
 
     /**
      * A device has received a snapshot from another one which is lost. Verifies that
-     * the users page tells which one it is waiting for, that switching is only
-     * offered once a further device hosting the user is known, and that the contacts
+     * the profiles page tells which one it is waiting for, that switching is only
+     * offered once a further device hosting the profile is known, and that the contacts
      * are available after clicking the button.
      */
     @Test
-    void userSwitchesToAnotherDevice() throws Exception {
+    void profileSwitchesToAnotherDevice() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
         try (Device other = new Device(); Device device = new Device()) {
             other.start(tempDir.resolve("other.db").toString());
-            var alice = other.createUser("Alice");
-            other.modify(() -> other.userSyncUnit(alice).contacts
+            var alice = other.createProfile("Alice");
+            other.modify(() -> other.profileSyncUnit(alice).contacts
                     .create(ContactProto.newBuilder().setFirstName("Bob").build()));
             other.startNetwork(NetworkConfig.loopback());
             device.start(tempDir.resolve("device.db").toString());
-            device.importUserKeyPair(other.exportUserKeyPair(alice));
+            device.importAccessKey(other.exportAccessKey(alice));
             var supplier = JoinSupplierProto.newBuilder().setDeviceName("lost laptop")
                     .setPeerId(ByteString.copyFrom(PeerId.random().getBytes())).build();
-            device.modify(() -> other.read(() -> TestSyncUnits.transferSnapshot(other.userSyncUnit(alice),
-                    device.findAnyUserSyncUnit(alice), supplier)));
+            device.modify(() -> other.read(() -> TestSyncUnits.transferSnapshot(other.profileSyncUnit(alice),
+                    device.findAnyProfileSyncUnit(alice), supplier)));
             device.startNetwork(NetworkConfig.loopback());
 
             var closed = new CountDownLatch(1);
@@ -119,16 +119,16 @@ public class JoiningUiIT {
                     assertTrue(System.nanoTime() < deadline, "The window did not appear");
                     Thread.sleep(10);
                 }
-                ui.click("nav-users");
-                ui.waitForText("userSyncStatus-0", "Waiting for the device \"lost laptop\"");
-                ui.waitForNoText("userSyncStatus-0", "another device instead");
+                ui.click("nav-profiles");
+                ui.waitForText("profileSyncStatus-0", "Waiting for the device \"lost laptop\"");
+                ui.waitForNoText("profileSyncStatus-0", "another device instead");
 
                 device.network().peerFound(other.network().self());
-                ui.waitForText("userSyncStatus-0", "another device instead");
-                assertFalse(device.hasUserSyncUnit(alice));
+                ui.waitForText("profileSyncStatus-0", "another device instead");
+                assertFalse(device.hasProfileSyncUnit(alice));
                 ui.click("switchSupplier-0");
-                ui.waitForText("userSyncStatus-0", "Last synchronized");
-                ui.waitForNoText("userSyncStatus-0", "lost laptop");
+                ui.waitForText("profileSyncStatus-0", "Last synchronized");
+                ui.waitForNoText("profileSyncStatus-0", "lost laptop");
                 ui.click("nav-contacts");
                 ui.waitForText("contactList", "Bob");
             } finally {

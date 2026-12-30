@@ -21,7 +21,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.filesystem.VirtualFileSystemException;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 
 /**
  * Tests accessing files without mounting the folders, as done by Android: using
@@ -31,14 +31,14 @@ class FolderAccessTest {
     @TempDir
     Path tempDir;
     private Device device = new Device();
-    private UserId alice;
+    private ProfileId alice;
     private FullGuid folder;
     private FullGuid file;
 
     @BeforeEach
     void setUp() throws Exception {
         device.start(tempDir.resolve("device.db").toString());
-        alice = device.createUser("Alice");
+        alice = device.createProfile("Alice");
         folder = TestFolders.create(device, alice, "Documents");
         file = device.folders.importFile(alice, folder, FolderStore.ROOT, "a.txt", false, 1000,
                 new ByteArrayInputStream(bytes("hello")));
@@ -125,11 +125,11 @@ class FolderAccessTest {
         assertEquals("Jello", content());
     }
 
-    /** Verifies that other users, directories and missing files are refused. */
+    /** Verifies that other profiles, directories and missing files are refused. */
     @Test
     void accessIsChecked() {
         var files = new FolderAccessAppCtrl(device).files;
-        var bob = device.createUser("Bob");
+        var bob = device.createProfile("Bob");
         assertThrows(VirtualFileSystemException.class, () -> files.open(bob, folder, file, false, false));
         assertThrows(VirtualFileSystemException.class,
                 () -> files.open(alice, folder, FolderStore.ROOT, false, false));

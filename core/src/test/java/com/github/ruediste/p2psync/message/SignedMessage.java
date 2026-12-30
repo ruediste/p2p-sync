@@ -6,7 +6,7 @@ import java.util.List;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
@@ -14,13 +14,13 @@ import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.sync.DataPart;
 
 /**
- * A complete message of a user who is not hosted by the tested device.
+ * A complete message of a profile which is not hosted by the tested device.
  *
  * @param parts the text and the files, without the message object
  */
 public record SignedMessage(MessageProto object, List<byte[]> parts) {
 
-    public static SignedMessage create(PrivKey sender, long counter, UserId recipient, long sentAt, String text,
+    public static SignedMessage create(PrivKey sender, long counter, ProfileId recipient, long sentAt, String text,
             byte[]... files) {
         var participantId = ParticipantId.generate();
         var attachments = new ArrayList<Attachment>();
@@ -31,7 +31,7 @@ public record SignedMessage(MessageProto object, List<byte[]> parts) {
             attachments.add(new FileAttachment("file", "", DataPart.of(file), parts.size()));
         }
         var object = new Message(
-                new MessageKey(UserId.fromPublicKey(sender.publicKey()), new FullGuid(participantId, counter)),
+                new MessageKey(ProfileId.fromPublicKey(sender.publicKey()), new FullGuid(participantId, counter)),
                 recipient,
                 sentAt, DataPart.of(parts.get(0)), "", attachments).toProto();
         return new SignedMessage(MessageSignatures.sign(object, sender), parts);

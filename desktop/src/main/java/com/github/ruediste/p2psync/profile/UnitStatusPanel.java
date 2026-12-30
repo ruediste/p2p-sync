@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.user;
+package com.github.ruediste.p2psync.profile;
 
 import java.awt.Component;
 import java.time.Instant;
@@ -28,7 +28,7 @@ import com.github.ruediste.p2psync.ui.Theme;
 public final class UnitStatusPanel extends JPanel {
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM);
 
-    private final UserActions actions;
+    private final ProfileActions actions;
     private final FullGuid unitId;
     private final String type;
     private final String suffix;
@@ -41,11 +41,11 @@ public final class UnitStatusPanel extends JPanel {
     private List<Participant> shownDevices = List.of();
 
     /**
-     * @param type           of the data, such as "user"
+     * @param type           of the data, such as "profile"
      * @param suffix         of the component names, unique on the page
      * @param additionalText HTML shown before the status, can be empty
      */
-    public UnitStatusPanel(UserActions actions, FullGuid unitId, String type, String suffix,
+    public UnitStatusPanel(ProfileActions actions, FullGuid unitId, String type, String suffix,
             Supplier<String> additionalText) {
         this.actions = actions;
         this.unitId = unitId;
@@ -60,7 +60,7 @@ public final class UnitStatusPanel extends JPanel {
         switchSupplier.setName("switchSupplier-" + suffix);
         switchSupplier.setVisible(false);
         switchSupplier.addActionListener(event -> switchSupplier());
-        add(left(UserActions.row(switchSupplier)));
+        add(left(ProfileActions.row(switchSupplier)));
         add(Box.createVerticalStrut(12));
         devicesPanel.setName(type + "Devices-" + suffix);
         add(left(devicesPanel));
@@ -96,8 +96,8 @@ public final class UnitStatusPanel extends JPanel {
     private boolean canChange(Participant unitDevice) {
         return actions.device.read(() -> {
             var unit = actions.device.findAnyUnit(unitId);
-            return unit != null && actions.currentUser() != null
-                    && unit.canChangeParticipant(unitDevice.id(), actions.currentUser());
+            return unit != null && actions.currentProfile() != null
+                    && unit.canChangeParticipant(unitDevice.id(), actions.currentProfile());
         });
     }
 
@@ -136,7 +136,8 @@ public final class UnitStatusPanel extends JPanel {
                 refresh();
             });
             devicesPanel.add(Box.createVerticalStrut(4));
-            devicesPanel.add(left(unitDevice.local() ? UserActions.row(rename) : UserActions.row(rename, remove)));
+            devicesPanel.add(left(unitDevice.local() ? ProfileActions.row(rename)
+                    : ProfileActions.row(rename, remove)));
         }
         devicesPanel.revalidate();
         devicesPanel.repaint();

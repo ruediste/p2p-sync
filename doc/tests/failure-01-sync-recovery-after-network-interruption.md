@@ -14,7 +14,7 @@ instead of starting again, and that the content is correct at the end.
 ## Prerequisites
 
 - Common prerequisites from [README.md](README.md) are met.
-- Device A and Device B are synchronized for user `alice`.
+- Device A and Device B are synchronized for profile `alice`.
 - The connection can be interrupted without stopping either device, see
   [Interrupting the Connection](README.md#interrupting-the-connection).
 - A file large enough that its transfer takes at least ten seconds, for example 60 MiB with a
@@ -25,12 +25,12 @@ instead of starting again, and that the content is correct at the end.
 1. On Device A, write a message to **Myself** and attach the file, but do not send it. The draft
    is transferred to Device B.
 
-2. On Device B, open the **Users** page and wait until it shows that several MiB have been
+2. On Device B, open the **Profiles** page and wait until it shows that several MiB have been
    received.
 
 3. Interrupt the connection for five seconds. Wait until more data has been received.
 
-4. Interrupt the connection again, until the **Users** page of Device B does not show the
+4. Interrupt the connection again, until the **Profiles** page of Device B does not show the
    transfer anymore. This takes about 30 seconds.
 
 5. Restore the connection. Click **Sync now** on Device B, or wait.
@@ -42,7 +42,7 @@ instead of starting again, and that the content is correct at the end.
 ## Expected Result
 
 - After the short interruption, the same transfer continues.
-- After the long interruption, the **Users** page of Device B shows no transfer until the devices are
+- After the long interruption, the **Profiles** page of Device B shows no transfer until the devices are
   connected again. The next transfer only contains the remaining data: the amount received
   in both transfers together is about the size of the file.
 - The draft on Device B never shows an incomplete attachment.

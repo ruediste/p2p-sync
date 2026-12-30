@@ -26,7 +26,7 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.MessageFraming;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.identity.DeviceId;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
@@ -37,18 +37,18 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
+import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
+import com.github.ruediste.p2psync.profile.ProfileProofs;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.DeliveryResponseProto;
 import com.github.ruediste.p2psync.proto.Message.MessageChunkProto;
 import com.github.ruediste.p2psync.proto.Message.MessageOfferProto;
 import com.github.ruediste.p2psync.proto.Message.MessagePositionProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
-import com.github.ruediste.p2psync.proto.User.UserProofProto;
-import com.github.ruediste.p2psync.proto.User.UserProofRequestProto;
-import com.github.ruediste.p2psync.proto.User.UserProofResponseProto;
-import com.github.ruediste.p2psync.user.DeviceUserConfigs;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
-import com.github.ruediste.p2psync.user.UserProofs;
+import com.github.ruediste.p2psync.proto.Profile.ProfileProofProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileProofRequestProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileProofResponseProto;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.MessageLite;
 import com.google.protobuf.Parser;
@@ -96,17 +96,17 @@ public class MessageDeliveryTest {
         }
     }
 
-    private static List<String> inbox(Device device, UserId user) {
-        return device.read(() -> device.userSyncUnit(user).messages.inbox(null, 1000).stream()
+    private static List<String> inbox(Device device, ProfileId profile) {
+        return device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 1000).stream()
                 .map(m -> m.message().textPreview()).toList());
     }
 
-    private static int outboxSize(Device device, UserId user) {
-        return device.read(() -> device.userSyncUnit(user).messages.outbox(null, 1000).size());
+    private static int outboxSize(Device device, ProfileId profile) {
+        return device.read(() -> device.profileSyncUnit(profile).messages.outbox(null, 1000).size());
     }
 
-    private static int sentSize(Device device, UserId user) {
-        return device.read(() -> device.userSyncUnit(user).messages.sent(null, 1000).size());
+    private static int sentSize(Device device, ProfileId profile) {
+        return device.read(() -> device.profileSyncUnit(profile).messages.sent(null, 1000).size());
     }
 
     /**
@@ -120,8 +120,8 @@ public class MessageDeliveryTest {
     void messagesAreDeliveredInBothDirections() throws Exception {
         Device a = start("a.db");
         Device b = start("b.db");
-        UserId alice = a.createUser("Alice");
-        UserId bob = b.createUser("Bob");
+        ProfileId alice = a.createProfile("Alice");
+        ProfileId bob = b.createProfile("Bob");
         byte[] content = random(5_000_000);
         Path large = Files.write(tempDir.resolve("large"), content);
         Path empty = Files.createFile(tempDir.resolve("empty"));
@@ -131,7 +131,7 @@ public class MessageDeliveryTest {
         introduce(a, b);
         waitFor("messages delivered", () -> outboxSize(a, alice) == 0);
         assertEquals(2, sentSize(a, alice));
-        Message received = b.read(() -> b.userSyncUnit(bob).messages.inbox(null, 1000)).get(1).message();
+        Message received = b.read(() -> b.profileSyncUnit(bob).messages.inbox(null, 1000)).get(1).message();
         assertEquals(TestMessages.invite("join"), received.attachments().get(2));
         assertArrayEquals(text.getBytes(StandardCharsets.UTF_8), content(b, bob, received.key(), 1));
         assertArrayEquals(content, content(b, bob, received.key(), 2));
@@ -148,8 +148,8 @@ public class MessageDeliveryTest {
         return result;
     }
 
-    private static byte[] content(Device device, UserId user, MessageKey key, int part) {
-        return device.read(() -> device.userSyncUnit(user).messages.readContent(MessageBox.INBOX, key, part, 0,
+    private static byte[] content(Device device, ProfileId profile, MessageKey key, int part) {
+        return device.read(() -> device.profileSyncUnit(profile).messages.readContent(MessageBox.INBOX, key, part, 0,
                 Integer.MAX_VALUE));
     }
 
@@ -161,11 +161,11 @@ public class MessageDeliveryTest {
     @Test
     void messageIsDeliveredOnceRecipientIsAvailable() throws Exception {
         Device b = start("b.db");
-        UserId bob = b.createUser("Bob");
+        ProfileId bob = b.createProfile("Bob");
         b.close();
 
         Device a = start("a.db");
-        UserId alice = a.createUser("Alice");
+        ProfileId alice = a.createProfile("Alice");
         Message message = TestMessages.send(a, alice, bob, "hello");
         waitFor("delivery attempted", () -> a.messageDelivery().status(message) != null);
         assertNotNull(a.messageDelivery().status(message).lastError());
@@ -180,7 +180,7 @@ public class MessageDeliveryTest {
     }
 
     /**
-     * Imports the recipient into a device, whose USER sync unit is not available
+     * Imports the recipient into a device, whose PROFILE sync unit is not available
      * there. Verifies that the device proves to host the recipient, but rejects the
      * message, so it stays pending.
      */
@@ -188,10 +188,10 @@ public class MessageDeliveryTest {
     void deviceWithUnavailableUnitDoesNotReceiveMessages() throws Exception {
         Device a = start("a.db");
         Device b = start("b.db");
-        UserId alice = a.createUser("Alice");
-        UserId bob = b.importUserKeyPair(DeviceUserConfigs.serialize(DeviceUserConfigs.generate("Bob")));
+        ProfileId alice = a.createProfile("Alice");
+        ProfileId bob = b.importAccessKey(DeviceProfileConfigs.serialize(DeviceProfileConfigs.generate("Bob")));
         introduce(a, b);
-        assertEquals(Set.of(bob), a.network().userProofs.hostedUsers(connect(a, b), Set.of(bob)));
+        assertEquals(Set.of(bob), a.network().profileProofs.hostedProfiles(connect(a, b), Set.of(bob)));
         Message message = TestMessages.send(a, alice, bob, "hello");
         waitFor("delivery attempted", () -> a.messageDelivery().status(message) != null);
         assertEquals("The data of the recipient is not available on the device yet",
@@ -200,7 +200,7 @@ public class MessageDeliveryTest {
     }
 
     /**
-     * Sends messages to two users of a device, which fails to receive the first one
+     * Sends messages to two profiles of a device, which fails to receive the first one
      * because the inbox of the recipient is damaged. Verifies that the second one
      * is delivered nevertheless, and that the status of the first one shows that
      * the transfer failed.
@@ -209,14 +209,14 @@ public class MessageDeliveryTest {
     void failingMessageDoesNotAffectOthers() throws Exception {
         Device a = start("a.db");
         Device b = start("b.db");
-        UserId alice = a.createUser("Alice");
-        UserId bob = b.createUser("Bob");
-        UserId carol = b.createUser("Carol");
-        b.read(() -> b.userSyncUnit(bob).messages.inboxIndex.rootOffset = Long.MAX_VALUE);
+        ProfileId alice = a.createProfile("Alice");
+        ProfileId bob = b.createProfile("Bob");
+        ProfileId carol = b.createProfile("Carol");
+        b.read(() -> b.profileSyncUnit(bob).messages.inboxIndex.rootOffset = Long.MAX_VALUE);
         Message failing = TestMessages.send(a, alice, bob, "to bob");
         Message other = TestMessages.send(a, alice, carol, "to carol");
         introduce(a, b);
-        waitFor("message delivered", () -> a.read(() -> !a.userSyncUnit(alice).messages.isPending(other.key())));
+        waitFor("message delivered", () -> a.read(() -> !a.profileSyncUnit(alice).messages.isPending(other.key())));
         assertEquals(List.of("to carol"), inbox(b, carol));
         waitFor("failure reported", () -> {
             var status = a.messageDelivery().status(failing);
@@ -231,8 +231,8 @@ public class MessageDeliveryTest {
     }
 
     /**
-     * Challenges a device for a hosted and an unknown user. Verifies that only the
-     * hosted one is proven, that a message to a user who was not proven is not
+     * Challenges a device for a hosted and an unknown profile. Verifies that only the
+     * hosted one is proven, that a message to a profile which was not proven is not
      * sent, and that proofs do not carry over to a new connection.
      */
     @Test
@@ -240,15 +240,15 @@ public class MessageDeliveryTest {
     void deliveryRequiresProofOnTheSameConnection() {
         Device a = start("a.db");
         Device b = start("b.db");
-        UserId bob = b.createUser("Bob");
+        ProfileId bob = b.createProfile("Bob");
         introduce(a, b);
         var protocol = a.network().messageProtocol;
-        var proofs = a.network().userProofs;
+        var proofs = a.network().profileProofs;
         Connection first = connect(a, b);
         Message message = message(bob, "hello").message();
 
         assertThrows(IllegalStateException.class, () -> protocol.deliver(first, message));
-        assertEquals(Set.of(bob), proofs.hostedUsers(first, Set.of(bob, message.sender())));
+        assertEquals(Set.of(bob), proofs.hostedProfiles(first, Set.of(bob, message.sender())));
 
         first.close();
         Connection second = connect(a, b);
@@ -256,7 +256,7 @@ public class MessageDeliveryTest {
         assertEquals(List.of(), inbox(b, bob));
     }
 
-    private static SignedMessage message(UserId recipient, String text, byte[]... files) {
+    private static SignedMessage message(ProfileId recipient, String text, byte[]... files) {
         return SignedMessage.create(PrivKey.generate(KeyType.ED25519), 1, recipient, 1, text, files);
     }
 
@@ -268,18 +268,18 @@ public class MessageDeliveryTest {
     @Test
     void rejectionDuringTransferEndsIt() throws Exception {
         PrivKey bobKey = PrivKey.generate(KeyType.ED25519);
-        UserId bob = UserId.fromPublicKey(bobKey.publicKey());
+        ProfileId bob = ProfileId.fromPublicKey(bobKey.publicKey());
         PrivKey hostKey = PrivKey.generate(KeyType.ED25519);
-        Host rejecting = startHost(hostKey, new RawProtocol(UserProofProtocol.PROTOCOL) {
+        Host rejecting = startHost(hostKey, new RawProtocol(ProfileProofProtocol.PROTOCOL) {
             @Override
             public Void initResponder(P2PStream stream, String selectedProtocol) {
-                var request = MessageFraming.read(stream.getIn(), UserProofRequestProto.parser());
+                var request = MessageFraming.read(stream.getIn(), ProfileProofRequestProto.parser());
                 var verifier = stream.getRemotePeer().get();
-                var context = new UserProofs.Context(verifier.channelBinding(),
+                var context = new ProfileProofs.Context(verifier.channelBinding(),
                         DeviceId.fromPublicKey(verifier.publicKey()), DeviceId.fromPublicKey(hostKey.publicKey()),
                         request.getNonce().toByteArray());
-                MessageFraming.write(stream.getOut(), UserProofResponseProto.newBuilder()
-                        .addProofs(UserProofs.create(context, bobKey)).build());
+                MessageFraming.write(stream.getOut(), ProfileProofResponseProto.newBuilder()
+                        .addProofs(ProfileProofs.create(context, bobKey)).build());
                 return super.initResponder(stream, selectedProtocol);
             }
         }, new RawProtocol(MessageProtocol.PROTOCOL) {
@@ -294,7 +294,7 @@ public class MessageDeliveryTest {
             }
         });
         Device a = start("a.db");
-        UserId alice = a.createUser("Alice");
+        ProfileId alice = a.createProfile("Alice");
         Path file = Files.write(tempDir.resolve("file"), random(3_000_000));
         Message message = TestMessages.send(a, alice, bob, "", List.of(file));
         a.network().peerFound(new PeerInfo(rejecting.peerId(), rejecting.network().listenAddresses()));
@@ -318,20 +318,20 @@ public class MessageDeliveryTest {
     void forwardedChallengeIsRejected() throws Exception {
         Device a = start("a.db");
         Device b = start("b.db");
-        UserId alice = a.createUser("Alice");
-        UserId bob = b.createUser("Bob");
+        ProfileId alice = a.createProfile("Alice");
+        ProfileId bob = b.createProfile("Bob");
 
-        var responses = new CopyOnWriteArrayList<UserProofResponseProto>();
+        var responses = new CopyOnWriteArrayList<ProfileProofResponseProto>();
         PeerInfo target = b.network().self();
         Host[] middle = new Host[1];
-        middle[0] = startHost(new RawProtocol(UserProofProtocol.PROTOCOL) {
+        middle[0] = startHost(new RawProtocol(ProfileProofProtocol.PROTOCOL) {
             @Override
             public Void initResponder(P2PStream stream, String selectedProtocol) {
-                var request = MessageFraming.read(stream.getIn(), UserProofRequestProto.parser());
+                var request = MessageFraming.read(stream.getIn(), ProfileProofRequestProto.parser());
                 try (var forward = middle[0].newStream(
-                        List.of(new RawProtocol(UserProofProtocol.PROTOCOL)), connect(middle[0], target))) {
+                        List.of(new RawProtocol(ProfileProofProtocol.PROTOCOL)), connect(middle[0], target))) {
                     MessageFraming.write(forward.getOut(), request);
-                    var response = MessageFraming.read(forward.getIn(), UserProofResponseProto.parser());
+                    var response = MessageFraming.read(forward.getIn(), ProfileProofResponseProto.parser());
                     responses.add(response);
                     MessageFraming.write(stream.getOut(), response);
                 }
@@ -344,8 +344,8 @@ public class MessageDeliveryTest {
         a.network().peerFound(new PeerInfo(middle[0].peerId(), middle[0].network().listenAddresses()));
         // a is also challenging for alice to synchronize, which b does not host
         waitFor("challenge for bob answered", () -> responses.stream().anyMatch(r -> r.getProofsCount() == 1));
-        assertEquals(Set.of(), a.network().userProofs
-                .hostedUsers(a.network().connect(middle[0].peerId()), Set.of(bob)));
+        assertEquals(Set.of(), a.network().profileProofs
+                .hostedProfiles(a.network().connect(middle[0].peerId()), Set.of(bob)));
         waitFor("delivery attempt finished", () -> a.messageDelivery().status(message) != null);
         assertEquals(1, outboxSize(a, alice));
 
@@ -361,34 +361,34 @@ public class MessageDeliveryTest {
     @Test
     void proofCannotBeReplayedOnAnotherConnection() throws Exception {
         Device b = start("b.db");
-        UserId bob = b.createUser("Bob");
+        ProfileId bob = b.createProfile("Bob");
         Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
         var request = request(32, bob);
 
         Connection first = connect(client, b.network().self());
-        UserProofProto firstProof = proof(client, first, request);
-        assertEquals(bob, UserProofs.verify(context(client, first), firstProof));
+        ProfileProofProto firstProof = proof(client, first, request);
+        assertEquals(bob, ProfileProofs.verify(context(client, first), firstProof));
         client.network().disconnect(first).get(10, TimeUnit.SECONDS);
 
         Connection second = connect(client, b.network().self());
-        assertEquals(bob, UserProofs.verify(context(client, second), proof(client, second, request)));
+        assertEquals(bob, ProfileProofs.verify(context(client, second), proof(client, second, request)));
         assertThrows(IllegalArgumentException.class,
-                () -> UserProofs.verify(context(client, second), firstProof));
+                () -> ProfileProofs.verify(context(client, second), firstProof));
     }
 
-    private static UserProofs.Context context(Host client, Connection connection) {
-        return new UserProofs.Context(connection.secureSession().getChannelBinding(),
+    private static ProfileProofs.Context context(Host client, Connection connection) {
+        return new ProfileProofs.Context(connection.secureSession().getChannelBinding(),
                 DeviceId.fromPublicKey(client.privKey().publicKey()),
                 DeviceId.fromPublicKey(connection.secureSession().getRemotePubKey()), new byte[32]);
     }
 
-    private static UserProofRequestProto request(int nonceLength, UserId userId) {
-        return UserProofRequestProto.newBuilder().setNonce(ByteString.copyFrom(new byte[nonceLength]))
-                .addUserIds(userId.toProto()).build();
+    private static ProfileProofRequestProto request(int nonceLength, ProfileId profileId) {
+        return ProfileProofRequestProto.newBuilder().setNonce(ByteString.copyFrom(new byte[nonceLength]))
+                .addProfileIds(profileId.toProto()).build();
     }
 
-    private static UserProofProto proof(Host client, Connection connection, UserProofRequestProto request) {
-        return exchange(client, connection, UserProofProtocol.PROTOCOL, request, UserProofResponseProto.parser())
+    private static ProfileProofProto proof(Host client, Connection connection, ProfileProofRequestProto request) {
+        return exchange(client, connection, ProfileProofProtocol.PROTOCOL, request, ProfileProofResponseProto.parser())
                 .getProofs(0);
     }
 
@@ -471,8 +471,9 @@ public class MessageDeliveryTest {
     @Test
     void invalidMessagesAreRejected() throws Exception {
         Device b = start("b.db");
-        UserId bob = b.createUser("Bob");
-        UserId imported = b.importUserKeyPair(DeviceUserConfigs.serialize(DeviceUserConfigs.generate("Imported")));
+        ProfileId bob = b.createProfile("Bob");
+        ProfileId imported = b.importAccessKey(DeviceProfileConfigs.serialize(
+                DeviceProfileConfigs.generate("Imported")));
         Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
         Connection connection = connect(client, b.network().self());
         SignedMessage valid = message(bob, "valid", new byte[10]);
@@ -522,7 +523,7 @@ public class MessageDeliveryTest {
     @Test
     void interruptedTransferContinues() throws Exception {
         Device b = start("b.db");
-        UserId bob = b.createUser("Bob");
+        ProfileId bob = b.createProfile("Bob");
         Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
         byte[] file = random(2_000_000);
         SignedMessage message = message(bob, "text", random(100), file);
@@ -537,7 +538,7 @@ public class MessageDeliveryTest {
             }
         }
         waitFor("received data saved", () -> {
-            var state = b.read(() -> b.userSyncUnit(bob).messages.partialMessages.state(message.key()));
+            var state = b.read(() -> b.profileSyncUnit(bob).messages.partialMessages.state(message.key()));
             return state != null && state.getPart() == 3 && state.getOffset() == sent;
         });
         assertEquals(List.of(), inbox(b, bob));
@@ -562,7 +563,7 @@ public class MessageDeliveryTest {
     @Test
     void malformedRequestsDoNotAffectTheDevice() throws Exception {
         Device b = start("b.db");
-        UserId bob = b.createUser("Bob");
+        ProfileId bob = b.createProfile("Bob");
         Host client = startHost(new RawProtocol(MessageProtocol.PROTOCOL));
         Connection connection = connect(client, b.network().self());
 

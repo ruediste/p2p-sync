@@ -9,7 +9,7 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
  * @param operations the number of operations received completely. They are kept
  *                   in any case. 0 when retrieving a snapshot.
  * @param removal    only for {@link Status#PARTICIPANT_REMOVED} and
- *                   {@link Status#USER_REMOVED} when retrieving operations,
+ *                   {@link Status#PROFILE_REMOVED} when retrieving operations,
  *                   {@code null} otherwise
  */
 public record SyncResult(Status status, int operations, Removal removal) {
@@ -34,16 +34,16 @@ public record SyncResult(Status status, int operations, Removal removal) {
     public enum Status {
         /** All operations of the other device are available on this device. */
         COMPLETED,
-        /** The other device does not host the user. */
+        /** The other device does not host the profile. */
         NOT_HOSTED,
-        /** The other device hosts the user, but its sync unit is not available there. */
+        /** The other device hosts the profile, but its sync unit is not available there. */
         UNIT_UNAVAILABLE,
-        /** The other device did not accept the proof that this device hosts the user. */
+        /** The other device did not accept the proof that this device hosts the profile. */
         NOT_PROVEN,
         /** This device has been removed from the unit, and has to join again. */
         PARTICIPANT_REMOVED,
-        /** The users of this device may not access the unit anymore. */
-        USER_REMOVED,
+        /** The profiles of this device may not access the unit anymore. */
+        PROFILE_REMOVED,
         /** The other device has been removed from the unit. */
         PEER_REMOVED,
         /**
@@ -64,7 +64,7 @@ public record SyncResult(Status status, int operations, Removal removal) {
                 case SYNC_NOT_PROVEN -> NOT_PROVEN;
                 case SYNC_TRUNCATED -> TRUNCATED;
                 case SYNC_PARTICIPANT_REMOVED -> PARTICIPANT_REMOVED;
-                case SYNC_USER_REMOVED -> USER_REMOVED;
+                case SYNC_PROFILE_REMOVED -> PROFILE_REMOVED;
                 default -> throw new InvalidDataException("Unknown rejection");
             };
         }

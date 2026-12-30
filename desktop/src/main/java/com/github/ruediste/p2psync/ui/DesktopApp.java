@@ -46,16 +46,16 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.OverviewPage;
 import com.github.ruediste.p2psync.folder.FolderMountAppCtrl;
 import com.github.ruediste.p2psync.folder.FoldersPage;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.MessagesPage;
-import com.github.ruediste.p2psync.user.DeviceUserConfigs;
-import com.github.ruediste.p2psync.user.UserActions;
-import com.github.ruediste.p2psync.user.UsersPage;
+import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
+import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.profile.ProfilesPage;
 
 /**
- * Single-window desktop application: a sidebar with the current user and the
+ * Single-window desktop application: a sidebar with the current profile and the
  * navigation on the left and the selected page on the right. While the device has
- * no user, the setup page asks to create or import one and the navigation is
+ * no profile, the setup page asks to create or import one and the navigation is
  * disabled.
  */
 public final class DesktopApp implements AutoCloseable {
@@ -72,11 +72,11 @@ public final class DesktopApp implements AutoCloseable {
     private final JPanel pagePanel = new JPanel(pageLayout);
     private final Map<String, Page> pages = new LinkedHashMap<>();
     private final Map<String, JButton> navButtons = new LinkedHashMap<>();
-    private final JButton currentUserButton = new JButton();
-    private UserActions actions;
+    private final JButton currentProfileButton = new JButton();
+    private ProfileActions actions;
     private String currentPage;
-    /** The users at the time of the last {@link #usersChanged()}. */
-    private List<UserId> shownUsers = List.of();
+    /** The profiles at the time of the last {@link #profilesChanged()}. */
+    private List<ProfileId> shownProfiles = List.of();
 
     private volatile JFrame frame;
     private volatile TrayIcon trayIcon;
@@ -115,19 +115,19 @@ public final class DesktopApp implements AutoCloseable {
         frame.setSize(960, 640);
         frame.setLocationByPlatform(true);
         frame.setContentPane(buildContent());
-        usersChanged();
+        profilesChanged();
         addTrayIcon();
         frame.setVisible(true);
     }
 
     private JPanel buildContent() {
-        actions = new UserActions(device, this::frame, this::status, this::usersChanged);
+        actions = new ProfileActions(device, this::frame, this::status, this::profilesChanged);
         addPage(new SetupPage(actions));
-        addPage(new OverviewPage(actions, () -> showPage(UsersPage.NAME)));
+        addPage(new OverviewPage(actions, () -> showPage(ProfilesPage.NAME)));
         var messages = new MessagesPage(actions, this::unreadChanged);
-        var contacts = new ContactsPage(actions, userId -> {
+        var contacts = new ContactsPage(actions, profileId -> {
             showPage(MessagesPage.NAME);
-            messages.compose(userId);
+            messages.compose(profileId);
         });
         addPage(contacts);
         addPage(messages);
@@ -140,9 +140,9 @@ public final class DesktopApp implements AutoCloseable {
                     refreshPending.set(false);
                     if (closed.get())
                         return;
-                    // a user is removed in the background after leaving its unit
-                    if (!shownUsers.equals(users()))
-                        usersChanged();
+                    // a profile is removed in the background after leaving its unit
+                    if (!shownProfiles.equals(profiles()))
+                        profilesChanged();
                     else {
                         messages.refresh();
                         contacts.refresh();
@@ -150,7 +150,7 @@ public final class DesktopApp implements AutoCloseable {
                     }
                 });
         });
-        addPage(new UsersPage(actions));
+        addPage(new ProfilesPage(actions));
         device.blocked.addListener(ignored -> SwingUtilities.invokeLater(this::showBlocked));
 
         JPanel root = new JPanel(new BorderLayout());
@@ -189,7 +189,7 @@ public final class DesktopApp implements AutoCloseable {
                 + Theme.escape(detail) + "</html>");
         blockedBanner.setVisible(true);
         navButtons.values().forEach(button -> button.setEnabled(false));
-        currentUserButton.setEnabled(false);
+        currentProfileButton.setEnabled(false);
         disableActions(pagePanel);
     }
 
@@ -207,29 +207,29 @@ public final class DesktopApp implements AutoCloseable {
         pagePanel.add(page, page.getName());
     }
 
-    private List<UserId> users() {
-        return device.userConfigurations().stream().map(DeviceUserConfigs::userId).toList();
+    private List<ProfileId> profiles() {
+        return device.profileConfigurations().stream().map(DeviceProfileConfigs::profileId).toList();
     }
 
     /** Refreshes all pages and leaves or enters the setup page as needed. */
-    private void usersChanged() {
+    private void profilesChanged() {
         if (device.blockedBy() != null)
             return;
-        shownUsers = users();
+        shownProfiles = profiles();
         pages.values().forEach(Page::refresh);
-        var current = actions.currentUserConfiguration();
-        currentUserButton.setText(current == null ? "No user" : UserActions.displayName(current));
-        currentUserButton.setEnabled(current != null);
-        boolean hasUsers = !device.userConfigurations().isEmpty();
-        navButtons.values().forEach(button -> button.setEnabled(hasUsers));
-        if (!hasUsers)
+        var current = actions.currentProfileConfiguration();
+        currentProfileButton.setText(current == null ? "No profile" : ProfileActions.displayName(current));
+        currentProfileButton.setEnabled(current != null);
+        boolean hasProfiles = !device.profileConfigurations().isEmpty();
+        navButtons.values().forEach(button -> button.setEnabled(hasProfiles));
+        if (!hasProfiles)
             showPage(SetupPage.NAME);
         else if (currentPage == null || currentPage.equals(SetupPage.NAME))
-            showPage(currentPage == null ? OverviewPage.NAME : UsersPage.NAME);
+            showPage(currentPage == null ? OverviewPage.NAME : ProfilesPage.NAME);
     }
 
     /**
-     * Shows the number of unread messages of the current user in the navigation.
+     * Shows the number of unread messages of the current profile in the navigation.
      */
     private void unreadChanged(int count) {
         JButton button = navButtons.get(MessagesPage.NAME);
@@ -256,7 +256,7 @@ public final class DesktopApp implements AutoCloseable {
         JPanel top = new JPanel(new BorderLayout());
         top.setBackground(Theme.SIDEBAR);
         top.add(buildBrand(), BorderLayout.NORTH);
-        top.add(buildCurrentUser(), BorderLayout.CENTER);
+        top.add(buildCurrentProfile(), BorderLayout.CENTER);
         top.add(buildNavigation(), BorderLayout.SOUTH);
         sidebar.add(top, BorderLayout.NORTH);
         sidebar.add(buildSidebarBottom(), BorderLayout.SOUTH);
@@ -277,41 +277,41 @@ public final class DesktopApp implements AutoCloseable {
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(FoldersPage.NAME, "Folders"));
         nav.add(Box.createVerticalStrut(2));
-        nav.add(navButton(UsersPage.NAME, "Users"));
+        nav.add(navButton(ProfilesPage.NAME, "Profiles"));
         return nav;
     }
 
     /**
-     * Shows the current user; clicking it opens the users page to switch the user.
+     * Shows the current profile; clicking it opens the profiles page to switch the profile.
      */
-    private JPanel buildCurrentUser() {
+    private JPanel buildCurrentProfile() {
         JPanel panel = new JPanel();
-        panel.setName("currentUserPanel");
+        panel.setName("currentProfilePanel");
         panel.setBackground(Theme.SIDEBAR);
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         panel.setBorder(new EmptyBorder(14, 10, 0, 10));
 
-        JLabel caption = new JLabel("CURRENT USER");
+        JLabel caption = new JLabel("CURRENT PROFILE");
         caption.setFont(Theme.SMALL.deriveFont(Font.BOLD));
         caption.setForeground(Theme.MUTED_LIGHT);
         caption.setBorder(new EmptyBorder(0, 12, 4, 12));
         caption.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(caption);
 
-        currentUserButton.setName("currentUser");
-        currentUserButton.setToolTipText("Switch the current user on the Users page");
-        currentUserButton.setFont(Theme.BODY.deriveFont(Font.BOLD));
-        currentUserButton.setForeground(Color.WHITE);
-        currentUserButton.setBackground(Theme.SIDEBAR_ACTIVE);
-        currentUserButton.setHorizontalAlignment(SwingConstants.LEFT);
-        currentUserButton.setFocusPainted(false);
-        currentUserButton.setBorderPainted(false);
-        currentUserButton.setBorder(new EmptyBorder(9, 12, 9, 12));
-        currentUserButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        currentUserButton.setAlignmentX(Component.LEFT_ALIGNMENT);
-        currentUserButton.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
-        currentUserButton.addActionListener(event -> showPage(UsersPage.NAME));
-        panel.add(currentUserButton);
+        currentProfileButton.setName("currentProfile");
+        currentProfileButton.setToolTipText("Switch the current profile on the Profiles page");
+        currentProfileButton.setFont(Theme.BODY.deriveFont(Font.BOLD));
+        currentProfileButton.setForeground(Color.WHITE);
+        currentProfileButton.setBackground(Theme.SIDEBAR_ACTIVE);
+        currentProfileButton.setHorizontalAlignment(SwingConstants.LEFT);
+        currentProfileButton.setFocusPainted(false);
+        currentProfileButton.setBorderPainted(false);
+        currentProfileButton.setBorder(new EmptyBorder(9, 12, 9, 12));
+        currentProfileButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        currentProfileButton.setAlignmentX(Component.LEFT_ALIGNMENT);
+        currentProfileButton.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        currentProfileButton.addActionListener(event -> showPage(ProfilesPage.NAME));
+        panel.add(currentProfileButton);
         return panel;
     }
 

@@ -16,7 +16,7 @@ file and metadata operations by running the read-only `StorageCheck` scan.
 - Common prerequisites from [README.md](README.md) are met.
 - Device A has been used for a representative sequence of operations, for example
   creating directories, writing small and large files, moving files, deleting
-  files, and changing a user status or contact.
+  files, and changing a profile status or contact.
 - Device A is stopped. Do not run the check against a mounted or open database.
 
 ## Steps

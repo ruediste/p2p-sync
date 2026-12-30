@@ -9,7 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
-import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.identity.ProfileId
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.PhoneDevice
 import io.github.ruediste.p2psync.R
@@ -44,24 +44,24 @@ object Notifications {
         .build()
 
     /** @param senders of the unread messages, the latest first */
-    fun messages(context: Context, user: UserId, userLabel: String, senders: List<String>, unread: Int, alert: Boolean):
+    fun messages(context: Context, profile: ProfileId, profileName: String, senders: List<String>, unread: Int, alert: Boolean):
             Notification = NotificationCompat.Builder(context, MESSAGES)
         .setSmallIcon(R.drawable.ic_mail)
         .setContentTitle(context.resources.getQuantityString(R.plurals.new_messages, unread, unread))
         .setContentText(context.getString(R.string.new_messages_from, senders.joinToString(", ")))
-        .setSubText(userLabel)
+        .setSubText(profileName)
         .setNumber(unread)
         .setOnlyAlertOnce(!alert)
         .setAutoCancel(true)
         .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-        .setContentIntent(open(context, user))
+        .setContentIntent(open(context, profile))
         .build()
 
-    private fun open(context: Context, user: UserId?): PendingIntent {
+    private fun open(context: Context, profile: ProfileId?): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
-        if (user != null)
-            intent.putExtra(MainActivity.EXTRA_USER, user.hex())
-        return PendingIntent.getActivity(context, user?.hashCode() ?: 0, intent,
+        if (profile != null)
+            intent.putExtra(MainActivity.EXTRA_PROFILE, profile.hex())
+        return PendingIntent.getActivity(context, profile?.hashCode() ?: 0, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
@@ -70,7 +70,7 @@ object Notifications {
 }
 
 /**
- * Tells the user about unread messages, one notification per user. It disappears when the messages
+ * Tells the user about unread messages, one notification per profile. It disappears when the messages
  * are read, also on another device.
  */
 class MessageNotifier(private val app: P2pSyncApp, private val phone: PhoneDevice) {
@@ -94,30 +94,30 @@ class MessageNotifier(private val app: P2pSyncApp, private val phone: PhoneDevic
 
     private fun update() {
         val device = phone.device
-        for (user in device.localUsers()) {
+        for (profile in device.localProfiles()) {
             val unread = device.reading {
-                val unit = device.findUserSyncUnit(user.id()) ?: return@reading null
+                val unit = device.findProfileSyncUnit(profile.id()) ?: return@reading null
                 val count = unit.messages.unreadCount()
                 val messages = if (count == 0) emptyList() else unit.messages.inbox(null, 30).filter { !it.read() }
-                val names = unit.contacts.list().filter { it.userId() != null }
-                    .associate { it.userId() to it.displayName() }
+                val names = unit.contacts.list().filter { it.profileId() != null }
+                    .associate { it.profileId() to it.displayName() }
                 Unread(count, messages.map { it.message().sender() }.distinct().take(3)
-                    .map { names[it] ?: app.getString(R.string.unknown_user, it.hex().take(8)) },
+                    .map { names[it] ?: app.getString(R.string.unknown_profile, it.hex().take(8)) },
                     messages.maxOfOrNull { it.receivedAtMillis() } ?: 0)
             } ?: continue
-            val tag = user.id().hex()
+            val tag = profile.id().hex()
             if (unread.count == 0 || unread.senders.isEmpty()) {
                 manager.cancel(tag, 0)
                 continue
             }
-            val isNew = unread.latest > app.settings.notifiedUntil(user.id())
+            val isNew = unread.latest > app.settings.notifiedUntil(profile.id())
             val isShown = manager.activeNotifications.any { it.tag == tag }
             if (isNew)
-                app.settings.setNotifiedUntil(user.id(), unread.latest)
+                app.settings.setNotifiedUntil(profile.id(), unread.latest)
             // while the messages are visible, the user sees them there
             if (MainActivity.isVisible || !Notifications.arePermitted(app) || !isNew && !isShown)
                 continue
-            manager.notify(tag, 0, Notifications.messages(app, user.id(), user.config().userLabel, unread.senders,
+            manager.notify(tag, 0, Notifications.messages(app, profile.id(), profile.config().profileName, unread.senders,
                 unread.count, isNew))
         }
     }

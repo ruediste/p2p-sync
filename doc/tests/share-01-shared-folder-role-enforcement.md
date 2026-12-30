@@ -8,14 +8,14 @@
 
 ## Test Case Description
 
-Verify that another user can be invited to a folder, that the role determines whether files can
+Verify that another profile can be invited to a folder, that the role determines whether files can
 be changed, and that a removed member does not receive any further changes.
 
 ## Prerequisites
 
 - The [common prerequisites](README.md#common-prerequisites) are met.
-- Device A with the user `alice` and Device B with the user `bob` are running and connected. Both
-  users have each other in the contacts, linked by the user id.
+- Device A with the profile `alice` and Device B with the profile `bob` are running and connected. Both
+  profiles have each other in the contacts, linked by the profile id.
 - Alice has created the folder `Team`. The folders are mounted on both devices, see step 6 of the
   [two-device setup](README.md#two-device-setup).
 
@@ -50,7 +50,7 @@ be changed, and that a removed member does not receive any further changes.
 7. Invite `bob` again as writer, and accept the invitation.
 
 8. Stop Device A. Create a file on Device B, and stop Device B. Start Device A, remove `bob`, and start
-   Device B. When Device B shows that the user has been removed, invite `bob` again as writer.
+   Device B. When Device B shows that the profile has been removed, invite `bob` again as writer.
 
 9. On Device B, click **Replace copy…** of the folder on the **Folders** page, and confirm.
 
@@ -59,7 +59,7 @@ be changed, and that a removed member does not receive any further changes.
 - Step 2: the member is shown with "Has not accepted the invitation yet".
 - Step 4: the content is `Alice`. All changes are rejected with "Permission denied".
 - Step 5: the change succeeds, and arrives on Device A.
-- Step 6: Device B shows that the user has been removed from the folder. The files can still be read,
+- Step 6: Device B shows that the profile has been removed from the folder. The files can still be read,
   with the previous content, but not changed.
 - Step 7: the folder contains the current files of Device A again, and can be changed. There is no
   question, since all changes of Device B had been received.

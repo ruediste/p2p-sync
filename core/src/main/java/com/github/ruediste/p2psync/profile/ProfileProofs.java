@@ -1,29 +1,29 @@
-package com.github.ruediste.p2psync.user;
+package com.github.ruediste.p2psync.profile;
 
 import java.util.Objects;
 
 import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.DomainSignatures;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.SignatureDomain;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
-import com.github.ruediste.p2psync.proto.User.UserProofProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileProofProto;
 import com.google.protobuf.ByteString;
 
 /**
  * Creation and verification of the proofs by which a device shows that it hosts a
- * user, see {@code doc/core-concepts.md}. They are exchanged by the
- * {@link UserProofProtocol}.
+ * profile, see {@code doc/core-concepts.md}. They are exchanged by the
+ * {@link ProfileProofProtocol}.
  */
-public final class UserProofs {
+public final class ProfileProofs {
     public static final int NONCE_LENGTH = 32;
 
-    private UserProofs() {
+    private ProfileProofs() {
     }
 
     /**
-     * What a user proof is bound to, besides the user: the connection, the two
+     * What a profile proof is bound to, besides the profile: the connection, the two
      * devices and the challenge. Each side has to fill in the channel binding
      * and the device ids from its own end of the connection, never from received
      * data: this is what makes a proof worthless on any other connection.
@@ -42,35 +42,35 @@ public final class UserProofs {
          * The signed data without the domain. All fields have a fixed length, so the
          * encoding is unambiguous.
          */
-        private ByteString signedData(UserId userId) {
+        private ByteString signedData(ProfileId profileId) {
             return ByteString.copyFrom(channelBinding)
                     .concat(ByteString.copyFrom(verifier.bytes()))
                     .concat(ByteString.copyFrom(prover.bytes()))
                     .concat(ByteString.copyFrom(nonce))
-                    .concat(ByteString.copyFrom(userId.bytes()));
+                    .concat(ByteString.copyFrom(profileId.bytes()));
         }
     }
 
-    /** Proves knowledge of the private key of a user. */
-    public static UserProofProto create(Context context, PrivKey userKey) {
-        return UserProofProto.newBuilder()
-                .setUserPublicKey(UserSignatures.toProto(userKey.publicKey()))
-                .setSignature(DomainSignatures.sign(SignatureDomain.USER_PROOF,
-                        context.signedData(UserId.fromPublicKey(userKey.publicKey())), userKey))
+    /** Proves knowledge of the private key of a profile. */
+    public static ProfileProofProto create(Context context, PrivKey accessKey) {
+        return ProfileProofProto.newBuilder()
+                .setProfilePublicKey(ProfileSignatures.toProto(accessKey.publicKey()))
+                .setSignature(DomainSignatures.sign(SignatureDomain.PROFILE_PROOF,
+                        context.signedData(ProfileId.fromPublicKey(accessKey.publicKey())), accessKey))
                 .build();
     }
 
     /**
-     * Verifies a user proof.
+     * Verifies a profile proof.
      *
-     * @return the user whose private key the prover knows
+     * @return the profile whose private key the prover knows
      * @throws IllegalArgumentException if the proof is not valid in this context
      */
-    public static UserId verify(Context context, UserProofProto proof) {
-        UserId userId = UserId.fromPublicKey(PubKey.from(proof.getUserPublicKey().getData().toByteArray()));
-        UserSignatures.verify(SignatureDomain.USER_PROOF, context.signedData(userId), proof.getUserPublicKey(),
-                proof.getSignature(),
-                userId);
-        return userId;
+    public static ProfileId verify(Context context, ProfileProofProto proof) {
+        ProfileId profileId = ProfileId.fromPublicKey(PubKey.from(proof.getProfilePublicKey().getData().toByteArray()));
+        ProfileSignatures.verify(SignatureDomain.PROFILE_PROOF, context.signedData(profileId),
+                proof.getProfilePublicKey(), proof.getSignature(),
+                profileId);
+        return profileId;
     }
 }

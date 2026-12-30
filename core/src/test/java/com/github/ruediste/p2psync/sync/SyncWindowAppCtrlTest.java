@@ -22,7 +22,7 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkAppCtrl;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.sync.SyncWindowRules.Period;
 
@@ -57,14 +57,14 @@ class SyncWindowAppCtrlTest {
     private final Device other = new Device();
     private NetworkAppCtrl network;
     private SyncWindowAppCtrl window;
-    private UserId alice;
+    private ProfileId alice;
 
     @BeforeEach
     void setUp() {
         device.start(tempDir.resolve("a.db").toString(), "Phone");
         other.start(tempDir.resolve("b.db").toString());
-        alice = device.createUser("Alice");
-        TestDevices.importAndJoin(other, device.exportUserKeyPair(alice), device);
+        alice = device.createProfile("Alice");
+        TestDevices.importAndJoin(other, device.exportAccessKey(alice), device);
         network = new NetworkAppCtrl(device, NetworkConfig::loopback, Duration.ZERO);
         window = new SyncWindowAppCtrl(device, network, clock);
     }
@@ -90,14 +90,14 @@ class SyncWindowAppCtrlTest {
      */
     @Test
     void changesArriveDuringWindow() throws Exception {
-        other.modify(() -> other.userSyncUnit(alice).contacts
+        other.modify(() -> other.profileSyncUnit(alice).contacts
                 .create(ContactProto.newBuilder().setFirstName("Bob").build()));
         other.startNetwork(NetworkConfig.loopback());
         var result = CompletableFuture.supplyAsync(() -> window.run(List.of()));
         waitFor(() -> device.network() != null);
         assertTrue(window.isOpen());
         device.network().peerFound(other.network().self());
-        waitFor(() -> device.read(() -> device.userSyncUnit(alice).contacts.list().size()) == 1);
+        waitFor(() -> device.read(() -> device.profileSyncUnit(alice).contacts.list().size()) == 1);
         waitFor(() -> !device.network().isTransferring());
 
         clock.advance(SyncWindowRules.MIN_DURATION.minusSeconds(1));

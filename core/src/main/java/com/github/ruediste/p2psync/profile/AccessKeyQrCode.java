@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.user;
+package com.github.ruediste.p2psync.profile;
 
 import java.util.Base64;
 import java.util.Map;
@@ -18,31 +18,31 @@ import com.google.zxing.qrcode.QRCodeWriter;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 
 /**
- * Transfers an exported user to another device by a QR code. Like the exported
+ * Transfers an exported profile to another device by a QR code. Like the exported
  * file, it contains the unencrypted private key.
  */
-public final class UserQrCode {
+public final class AccessKeyQrCode {
     /** Distinguishes it from other codes. */
-    private static final String PREFIX = "p2psync-user:";
+    private static final String PREFIX = "p2psync-access-key:";
     /** The empty border around the code required by the standard. */
     private static final int MARGIN = 4;
     /** With more data, the code cannot be scanned reliably from a screen. */
     private static final int MAX_BYTES = 600;
 
-    private UserQrCode() {
+    private AccessKeyQrCode() {
     }
 
     /**
      * Creates the code, including the empty border.
      *
      * @param exported see
-     *                 {@link com.github.ruediste.p2psync.device.Device#exportUserKeyPair}
+     *                 {@link com.github.ruediste.p2psync.device.Device#exportAccessKey}
      * @return the modules of the square code by row and column, true if dark
-     * @throws IllegalArgumentException if the label of the user is too long
+     * @throws IllegalArgumentException if the name of the profile is too long
      */
     public static boolean[][] create(byte[] exported) {
         if (exported.length > MAX_BYTES)
-            throw new IllegalArgumentException("The label of the user is too long for a QR code");
+            throw new IllegalArgumentException("The name of the profile is too long for a QR code");
         BitMatrix matrix;
         try {
             // the size is increased to the smallest possible one
@@ -79,8 +79,8 @@ public final class UserQrCode {
     }
 
     /**
-     * Returns the exported user contained in a scanned code, which can be passed to
-     * {@link com.github.ruediste.p2psync.device.Device#importUserKeyPair}. Empty if it
+     * Returns the exported profile contained in a scanned code, which can be passed to
+     * {@link com.github.ruediste.p2psync.device.Device#importAccessKey}. Empty if it
      * is another kind of code.
      */
     public static Optional<byte[]> parse(String content) {

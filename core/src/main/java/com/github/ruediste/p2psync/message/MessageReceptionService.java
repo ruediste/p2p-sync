@@ -12,9 +12,10 @@ import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.ReceiveResult.Received;
 import com.github.ruediste.p2psync.message.ReceiveResult.Rejected;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.DeliveryResponseProto;
 import com.github.ruediste.p2psync.proto.Message.MessageChunkProto;
@@ -22,12 +23,11 @@ import com.github.ruediste.p2psync.proto.Message.MessageOfferProto;
 import com.github.ruediste.p2psync.proto.Message.MessagePositionProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.sync.DataPartsVerifier;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * Receives messages for the users of this device, see {@code doc/messages.md}:
+ * Receives messages for the profiles of this device, see {@code doc/messages.md}:
  * collects the data in partial messages, verifies the signature, and moves the
  * messages to the inbox. None of the methods may be called while holding the
  * device lock.
@@ -40,7 +40,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * other device.</li>
  * <li>{@link MessageService}, after sending a draft, and
  * {@link MessageDeliveryService}, for messages which are still pending: both
- * hand over the messages to users of this device.</li>
+ * hand over the messages to profiles of this device.</li>
  * </ul>
  * Uses:
  * <ul>
@@ -51,7 +51,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * <li>{@link MessageSignatures} and {@link DataPartsVerifier} to verify
  * messages
  * of other devices</li>
- * <li>{@link Device} for the device lock and to find the users</li>
+ * <li>{@link Device} for the device lock and to find the profiles</li>
  * </ul>
  */
 public final class MessageReceptionService {
@@ -63,7 +63,7 @@ public final class MessageReceptionService {
     private static final long PREPARING_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(5);
 
     /** Identifies a message being received. */
-    private record Reception(UserId recipient, MessageKey key) {
+    private record Reception(ProfileId recipient, MessageKey key) {
     }
 
     private final Device device;
@@ -79,19 +79,19 @@ public final class MessageReceptionService {
     // ------------------------------------------------------------------
 
     /**
-     * Receives a pending message sent by another user of this device, and marks it as
-     * delivered. Does nothing if the recipient is not a user of this device. The
-     * content is shared between the two users, not copied. If the reception fails,
+     * Receives a pending message sent by another profile of this device, and marks it as
+     * delivered. Does nothing if the recipient is not a profile of this device. The
+     * content is shared between the two profiles, not copied. If the reception fails,
      * the message remains pending and is tried again by
      * {@link MessageDeliveryService}.
      */
     void receiveLocally(Message message) {
         MessageKey key = message.key();
-        UserId recipient = message.recipient();
+        ProfileId recipient = message.recipient();
         if (message.toOneself())
             return;
         MessageReceptions receptions = device.read(() -> {
-            UserSyncUnit unit = device.findUserSyncUnit(recipient);
+            ProfileSyncUnit unit = device.findProfileSyncUnit(recipient);
             return unit == null ? null : unit.messages.partialMessages.receptions;
         });
         if (receptions == null || !receptions.start(key))
@@ -104,7 +104,7 @@ public final class MessageReceptionService {
             }
             MessageProto object = modify(recipient, store -> {
                 // the message or the sender might have been removed
-                UserSyncUnit sender = device.findUserSyncUnit(key.sender());
+                ProfileSyncUnit sender = device.findProfileSyncUnit(key.sender());
                 return sender != null && sender.messages.copyFromOutbox(key, store.partialMessages)
                         ? store.partialMessages.object(key)
                         : null;
@@ -113,19 +113,19 @@ public final class MessageReceptionService {
                 return;
             ByteString operation = MessageStore.receiveOperation(object, System.currentTimeMillis());
             ReceiveResult result = device.modify(() -> {
-                ReceiveResult received = device.userSyncUnit(recipient).messages.receive(key, operation);
+                ReceiveResult received = device.profileSyncUnit(recipient).messages.receive(key, operation);
                 if (received instanceof Received accepted)
                     markDelivered(accepted.receipt());
                 return received;
             });
             if (result instanceof Rejected rejected) {
                 partialMessages.discard(recipient, key);
-                LOG.warn("Message {} was rejected by user {} of this device: {}", key.messageId(), recipient,
+                LOG.warn("Message {} was rejected by profile {} of this device: {}", key.messageId(), recipient,
                         rejected.reason());
             }
         } catch (RuntimeException e) {
             partialMessages.discard(recipient, key, e);
-            LOG.warn("Delivery of message {} to user {} of this device failed", key.messageId(), recipient, e);
+            LOG.warn("Delivery of message {} to profile {} of this device failed", key.messageId(), recipient, e);
         } finally {
             receptions.end(key);
         }
@@ -134,7 +134,7 @@ public final class MessageReceptionService {
     /** The caller holds the device lock. */
     private void markDelivered(MessageReceipt receipt) {
         // the sender might have been removed in the meantime
-        UserSyncUnit sender = device.findUserSyncUnit(receipt.key().sender());
+        ProfileSyncUnit sender = device.findProfileSyncUnit(receipt.key().sender());
         if (sender != null)
             sender.messages.markDelivered(receipt);
     }
@@ -169,12 +169,12 @@ public final class MessageReceptionService {
         Reception reception = parse(offer);
         if (reception == null || reception.recipient.equals(reception.key.sender()))
             return new Rejected(DeliveryRejectionProto.INVALID);
-        UserId recipient = reception.recipient;
+        ProfileId recipient = reception.recipient;
         MessageKey key = reception.key;
-        if (device.hostedUserKeys(List.of(recipient)).isEmpty())
+        if (device.hostedAccessKeys(List.of(recipient)).isEmpty())
             return new Rejected(DeliveryRejectionProto.NOT_HOSTED);
         MessageReceptions receptions = device.read(() -> {
-            UserSyncUnit unit = device.findUserSyncUnit(recipient);
+            ProfileSyncUnit unit = device.findProfileSyncUnit(recipient);
             return unit == null ? null : unit.messages.partialMessages.receptions;
         });
         if (receptions == null)
@@ -199,8 +199,8 @@ public final class MessageReceptionService {
     /** Returns {@code null} if the offer is malformed. */
     private static Reception parse(MessageOfferProto offer) {
         try {
-            return new Reception(UserId.fromProto(offer.getRecipient()),
-                    new MessageKey(UserId.fromProto(offer.getSender()), FullGuid.fromProto(offer.getMessageId())));
+            return new Reception(ProfileId.fromProto(offer.getRecipient()),
+                    new MessageKey(ProfileId.fromProto(offer.getSender()), FullGuid.fromProto(offer.getMessageId())));
         } catch (IllegalArgumentException e) {
             return null;
         }
@@ -211,7 +211,7 @@ public final class MessageReceptionService {
      * reason if the message is rejected, {@code null} otherwise.
      */
     private final class PartReceiver {
-        private final UserId recipient;
+        private final ProfileId recipient;
         private final MessageKey key;
         /** {@code null} until the message object has been received. */
         private Message message;
@@ -344,17 +344,17 @@ public final class MessageReceptionService {
     private ReceiveResult complete(Reception reception) {
         MessageKey key = reception.key;
         return device.modify(() -> {
-            MessageStore store = device.userSyncUnit(reception.recipient).messages;
+            MessageStore store = device.profileSyncUnit(reception.recipient).messages;
             return store.receive(key,
                     MessageStore.receiveOperation(store.partialMessages.object(key), System.currentTimeMillis()));
         });
     }
 
-    private <T> T read(UserId owner, Function<MessageStore, T> reader) {
-        return device.read(() -> reader.apply(device.userSyncUnit(owner).messages));
+    private <T> T read(ProfileId owner, Function<MessageStore, T> reader) {
+        return device.read(() -> reader.apply(device.profileSyncUnit(owner).messages));
     }
 
-    private <T> T modify(UserId owner, Function<MessageStore, T> modification) {
-        return device.modifySilently(() -> modification.apply(device.userSyncUnit(owner).messages));
+    private <T> T modify(ProfileId owner, Function<MessageStore, T> modification) {
+        return device.modifySilently(() -> modification.apply(device.profileSyncUnit(owner).messages));
     }
 }

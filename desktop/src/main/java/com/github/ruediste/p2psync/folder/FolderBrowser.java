@@ -33,9 +33,9 @@ import javax.swing.JPanel;
 import javax.swing.SwingWorker;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.ui.Theme;
-import com.github.ruediste.p2psync.user.UserActions;
 
 /**
  * Shows the files of a shared folder, one directory at a time, and allows
@@ -45,17 +45,17 @@ final class FolderBrowser extends JPanel {
     private static final int PAGE_SIZE = 200;
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT);
 
-    private final UserActions actions;
+    private final ProfileActions actions;
     private final JLabel path = Theme.subheading("");
     private final DefaultListModel<FolderEntry> entries = new DefaultListModel<>();
     private final JList<FolderEntry> list = new JList<>(entries);
     private final JButton more = Theme.ghostButton("Show more");
     private final JButton up = Theme.secondaryButton("Up");
 
-    /** Only enabled if the user can change the files. */
+    /** Only enabled if the profile can change the files. */
     private final List<JButton> changing = new ArrayList<>();
 
-    private UserId user;
+    private ProfileId profile;
     /** {@code null} if none is shown. */
     private FullGuid folder;
     private String label = "";
@@ -63,13 +63,13 @@ final class FolderBrowser extends JPanel {
     /** The number of entries to be shown. */
     private int limit = PAGE_SIZE;
 
-    FolderBrowser(UserActions actions) {
+    FolderBrowser(ProfileActions actions) {
         super(new BorderLayout(0, 8));
         this.actions = actions;
         setOpaque(false);
         setName("folderBrowser");
         setVisible(false);
-        // names can come from other users
+        // names can come from other profiles
         path.putClientProperty("html.disable", true);
         path.setName("folderPath");
         list.setName("folderFiles");
@@ -102,18 +102,18 @@ final class FolderBrowser extends JPanel {
         top.add(path);
         top.add(Box.createVerticalStrut(8));
         // two rows, as there is not enough space in a small window
-        top.add(left(UserActions.row(button(up, "folderUp", this::up),
+        top.add(left(ProfileActions.row(button(up, "folderUp", this::up),
                 button(Theme.secondaryButton("Open"), "openDirectory", this::open),
                 changing(button(Theme.secondaryButton("Import\u2026"), "importFiles", this::importFiles)),
                 button(Theme.secondaryButton("Export\u2026"), "exportFile", this::exportFile))));
         top.add(Box.createVerticalStrut(8));
-        top.add(left(UserActions.row(
+        top.add(left(ProfileActions.row(
                 changing(button(Theme.secondaryButton("New directory\u2026"), "newDirectory", this::createDirectory)),
                 changing(button(Theme.secondaryButton("Rename\u2026"), "renameFile", this::rename)),
                 changing(button(Theme.dangerButton("Delete\u2026"), "deleteFile", this::delete)))));
         add(top, BorderLayout.NORTH);
         add(Theme.scroll(list), BorderLayout.CENTER);
-        add(UserActions.row(more), BorderLayout.SOUTH);
+        add(ProfileActions.row(more), BorderLayout.SOUTH);
     }
 
     private static JPanel left(JPanel panel) {
@@ -145,9 +145,9 @@ final class FolderBrowser extends JPanel {
         showDirectory(FolderStore.ROOT);
     }
 
-    /** @param folders those of the user */
-    void refresh(UserId user, List<FolderInfo> folders) {
-        this.user = user;
+    /** @param folders those of the profile */
+    void refresh(ProfileId profile, List<FolderInfo> folders) {
+        this.profile = profile;
         var info = folders.stream().filter(existing -> existing.id().equals(folder)
                 && existing.readable()).findFirst();
         if (info.isEmpty())
@@ -251,7 +251,7 @@ final class FolderBrowser extends JPanel {
     private void createDirectory() {
         String name = askName("New directory", "");
         if (name != null)
-            change("Could not create the directory", files -> files.createDirectory(user, directory, name));
+            change("Could not create the directory", files -> files.createDirectory(profile, directory, name));
     }
 
     private void rename() {
@@ -259,7 +259,7 @@ final class FolderBrowser extends JPanel {
             String name = askName("Rename", entry.name());
             if (name != null && !name.equals(entry.name()))
                 change("Could not rename \"" + entry.name() + "\"",
-                        files -> files.move(user, entry.id(), entry.parent(), name));
+                        files -> files.move(profile, entry.id(), entry.parent(), name));
         });
     }
 
@@ -271,7 +271,7 @@ final class FolderBrowser extends JPanel {
                             + "It is deleted on all devices, and cannot be restored.</html>",
                     "Delete", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
             if (answer == JOptionPane.OK_OPTION)
-                change("Could not delete \"" + entry.name() + "\"", files -> files.delete(user, entry.id()));
+                change("Could not delete \"" + entry.name() + "\"", files -> files.delete(profile, entry.id()));
         });
     }
 
@@ -283,12 +283,12 @@ final class FolderBrowser extends JPanel {
         if (chooser.showOpenDialog(actions.frame()) != JFileChooser.APPROVE_OPTION)
             return;
         var files = List.of(chooser.getSelectedFiles());
-        UserId importingUser = user;
+        ProfileId importingProfile = profile;
         FullGuid target = folder;
         FullGuid targetDirectory = directory;
         runInBackground("Importing", "Could not import the files", () -> {
             for (var file : files)
-                actions.device.folders.importFile(importingUser, target, targetDirectory, file.toPath());
+                actions.device.folders.importFile(importingProfile, target, targetDirectory, file.toPath());
             return "Imported " + files.size() + (files.size() == 1 ? " file" : " files");
         });
     }

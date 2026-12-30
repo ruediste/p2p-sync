@@ -10,16 +10,16 @@ import "libp2p.proto";
 // The message object, part 0 of a message. Part 1 is the text, followed by a
 // part for each file attachment.
 message MessageProto {
-  GuidProto                       id           = 1; // FullGuid in the USER unit of the sender
-  UserIdProto                     sender       = 2;
-  UserIdProto                     recipient    = 3;
+  GuidProto                       id           = 1; // FullGuid in the PROFILE unit of the sender
+  ProfileIdProto                  sender       = 2;
+  ProfileIdProto                  recipient    = 3;
   int64                           sentAtMillis = 4; // informational, wall clock of the sender
   repeated MessageAttachmentProto attachments  = 5;
   DataPartProto                   text         = 6;
 
   // The following fields are not signed
 
-  UserPublicKeyProto senderPublicKey = 7;
+  ProfilePublicKeyProto senderPublicKey = 7;
   // over "p2p-sync:message:v1:" || SHA-256(object without the fields below)
   SignatureProto signature = 8;
   // only for sent messages, absent for messages to oneself
@@ -49,20 +49,20 @@ message FolderInviteProto {
   string          label    = 2; // the name the sender uses
   FolderRoleProto role     = 3; // informational
   // some of the members, from whose devices the folder can be joined
-  repeated UserIdProto members = 4;
+  repeated ProfileIdProto members = 4;
 }
 
 message MessageReceiptProto {
-  UserIdProto sender           = 1;
-  GuidProto   messageId        = 2;
-  UserIdProto recipient        = 3;
-  int64       receivedAtMillis = 4;
+  ProfileIdProto sender           = 1;
+  GuidProto      messageId        = 2;
+  ProfileIdProto recipient        = 3;
+  int64          receivedAtMillis = 4;
 }
 
 message SignedMessageReceiptProto {
-  bytes              receipt            = 1; // serialized MessageReceiptProto
-  UserPublicKeyProto recipientPublicKey = 2;
-  SignatureProto     signature          = 3; // over "p2p-sync:message-receipt:v1:" || receipt
+  bytes                 receipt            = 1; // serialized MessageReceiptProto
+  ProfilePublicKeyProto recipientPublicKey = 2;
+  SignatureProto        signature          = 3; // over "p2p-sync:message-receipt:v1:" || receipt
 }
 
 // state entries
@@ -115,8 +115,8 @@ message MessageReceiveOperationProto {
 }
 
 message MessageMarkReadOperationProto {
-  UserIdProto sender    = 1;
-  GuidProto   messageId = 2;
+  ProfileIdProto sender    = 1;
+  GuidProto      messageId = 2;
 }
 
 enum MessageBoxProto {
@@ -127,7 +127,7 @@ enum MessageBoxProto {
 
 message MessageDeleteOperationProto {
   MessageBoxProto box       = 1;
-  UserIdProto     sender    = 2;
+  ProfileIdProto  sender    = 2;
   GuidProto       messageId = 3;
 }
 
@@ -135,9 +135,9 @@ message MessageDeleteOperationProto {
 
 // Starts the delivery of a message
 message MessageOfferProto {
-  UserIdProto sender    = 1;
-  GuidProto   messageId = 2;
-  UserIdProto recipient = 3;
+  ProfileIdProto sender    = 1;
+  GuidProto      messageId = 2;
+  ProfileIdProto recipient = 3;
 }
 
 message MessageChunkProto {

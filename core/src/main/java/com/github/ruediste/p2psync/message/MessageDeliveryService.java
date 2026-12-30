@@ -12,11 +12,11 @@ import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceNetwork;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 
 /**
  * Delivers pending messages to devices hosting the recipients, see
@@ -41,25 +41,25 @@ public final class MessageDeliveryService {
     private final Device device;
     private final DeviceNetwork network;
     private final MessageReceptionService reception;
-    private final UserProofProtocol userProofs;
+    private final ProfileProofProtocol profileProofs;
     private final MessageProtocol protocol;
 
     public MessageDeliveryService(Device device, DeviceNetwork network, MessageReceptionService reception,
-            UserProofProtocol userProofs, MessageProtocol protocol) {
+            ProfileProofProtocol profileProofs, MessageProtocol protocol) {
         this.device = device;
         this.network = network;
         this.reception = reception;
-        this.userProofs = userProofs;
+        this.profileProofs = profileProofs;
         this.protocol = protocol;
     }
 
     /**
-     * The recipients of the pending messages of all users of the device. Only they
-     * are kept in memory, the messages are processed one by one. Messages to users
+     * The recipients of the pending messages of all profiles of the device. Only they
+     * are kept in memory, the messages are processed one by one. Messages to profiles
      * of this device are delivered at once instead.
      */
-    Set<UserId> pendingRecipients(Progress progress) {
-        var result = new HashSet<UserId>();
+    Set<ProfileId> pendingRecipients(Progress progress) {
+        var result = new HashSet<ProfileId>();
         forEachPendingMessage(message -> {
             result.add(message.recipient());
             return !progress.isStopped();
@@ -73,7 +73,7 @@ public final class MessageDeliveryService {
      *
      * @return the recipients for which not all messages have been delivered
      */
-    Set<UserId> deliver(Collection<UserId> recipients, Progress progress) {
+    Set<ProfileId> deliver(Collection<ProfileId> recipients, Progress progress) {
         var remaining = new HashSet<>(recipients);
         Set<PeerId> peers = network.peers();
         LOG.info("Attempting to deliver messages to {} recipient(s), {} peer(s) known", remaining.size(),
@@ -98,18 +98,18 @@ public final class MessageDeliveryService {
      *
      * @return the recipients for which all messages have been delivered
      */
-    private Set<UserId> deliverTo(PeerId peer, Set<UserId> recipients, Progress progress) {
+    private Set<ProfileId> deliverTo(PeerId peer, Set<ProfileId> recipients, Progress progress) {
         Connection connection = network.connect(peer);
-        Set<UserId> hosted = userProofs.hostedUsers(connection, recipients);
+        Set<ProfileId> hosted = profileProofs.hostedProfiles(connection, recipients);
         LOG.info("Peer {} hosts {} of {} recipient(s)", peer, hosted.size(), recipients.size());
         if (hosted.isEmpty())
             return Set.of();
         var delivered = new HashSet<>(hosted);
         forEachPendingMessage(message -> {
-            UserId recipient = message.recipient();
+            ProfileId recipient = message.recipient();
             if (progress.isStopped())
                 return false;
-            if (hosted.contains(recipient) && !(userProofs.isProven(connection, recipient)
+            if (hosted.contains(recipient) && !(profileProofs.isProven(connection, recipient)
                     && deliver(connection, peer, message, progress)))
                 delivered.remove(recipient);
             return true;
@@ -137,16 +137,16 @@ public final class MessageDeliveryService {
             progress.failed(message, "The transfer failed: " + e.getMessage());
             if (connection.muxerSession().isClosed())
                 throw e;
-            LOG.info("Transfer of message {} to user {} using peer {} failed", id, message.recipient(), peer, e);
+            LOG.info("Transfer of message {} to profile {} using peer {} failed", id, message.recipient(), peer, e);
             return false;
         }
         if (outcome.receipt() == null) {
-            LOG.info("Message {} to user {} not accepted by peer {}: {}", id, message.recipient(), peer,
+            LOG.info("Message {} to profile {} not accepted by peer {}: {}", id, message.recipient(), peer,
                     outcome.error());
             progress.failed(message, outcome.error());
             return false;
         }
-        LOG.info("Delivered message {} to user {} using peer {}", id, message.recipient(), peer);
+        LOG.info("Delivered message {} to profile {} using peer {}", id, message.recipient(), peer);
         markDelivered(outcome.receipt());
         progress.delivered(message);
         return true;
@@ -154,26 +154,26 @@ public final class MessageDeliveryService {
 
     /**
      * Processes the messages which have to be delivered to other devices, of all
-     * users. The oldest messages of each user come first. Those to users of this
+     * profiles. The oldest messages of each profile come first. Those to profiles of this
      * device are delivered at once instead. The device lock is not held while calling
      * the action, so messages can be modified, and might have been deleted already.
      *
      * @param action returns false to stop
      */
     void forEachPendingMessage(Predicate<Message> action) {
-        for (UserId user : device.read(() -> device.userSyncUnits().map(unit -> unit.owner).toList())) {
+        for (ProfileId profile : device.read(() -> device.profileSyncUnits().map(unit -> unit.owner).toList())) {
             MessageCursor last = null;
             List<Message> page;
             do {
                 MessageCursor after = last;
                 page = device.read(() -> {
-                    UserSyncUnit unit = device.findUserSyncUnit(user);
-                    // the user might have been removed
+                    ProfileSyncUnit unit = device.findProfileSyncUnit(profile);
+                    // the profile might have been removed
                     return unit == null ? List.of() : unit.messages.oldestOutbox(after, PENDING_PAGE_SIZE);
                 });
                 for (Message message : page) {
                     last = MessageCursor.of(message);
-                    if (device.read(() -> device.findUserSyncUnit(message.recipient()) == null)) {
+                    if (device.read(() -> device.findProfileSyncUnit(message.recipient()) == null)) {
                         if (!action.test(message))
                             return;
                         continue;
@@ -184,10 +184,10 @@ public final class MessageDeliveryService {
         }
     }
 
-    /** Records the receipt for a message sent by a user of this device. */
+    /** Records the receipt for a message sent by a profile of this device. */
     private void markDelivered(MessageReceipt receipt) {
         device.modify(() -> {
-            UserSyncUnit unit = device.findUserSyncUnit(receipt.key().sender());
+            ProfileSyncUnit unit = device.findProfileSyncUnit(receipt.key().sender());
             if (unit != null)
                 unit.messages.markDelivered(receipt);
         });

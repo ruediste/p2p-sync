@@ -37,7 +37,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.github.ruediste.p2psync.identity.FullGuid
-import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment
 import com.github.ruediste.p2psync.message.Message.FileAttachment
 import com.github.ruediste.p2psync.message.Message.InviteAttachment
@@ -67,14 +67,14 @@ import java.util.HexFormat
  * - A draft is not sent if such a change has not been shown yet.
  */
 class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : ViewModel() {
-    private val user: UserId? = ui.currentUser()
+    private val profile: ProfileId? = ui.currentProfile()
 
-    /** As entered: the name of a contact, or a user id. */
+    /** As entered: the name of a contact, or a profile id. */
     var recipient by mutableStateOf("")
     var text by mutableStateOf("")
     var attachments by mutableStateOf(emptyList<DraftAttachment>())
         private set
-    var names by mutableStateOf(emptyMap<UserId, String>())
+    var names by mutableStateOf(emptyMap<ProfileId, String>())
         private set
 
     /** What another device has done with the draft. */
@@ -98,14 +98,14 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
             saved["draft"] = value?.hex()
         }
     private var savedText = ""
-    private var savedRecipient: UserId? = null
+    private var savedRecipient: ProfileId? = null
     private var savedChangedAt = 0L
 
     init {
         val shared = shared
         Companion.shared = null
         viewModelScope.launch {
-            if (user == null || !withContext(Dispatchers.IO) { ui.device.hasUserSyncUnit(user) }) {
+            if (profile == null || !withContext(Dispatchers.IO) { ui.device.hasProfileSyncUnit(profile) }) {
                 closed = true
                 return@launch
             }
@@ -126,7 +126,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
             }
             ui.phone.version.collect {
                 guarded {
-                    names = withContext(Dispatchers.IO) { ui.names(user) }
+                    names = withContext(Dispatchers.IO) { ui.names(profile) }
                     refresh()
                 }
                 delay(200)
@@ -149,21 +149,21 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
     }
 
     private suspend fun load() {
-        names = withContext(Dispatchers.IO) { ui.names(user!!) }
+        names = withContext(Dispatchers.IO) { ui.names(profile!!) }
         val id = draftId
         if (id == null) {
-            val to = saved.get<String>("to")?.let { UserId.fromBytes(HexFormat.of().parseHex(it)) }
+            val to = saved.get<String>("to")?.let { ProfileId.fromBytes(HexFormat.of().parseHex(it)) }
             recipient = to?.let(::describe).orEmpty()
             // only store the draft if anything else is entered
             savedRecipient = to
             return
         }
-        val draft = withContext(Dispatchers.IO) { ui.read(user!!) { it.messages.drafts.get(id) } }
+        val draft = withContext(Dispatchers.IO) { ui.read(profile!!) { it.messages.drafts.get(id) } }
         if (draft == null) {
             closed = true
             return
         }
-        text = withContext(Dispatchers.IO) { ui.device.drafts.text(user, id) }
+        text = withContext(Dispatchers.IO) { ui.device.drafts.text(profile, id) }
         recipient = draft.recipient()?.let(::describe).orEmpty()
         attachments = draft.attachments()
         savedText = text
@@ -171,18 +171,18 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
         savedChangedAt = draft.changedAtMillis()
     }
 
-    private fun describe(id: UserId) = names[id]?.takeIf { name -> names.values.count { it == name } == 1 } ?: id.hex()
+    private fun describe(id: ProfileId) = names[id]?.takeIf { name -> names.values.count { it == name } == 1 } ?: id.hex()
 
     /** @throws IllegalArgumentException with a text for the user */
-    private fun enteredRecipient(): UserId {
+    private fun enteredRecipient(): ProfileId {
         val entered = recipient.trim()
         require(entered.isNotEmpty()) { ui.text(R.string.enter_recipient) }
         val matches = names.filterValues { it == entered }.keys
         require(matches.size < 2) { ui.text(R.string.ambiguous_recipient, entered) }
-        return matches.firstOrNull() ?: parseUserId(ui, entered)
+        return matches.firstOrNull() ?: parseProfileId(ui, entered)
     }
 
-    private fun validRecipient(): UserId? = try {
+    private fun validRecipient(): ProfileId? = try {
         enteredRecipient()
     } catch (e: IllegalArgumentException) {
         null
@@ -204,12 +204,12 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
             val id = draftId
             try {
                 if (id == null)
-                    draftId = ui.device.drafts.create(user, to, current)
+                    draftId = ui.device.drafts.create(profile, to, current)
                 else
-                    ui.device.drafts.update(user, id, to, current)
+                    ui.device.drafts.update(profile, id, to, current)
             } catch (e: NoSuchElementException) {
                 keepAsNewDraft()
-                draftId = ui.device.drafts.create(user, to, current)
+                draftId = ui.device.drafts.create(profile, to, current)
             }
         }
         savedText = current
@@ -231,8 +231,8 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
         if (closed || busy == SENDING)
             return true
         val (draft, stored) = withContext(Dispatchers.IO) {
-            val draft = ui.read(user!!) { it.messages.drafts.get(id) }
-            draft to if (draft != null && draft.changedAtMillis() != savedChangedAt) ui.device.drafts.text(user, id) else null
+            val draft = ui.read(profile!!) { it.messages.drafts.get(id) }
+            draft to if (draft != null && draft.changedAtMillis() != savedChangedAt) ui.device.drafts.text(profile, id) else null
         }
         if (draft == null) {
             if (text == savedText || text.isBlank()) {
@@ -297,14 +297,14 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
         val length = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: throw unavailable()
         if (length >= 0 && length == size) {
             (resolver.openInputStream(uri) ?: throw unavailable())
-                .use { ui.device.drafts.addFile(user, draft, name, type, it, length) }
+                .use { ui.device.drafts.addFile(profile, draft, name, type, it, length) }
             return
         }
         val temporary = File.createTempFile("attachment", null, ui.app.cacheDir)
         try {
             (resolver.openInputStream(uri) ?: throw unavailable())
                 .use { input -> temporary.outputStream().use { input.copyTo(it) } }
-            temporary.inputStream().use { ui.device.drafts.addFile(user, draft, name, type, it, temporary.length()) }
+            temporary.inputStream().use { ui.device.drafts.addFile(profile, draft, name, type, it, temporary.length()) }
         } finally {
             temporary.delete()
         }
@@ -312,7 +312,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
 
     fun remove(attachment: DraftAttachment) {
         val id = draftId ?: return
-        ui.run(R.string.action_failed) { ui.modify(user!!) { it.messages.drafts.removeAttachment(id, attachment.id()) } }
+        ui.run(R.string.action_failed) { ui.modify(profile!!) { it.messages.drafts.removeAttachment(id, attachment.id()) } }
     }
 
     fun send() {
@@ -334,13 +334,13 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
                     busy = SENDING
                     val id = draftId!!
                     // reading large files takes a while
-                    when (val result = withContext(Dispatchers.IO) { ui.device.messages.sendDraft(user, id) }) {
+                    when (val result = withContext(Dispatchers.IO) { ui.device.messages.sendDraft(profile, id) }) {
                         is SendResult.Rejected ->
                             ui.message(ui.text(R.string.send_failed) + ": " + result.reason().text)
                         else -> {
                             closed = true
                             val pending = withContext(Dispatchers.IO) {
-                                ui.read(user!!) { it.messages.isPending(MessageKey(user, id)) }
+                                ui.read(profile!!) { it.messages.isPending(MessageKey(profile, id)) }
                             }
                             ui.message(ui.text(if (pending) R.string.put_into_outbox else R.string.delivered))
                         }
@@ -364,7 +364,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
                 val id = draftId
                 if (id != null)
                     withContext(Dispatchers.IO) {
-                        ui.modify(user!!) { if (it.messages.drafts.get(id) != null) it.messages.drafts.delete(id) }
+                        ui.modify(profile!!) { if (it.messages.drafts.get(id) != null) it.messages.drafts.delete(id) }
                     }
             }
         }
@@ -372,7 +372,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
 
     /** Leaves the form. A draft without content is deleted. */
     override fun onCleared() {
-        if (closed || user == null)
+        if (closed || profile == null)
             return
         ui.app.scope.launch(Dispatchers.Main) {
             guarded {
@@ -380,7 +380,7 @@ class ComposeModel(private val ui: Ui, private val saved: SavedStateHandle) : Vi
                 val id = draftId
                 if (id != null && text.isBlank())
                     withContext(Dispatchers.IO) {
-                        ui.modify(user) { unit ->
+                        ui.modify(profile) { unit ->
                             val draft = unit.messages.drafts.get(id)
                             if (draft != null && draft.attachments().isEmpty())
                                 unit.messages.drafts.delete(id)

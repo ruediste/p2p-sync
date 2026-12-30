@@ -53,10 +53,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.device.DeviceBlockedException
-import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto
-import com.github.ruediste.p2psync.user.UserSyncUnit
+import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.PhoneDevice
 import io.github.ruediste.p2psync.R
@@ -124,21 +124,21 @@ class Ui(val app: P2pSyncApp, val phone: PhoneDevice, val snackbars: SnackbarHos
         }
     }
 
-    fun <T> read(user: UserId, block: (UserSyncUnit) -> T): T = device.reading { block(device.userSyncUnit(user)) }
+    fun <T> read(profile: ProfileId, block: (ProfileSyncUnit) -> T): T = device.reading { block(device.profileSyncUnit(profile)) }
 
-    fun <T> modify(user: UserId, block: (UserSyncUnit) -> T): T = device.modifying { block(device.userSyncUnit(user)) }
+    fun <T> modify(profile: ProfileId, block: (ProfileSyncUnit) -> T): T = device.modifying { block(device.profileSyncUnit(profile)) }
 
-    /** The selected user, or the first one. `null` if there is no user yet. */
-    fun currentUser(): UserId? {
-        val users = device.localUsers().map { it.id() }
-        val selected = app.settings.currentUser
-        return if (selected in users) selected else users.firstOrNull()
+    /** The selected profile, or the first one. `null` if there is no profile yet. */
+    fun currentProfile(): ProfileId? {
+        val profiles = device.localProfiles().map { it.id() }
+        val selected = app.settings.currentProfile
+        return if (selected in profiles) selected else profiles.firstOrNull()
     }
 
-    /** The names of the users in the contact list. */
-    fun names(user: UserId): Map<UserId, String> =
-        read(user) { it.contacts.list() }.filter { it.userId() != null }.associate { it.userId() to it.displayName() } +
-                (user to text(R.string.myself))
+    /** The names of the profiles in the contact list. */
+    fun names(profile: ProfileId): Map<ProfileId, String> =
+        read(profile) { it.contacts.list() }.filter { it.profileId() != null }.associate { it.profileId() to it.displayName() } +
+                (profile to text(R.string.myself))
 }
 
 val LocalUi = staticCompositionLocalOf<Ui> { error("Not provided") }
@@ -167,7 +167,7 @@ fun <T> deviceValue(vararg keys: Any?, initial: T, poll: Boolean = false, block:
                 } catch (e: DeviceBlockedException) {
                     // keep showing what is there
                 } catch (e: RuntimeException) {
-                    // for example, the user has just been removed
+                    // for example, the profile has just been removed
                     android.util.Log.d(P2pSyncApp.TAG, "Could not refresh a screen", e)
                 }
                 delay(100)
@@ -244,12 +244,12 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onConfirm:
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
-fun displayName(ui: Ui, config: DeviceUserConfigurationProto): String =
-    config.userLabel.ifBlank { ui.text(R.string.unnamed_user) }
+fun displayName(ui: Ui, config: DeviceProfileConfigurationProto): String =
+    config.profileName.ifBlank { ui.text(R.string.unnamed_profile) }
 
-fun shortName(ui: Ui, names: Map<UserId, String>, user: UserId?): String =
-    if (user == null) ui.text(R.string.no_recipient)
-    else names[user] ?: ui.text(R.string.unknown_user, user.hex().take(8))
+fun shortName(ui: Ui, names: Map<ProfileId, String>, profile: ProfileId?): String =
+    if (profile == null) ui.text(R.string.no_recipient)
+    else names[profile] ?: ui.text(R.string.unknown_profile, profile.hex().take(8))
 
 fun size(context: Context, bytes: Long): String = Formatter.formatShortFileSize(context, bytes)
 

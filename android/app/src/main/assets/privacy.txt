@@ -2,11 +2,11 @@ Privacy policy of P2P Sync
 
 There is no central server and no account. The developers do not receive any data from this app. It contains neither advertisements nor analytics.
 
-Stored on this phone: your users with their private keys, your messages, contacts and folders. The data is in the private storage of the app and is not included in the backup of Android. It is not encrypted in addition to the encryption of the phone.
+Stored on this phone: your profiles with their private keys, your messages, contacts and folders. The data is in the private storage of the app and is not included in the backup of Android. It is not encrypted in addition to the encryption of the phone.
 
-Sent to other devices: your messages are sent to the devices of the recipients. The files of a shared folder are sent to the devices of its members. Everything else is only sent to devices on which you have set up the same user. All connections are encrypted and authenticated.
+Sent to other devices: your messages are sent to the devices of the recipients. The files of a shared folder are sent to the devices of its members. Everything else is only sent to devices on which you have set up the same profile. All connections are encrypted and authenticated.
 
-Camera: only used to scan the QR code of a user when you select this. The images are processed on this phone and not stored.
+Camera: only used to scan the QR code of a profile when you select this. The images are processed on this phone and not stored.
 
 Visible in the local network: while the app is connected, it announces a random identifier of this phone, so other devices can find it. Everybody in the same network can see this identifier.
 

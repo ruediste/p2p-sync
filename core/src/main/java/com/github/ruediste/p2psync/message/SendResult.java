@@ -24,7 +24,7 @@ public sealed interface SendResult {
         ATTACHMENTS_TOO_LARGE("The descriptions of the attachments are too large"),
         INVALID("The message does not match the draft");
 
-        /** For the user. */
+        /** For the profile. */
         public final String text;
 
         Reason(String text) {

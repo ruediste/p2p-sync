@@ -29,10 +29,10 @@ If protobuf code generation misbehaves, a `mvn clean` usually helps.
 
 `com.github.ruediste.p2psync.ui.DesktopMain` starts the single-window desktop
 application with an optional system-tray icon. It opens the device database and
-shows a sidebar navigation with an overview and a user management page. A new
-device has no user: on first start the application asks to create a new user or to
-import an existing one. On the Users page each user's label can be set, and its
-key pair can be exported to a `.p2pkey` file and imported as an additional user
+shows a sidebar navigation with an overview and a profile management page. A new
+device has no profile: on first start the application asks to create a new profile or to
+import an existing one. On the Profiles page each profile's name can be set, and its
+access key can be exported to a `.p2pkey` file and imported as an additional profile
 on another device. Alternatively, a QR code can be shown and scanned by the
 Android app. The exported file and the QR code contain the unencrypted private key.
 

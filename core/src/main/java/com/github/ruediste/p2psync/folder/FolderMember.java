@@ -2,7 +2,7 @@ package com.github.ruediste.p2psync.folder;
 
 import java.util.List;
 
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 
 /**
  * A member of a folder, as shown to the user.
@@ -11,5 +11,5 @@ import com.github.ruediste.p2psync.identity.UserId;
  *              empty
  *              if the member has not accepted the invitation yet
  */
-public record FolderMember(UserId user, FolderRole role, List<String> devices) {
+public record FolderMember(ProfileId profile, FolderRole role, List<String> devices) {
 }

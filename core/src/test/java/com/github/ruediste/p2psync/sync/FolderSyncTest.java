@@ -27,7 +27,7 @@ import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
 import com.github.ruediste.p2psync.folder.TestFolders;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
@@ -44,7 +44,7 @@ class FolderSyncTest {
     Path tempDir;
 
     private final Map<String, Device> devices = new HashMap<>();
-    private UserId alice;
+    private ProfileId alice;
     private FullGuid folder;
 
     @AfterEach
@@ -76,17 +76,17 @@ class FolderSyncTest {
 
     private Device startFirst() {
         Device device = start("a");
-        alice = device.createUser("Alice");
+        alice = device.createProfile("Alice");
         folder = TestFolders.create(device, alice, "folder");
         return device;
     }
 
-    /** Starts a device which has the user already, but not the folder. */
+    /** Starts a device which has the profile already, but not the folder. */
     private Device startSecond(Device first) {
         Device device = start("b");
-        device.importUserKeyPair(first.exportUserKeyPair(alice));
+        device.importAccessKey(first.exportAccessKey(alice));
         assertTrue(retrieve(device, first, () -> false));
-        assertEquals("folder", device.read(() -> device.userSyncUnit(alice).folders.get(folder)).label());
+        assertEquals("folder", device.read(() -> device.profileSyncUnit(alice).folders.get(folder)).label());
         device.modify(() -> device.joinFolder(folder));
         return device;
     }
@@ -142,7 +142,7 @@ class FolderSyncTest {
     }
 
     private void createContact(Device device, String name) {
-        device.modify(() -> device.userSyncUnit(alice).contacts
+        device.modify(() -> device.profileSyncUnit(alice).contacts
                 .create(ContactProto.newBuilder().setFirstName(name).build()));
     }
 
@@ -178,7 +178,7 @@ class FolderSyncTest {
                 retrieve(target, a, yieldAfter(3_000_000));
             } catch (SyncService.TransferYieldedException e) {
                 interruptions++;
-                assertEquals(interruptions, target.read(() -> target.userSyncUnit(alice).contacts.list()).size());
+                assertEquals(interruptions, target.read(() -> target.profileSyncUnit(alice).contacts.list()).size());
                 long size = baseUnit(b).joinState().getPosition().getOffset();
                 assertTrue(size != previous);
                 previous = size;
@@ -194,7 +194,7 @@ class FolderSyncTest {
 
     /**
      * Adds a large file to a folder both devices have. The transfer of the operation
-     * is interrupted for a change of the user, and completed with the next one.
+     * is interrupted for a change of the profile, and completed with the next one.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -206,7 +206,7 @@ class FolderSyncTest {
         createFile(a, "large", random(10_000_000));
         createContact(a, "contact");
         assertThrows(SyncService.TransferYieldedException.class, () -> retrieve(b, a, yieldAfter(3_000_000)));
-        assertEquals(1, b.read(() -> b.userSyncUnit(alice).contacts.list()).size());
+        assertEquals(1, b.read(() -> b.profileSyncUnit(alice).contacts.list()).size());
         assertEquals(0, b.read(() -> unit(b).files.list(FolderStore.ROOT, -1, 10)).size());
         var received = b.read(() -> unit(b).incompleteOperations());
         assertTrue(received.values().iterator().next().getOffset() >= 3_000_000);

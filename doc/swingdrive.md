@@ -140,7 +140,7 @@ raw paths when the window changes.
 curl -s http://127.0.0.1:9222/state
 curl -s http://127.0.0.1:9222/ui
 curl -s 'http://127.0.0.1:9222/ui/query?role=button&text=Sync%20now'
-curl -s 'http://127.0.0.1:9222/ui/query?name=users'
+curl -s 'http://127.0.0.1:9222/ui/query?name=profiles'
 ```
 
 `/ui/query` accepts the selector fields as query parameters and returns
@@ -153,7 +153,7 @@ to capture one component instead:
 
 ```bash
 curl -s http://127.0.0.1:9222/screenshot -o window.png
-curl -s 'http://127.0.0.1:9222/screenshot?name=users' -o users.png
+curl -s 'http://127.0.0.1:9222/screenshot?name=profiles' -o profiles.png
 curl -s 'http://127.0.0.1:9222/screenshot?role=button&text=Sync%20now' -o sync.png
 ```
 
@@ -191,7 +191,7 @@ rendered item text:
 ```bash
 curl -s -X POST http://127.0.0.1:9222/ui/select \
   -H 'Content-Type: application/json' \
-  -d '{"selector":{"name":"users"},"value":"alice"}'
+  -d '{"selector":{"name":"profiles"},"value":"alice"}'
 
 curl -s -X POST http://127.0.0.1:9222/ui/select \
   -H 'Content-Type: application/json' \

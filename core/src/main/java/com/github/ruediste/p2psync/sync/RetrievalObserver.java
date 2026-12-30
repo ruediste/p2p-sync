@@ -22,7 +22,7 @@ interface RetrievalObserver {
     }
 
     /**
-     * @param units the units of this device with a user hosted by the other device,
+     * @param units the units of this device with a profile hosted by the other device,
      *              which
      *              is therefore asked for them
      */

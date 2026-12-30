@@ -9,7 +9,7 @@ import java.util.stream.Stream;
 
 import com.github.ruediste.p2psync.folder.FolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
@@ -24,7 +24,7 @@ import com.github.ruediste.p2psync.sync.DataPart;
  * @param text         describes the text in UTF-8
  * @param textPreview  the beginning of the text
  */
-public record Message(MessageKey key, UserId recipient, long sentAtMillis, DataPart text, String textPreview,
+public record Message(MessageKey key, ProfileId recipient, long sentAtMillis, DataPart text, String textPreview,
         List<Attachment> attachments) {
     /** The part containing the text in UTF-8. */
     public static final int TEXT_PART = 1;
@@ -108,11 +108,11 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, DataP
             throw new IllegalArgumentException("A message can have at most " + MAX_ATTACHMENTS + " attachments");
     }
 
-    public UserId sender() {
+    public ProfileId sender() {
         return key.sender();
     }
 
-    /** Whether the sender and the recipient are the same user. */
+    /** Whether the sender and the recipient are the same profile. */
     public boolean toOneself() {
         return sender().equals(recipient);
     }
@@ -147,8 +147,8 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, DataP
                 part++;
             attachments.add(Attachment.fromProto(attachment, part));
         }
-        return new Message(new MessageKey(UserId.fromProto(object.getSender()), FullGuid.fromProto(object.getId())),
-                UserId.fromProto(object.getRecipient()), object.getSentAtMillis(),
+        return new Message(new MessageKey(ProfileId.fromProto(object.getSender()), FullGuid.fromProto(object.getId())),
+                ProfileId.fromProto(object.getRecipient()), object.getSentAtMillis(),
                 DataPart.fromProto(object.getText()), textPreview, attachments);
     }
 

@@ -47,7 +47,7 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.fuse.FuseMount;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
@@ -63,7 +63,7 @@ class FolderMountTest {
     private final List<Device> devices = new ArrayList<>();
     private Device device;
     private FolderMountAppCtrl folderMount;
-    private UserId alice;
+    private ProfileId alice;
     private FullGuid folder;
     /** The folder within the mounted file system. */
     private Path root;
@@ -73,7 +73,7 @@ class FolderMountTest {
         assumeTrue(FuseMount.unavailableReason().isEmpty(), () -> FuseMount.unavailableReason().get());
         device = start("device");
         folderMount = new FolderMountAppCtrl(device);
-        alice = device.createUser("Alice");
+        alice = device.createProfile("Alice");
         folder = TestFolders.create(device, alice, "Documents");
         mount();
     }
@@ -371,17 +371,17 @@ class FolderMountTest {
     }
 
     /**
-     * Takes part in a folder with two users of the device, one of them only reads it.
+     * Takes part in a folder with two profiles of the device, one of them only reads it.
      * Verifies that both see it with the name they have given it, and that it can
      * be
      * changed in the directory of the writer only.
      */
     @Test
     void readerCannotChange() throws Exception {
-        var bob = device.createUser("Bob");
+        var bob = device.createProfile("Bob");
         device.modify(() -> {
             unit(device).setMember(alice, bob, FolderRole.READER);
-            device.userSyncUnit(bob).folders.set(folder, "From Alice");
+            device.profileSyncUnit(bob).folders.set(folder, "From Alice");
         });
         Files.writeString(root.resolve("file"), "content");
         Path other = tempDir.resolve("mount/Bob/From Alice");
@@ -396,7 +396,7 @@ class FolderMountTest {
     /** Adds a second device of alice which has the folder. */
     private Device startOther() {
         var other = start("other");
-        TestDevices.importAndJoin(other, device.exportUserKeyPair(alice), device);
+        TestDevices.importAndJoin(other, device.exportAccessKey(alice), device);
         other.modify(() -> other.joinFolder(folder));
         device.modify(() -> unit(device).addParticipant(unit(other).participantId, "other", alice));
         assertTrue(other.modify(() -> TestSyncUnits.transferSnapshot(unit(device), unit(other))));
@@ -554,7 +554,7 @@ class FolderMountTest {
     public static void main(String[] args) throws InterruptedException {
         var device = new Device();
         device.start(args[0]);
-        device.createUser("Bob");
+        device.createProfile("Bob");
         new FolderMountAppCtrl(device).configure(Path.of(args[1]));
         Thread.sleep(60_000);
     }

@@ -208,7 +208,7 @@ Everything is in `fastlane/metadata/android/en-US`. F-Droid reads it from the ta
 
 Google Play has more [rules for the images](https://support.google.com/googleplay/android-developer/answer/9866151): the longer side of a screenshot must be at most 2.3 times the shorter one.
 
-To take a screenshot, use a test user with invented data, and run `adb exec-out screencap -p > 1.png`.
+To take a screenshot, use a test profile with invented data, and run `adb exec-out screencap -p > 1.png`.
 
 ## Answers for Google Play
 
@@ -231,10 +231,10 @@ For the page _App content_ of the Play Console. Check that they are still correc
   - _If it is deferred or interrupted:_ there is no server storing the data. Devices only receive it if they are connected at the same time, so messages would arrive much later or not at all.
   - _Video:_ required. Show how the interval is chosen on the page _Sync_, and the notification and the received message on a second phone.
 - **Exact alarms:** the app uses `SCHEDULE_EXACT_ALARM`, which the user has to allow, and not the restricted `USE_EXACT_ALARM`. If asked: the devices only find each other if they connect at the same time.
-- **Camera:** scans the QR code of the user shown on another device. Images are neither stored nor sent.
+- **Camera:** scans the QR code of the profile shown on another device. Images are neither stored nor sent.
 
 ## Changing the Store
 
 If the stores use the same key, users can install the version of the other one over the existing app.
 
-Otherwise, the app has to be uninstalled first, which deletes the device with all its data. Before, users have to export their key pairs, and make sure that another device has all the data, including the folders.
+Otherwise, the app has to be uninstalled first, which deletes the device with all its data. Before, users have to export their access keys, and make sure that another device has all the data, including the folders.

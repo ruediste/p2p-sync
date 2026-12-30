@@ -7,14 +7,15 @@ import java.util.List;
 import java.util.NoSuchElementException;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.OutgoingKey;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Common.GuidProto;
 import com.github.ruediste.p2psync.proto.Common.P2PTimestampProto;
 import com.github.ruediste.p2psync.proto.Draft.DraftAddAttachmentOperationProto;
@@ -24,7 +25,7 @@ import com.github.ruediste.p2psync.proto.Draft.DraftProto;
 import com.github.ruediste.p2psync.proto.Draft.DraftRemoveAttachmentOperationProto;
 import com.github.ruediste.p2psync.proto.Draft.DraftUpdateOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
-import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
@@ -37,12 +38,11 @@ import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.ShortParticipantIdMap;
 import com.github.ruediste.p2psync.sync.StateCheck;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Empty;
 
 /**
- * The drafts in the current state of a {@link UserSyncUnit}, see
+ * The drafts in the current state of a {@link ProfileSyncUnit}, see
  * {@code doc/messages.md}. Part of the {@link MessageStore}, which removes the
  * drafts sent.
  */
@@ -127,12 +127,12 @@ public final class DraftStore {
      */
     final BTree<RemovalKey, Empty> removals;
 
-    private final UserSyncUnit unit;
+    private final ProfileSyncUnit unit;
     private final PartialMessageStore partialMessages;
     private final BlobPartMap<TimestampP2P> operationParts;
     private final ShortParticipantIdMap shortParticipantIds;
 
-    DraftStore(DataStorage storage, UserSyncUnit unit, PartialMessageStore partialMessages) {
+    DraftStore(DataStorage storage, ProfileSyncUnit unit, PartialMessageStore partialMessages) {
         drafts = new TypedBlobPartMap<>(storage, BLOBS_CONFIG, DraftProto.parser());
         times = new BTree<>(storage, TIMES_CONFIG, 0);
         attachments = new TypedBlobPartMap<>(storage, BLOBS_CONFIG, DraftAttachmentProto.parser());
@@ -160,7 +160,7 @@ public final class DraftStore {
         slots.removals.blockOffset = removals.rootOffset;
     }
 
-    /** See {@link UserSyncUnit#addChecks}. */
+    /** See {@link ProfileSyncUnit#addChecks}. */
     void addChecks(List<StateCheck<?>> checks) {
         checks.add(new StateCheck<>(drafts, this::isValidDraft));
         checks.add(new StateCheck<>(times, key -> {
@@ -191,7 +191,7 @@ public final class DraftStore {
                 || !times.contains(new OutgoingKey(draft.getChangedAtMillis(), id)))
             return false;
         if (draft.hasRecipient())
-            UserId.fromProto(draft.getRecipient()); // checks the format
+            ProfileId.fromProto(draft.getRecipient()); // checks the format
         for (GuidProto attachmentId : draft.getAttachmentIdsList()) {
             DraftAttachmentProto attachment =
                     attachment(shortParticipantIds.findShort(FullGuid.fromProto(attachmentId)));
@@ -262,7 +262,7 @@ public final class DraftStore {
             contents.add(new DraftAttachment(fullId, Attachment.fromProto(attachment, part)));
         }
         return new Draft(shortParticipantIds.toFull(id),
-                proto.hasRecipient() ? UserId.fromProto(proto.getRecipient()) : null, proto.getChangedAtMillis(),
+                proto.hasRecipient() ? ProfileId.fromProto(proto.getRecipient()) : null, proto.getChangedAtMillis(),
                 DataPart.fromProto(proto.getText()), Message.readPreview(drafts, id, CONTENT_PART), contents);
     }
 
@@ -367,8 +367,8 @@ public final class DraftStore {
     // Applying operations
     // ------------------------------------------------------------------
 
-    /** See {@link UserSyncUnit#dataParts}. */
-    static List<DataPart> dataParts(UserSyncUnitOperationProto operation) {
+    /** See {@link ProfileSyncUnit#dataParts}. */
+    static List<DataPart> dataParts(ProfileSyncUnitOperationProto operation) {
         return switch (operation.getOperationCase()) {
             case DRAFTCREATE -> List.of(DataPart.fromProto(operation.getDraftCreate().getText()));
             case DRAFTUPDATE -> operation.getDraftUpdate().hasText()
@@ -384,13 +384,13 @@ public final class DraftStore {
     }
 
     /**
-     * See {@link UserSyncUnit#apply}.
+     * See {@link ProfileSyncUnit#apply}.
      *
      * @return false if the operation is not a draft operation
      * @throws IllegalArgumentException if the operation is malformed. Nothing is
      *                                  changed in this case.
      */
-    boolean apply(TimestampP2P timestamp, UserSyncUnitOperationProto operation) {
+    boolean apply(TimestampP2P timestamp, ProfileSyncUnitOperationProto operation) {
         switch (operation.getOperationCase()) {
             case DRAFTCREATE -> applyCreate(timestamp, operation.getDraftCreate());
             case DRAFTUPDATE -> applyUpdate(timestamp, operation.getDraftUpdate());
@@ -411,13 +411,13 @@ public final class DraftStore {
         var draft = DraftProto.newBuilder().setChangedAtMillis(create.getChangedAtMillis())
                 .setText(create.getText());
         if (create.hasRecipient())
-            draft.setRecipient(UserId.fromProto(create.getRecipient()).toProto());
+            draft.setRecipient(ProfileId.fromProto(create.getRecipient()).toProto());
         drafts.copyFrom(operationParts, timestamp, CONTENT_PART, id, CONTENT_PART);
         put(id, null, draft.build());
     }
 
     private void applyUpdate(TimestampP2P timestamp, DraftUpdateOperationProto update) {
-        UserId recipient = update.hasRecipient() ? UserId.fromProto(update.getRecipient()) : null;
+        ProfileId recipient = update.hasRecipient() ? ProfileId.fromProto(update.getRecipient()) : null;
         ShortGuid id = shortParticipantIds.findShort(FullGuid.fromProto(update.getId()));
         DraftProto existing = id == null ? null : drafts.readObject(id);
         if (existing == null)

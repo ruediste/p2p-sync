@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.user;
+package com.github.ruediste.p2psync.profile;
 
 import java.util.List;
 import java.util.Objects;
@@ -10,12 +10,12 @@ import com.github.ruediste.p2psync.folder.FolderListStore;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.MessageStore;
 import com.github.ruediste.p2psync.message.PartialMessageStore;
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.BlockType;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -31,26 +31,26 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * The USER sync unit of one user. Contains
+ * The PROFILE sync unit of one profile. Contains
  * <ul>
- * <li>list of sync units the user participates in (not yet implemented)</li>
+ * <li>list of sync units the profile participates in (not yet implemented)</li>
  * <li>contact list, see {@link ContactStore}</li>
  * <li>drafts, outbox, sent messages and inbox for direct messages, see
  * {@link MessageStore}</li>
  * </ul>
  *
  * <p>
- * Local changes are recorded as operations signed by the user and appended to
+ * Local changes are recorded as operations signed by the profile and appended to
  * the operation list; they are applied to the current state immediately. Like
  * all device state, a sync unit must only be accessed while holding the device
  * lock: use {@link Device#read} and {@link Device#modify}, the latter also saves
  * the changes. The operations of other devices are retrieved and merged by the
  * {@link SyncService}.
  */
-public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock> {
+public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.StateBlock> {
 
-    /** The user owning this sync unit. */
-    public final UserId owner;
+    /** The profile owning this sync unit. */
+    public final ProfileId owner;
 
     public final ContactStore contacts;
     public final MessageStore messages;
@@ -59,47 +59,47 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
 
     private final DataStorage storage;
 
-    /** The private key of the owner, signs all operations. */
-    public final PrivKey userKey;
+    /** The access key of the owner, signs all operations. */
+    public final PrivKey accessKey;
 
-    private UserSyncUnit(DataStorage storage, UserId owner, ParticipantId participantId, PrivKey userKey) {
-        super(SyncUnitType.USER, storage, StateBlock.STATE_TYPE, syncUnitId(owner), participantId);
+    private ProfileSyncUnit(DataStorage storage, ProfileId owner, ParticipantId participantId, PrivKey accessKey) {
+        super(SyncUnitType.PROFILE, storage, StateBlock.STATE_TYPE, syncUnitId(owner), participantId);
         this.storage = storage;
         this.owner = Objects.requireNonNull(owner, "owner");
-        this.userKey = Objects.requireNonNull(userKey, "userKey");
+        this.accessKey = Objects.requireNonNull(accessKey, "accessKey");
         contacts = new ContactStore(storage, this);
         messages = new MessageStore(storage, this);
         folders = new FolderListStore(storage, this);
     }
 
     /**
-     * The id of the USER sync unit of a user. It is derived from the user id, so
-     * every device hosting the user arrives at the same id without coordination:
-     * the 32 bytes of the {@link UserId} take the place of the participant id of the
+     * The id of the PROFILE sync unit of a profile. It is derived from the profile id, so
+     * every device hosting the profile arrives at the same id without coordination:
+     * the 32 bytes of the {@link ProfileId} take the place of the participant id of the
      * {@link FullGuid}, and the counter is 0.
      */
-    public static FullGuid syncUnitId(UserId userId) {
-        return new FullGuid(ParticipantId.fromBytes(userId.bytes()), 0);
+    public static FullGuid syncUnitId(ProfileId profileId) {
+        return new FullGuid(ParticipantId.fromBytes(profileId.bytes()), 0);
     }
 
     /**
-     * The owner of a USER sync unit, the inverse of {@link #syncUnitId(UserId)}.
+     * The owner of a PROFILE sync unit, the inverse of {@link #syncUnitId(ProfileId)}.
      */
-    public static UserId owner(FullGuid syncUnitId) {
-        return UserId.fromBytes(syncUnitId.participantId().bytes());
+    public static ProfileId owner(FullGuid syncUnitId) {
+        return ProfileId.fromBytes(syncUnitId.participantId().bytes());
     }
 
     /**
      * Creates an empty sync unit with a new participant id.
      *
-     * @param userKey  the private key of the owner
-     * @param joining  whether the unit exists on other devices already, see
-     *                 {@link #isJoining()}
+     * @param accessKey  the access key of the owner
+     * @param joining    whether the unit exists on other devices already, see
+     *                   {@link #isJoining()}
      * @param deviceName the name of this device shown to the user
      */
-    public static UserSyncUnit create(DataStorage storage, UserId owner, PrivKey userKey, boolean joining,
+    public static ProfileSyncUnit create(DataStorage storage, ProfileId owner, PrivKey accessKey, boolean joining,
             String deviceName) {
-        var unit = new UserSyncUnit(storage, owner, ParticipantId.generate(), userKey);
+        var unit = new ProfileSyncUnit(storage, owner, ParticipantId.generate(), accessKey);
         unit.initialize(joining, deviceName);
         return unit;
     }
@@ -107,24 +107,24 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     /**
      * Loads a sync unit saved by {@link #save}.
      *
-     * @param userKey the private key of the owner
+     * @param accessKey the access key of the owner
      */
-    public static UserSyncUnit load(DataStorage storage, UserId owner, PrivKey userKey, long rootBlockOffset) {
+    public static ProfileSyncUnit load(DataStorage storage, ProfileId owner, PrivKey accessKey, long rootBlockOffset) {
         RootBlock rootBlock = storage.readBlock(rootBlockOffset, RootBlock.TYPE);
-        var unit = new UserSyncUnit(storage, owner, participantId(rootBlock.common), userKey);
+        var unit = new ProfileSyncUnit(storage, owner, participantId(rootBlock.common), accessKey);
         unit.load(rootBlock.common);
         unit.messages.partialMessages.load(rootBlock.partialMessages);
         return unit;
     }
 
     @Override
-    public Set<UserId> accessUsers() {
+    public Set<ProfileId> accessProfiles() {
         return Set.of(owner);
     }
 
     @Override
-    public UserSyncUnit createSuccessor(String deviceName) {
-        return create(storage, owner, userKey, true, deviceName);
+    public ProfileSyncUnit createSuccessor(String deviceName) {
+        return create(storage, owner, accessKey, true, deviceName);
     }
 
     @Override
@@ -169,9 +169,9 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
 
     /**
      * Records a new local operation, see
-     * {@link OperationBasedSyncUnit#record(ByteString, UserId)}.
+     * {@link OperationBasedSyncUnit#record(ByteString, ProfileId)}.
      */
-    public void record(UserSyncUnitOperationProto operation) {
+    public void record(ProfileSyncUnitOperationProto operation) {
         record(operation.toByteString(), owner);
     }
 
@@ -191,32 +191,32 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     @Override
     protected List<DataPart> dataParts(ByteString data) {
         try {
-            return MessageStore.dataParts(UserSyncUnitOperationProto.parseFrom(data));
+            return MessageStore.dataParts(ProfileSyncUnitOperationProto.parseFrom(data));
         } catch (InvalidProtocolBufferException e) {
             throw new IllegalArgumentException("Malformed operation", e);
         }
     }
 
     @Override
-    protected boolean acceptsOperationsOf(UserId user) {
-        return user.equals(owner);
+    protected boolean acceptsOperationsOf(ProfileId profile) {
+        return profile.equals(owner);
     }
 
     @Override
-    protected UserId defaultUser() {
+    protected ProfileId defaultProfile() {
         return owner;
     }
 
     @Override
-    protected PrivKey userKey(UserId user) {
-        return user.equals(owner) ? userKey : null;
+    protected PrivKey accessKey(ProfileId profile) {
+        return profile.equals(owner) ? accessKey : null;
     }
 
     @Override
-    protected void applyOperation(TimestampP2P timestamp, UserId user, ByteString data) {
-        UserSyncUnitOperationProto operation;
+    protected void applyOperation(TimestampP2P timestamp, ProfileId profile, ByteString data) {
+        ProfileSyncUnitOperationProto operation;
         try {
-            operation = UserSyncUnitOperationProto.parseFrom(data);
+            operation = ProfileSyncUnitOperationProto.parseFrom(data);
         } catch (InvalidProtocolBufferException e) {
             return; // malformed: ignore
         }
@@ -235,7 +235,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
      *
      * @param timestamp identifies the data parts in {@link #operations}
      */
-    private void apply(TimestampP2P timestamp, UserSyncUnitOperationProto operation) {
+    private void apply(TimestampP2P timestamp, ProfileSyncUnitOperationProto operation) {
         try {
             // an operation handled by no store is unknown and ignored
             if (!contacts.apply(operation) && !folders.apply(operation))

@@ -9,7 +9,7 @@ import java.util.function.Function;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.ParticipantId;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Join.JoinRequestProto;
 import com.github.ruediste.p2psync.proto.Join.JoinResponseProto;
 import com.github.ruediste.p2psync.proto.Join.JoinStartProto;
@@ -45,13 +45,13 @@ public final class JoinResponseService {
      * Answers a request. For the parameters see
      * {@link UnitTransferProtocol.Responder#respond}.
      */
-    void respond(JoinRequestProto request, Function<Set<UserId>, Set<UserId>> provenUsers,
+    void respond(JoinRequestProto request, Function<Set<ProfileId>, Set<ProfileId>> provenProfiles,
             Consumer<JoinResponseProto> responseSender) {
-        OperationBasedSyncUnit<?> unit = access.requestedUnit(request.getUnitId(), provenUsers,
+        OperationBasedSyncUnit<?> unit = access.requestedUnit(request.getUnitId(), provenProfiles,
                 reason -> responseSender
                         .accept(JoinResponseProto.newBuilder().setRejected(reason).build()),
                 removed -> responseSender.accept(JoinResponseProto.newBuilder()
-                        .setRejected(SyncRejectionProto.SYNC_USER_REMOVED).build()));
+                        .setRejected(SyncRejectionProto.SYNC_PROFILE_REMOVED).build()));
         if (unit == null)
             return;
         if (access.read(unit, unit::hasLeft)) {
@@ -60,7 +60,7 @@ public final class JoinResponseService {
             return;
         }
         // has to be done before sending anything else
-        addParticipant(unit, request.getParticipant(), provenUsers.apply(access.read(unit, unit::accessUsers)));
+        addParticipant(unit, request.getParticipant(), provenProfiles.apply(access.read(unit, unit::accessProfiles)));
         // removed while joining
         if (!access.read(unit, () -> unit.participantStore
                 .isActive(ParticipantId.fromBytes(request.getParticipant().getParticipantId().toByteArray())))) {
@@ -76,11 +76,12 @@ public final class JoinResponseService {
         responseSender.accept(JoinResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
     }
 
-    private void addParticipant(OperationBasedSyncUnit<?> unit, ParticipantAddOperationProto added, Set<UserId> users) {
+    private void addParticipant(
+            OperationBasedSyncUnit<?> unit, ParticipantAddOperationProto added, Set<ProfileId> profiles) {
         var author = ParticipantId.fromBytes(added.getParticipantId().toByteArray());
         if (!access.read(unit, () -> unit.participantStore.contains(author)))
-            access.modify(unit, () -> users.stream().filter(unit.accessUsers()::contains).sorted().findFirst()
-                    .ifPresent(user -> unit.addParticipant(author, added.getDeviceName(), user)));
+            access.modify(unit, () -> profiles.stream().filter(unit.accessProfiles()::contains).sorted().findFirst()
+                    .ifPresent(profile -> unit.addParticipant(author, added.getDeviceName(), profile)));
     }
 
     private void sendSnapshot(OperationBasedSyncUnit<?> unit, JoinStateProto state,

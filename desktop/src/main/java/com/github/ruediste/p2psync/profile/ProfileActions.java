@@ -1,0 +1,380 @@
+package com.github.ruediste.p2psync.profile;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JFileChooser;
+import javax.swing.JFrame;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.filechooser.FileFilter;
+import javax.swing.filechooser.FileNameExtensionFilter;
+
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.DeviceBlockedException;
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
+import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
+import com.github.ruediste.p2psync.sync.Participant;
+import com.github.ruediste.p2psync.ui.Theme;
+
+/**
+ * The profile management actions of the desktop application: creating profiles,
+ * setting names, and exporting and importing access keys. Each action reports
+ * its outcome in the status bar and notifies the application when the profiles
+ * changed. Also keeps track of the current profile, whose data (such as the
+ * contacts) the pages show. Must be used on the EDT.
+ */
+public final class ProfileActions {
+    static final String KEY_FILE_EXTENSION = ".p2pkey";
+    private static final FileFilter KEY_FILE_FILTER = new FileNameExtensionFilter("p2p-sync access key (*.p2pkey)",
+            "p2pkey");
+
+    public final Device device;
+    private final Supplier<JFrame> frame;
+    private final Consumer<String> status;
+    private final Runnable profilesChanged;
+    /** The selected profile; see {@link #currentProfile()}. */
+    private ProfileId currentProfile;
+
+    public ProfileActions(Device device, Supplier<JFrame> frame, Consumer<String> status, Runnable profilesChanged) {
+        this.device = Objects.requireNonNull(device);
+        this.frame = Objects.requireNonNull(frame);
+        this.status = Objects.requireNonNull(status);
+        this.profilesChanged = Objects.requireNonNull(profilesChanged);
+    }
+
+    public static String displayName(DeviceProfileConfigurationProto config) {
+        return config.getProfileName().isBlank() ? "Unnamed profile" : config.getProfileName();
+    }
+
+    /**
+     * The current profile: the selected profile if it still exists on the device,
+     * otherwise the first profile, or {@code null} if the device has no profile.
+     */
+    public ProfileId currentProfile() {
+        var configs = device.profileConfigurations();
+        if (configs.stream().noneMatch(config -> DeviceProfileConfigs.profileId(config).equals(currentProfile)))
+            currentProfile = configs.isEmpty() ? null : DeviceProfileConfigs.profileId(configs.get(0));
+        return currentProfile;
+    }
+
+    /** The configuration of the current profile, or {@code null} if there is none. */
+    public DeviceProfileConfigurationProto currentProfileConfiguration() {
+        ProfileId profileId = currentProfile();
+        return device.profileConfigurations().stream()
+                .filter(config -> DeviceProfileConfigs.profileId(config).equals(profileId)).findFirst().orElse(null);
+    }
+
+    /** Makes the given profile the current profile. */
+    public void selectProfile(ProfileId profileId) {
+        currentProfile = profileId;
+        profilesChanged.run();
+        var config = currentProfileConfiguration();
+        if (config != null)
+            status.accept("Switched to profile \"" + displayName(config) + "\"");
+    }
+
+    /** Refreshes all pages after the device state changed. */
+    public void changed() {
+        profilesChanged.run();
+    }
+
+    /** The application window, or {@code null} before it has been created. */
+    public JFrame frame() {
+        return frame.get();
+    }
+
+    /** Shows a message in the status bar. */
+    public void status(String message) {
+        status.accept(message);
+    }
+
+    public void createProfile(String name) {
+        try {
+            ProfileId profileId = device.createProfile(name);
+            profilesChanged.run();
+            status.accept("Created profile " + (name.isEmpty() ? profileId.hex() : "\"" + name + "\""));
+        } catch (RuntimeException error) {
+            reportError("Could not create the profile", error);
+        }
+    }
+
+    public void setProfileName(ProfileId profileId, String name) {
+        try {
+            device.setProfileName(profileId, name);
+            profilesChanged.run();
+            status.accept(name.isEmpty() ? "Removed the profile name" : "Set the profile name to \"" + name + "\"");
+        } catch (RuntimeException error) {
+            reportError("Could not set the profile name", error);
+        }
+    }
+
+    public void removeProfile(ProfileId profileId, DeviceProfileConfigurationProto config) {
+        String name = displayName(config);
+        if (device.folders.hasOtherDevices(profileId))
+            leaveProfile(profileId, name);
+        else
+            removeProfileNow(profileId, name);
+    }
+
+    /**
+     * Removes a profile which other devices host as well. They have to be told, and have
+     * to receive the latest changes of this device. If none is available, the profile
+     * decides whether to wait for one.
+     */
+    private void leaveProfile(ProfileId profileId, String name) {
+        var network = device.network();
+        boolean available = network != null && network.syncCtrl != null
+                && network.syncCtrl.status(profileId).devices() > 0;
+        String title = "<html><b>Remove profile \"" + Theme.escape(name) + "\" from this device?</b><br><br>";
+        int answer;
+        if (available) {
+            answer = JOptionPane.showConfirmDialog(frame.get(),
+                    title + "The profile remains available on the other devices. The latest changes<br>"
+                            + "are passed on to them before the data is deleted from this device."
+                            + lostFolders(profileId) + "</html>",
+                    "Remove profile", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        } else {
+            answer = JOptionPane.showOptionDialog(frame.get(),
+                    title + "No other device hosting the profile can be reached at the moment.<br><br>"
+                            + "<b>Wait:</b> the profile is removed as soon as another device has received the<br>"
+                            + "latest changes.<br>"
+                            + "<b>Remove now:</b> changes no other device has received are lost. This device<br>"
+                            + "has to be removed on one of the others as well." + lostFolders(profileId) + "</html>",
+                    "Remove profile", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
+                    new String[] { "Wait", "Remove now", "Cancel" }, "Wait");
+            if (answer == 1) {
+                removeProfileConfirmed(profileId, name);
+                return;
+            }
+        }
+        if (answer != 0)
+            return;
+        try {
+            device.folders.startRemovingProfile(profileId);
+            profilesChanged.run();
+            status.accept("Passing on the latest changes of profile \"" + name + "\"");
+        } catch (RuntimeException error) {
+            reportError("Could not remove the profile", error);
+        }
+    }
+
+    private void removeProfileNow(ProfileId profileId, String name) {
+        int answer = JOptionPane.showConfirmDialog(frame.get(),
+                "<html><b>Remove profile \"" + Theme.escape(name) + "\" from this device?</b><br><br>"
+                        + "The access key is deleted from this device. Unless it was exported or is<br>"
+                        + "available on another device, the profile identity is lost." + lostFolders(profileId)
+                        + "<br><br>"
+                        + "Profile ID " + profileId.hex() + "</html>",
+                "Remove profile", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer == JOptionPane.OK_OPTION)
+            removeProfileConfirmed(profileId, name);
+    }
+
+    /** Warns about files which are not available on another device. */
+    private String lostFolders(ProfileId profileId) {
+        return device.folders.hasOnlyCopy(profileId)
+                ? "<br><br><b>No other device has some of the shared folders. Their files are lost.</b>"
+                : "";
+    }
+
+    private void removeProfileConfirmed(ProfileId profileId, String name) {
+        try {
+            device.removeProfile(profileId);
+            profilesChanged.run();
+            status.accept("Removed profile \"" + name + "\"");
+        } catch (RuntimeException error) {
+            reportError("Could not remove the profile", error);
+        }
+    }
+
+    /** Asks for a new name of a device taking part in a unit. */
+    public void renameDevice(FullGuid unitId, Participant unitDevice) {
+        Object name = JOptionPane.showInputDialog(frame.get(), "Name of the device", "Rename device",
+                JOptionPane.PLAIN_MESSAGE, null, null, unitDevice.name());
+        if (name == null || name.toString().strip().equals(unitDevice.name()))
+            return;
+        changeDevices("Could not rename the device", "Renamed the device to \"" + name.toString().strip() + "\"",
+                unitId, unit -> unit.renameParticipant(unitDevice.id(), name.toString().strip(), currentProfile()));
+    }
+
+    /**
+     * Removes a device which has been lost from a unit.
+     *
+     * @param type of the data of the unit, such as "profile"
+     */
+    public void removeDevice(FullGuid unitId, String type, Participant unitDevice) {
+        int answer = JOptionPane.showConfirmDialog(frame.get(),
+                "<html><b>Remove the device \"" + Theme.escape(unitDevice.name()) + "\"?</b><br><br>"
+                        + "Only do this if the device is lost or not used anymore. Changes it has not passed<br>"
+                        + "on to another device are lost, even if it returns.<br><br>"
+                        + "If the device is still available, remove the " + type + " there instead.</html>",
+                "Remove device", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer == JOptionPane.OK_OPTION)
+            changeDevices("Could not remove the device", "Removed the device \"" + unitDevice.name() + "\"", unitId,
+                    unit -> unit.removeParticipant(unitDevice.id(), currentProfile()));
+    }
+
+    private void changeDevices(String failure, String success, FullGuid unitId,
+            Consumer<OperationBasedSyncUnit<?>> change) {
+        try {
+            device.modify(() -> {
+                var unit = device.findAnyUnit(unitId);
+                if (unit == null || unit.isJoining() || unit.hasLeft())
+                    throw new IllegalArgumentException("The data is not available on this device anymore");
+                change.accept(unit);
+            });
+            status.accept(success);
+        } catch (IllegalArgumentException error) {
+            reportRejection(failure, error.getMessage());
+        } catch (RuntimeException error) {
+            reportError(failure, error);
+        }
+    }
+
+    public void exportAccessKey(ProfileId profileId, DeviceProfileConfigurationProto config) {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Export access key of " + displayName(config));
+        chooser.setFileFilter(KEY_FILE_FILTER);
+        String base = config.getProfileName().isBlank() ? profileId.hex().substring(0, 12)
+                : config.getProfileName().replaceAll("[^\\p{L}\\p{N}._-]+", "_");
+        chooser.setSelectedFile(new File(base + KEY_FILE_EXTENSION));
+        if (chooser.showSaveDialog(frame.get()) != JFileChooser.APPROVE_OPTION)
+            return;
+        Path path = chooser.getSelectedFile().toPath();
+        if (!path.getFileName().toString().contains("."))
+            path = path.resolveSibling(path.getFileName() + KEY_FILE_EXTENSION);
+        if (Files.exists(path) && JOptionPane.showConfirmDialog(frame.get(), "Overwrite " + path + "?",
+                "Export access key", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION)
+            return;
+        try {
+            Files.write(path, device.exportAccessKey(profileId));
+            status.accept("Exported the access key of " + displayName(config) + " to " + path);
+        } catch (IOException | RuntimeException error) {
+            reportError("Could not export the access key", error);
+        }
+    }
+
+    /**
+     * Shows a QR code which can be scanned by the Android app, to use the same profile
+     * there.
+     */
+    public void showQrCode(ProfileId profileId, DeviceProfileConfigurationProto config) {
+        String name = displayName(config);
+        if (JOptionPane.showConfirmDialog(frame.get(),
+                "<html><b>Show the access key of \"" + Theme.escape(name) + "\" as QR code?</b><br><br>"
+                        + "Everybody who sees or photographs the code can act as this profile and read<br>"
+                        + "everything. Make sure that nobody is watching and the screen is not shared.</html>",
+                "Show QR code", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION)
+            return;
+        try {
+            var code = new QrCodeComponent(AccessKeyQrCode.create(device.exportAccessKey(profileId)));
+            code.setName("accessKeyQrCode");
+            JOptionPane.showMessageDialog(frame.get(),
+                    new Object[] { "In the P2P Sync app on the phone, select \"Scan QR code\".", code },
+                    "Access key of " + name, JOptionPane.PLAIN_MESSAGE);
+        } catch (RuntimeException error) {
+            reportError("Could not show the QR code", error);
+        }
+    }
+
+    public void importAccessKey() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Import access key");
+        chooser.setFileFilter(KEY_FILE_FILTER);
+        if (chooser.showOpenDialog(frame.get()) != JFileChooser.APPROVE_OPTION)
+            return;
+        Path path = chooser.getSelectedFile().toPath();
+        try {
+            ProfileId profileId = device.importAccessKey(Files.readAllBytes(path));
+            profilesChanged.run();
+            status.accept("Imported profile " + profileId.hex() + " from " + path);
+        } catch (IOException | RuntimeException error) {
+            reportError("Could not import the access key", error);
+        }
+    }
+
+    public void reportError(String message, Exception error) {
+        String detail = error.getMessage() == null ? error.toString() : error.getMessage();
+        status.accept(message + ": " + detail);
+        if (error instanceof DeviceBlockedException)
+            return; // the window shows that the application has to be restarted
+        showError(message, detail);
+    }
+
+    /** Reports an expected outcome which prevents what the user wanted to do. */
+    public void reportRejection(String message, String reason) {
+        status.accept(message + ": " + reason);
+        showError(message, reason);
+    }
+
+    private void showError(String message, String detail) {
+        JOptionPane.showMessageDialog(frame.get(), message + ":\n" + detail, "p2p-sync",
+                JOptionPane.ERROR_MESSAGE);
+    }
+
+    /**
+     * A card offering to create a new profile or to import an existing one from an
+     * exported access key. Component names start with {@code namePrefix}.
+     */
+    public Theme.RoundedPanel addProfileCard(String namePrefix) {
+        Theme.RoundedPanel card = Theme.card();
+        card.setName(namePrefix + "addProfile");
+
+        card.add(Theme.subheading("Create a new profile"));
+        card.add(Box.createVerticalStrut(4));
+        card.add(Theme.muted(
+                "<html><div>Generates a new access key, and thereby a new profile identity.</div></html>"));
+        card.add(Box.createVerticalStrut(10));
+        JTextField name = Theme.textField(24);
+        name.setName(namePrefix + "newProfileName");
+        name.setMaximumSize(name.getPreferredSize());
+        JButton create = Theme.primaryButton("Create profile");
+        create.setName(namePrefix + "createProfile");
+        Runnable doCreate = () -> {
+            createProfile(name.getText().strip());
+            name.setText("");
+        };
+        create.addActionListener(event -> doCreate.run());
+        name.addActionListener(event -> doCreate.run());
+        card.add(Theme.formField("Name", row(name, create)));
+
+        card.add(Box.createVerticalStrut(20));
+        card.add(Theme.subheading("Import an existing profile"));
+        card.add(Box.createVerticalStrut(4));
+        card.add(Theme.muted("<html><div>Uses an access key exported on another device, so this device acts as the "
+                + "same profile.</div></html>"));
+        card.add(Box.createVerticalStrut(10));
+        JButton importButton = Theme.secondaryButton("Import access key\u2026");
+        importButton.setName(namePrefix + "importAccessKey");
+        importButton.addActionListener(event -> importAccessKey());
+        card.add(row(importButton));
+        return card;
+    }
+
+    /** A left-aligned horizontal row of components separated by small gaps. */
+    public static JPanel row(JComponent... components) {
+        JPanel row = new JPanel();
+        row.setOpaque(false);
+        row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
+        for (int i = 0; i < components.length; i++) {
+            if (i > 0)
+                row.add(Box.createHorizontalStrut(8));
+            row.add(components[i]);
+        }
+        row.add(Box.createHorizontalGlue());
+        return row;
+    }
+}

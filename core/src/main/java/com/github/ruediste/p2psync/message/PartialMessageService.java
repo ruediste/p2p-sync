@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
 
@@ -52,14 +52,14 @@ public final class PartialMessageService {
      */
     public void removeAbandoned(boolean starting) {
         device.modifySilently(() -> {
-            device.userSyncUnits().forEach(unit -> unit.messages.partialMessages.removeAbandoned(
+            device.profileSyncUnits().forEach(unit -> unit.messages.partialMessages.removeAbandoned(
                     System.currentTimeMillis() - PARTIAL_MESSAGE_TTL_MILLIS, starting));
             return null;
         });
     }
 
     /** See {@link PartialMessageStore#nextKey()}. */
-    MessageKey nextKey(UserId owner) {
+    MessageKey nextKey(ProfileId owner) {
         return modify(owner, store -> store.partialMessages.nextKey());
     }
 
@@ -70,7 +70,7 @@ public final class PartialMessageService {
      * @return describes the data. The hash is calculated while copying.
      * @throws IllegalStateException if the data does not have the given length
      */
-    DataPart copy(UserId owner, MessageKey key, int part, InputStream data, long length, String name)
+    DataPart copy(ProfileId owner, MessageKey key, int part, InputStream data, long length, String name)
             throws IOException {
         var digest = DataPart.newDigest();
         long offset = 0;
@@ -92,7 +92,7 @@ public final class PartialMessageService {
     }
 
     /** Removes a partial message which is not needed anymore. */
-    void discard(UserId owner, MessageKey key) {
+    void discard(ProfileId owner, MessageKey key) {
         modify(owner, store -> {
             store.partialMessages.remove(key);
             return null;
@@ -100,7 +100,7 @@ public final class PartialMessageService {
     }
 
     /** Removes a partial message after a failure. */
-    void discard(UserId owner, MessageKey key, RuntimeException reason) {
+    void discard(ProfileId owner, MessageKey key, RuntimeException reason) {
         try {
             discard(owner, key);
         } catch (RuntimeException e) {
@@ -109,7 +109,7 @@ public final class PartialMessageService {
         }
     }
 
-    private <T> T modify(UserId owner, Function<MessageStore, T> modification) {
-        return device.modifySilently(() -> modification.apply(device.userSyncUnit(owner).messages));
+    private <T> T modify(ProfileId owner, Function<MessageStore, T> modification) {
+        return device.modifySilently(() -> modification.apply(device.profileSyncUnit(owner).messages));
     }
 }

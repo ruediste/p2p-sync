@@ -60,18 +60,18 @@ At the end, received changes are acknowledged immediately, so the other devices 
 
 An exact alarm starts the window. The user has to allow exact alarms, and exempt the app from the battery optimization, as Android otherwise blocks the network while the phone is not used. The page _Sync_ shows what is missing, and the last windows. If exact alarms are not allowed, a periodic job is used instead. Another job opens a window while the phone is charging.
 
-## Using a User on Several Devices
+## Using a Profile on Several Devices
 
-A user is transferred to another device by its key pair, as a file or as a QR code. `UserQrCode` in `core` defines the format of the code: the exported file, encoded as text with the prefix `p2psync-user:`.
+A profile is transferred to another device by its access key, as a file or as a QR code. `AccessKeyQrCode` in `core` defines the format of the code: the exported file, encoded as text with the prefix `p2psync-access-key:`.
 
 - The desktop and the app show the code. The app hides it from screenshots, and closes it when the app is not visible anymore.
 - Only the app can scan it. The images of the camera are processed on the phone by ZXing, without Google libraries.
 
-The code contains the unencrypted private key, like the file. Everybody who photographs it can use the user.
+The code contains the unencrypted private key, like the file. Everybody who photographs it can use the profile.
 
 ## Folders in Other Apps
 
-`FolderDocumentsProvider` shows the downloaded folders in the file picker. Files are read and written directly, using the same `FolderFileSystem` as FUSE on the desktop. The document IDs consist of the IDs of the user, the folder and the file, so they survive renaming.
+`FolderDocumentsProvider` shows the downloaded folders in the file picker. Files are read and written directly, using the same `FolderFileSystem` as FUSE on the desktop. The document IDs consist of the IDs of the profile, the folder and the file, so they survive renaming.
 
 By default, only selected folders are downloaded to a phone.
 

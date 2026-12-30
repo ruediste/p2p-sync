@@ -14,7 +14,7 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
 import com.github.ruediste.p2psync.util.AppThreads;
 
 /**
@@ -31,7 +31,7 @@ public final class SyncNotificationAppCtrl {
     private final Device device;
     private final DeviceNetwork network;
     private final SyncService service;
-    private final UserProofProtocol userProofs;
+    private final ProfileProofProtocol profileProofs;
     private final UnitChangedProtocol protocol;
     private final Consumer<Device> changedListener = ignored -> changed();
     private final Thread thread;
@@ -50,12 +50,12 @@ public final class SyncNotificationAppCtrl {
      */
     private final Map<PeerId, Map<FullGuid, Connection>> pending = new HashMap<>();
 
-    public SyncNotificationAppCtrl(Device device, DeviceNetwork network, SyncService service, UserProofProtocol userProofs,
-            UnitChangedProtocol protocol) {
+    public SyncNotificationAppCtrl(Device device, DeviceNetwork network, SyncService service,
+            ProfileProofProtocol profileProofs, UnitChangedProtocol protocol) {
         this.device = device;
         this.network = network;
         this.service = service;
-        this.userProofs = userProofs;
+        this.profileProofs = profileProofs;
         this.protocol = protocol;
         thread = AppThreads.unstarted("sync-notification", this::run);
     }
@@ -165,9 +165,10 @@ public final class SyncNotificationAppCtrl {
             }
             try {
                 var clocks = service.receivedClocks().get(next.getKey());
-                // The unit might have been removed. The users can have changed, so the proofs
+                // The unit might have been removed. The profiles can have changed, so the proofs
                 // made when connecting are not sufficient
-                if (clocks != null && !userProofs.hostedUsers(next.getValue(), service.notifiedUsers(next.getKey()))
+                if (clocks != null && !profileProofs.hostedProfiles(next.getValue(),
+                        service.notifiedProfiles(next.getKey()))
                         .isEmpty())
                     protocol.send(next.getValue(), next.getKey(), clocks);
             } catch (RuntimeException e) {

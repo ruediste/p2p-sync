@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.user;
+package com.github.ruediste.p2psync.profile;
 
 import java.awt.Color;
 import java.awt.Dimension;

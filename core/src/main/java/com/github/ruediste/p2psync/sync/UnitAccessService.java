@@ -7,7 +7,7 @@ import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Common.GuidProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 
@@ -26,29 +26,29 @@ final class UnitAccessService {
      * The unit requested by another device, or {@code null} after passing the reason
      * to {@code reject}.
      *
-     * @param provenUsers see {@link UnitTransferProtocol.Responder#respond}
-     * @param userRemoved called instead of {@code reject} if a user of the other
+     * @param provenProfiles see {@link UnitTransferProtocol.Responder#respond}
+     * @param profileRemoved called instead of {@code reject} if a profile of the other
      *                    device does not have access anymore
      */
-    OperationBasedSyncUnit<?> requestedUnit(GuidProto id, Function<Set<UserId>, Set<UserId>> provenUsers,
-            Consumer<SyncRejectionProto> reject, Consumer<OperationBasedSyncUnit<?>> userRemoved) {
+    OperationBasedSyncUnit<?> requestedUnit(GuidProto id, Function<Set<ProfileId>, Set<ProfileId>> provenProfiles,
+            Consumer<SyncRejectionProto> reject, Consumer<OperationBasedSyncUnit<?>> profileRemoved) {
         FullGuid unitId = FullGuid.fromProto(id);
-        Set<UserId> users = device.read(() -> {
+        Set<ProfileId> profiles = device.read(() -> {
             var existing = device.findAnyUnit(unitId);
-            return existing == null ? null : existing.accessUsers();
+            return existing == null ? null : existing.accessProfiles();
         });
-        if (users == null) {
+        if (profiles == null) {
             reject.accept(SyncRejectionProto.SYNC_NOT_HOSTED);
             return null;
         }
         // the unit contains private data
-        if (provenUsers.apply(users).isEmpty()) {
+        if (provenProfiles.apply(profiles).isEmpty()) {
             OperationBasedSyncUnit<?> unit = device.read(() -> findUnit(unitId));
-            Set<UserId> former = unit == null ? Set.of() : device.read(unit::formerUsers);
-            if (former.isEmpty() || provenUsers.apply(former).isEmpty())
+            Set<ProfileId> former = unit == null ? Set.of() : device.read(unit::formerProfiles);
+            if (former.isEmpty() || provenProfiles.apply(former).isEmpty())
                 reject.accept(SyncRejectionProto.SYNC_NOT_PROVEN);
             else
-                userRemoved.accept(unit);
+                profileRemoved.accept(unit);
             return null;
         }
         OperationBasedSyncUnit<?> unit = device.read(() -> findUnit(unitId));

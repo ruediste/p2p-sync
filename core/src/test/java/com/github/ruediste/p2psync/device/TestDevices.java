@@ -7,7 +7,7 @@ import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.Assumptions;
 
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
@@ -33,15 +33,15 @@ public final class TestDevices {
     }
 
     /**
-     * Imports a user hosted by another device, and joins its USER sync unit at once,
+     * Imports a profile hosted by another device, and joins its PROFILE sync unit at once,
      * without using the network.
      */
-    public static void importAndJoin(Device device, byte[] keyPair, Device source) {
-        UserId user = device.importUserKeyPair(keyPair);
-        var unit = device.findAnyUserSyncUnit(user);
-        source.modify(() -> source.userSyncUnit(user).addParticipant(unit.participantId, device.name(), user));
+    public static void importAndJoin(Device device, byte[] accessKey, Device source) {
+        ProfileId profile = device.importAccessKey(accessKey);
+        var unit = device.findAnyProfileSyncUnit(profile);
+        source.modify(() -> source.profileSyncUnit(profile).addParticipant(unit.participantId, device.name(), profile));
         device.modify(() -> {
-            source.read(() -> TestSyncUnits.transfer(source.userSyncUnit(user), unit, Integer.MAX_VALUE));
+            source.read(() -> TestSyncUnits.transfer(source.profileSyncUnit(profile), unit, Integer.MAX_VALUE));
             TestSyncUnits.merge(unit);
             unit.completeJoining();
         });

@@ -6,7 +6,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Message.FolderInviteProto;
 
 /**
@@ -18,7 +18,7 @@ import com.github.ruediste.p2psync.proto.Message.FolderInviteProto;
  * @param role    informational
  * @param members some of the members, from whose devices the folder can be joined
  */
-public record FolderInvite(FullGuid folder, String label, FolderRole role, Set<UserId> members) {
+public record FolderInvite(FullGuid folder, String label, FolderRole role, Set<ProfileId> members) {
     public static final int MAX_MEMBERS = 20;
 
     /**
@@ -39,12 +39,12 @@ public record FolderInvite(FullGuid folder, String label, FolderRole role, Set<U
     public static FolderInvite fromProto(FolderInviteProto proto) {
         return new FolderInvite(FullGuid.fromProto(proto.getFolderId()), proto.getLabel(),
                 FolderRole.fromProto(proto.getRole()),
-                proto.getMembersList().stream().map(UserId::fromProto).collect(Collectors.toSet()));
+                proto.getMembersList().stream().map(ProfileId::fromProto).collect(Collectors.toSet()));
     }
 
     public FolderInviteProto toProto() {
         return FolderInviteProto.newBuilder().setFolderId(folder.toProto()).setLabel(label).setRole(role.toProto())
-                .addAllMembers(members.stream().sorted().map(UserId::toProto).toList()).build();
+                .addAllMembers(members.stream().sorted().map(ProfileId::toProto).toList()).build();
     }
 
     /** The label, if it can be used as name of a folder. */

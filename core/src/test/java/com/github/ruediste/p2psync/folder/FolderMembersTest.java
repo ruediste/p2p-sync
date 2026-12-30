@@ -25,13 +25,13 @@ import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.folder.FolderInfo.State;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 
 /**
- * Tests sharing a folder with other users. Each has a device of its own, which
+ * Tests sharing a folder with other profiles. Each has a device of its own, which
  * synchronize automatically while they are connected.
  */
 @Tag("integration") // takes longer than a second
@@ -43,9 +43,9 @@ class FolderMembersTest {
     private Device a;
     private Device b;
     private Device c;
-    private UserId alice;
-    private UserId bob;
-    private UserId carol;
+    private ProfileId alice;
+    private ProfileId bob;
+    private ProfileId carol;
     private FullGuid folder;
 
     @BeforeEach
@@ -53,9 +53,9 @@ class FolderMembersTest {
         a = start("a");
         b = start("b");
         c = start("c");
-        alice = a.createUser("Alice");
-        bob = b.createUser("Bob");
-        carol = c.createUser("Carol");
+        alice = a.createProfile("Alice");
+        bob = b.createProfile("Bob");
+        carol = c.createProfile("Carol");
         folder = a.folders.create(alice, "Documents");
         connect();
     }
@@ -112,34 +112,34 @@ class FolderMembersTest {
         }
     }
 
-    private void accept(Device device, UserId user) throws InterruptedException {
-        waitFor(() -> invite(device, user) != null);
-        device.folders.accept(user, invite(device, user));
+    private void accept(Device device, ProfileId profile) throws InterruptedException {
+        waitFor(() -> invite(device, profile) != null);
+        device.folders.accept(profile, invite(device, profile));
     }
 
     /** The latest invitation received, {@code null} if there is none. */
-    private static FolderInvite invite(Device device, UserId user) {
-        return device.read(() -> device.userSyncUnit(user).messages.inbox(null, 10)).stream()
+    private static FolderInvite invite(Device device, ProfileId profile) {
+        return device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 10)).stream()
                 .flatMap(message -> message.message().attachments().stream())
                 .filter(InviteAttachment.class::isInstance).map(attachment -> ((InviteAttachment) attachment).invite())
                 .findFirst().orElse(null);
     }
 
-    private void join(Device device, UserId user, FolderRole role) throws InterruptedException {
-        a.folders.invite(alice, folder, user, role, "");
-        accept(device, user);
-        waitFor(() -> state(device, user) == State.AVAILABLE);
+    private void join(Device device, ProfileId profile, FolderRole role) throws InterruptedException {
+        a.folders.invite(alice, folder, profile, role, "");
+        accept(device, profile);
+        waitFor(() -> state(device, profile) == State.AVAILABLE);
     }
 
-    private State state(Device device, UserId user) {
-        return device.folders.list(user).stream().filter(info -> info.id().equals(folder)).findFirst()
+    private State state(Device device, ProfileId profile) {
+        return device.folders.list(profile).stream().filter(info -> info.id().equals(folder)).findFirst()
                 .map(FolderInfo::state).orElse(null);
     }
 
-    private FolderRole role(Device device, UserId user) {
+    private FolderRole role(Device device, ProfileId profile) {
         return device.read(() -> {
             var unit = device.findFolder(folder);
-            return unit == null ? null : unit.members.role(user);
+            return unit == null ? null : unit.members.role(profile);
         });
     }
 
@@ -151,12 +151,12 @@ class FolderMembersTest {
         });
     }
 
-    private void createDirectory(Device device, UserId user, String name) {
-        device.modify(() -> device.findFolder(folder).files.createDirectory(user, FolderStore.ROOT, name));
+    private void createDirectory(Device device, ProfileId profile, String name) {
+        device.modify(() -> device.findFolder(folder).files.createDirectory(profile, FolderStore.ROOT, name));
     }
 
     /**
-     * Invites two users as writer and reader. Verifies that both get the files
+     * Invites two profiles as writer and reader. Verifies that both get the files
      * under
      * the name of the inviter, that the changes of the writer arrive at all, and
      * that the reader can change neither files nor members. After changing the
@@ -204,7 +204,7 @@ class FolderMembersTest {
     }
 
     /**
-     * Joins while the device of the inviting user is not available. Verifies that the
+     * Joins while the device of the inviting profile is not available. Verifies that the
      * folder is retrieved from another member.
      */
     @Test
@@ -223,16 +223,16 @@ class FolderMembersTest {
     }
 
     /**
-     * Two devices of the same user accept the same invitation. Verifies that the
+     * Two devices of the same profile accept the same invitation. Verifies that the
      * folder
      * is available on both, and that it is only in the list once.
      */
     @Test
     void acceptingOnTwoDevices() throws Exception {
         Device b2 = start("b2");
-        b2.importUserKeyPair(b.exportUserKeyPair(bob));
+        b2.importAccessKey(b.exportAccessKey(bob));
         connect();
-        waitFor(() -> b2.hasUserSyncUnit(bob));
+        waitFor(() -> b2.hasProfileSyncUnit(bob));
         a.folders.invite(alice, folder, bob, FolderRole.WRITER, "");
         accept(b, bob);
         accept(b2, bob);
@@ -241,7 +241,7 @@ class FolderMembersTest {
         createDirectory(b2, bob, "1");
         waitFor(() -> names(a).equals(List.of("1")));
         waitFor(() -> a.folders.members(alice, folder).stream()
-                .anyMatch(member -> member.user().equals(bob) && member.devices().size() == 2));
+                .anyMatch(member -> member.profile().equals(bob) && member.devices().size() == 2));
     }
 
     /**
@@ -295,7 +295,7 @@ class FolderMembersTest {
     }
 
     /**
-     * Removes a device, but not its user, twice. Verifies that it joins again without
+     * Removes a device, but not its profile, twice. Verifies that it joins again without
      * asking if its changes have been received. Otherwise, it keeps its files
      * read-only until the user agrees, also if it contacts the others several times
      * and after the removal has been completed.
@@ -345,7 +345,7 @@ class FolderMembersTest {
 
     /**
      * Removes a device which can afterwards only reach a member who did not invite
-     * its user. Verifies that it joins again using the device of this member, which it
+     * its profile. Verifies that it joins again using the device of this member, which it
      * only knows from its previous copy of the folder.
      */
     @Test
@@ -372,8 +372,8 @@ class FolderMembersTest {
     }
 
     /**
-     * Removes a member and adds the user again while the device is offline, so it
-     * never learns that the user was not a member. Verifies that it still asks
+     * Removes a member and adds the profile again while the device is offline, so it
+     * never learns that the profile was not a member. Verifies that it still asks
      * before its changes are lost.
      */
     @Test
@@ -510,8 +510,8 @@ class FolderMembersTest {
         });
         boolean aliceRemains = state(b, bob) == State.EXCLUDED;
         Device remaining = aliceRemains ? a : b;
-        UserId manager = aliceRemains ? alice : bob;
-        UserId removed = aliceRemains ? bob : alice;
+        ProfileId manager = aliceRemains ? alice : bob;
+        ProfileId removed = aliceRemains ? bob : alice;
         for (Device device : List.of(remaining, c))
             waitFor(() -> role(device, removed) == null && role(device, manager) == FolderRole.MANAGER);
         createDirectory(remaining, manager, "1");
@@ -521,7 +521,7 @@ class FolderMembersTest {
 
     /**
      * A member removes the folder. Verifies that it disappears from the device, and
-     * that the user is not a member anymore. The only manager cannot do so while
+     * that the profile is not a member anymore. The only manager cannot do so while
      * there are others.
      */
     @Test
@@ -551,7 +551,7 @@ class FolderMembersTest {
     @Test
     void twoMembersOnOneDevice() throws Exception {
         join(b, bob, FolderRole.WRITER);
-        var dave = b.createUser("Dave");
+        var dave = b.createProfile("Dave");
         a.folders.invite(alice, folder, dave, FolderRole.WRITER, "");
         accept(b, dave);
         waitFor(() -> b.read(() -> b.findFolder(folder).canWrite(dave)));

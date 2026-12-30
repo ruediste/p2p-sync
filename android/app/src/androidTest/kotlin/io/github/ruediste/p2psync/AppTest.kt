@@ -20,7 +20,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.ruediste.p2psync.folder.FolderStore
-import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.Message.FileAttachment
 import com.github.ruediste.p2psync.sync.SyncWindowRules
 import io.github.ruediste.p2psync.background.SyncScheduler
@@ -39,7 +39,7 @@ import java.io.ByteArrayInputStream
 import java.time.Duration
 import java.time.Instant
 
-/** Uses the app like a user would do. The user is removed afterwards. */
+/** Uses the app like a user would do. The profile is removed afterwards. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class AppTest {
@@ -47,23 +47,23 @@ class AppTest {
     val compose = createEmptyComposeRule()
     private val app = P2pSyncApp.of(InstrumentationRegistry.getInstrumentation().targetContext)
     private val device = app.awaitDeviceBlocking()!!.device
-    private lateinit var user: UserId
-    private var previousUser: UserId? = null
+    private lateinit var profile: ProfileId
+    private var previousProfile: ProfileId? = null
     private var scenario: ActivityScenario<MainActivity>? = null
 
     @Before
     fun setUp() {
         PlatformTest.permitLocalNetwork()
-        previousUser = app.settings.currentUser
-        user = device.createUser("App test")
-        app.settings.currentUser = user
+        previousProfile = app.settings.currentProfile
+        profile = device.createProfile("App test")
+        app.settings.currentProfile = profile
     }
 
     @After
     fun tearDown() {
         scenario?.close()
-        device.removeUser(user)
-        app.settings.currentUser = previousUser
+        device.removeProfile(profile)
+        app.settings.currentProfile = previousProfile
     }
 
     private fun launch(intent: Intent = Intent(app, MainActivity::class.java)) {
@@ -105,9 +105,9 @@ class AppTest {
         waitForText("Remember the milk")
         compose.onAllNodesWithText("Remember the milk").onFirst().press()
         waitForText("From Myself")
-        compose.waitUntil(10_000) { device.reading { device.userSyncUnit(user).messages.unreadCount() } == 0 }
-        assertEquals(1, device.reading { device.userSyncUnit(user).messages.inbox(null, 10) }.size)
-        assertEquals(0, device.reading { device.userSyncUnit(user).messages.drafts.list(null, 10) }.size)
+        compose.waitUntil(10_000) { device.reading { device.profileSyncUnit(profile).messages.unreadCount() } == 0 }
+        assertEquals(1, device.reading { device.profileSyncUnit(profile).messages.inbox(null, 10) }.size)
+        assertEquals(0, device.reading { device.profileSyncUnit(profile).messages.drafts.list(null, 10) }.size)
     }
 
     /**
@@ -116,18 +116,18 @@ class AppTest {
      */
     @Test
     fun sharedFileBecomesDraft() {
-        val folder = device.folders.create(user, "Source")
-        val file = device.folders.importFile(user, folder, FolderStore.ROOT, "photo.jpg", false, 0,
+        val folder = device.folders.create(profile, "Source")
+        val file = device.folders.importFile(profile, folder, FolderStore.ROOT, "photo.jpg", false, 0,
             ByteArrayInputStream(ByteArray(300_000) { 5 }))
         val uri: Uri = android.provider.DocumentsContract.buildDocumentUri(FolderDocumentsProvider.AUTHORITY,
-            DocumentId(user, folder, file).toString())
+            DocumentId(profile, folder, file).toString())
         launch(Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/jpeg")
             .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, "Look at this"))
         compose.waitUntilAtLeastOneExists(hasText("photo.jpg", substring = true), 15_000)
         scenario!!.close()
         scenario = null
-        compose.waitUntil(10_000) { device.reading { device.userSyncUnit(user).messages.drafts.list(null, 10) }.size == 1 }
-        val draft = device.reading { device.userSyncUnit(user).messages.drafts.list(null, 10) }.single()
+        compose.waitUntil(10_000) { device.reading { device.profileSyncUnit(profile).messages.drafts.list(null, 10) }.size == 1 }
+        val draft = device.reading { device.profileSyncUnit(profile).messages.drafts.list(null, 10) }.single()
         assertEquals("Look at this", draft.textPreview())
         val attachment = draft.attachments().single().content() as FileAttachment
         assertEquals("photo.jpg", attachment.name())

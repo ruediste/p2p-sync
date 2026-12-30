@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.MessageKey;
@@ -37,9 +37,9 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * state.
  *
  * <p>
- * Several users of this device can take part in a folder. The operations contain
- * the user who made the change, and are signed by this user. They are only
- * applied if the user has the necessary role, see {@link FolderRole}.
+ * Several profiles of this device can take part in a folder. The operations contain
+ * the profile which made the change, and are signed by this profile. They are only
+ * applied if the profile has the necessary role, see {@link FolderRole}.
  */
 public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFolderSyncUnit.StateBlock> {
     private static final int DATA_PART = 1;
@@ -48,45 +48,46 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     public final FolderMemberStore members;
 
     private final DataStorage storage;
-    private final FolderUsers users;
+    private final FolderProfiles profiles;
     /**
      * Data of local changes which is collected before recording the operation. Not
      * part of the replicated state, and discarded when the device is restarted.
      */
     private final BlobPartMap<Long> pending;
 
-    private SharedFolderSyncUnit(DataStorage storage, FullGuid id, ParticipantId participantId, FolderUsers users) {
+    private SharedFolderSyncUnit(DataStorage storage, FullGuid id, ParticipantId participantId,
+            FolderProfiles profiles) {
         super(SyncUnitType.SHARED_FOLDER, storage, StateBlock.STATE_TYPE, id, participantId);
         this.storage = storage;
-        this.users = users;
+        this.profiles = profiles;
         files = new FolderStore(storage, this);
         members = new FolderMemberStore(storage);
         pending = new BlobPartMap<>(storage, RootBlock.PENDING_CONFIG);
     }
 
     /**
-     * Generates the id of a new folder. It contains the user id of the creator, so
+     * Generates the id of a new folder. It contains the profile id of the creator, so
      * everybody knows who the first manager is.
      */
-    public static FullGuid newId(UserId creator) {
+    public static FullGuid newId(ProfileId creator) {
         // nextLong with bounds is missing in Android 14
         long counter = new SecureRandom().longs(1, 1, Long.MAX_VALUE).findFirst().getAsLong();
         return new FullGuid(ParticipantId.fromBytes(creator.bytes()), counter);
     }
 
-    private static UserId creator(FullGuid id) {
-        return UserId.fromBytes(id.participantId().bytes());
+    private static ProfileId creator(FullGuid id) {
+        return ProfileId.fromBytes(id.participantId().bytes());
     }
 
     /**
      * Creates an empty unit with a new participant id.
      *
-     * @param joining  whether the folder exists on other devices already
+     * @param joining    whether the folder exists on other devices already
      * @param deviceName the name of this device shown to the user
      */
-    public static SharedFolderSyncUnit create(DataStorage storage, FullGuid id, FolderUsers users, boolean joining,
-            String deviceName) {
-        var unit = new SharedFolderSyncUnit(storage, id, ParticipantId.generate(), users);
+    public static SharedFolderSyncUnit create(DataStorage storage, FullGuid id, FolderProfiles profiles,
+            boolean joining, String deviceName) {
+        var unit = new SharedFolderSyncUnit(storage, id, ParticipantId.generate(), profiles);
         if (!joining)
             unit.members.initialize(creator(id));
         unit.initialize(joining, deviceName);
@@ -94,62 +95,62 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     }
 
     /** Loads a sync unit saved by {@link #save}. */
-    public static SharedFolderSyncUnit load(DataStorage storage, FullGuid id, FolderUsers users,
+    public static SharedFolderSyncUnit load(DataStorage storage, FullGuid id, FolderProfiles profiles,
             long rootBlockOffset) {
         var rootBlock = storage.readBlock(rootBlockOffset, RootBlock.TYPE);
-        var unit = new SharedFolderSyncUnit(storage, id, participantId(rootBlock.common), users);
+        var unit = new SharedFolderSyncUnit(storage, id, participantId(rootBlock.common), profiles);
         unit.load(rootBlock.common);
         unit.pending.setRootOffset(rootBlock.pending.blockOffset);
         return unit;
     }
 
     // ------------------------------------------------------------------
-    // Users
+    // Profiles
     // ------------------------------------------------------------------
 
     @Override
-    public Set<UserId> accessUsers() {
+    public Set<ProfileId> accessProfiles() {
         // the members are not known yet while joining
-        return isJoining() ? users.localUsers(id) : members.users();
+        return isJoining() ? profiles.localProfiles(id) : members.profiles();
     }
 
     @Override
-    public Set<UserId> supplyingUsers() {
+    public Set<ProfileId> supplyingProfiles() {
         if (!isJoining())
-            return accessUsersAndRemoved();
-        var result = new HashSet<>(accessUsers());
-        result.addAll(users.invitingMembers(id));
-        result.addAll(previousUsers());
+            return accessProfilesAndRemoved();
+        var result = new HashSet<>(accessProfiles());
+        result.addAll(profiles.invitingMembers(id));
+        result.addAll(previousProfiles());
         return result;
     }
 
     @Override
-    protected boolean isEffective(ParticipantId author, UserId user, CommonOperationProto operation) {
-        if (members.role(user) == null)
+    protected boolean isEffective(ParticipantId author, ProfileId profile, CommonOperationProto operation) {
+        if (members.role(profile) == null)
             return false;
-        // signed by the user to be added
-        if (operation.hasParticipantUserAdd())
+        // signed by the profile to be added
+        if (operation.hasParticipantProfileAdd())
             return true;
         boolean first = operation.hasParticipantAdd() && participants().isEmpty();
-        if (!first && !participantUsers(author).contains(user))
+        if (!first && !participantProfiles(author).contains(profile))
             return false;
         try {
             if (operation.hasParticipantAdd())
-                return members.role(UserId.fromProto(operation.getParticipantAdd().getUserId())) != null;
+                return members.role(ProfileId.fromProto(operation.getParticipantAdd().getProfileId())) != null;
             if (operation.hasParticipantRemove())
-                return canChange(operation.getParticipantRemove().getParticipantId(), user);
+                return canChange(operation.getParticipantRemove().getParticipantId(), profile);
             if (operation.hasParticipantRename())
-                return canChange(operation.getParticipantRename().getParticipantId(), user);
+                return canChange(operation.getParticipantRename().getParticipantId(), profile);
         } catch (IllegalArgumentException e) {
             return false; // malformed
         }
         return true;
     }
 
-    /** Devices can be changed by their own users and by managers. */
-    private boolean canChange(ByteString device, UserId user) {
-        return members.role(user) == FolderRole.MANAGER
-                || participantUsers(ParticipantId.fromBytes(device.toByteArray())).contains(user);
+    /** Devices can be changed by their own profiles and by managers. */
+    private boolean canChange(ByteString device, ProfileId profile) {
+        return members.role(profile) == FolderRole.MANAGER
+                || participantProfiles(ParticipantId.fromBytes(device.toByteArray())).contains(profile);
     }
 
     /** Whether this device can make changes at the moment. */
@@ -157,111 +158,113 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
         return !isJoining() && !hasLeft() && !isExcluded() && !isRemoved();
     }
 
-    /** Whether a user of this device can change files at the moment. */
-    public boolean canWrite(UserId user) {
-        return isParticipating(user) && members.canWrite(user);
+    /** Whether a profile of this device can change files at the moment. */
+    public boolean canWrite(ProfileId profile) {
+        return isParticipating(profile) && members.canWrite(profile);
     }
 
     /**
-     * Whether operations of a user of this device have an effect at the moment. It
-     * can take a moment after the user has added the folder to the list, see
+     * Whether operations of a profile of this device have an effect at the moment. It
+     * can take a moment after the profile has added the folder to the list, see
      * {@link FolderService#update()}.
      */
-    boolean isParticipating(UserId user) {
-        return canRecord() && participantUsers(participantId).contains(user);
+    boolean isParticipating(ProfileId profile) {
+        return canRecord() && participantProfiles(participantId).contains(profile);
     }
 
-    /** Whether a user can see the files on this device. */
-    public boolean canRead(UserId user) {
-        return isExcluded() || isRemoved() || members.role(user) != null;
+    /** Whether a profile can see the files on this device. */
+    public boolean canRead(ProfileId profile) {
+        return isExcluded() || isRemoved() || members.role(profile) != null;
     }
 
     // ------------------------------------------------------------------
     // Members
     // ------------------------------------------------------------------
 
-    /** Whether a user of this device may add members and change their roles. */
-    public boolean canManage(UserId user) {
-        return isParticipating(user) && members.role(user) == FolderRole.MANAGER;
+    /** Whether a profile of this device may add members and change their roles. */
+    public boolean canManage(ProfileId profile) {
+        return isParticipating(profile) && members.role(profile) == FolderRole.MANAGER;
     }
 
-    /** Whether a user of this device may do this. */
-    boolean canSetMember(UserId user, UserId member, FolderRole role) {
-        return isParticipating(user) && members.canSet(user, member, role);
+    /** Whether a profile of this device may do this. */
+    boolean canSetMember(ProfileId profile, ProfileId member, FolderRole role) {
+        return isParticipating(profile) && members.canSet(profile, member, role);
     }
 
     /**
-     * Whether a user of this device may remove a member, or leave. There have to be
+     * Whether a profile of this device may remove a member, or leave. There have to be
      * another manager and a device of another member, otherwise the files would be
      * lost.
      */
-    public boolean canRemoveMember(UserId user, UserId member) {
-        return isParticipating(user) && members.canRemove(user, member) && hasOtherParticipantUsers(member);
+    public boolean canRemoveMember(ProfileId profile, ProfileId member) {
+        return isParticipating(profile) && members.canRemove(profile, member) && hasOtherParticipantProfiles(member);
     }
 
     /**
      * Adds a member or changes the role.
      *
-     * @throws IllegalArgumentException if the user may not do this
+     * @throws IllegalArgumentException if the profile may not do this
      */
-    void setMember(UserId user, UserId member, FolderRole role) {
-        if (!canSetMember(user, member, role))
+    void setMember(ProfileId profile, ProfileId member, FolderRole role) {
+        if (!canSetMember(profile, member, role))
             throw new IllegalArgumentException("Only a manager can change the members, and one has to remain");
         if (members.role(member) != role)
-            record(FolderOperations.setMember(member, role), user, null);
+            record(FolderOperations.setMember(member, role), profile, null);
     }
 
     /**
      * Removes a member. The devices without any other member are removed as well.
-     * They keep their files, see {@link #isExcluded()}. If the user leaves, this
+     * They keep their files, see {@link #isExcluded()}. If the profile leaves, this
      * also applies to this device, see {@link #leave()}.
      *
-     * @throws IllegalArgumentException if the user may not do this
+     * @throws IllegalArgumentException if the profile may not do this
      */
-    void removeMember(UserId user, UserId member) {
-        if (!canRemoveMember(user, member))
+    void removeMember(ProfileId profile, ProfileId member) {
+        if (!canRemoveMember(profile, member))
             throw new IllegalArgumentException(
                     "Only a manager can remove other members, and a manager with a device has to remain");
-        record(FolderOperations.removeMember(member), user, null);
+        record(FolderOperations.removeMember(member), profile, null);
     }
 
-    private void applySetMember(UserId user, FolderMemberSetOperationProto operation) {
-        var member = UserId.fromProto(operation.getUserId());
+    private void applySetMember(ProfileId profile, FolderMemberSetOperationProto operation) {
+        var member = ProfileId.fromProto(operation.getProfileId());
         var role = FolderRole.fromProto(operation.getRole());
-        if (members.canSet(user, member, role))
+        if (members.canSet(profile, member, role))
             members.setRole(member, role);
     }
 
-    private void applyRemoveMember(TimestampP2P timestamp, UserId user, FolderMemberRemoveOperationProto operation) {
-        var member = UserId.fromProto(operation.getUserId());
-        if (!members.canRemove(user, member) || !hasOtherParticipantUsers(member))
+    private void applyRemoveMember(TimestampP2P timestamp, ProfileId profile,
+            FolderMemberRemoveOperationProto operation) {
+        var member = ProfileId.fromProto(operation.getProfileId());
+        if (!members.canRemove(profile, member) || !hasOtherParticipantProfiles(member))
             return;
         members.remove(member);
-        removeUserParticipants(timestamp, member);
+        removeProfileParticipants(timestamp, member);
     }
 
     @Override
-    protected boolean acceptsOperationsOf(UserId user) {
+    protected boolean acceptsOperationsOf(ProfileId profile) {
         // The members can change until the operation is applied
         return true;
     }
 
     @Override
-    protected UserId defaultUser() {
-        return users.localUsers(id).stream().filter(user -> members.role(user) != null).sorted().findFirst()
+    protected ProfileId defaultProfile() {
+        return profiles.localProfiles(id).stream().filter(profile -> members.role(profile) != null).sorted().findFirst()
                 // while the folder is being created
-                .or(() -> members.users().stream().filter(user -> users.userKey(user) != null).sorted().findFirst())
-                .orElseThrow(() -> new IllegalStateException("No user of this device is a member of the folder"));
+                .or(() -> members.profiles().stream().filter(profile -> profiles.accessKey(profile) != null).sorted()
+                        .findFirst())
+                .orElseThrow(() -> new IllegalStateException("No profile of this device is a member of the folder"));
     }
 
     @Override
-    protected PrivKey userKey(UserId user) {
-        return users.userKey(user);
+    protected PrivKey accessKey(ProfileId profile) {
+        return profiles.accessKey(profile);
     }
 
     @Override
     public SharedFolderSyncUnit createSuccessor(String deviceName) {
-        return create(storage, id, users, true, deviceName);
+        return create(storage, id, profiles, true, deviceName);
     }
 
     // ------------------------------------------------------------------
@@ -309,11 +312,11 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     // ------------------------------------------------------------------
 
     /** @param pending the data taken over, {@code null} if there is none */
-    void record(FolderOperationProto operation, UserId user, Long pending) {
+    void record(FolderOperationProto operation, ProfileId profile, Long pending) {
         if (pending == null)
-            record(operation.toByteString(), user);
+            record(operation.toByteString(), profile);
         else {
-            record(operation.toByteString(), user, this.pending, pending);
+            record(operation.toByteString(), profile, this.pending, pending);
             removePending(pending);
         }
     }
@@ -328,16 +331,16 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     }
 
     @Override
-    protected void applyOperation(TimestampP2P timestamp, UserId user, ByteString data) {
+    protected void applyOperation(TimestampP2P timestamp, ProfileId profile, ByteString data) {
         try {
-            // the signature only proves that the user has made the change
-            if (!participantUsers(timestamp.participantId()).contains(user))
+            // the signature only proves that the profile has made the change
+            if (!participantProfiles(timestamp.participantId()).contains(profile))
                 return;
             var operation = FolderOperationProto.parseFrom(data);
             switch (operation.getOperationCase()) {
-                case MEMBERSET -> applySetMember(user, operation.getMemberSet());
-                case MEMBERREMOVE -> applyRemoveMember(timestamp, user, operation.getMemberRemove());
-                default -> files.apply(timestamp, user, operation);
+                case MEMBERSET -> applySetMember(profile, operation.getMemberSet());
+                case MEMBERREMOVE -> applyRemoveMember(timestamp, profile, operation.getMemberRemove());
+                default -> files.apply(timestamp, profile, operation);
             }
         } catch (InvalidProtocolBufferException | IllegalArgumentException e) {
             // malformed: ignore. Thrown before changing the state.

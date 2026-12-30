@@ -24,7 +24,7 @@ import com.github.ruediste.p2psync.folder.FolderEntry
 import com.github.ruediste.p2psync.folder.FolderStore
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit
 import com.github.ruediste.p2psync.identity.FullGuid
-import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.identity.ProfileId
 import io.github.ruediste.p2psync.BuildConfig
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.PhoneDevice
@@ -41,18 +41,18 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Shows the downloaded folders in the file picker of Android, so other apps can use the files.
- * Each folder of each user is a root. The files are read and written directly, without copying
+ * Each folder of each profile is a root. The files are read and written directly, without copying
  * them.
  */
 class FolderDocumentsProvider : DocumentsProvider() {
     /** Consists of ids only, so it remains the same when a file is renamed or moved. */
-    data class DocumentId(val user: UserId, val folder: FullGuid, val entry: FullGuid) {
-        override fun toString() = "${user.hex()}:${folder.hex()}:${entry.hex()}"
+    data class DocumentId(val profile: ProfileId, val folder: FullGuid, val entry: FullGuid) {
+        override fun toString() = "${profile.hex()}:${folder.hex()}:${entry.hex()}"
 
         companion object {
             fun parse(text: String): DocumentId = try {
                 val parts = text.split(':')
-                DocumentId(UserId.fromBytes(HexFormat.of().parseHex(parts[0])), FullGuid.fromHex(parts[1]),
+                DocumentId(ProfileId.fromBytes(HexFormat.of().parseHex(parts[0])), FullGuid.fromHex(parts[1]),
                     FullGuid.fromHex(parts[2]))
             } catch (e: RuntimeException) {
                 throw FileNotFoundException("Invalid document id")
@@ -66,12 +66,12 @@ class FolderDocumentsProvider : DocumentsProvider() {
 
     override fun onCreate() = true
 
-    /** Reads from a folder if the user has access to it. */
+    /** Reads from a folder if the profile has access to it. */
     private fun <T> read(id: DocumentId, block: (SharedFolderSyncUnit) -> T): T {
         val device = phone().device
         return device.reading {
             val unit = device.findFolder(id.folder)
-            if (unit == null || !unit.canRead(id.user))
+            if (unit == null || !unit.canRead(id.profile))
                 throw FileNotFoundException("The folder is not available")
             block(unit)
         }
@@ -88,14 +88,14 @@ class FolderDocumentsProvider : DocumentsProvider() {
         if (device.blockedBy() != null)
             return result
         val free = device.databaseFile().toFile().usableSpace
-        for (user in device.localUsers()) {
-            for (folder in device.folders.list(user.id()).filter { it.readable() }) {
-                val id = DocumentId(user.id(), folder.id(), FolderStore.ROOT).toString()
+        for (profile in device.localProfiles()) {
+            for (folder in device.folders.list(profile.id()).filter { it.readable() }) {
+                val id = DocumentId(profile.id(), folder.id(), FolderStore.ROOT).toString()
                 result.newRow()
                     .add(Root.COLUMN_ROOT_ID, id)
                     .add(Root.COLUMN_DOCUMENT_ID, id)
                     .add(Root.COLUMN_TITLE, folder.label())
-                    .add(Root.COLUMN_SUMMARY, app.getString(R.string.root_summary, user.config().userLabel))
+                    .add(Root.COLUMN_SUMMARY, app.getString(R.string.root_summary, profile.config().profileName))
                     .add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
                     .add(Root.COLUMN_AVAILABLE_BYTES, free)
                     .add(Root.COLUMN_MIME_TYPES, "*/*")
@@ -117,7 +117,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
     }
 
     private fun rootLabel(id: DocumentId): String =
-        phone().device.findUserSyncUnit(id.user)?.folders?.get(id.folder)?.label() ?: app.getString(R.string.app_name)
+        phone().device.findProfileSyncUnit(id.profile)?.folders?.get(id.folder)?.label() ?: app.getString(R.string.app_name)
 
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?, sortOrder: String?):
             Cursor {
@@ -147,8 +147,8 @@ class FolderDocumentsProvider : DocumentsProvider() {
     /** Has to be called while holding the device lock. */
     private fun addRow(cursor: MatrixCursor, id: DocumentId, unit: SharedFolderSyncUnit, entry: FolderEntry, label: String?) {
         // a file which was just closed by another app could not have been recorded yet
-        val attributes = phone().folderAccess.files.attributes(id.user, unit, entry)
-        val writable = unit.canWrite(id.user)
+        val attributes = phone().folderAccess.files.attributes(id.profile, unit, entry)
+        val writable = unit.canWrite(id.profile)
         val isRoot = id.entry == FolderStore.ROOT
         var flags = 0
         if (writable) {
@@ -178,7 +178,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean = try {
         val parent = DocumentId.parse(parentDocumentId)
         val id = DocumentId.parse(documentId)
-        parent.user == id.user && parent.folder == id.folder && read(id) { unit ->
+        parent.profile == id.profile && parent.folder == id.folder && read(id) { unit ->
             var current = entry(unit, id.entry)
             while (current.id() != parent.entry && current.id() != FolderStore.ROOT)
                 current = entry(unit, current.parent())
@@ -196,7 +196,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
         try {
             return device.modifying {
                 val unit = device.findFolder(id.folder)
-                if (unit == null || !unit.canWrite(id.user))
+                if (unit == null || !unit.canWrite(id.profile))
                     throw NoSuchElementException("The folder cannot be changed")
                 block(unit)
             }
@@ -220,8 +220,8 @@ class FolderDocumentsProvider : DocumentsProvider() {
         val name = displayName.replace('/', '_')
         val id = change(parent) { unit ->
             val unique = uniqueName(unit, parent.entry, name)
-            if (mimeType == Document.MIME_TYPE_DIR) unit.files.createDirectory(parent.user, parent.entry, unique)
-            else unit.files.createFile(parent.user, parent.entry, unique, false, null, null, null)
+            if (mimeType == Document.MIME_TYPE_DIR) unit.files.createDirectory(parent.profile, parent.entry, unique)
+            else unit.files.createFile(parent.profile, parent.entry, unique, false, null, null, null)
         }
         return parent.copy(entry = id).toString()
     }
@@ -234,7 +234,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
             if (entry.name() != displayName) {
                 if (unit.files.lookup(entry.parent(), displayName) != null)
                     throw IllegalArgumentException("The name is used already")
-                unit.files.move(id.user, id.entry, entry.parent(), displayName)
+                unit.files.move(id.profile, id.entry, entry.parent(), displayName)
             }
         }
         return null
@@ -244,17 +244,17 @@ class FolderDocumentsProvider : DocumentsProvider() {
             String {
         val id = DocumentId.parse(sourceDocumentId)
         val target = DocumentId.parse(targetParentDocumentId)
-        if (target.folder != id.folder || target.user != id.user)
+        if (target.folder != id.folder || target.profile != id.profile)
             throw UnsupportedOperationException("Files can only be moved within a folder")
         change(id) { unit ->
-            unit.files.move(id.user, id.entry, target.entry, uniqueName(unit, target.entry, entry(unit, id.entry).name()))
+            unit.files.move(id.profile, id.entry, target.entry, uniqueName(unit, target.entry, entry(unit, id.entry).name()))
         }
         return sourceDocumentId
     }
 
     override fun deleteDocument(documentId: String) {
         val id = DocumentId.parse(documentId)
-        change(id) { it.files.delete(id.user, id.entry) }
+        change(id) { it.files.delete(id.profile, id.entry) }
         revokeDocumentPermission(documentId)
     }
 
@@ -267,7 +267,7 @@ class FolderDocumentsProvider : DocumentsProvider() {
         val write = mode.contains('w')
         val access = phone().folderAccess
         val handle = try {
-            access.files.open(id.user, id.folder, id.entry, write, mode == "w" || mode.contains('t'))
+            access.files.open(id.profile, id.folder, id.entry, write, mode == "w" || mode.contains('t'))
         } catch (e: VirtualFileSystemException) {
             throw FileNotFoundException("The file cannot be opened: ${e.error}")
         }
@@ -350,8 +350,8 @@ class FolderDocumentsProvider : DocumentsProvider() {
                 var roots: Any? = null
                 phone.version.collect {
                     if (phone.device.blockedBy() == null) {
-                        val current = phone.device.localUsers()
-                            .map { user -> user.id() to phone.device.folders.list(user.id()).map { Triple(it.id(), it.label(), it.readable() to it.writable()) } }
+                        val current = phone.device.localProfiles()
+                            .map { profile -> profile.id() to phone.device.folders.list(profile.id()).map { Triple(it.id(), it.label(), it.readable() to it.writable()) } }
                         if (current != roots)
                             app.contentResolver.notifyChange(DocumentsContract.buildRootsUri(AUTHORITY), null)
                         roots = current

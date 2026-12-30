@@ -25,21 +25,21 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.SendResult.Reason;
 import com.github.ruediste.p2psync.message.SendResult.Rejected;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Draft.DraftCreateOperationProto;
-import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
@@ -54,15 +54,15 @@ public class DraftsTest {
 
     private String dbPath;
     private Device device;
-    private UserId alice;
-    private final UserId bob = randomUser();
-    private final UserId carol = randomUser();
+    private ProfileId alice;
+    private final ProfileId bob = randomProfile();
+    private final ProfileId carol = randomProfile();
     /** The device authoring the applied operations. */
     private final ParticipantId otherDevice = ParticipantId.generate();
     private long otherClock = 1000;
 
-    private static UserId randomUser() {
-        return UserId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
+    private static ProfileId randomProfile() {
+        return ProfileId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
     }
 
     @BeforeEach
@@ -70,7 +70,7 @@ public class DraftsTest {
         dbPath = tempDir.resolve("device.db").toString();
         device = new Device();
         device.start(dbPath);
-        alice = device.createUser("Alice");
+        alice = device.createProfile("Alice");
     }
 
     @AfterEach
@@ -92,8 +92,8 @@ public class DraftsTest {
         assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
     }
 
-    private UserSyncUnit unit() {
-        return device.userSyncUnit(alice);
+    private ProfileSyncUnit unit() {
+        return device.profileSyncUnit(alice);
     }
 
     private Draft draft(FullGuid id) {
@@ -138,14 +138,14 @@ public class DraftsTest {
             if (content != null)
                 unit().operations.log.write(timestamp, 1, 0, content);
             try {
-                TestSyncUnits.apply(unit(), timestamp, UserSyncUnitOperationProto.parseFrom(operation));
+                TestSyncUnits.apply(unit(), timestamp, ProfileSyncUnitOperationProto.parseFrom(operation));
             } catch (InvalidProtocolBufferException e) {
                 throw new IllegalStateException(e);
             }
         });
     }
 
-    private void applySend(FullGuid id, UserId recipient, String text, List<Message.Attachment> attachments,
+    private void applySend(FullGuid id, ProfileId recipient, String text, List<Message.Attachment> attachments,
             List<FullGuid> attachmentIds) {
         var message = new Message(new MessageKey(alice, id), recipient, 5, describe(text), "", attachments);
         apply(MessageStore.sendOperation(message.toProto(), attachmentIds), text.getBytes(StandardCharsets.UTF_8));
@@ -451,7 +451,7 @@ public class DraftsTest {
         assertRejected(DraftOperations.update(id, true, carol, null), key);
         assertRejected(DraftOperations.addAttachment(id, newId, TestMessages.invite("a")), key);
         assertRejected(DraftOperations.delete(id), key);
-        assertRejected(UserSyncUnitOperationProto.newBuilder()
+        assertRejected(ProfileSyncUnitOperationProto.newBuilder()
                 .setDraftCreate(DraftCreateOperationProto.newBuilder().setId(newId.toProto())).build().toByteString(),
                 key);
         assertEquals(operations, operationCount());

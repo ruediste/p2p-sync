@@ -12,7 +12,7 @@ them. Each slice has its own package:
 
 - `message`: messages and drafts
 - `contact`: contact list
-- `user`: the users of the device, and `UserSyncUnit` containing the data of a user
+- `profile`: the profiles of the device, and `ProfileSyncUnit` containing the data of a profile
 - `folder`: shared folders with their files and members, and the file system providing access to
   them. `SharedFolderSyncUnit` contains the data of a folder
 - `device`: the device itself and its network connections
@@ -29,7 +29,7 @@ is the interface for making files available to other applications, by FUSE or th
 of Android.
 
 A sync unit can contain the data of several slices. Each slice defines a store for its part of
-the data, such as `MessageStore` and `ContactStore`, and `UserSyncUnit` contains these stores.
+the data, such as `MessageStore` and `ContactStore`, and `ProfileSyncUnit` contains these stores.
 It records the operations and passes them to the store concerned.
 
 The dependency rules below only apply within a slice. Between slices:

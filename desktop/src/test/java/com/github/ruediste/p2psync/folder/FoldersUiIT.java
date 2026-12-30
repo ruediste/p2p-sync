@@ -29,7 +29,7 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.fuse.FuseMount;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.DesktopApp;
@@ -43,7 +43,7 @@ public class FoldersUiIT {
     Path tempDir;
 
     private final Device device = new Device();
-    private UserId alice;
+    private ProfileId alice;
     private final CountDownLatch closed = new CountDownLatch(1);
     private DesktopApp app;
     private SwingDriveServer server;
@@ -53,7 +53,7 @@ public class FoldersUiIT {
     void setUp() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
         device.start(tempDir.resolve("device.db").toString());
-        alice = device.createUser("Alice");
+        alice = device.createProfile("Alice");
         app = new DesktopApp(device, closed::countDown);
         app.showWindow();
         server = SwingDriveServer.start(0, app::frame, app::saveInput);
@@ -182,23 +182,23 @@ public class FoldersUiIT {
     }
 
     /**
-     * Another device with a user, connected to the one of the window. Both users have
+     * Another device with a profile, connected to the one of the window. Both profiles have
      * each other in the contacts.
      */
-    private UserId connectUser(Device other, String name) {
+    private ProfileId connectProfile(Device other, String name) {
         other.start(tempDir.resolve(name + ".db").toString());
-        var user = other.createUser(name);
-        addContact(device, alice, name, user);
-        addContact(other, user, "Alice", alice);
+        var profile = other.createProfile(name);
+        addContact(device, alice, name, profile);
+        addContact(other, profile, "Alice", alice);
         for (Device started : List.of(device, other))
             started.startNetwork(NetworkConfig.loopback());
         device.network().peerFound(other.network().self());
-        return user;
+        return profile;
     }
 
-    private static void addContact(Device device, UserId owner, String name, UserId user) {
-        device.modify(() -> device.userSyncUnit(owner).contacts
-                .create(ContactProto.newBuilder().setFirstName(name).setUserId(user.toProto()).build()));
+    private static void addContact(Device device, ProfileId owner, String name, ProfileId profile) {
+        device.modify(() -> device.profileSyncUnit(owner).contacts
+                .create(ContactProto.newBuilder().setFirstName(name).setProfileId(profile.toProto()).build()));
     }
 
     /**
@@ -210,15 +210,15 @@ public class FoldersUiIT {
     void membersAreManaged() throws Exception {
         var folder = TestFolders.create(device, alice, "Documents");
         try (var other = new Device()) {
-            var bob = connectUser(other, "Bob");
+            var bob = connectProfile(other, "Bob");
             ui.click("folderMembers-0");
             ui.waitForText("member-0", "You");
             ui.select("inviteContact", "Bob");
             ui.select("inviteRole", FolderRole.READER.label());
             ui.click("inviteMember");
             ui.waitForText("memberDevices-1", "Has not accepted");
-            waitFor(() -> other.read(() -> other.userSyncUnit(bob).messages.unreadCount()) == 1);
-            var message = other.read(() -> other.userSyncUnit(bob).messages.inbox(null, 1)).getFirst().message();
+            waitFor(() -> other.read(() -> other.profileSyncUnit(bob).messages.unreadCount()) == 1);
+            var message = other.read(() -> other.profileSyncUnit(bob).messages.inbox(null, 1)).getFirst().message();
             var invite = ((InviteAttachment) message.attachments().getFirst()).invite();
             assertEquals(FolderRole.READER, invite.role());
             other.folders.accept(bob, invite);
@@ -235,7 +235,7 @@ public class FoldersUiIT {
     }
 
     /**
-     * Another user invites the one of the window. Verifies that the message shows
+     * Another profile invites the one of the window. Verifies that the message shows
      * the invitation, and that the folder is available after accepting it. The
      * files
      * cannot be changed as a reader.
@@ -243,7 +243,7 @@ public class FoldersUiIT {
     @Test
     void invitationIsAccepted() throws Exception {
         try (var other = new Device()) {
-            var bob = connectUser(other, "Bob");
+            var bob = connectProfile(other, "Bob");
             var folder = TestFolders.create(other, bob, "Holidays");
             other.modify(() -> other.findFolder(folder).files.createDirectory(bob, FolderStore.ROOT, "Photos"));
             other.folders.invite(bob, folder, alice, FolderRole.READER, "Have a look");
@@ -263,14 +263,14 @@ public class FoldersUiIT {
     }
 
     /**
-     * The user is removed while changing files offline, and invited again. Verifies
+     * The profile is removed while changing files offline, and invited again. Verifies
      * that the page asks before replacing the copy, both when accepting the
      * invitation and on the folders page, and that nothing changes when canceling.
      */
     @Test
     void copyIsReplacedAfterConfirmation() throws Exception {
         try (var other = new Device()) {
-            var bob = connectUser(other, "Bob");
+            var bob = connectProfile(other, "Bob");
             var folder = TestFolders.create(other, bob, "Holidays");
             other.folders.invite(bob, folder, alice, FolderRole.WRITER, "First");
             ui.click("nav-messages");
@@ -310,9 +310,9 @@ public class FoldersUiIT {
         }
     }
 
-    private static FolderInvite invite(Device device, UserId user) throws InterruptedException {
-        waitFor(() -> !device.read(() -> device.userSyncUnit(user).messages.inbox(null, 1)).isEmpty());
-        var message = device.read(() -> device.userSyncUnit(user).messages.inbox(null, 1)).getFirst().message();
+    private static FolderInvite invite(Device device, ProfileId profile) throws InterruptedException {
+        waitFor(() -> !device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 1)).isEmpty());
+        var message = device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 1)).getFirst().message();
         return ((InviteAttachment) message.attachments().getFirst()).invite();
     }
 

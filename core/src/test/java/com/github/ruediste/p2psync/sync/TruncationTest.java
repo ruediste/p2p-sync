@@ -19,17 +19,17 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState;
 import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
  * Tests removing operations from the log, with devices connected over loopback
@@ -43,8 +43,8 @@ public class TruncationTest {
     Path tempDir;
 
     private final Map<String, Device> devices = new HashMap<>();
-    private UserId alice;
-    private byte[] aliceKeyPair;
+    private ProfileId alice;
+    private byte[] aliceAccessKey;
 
     @AfterEach
     void tearDown() {
@@ -73,10 +73,10 @@ public class TruncationTest {
         device.start(file(name));
         device.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
         if (alice == null) {
-            alice = device.createUser("Alice");
-            aliceKeyPair = device.exportUserKeyPair(alice);
+            alice = device.createProfile("Alice");
+            aliceAccessKey = device.exportAccessKey(alice);
         } else
-            device.importUserKeyPair(aliceKeyPair);
+            device.importAccessKey(aliceAccessKey);
         return device;
     }
 
@@ -84,7 +84,7 @@ public class TruncationTest {
     private Device start(String name, Device source) {
         Device device = startJoining(name);
         sync(device, source);
-        assertTrue(device.hasUserSyncUnit(alice));
+        assertTrue(device.hasProfileSyncUnit(alice));
         return device;
     }
 
@@ -116,8 +116,8 @@ public class TruncationTest {
             device.network().sync.truncateAll();
     }
 
-    private UserSyncUnit unit(Device device) {
-        return device.findAnyUserSyncUnit(alice);
+    private ProfileSyncUnit unit(Device device) {
+        return device.findAnyProfileSyncUnit(alice);
     }
 
     private List<TimestampP2P> operations(Device device) {
@@ -133,13 +133,13 @@ public class TruncationTest {
                 .toList());
     }
 
-    /** The responses of a device, as if the requesting device had proven the user. */
+    /** The responses of a device, as if the requesting device had proven the profile. */
     private List<SyncResponseProto> respond(Device device, Device requester) {
         var result = new ArrayList<SyncResponseProto>();
         new SyncResponseService(device).respond(
-                SyncService.request(UserSyncUnit.syncUnitId(alice),
+                SyncService.request(ProfileSyncUnit.syncUnitId(alice),
                         requester.read(() -> unit(requester).receivedClocks()), Map.of()),
-                users -> users, result::add);
+                profiles -> profiles, result::add);
         return result;
     }
 
@@ -246,7 +246,7 @@ public class TruncationTest {
         assertEquals(List.of(SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_TRUNCATED).build()),
                 respond(c, b));
         assertEquals(new SyncResult(Status.TRUNCATED, 0),
-                b.network().sync.retrieve(connect(b, c), UserSyncUnit.syncUnitId(alice)));
+                b.network().sync.retrieve(connect(b, c), ProfileSyncUnit.syncUnitId(alice)));
         assertEquals(List.of("b0", "b1", "b2"), contacts(b));
 
         sync(b, a);
@@ -296,18 +296,18 @@ public class TruncationTest {
         b.network().sync.truncateAll();
 
         Device c = startJoining("c");
-        var joinService = new JoinService(c, c.network().userProofs,
-                new JoinProtocol(new JoinResponseService(c), c.network().userProofs));
+        var joinService = new JoinService(c, c.network().profileProofs,
+                new JoinProtocol(new JoinResponseService(c), c.network().profileProofs));
         Connection connection = connect(c, a);
-        c.network().userProofs.hostedUsers(connection, List.of(alice));
+        c.network().profileProofs.hostedProfiles(connection, List.of(alice));
         assertEquals(Status.COMPLETED, joinService.join(connection, unit(c), bytes -> {
         }).status());
         assertEquals(SyncRejectionProto.SYNC_TRUNCATED, respond(b, c).getFirst().getRejected());
         sync(c, b);
-        assertFalse(c.hasUserSyncUnit(alice));
+        assertFalse(c.hasProfileSyncUnit(alice));
 
         sync(c, a);
-        assertTrue(c.hasUserSyncUnit(alice));
+        assertTrue(c.hasProfileSyncUnit(alice));
         assertFalse(respond(b, c).getFirst().hasRejected());
         createContact(b, "b2");
         sync(c, b);

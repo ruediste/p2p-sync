@@ -10,9 +10,9 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.folder.FolderInvite;
 import com.github.ruediste.p2psync.folder.FolderRole;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 
 /**
  * Sends messages in tests the same way as the UI does: by creating and sending
@@ -24,27 +24,27 @@ public final class TestMessages {
 
     /** An invitation to a folder which does not exist. */
     public static InviteAttachment invite(String label) {
-        var user = UserId.fromBytes(new byte[UserId.LENGTH]);
+        var profile = ProfileId.fromBytes(new byte[ProfileId.LENGTH]);
         return new InviteAttachment(
-                new FolderInvite(UserSyncUnit.syncUnitId(user), label, FolderRole.WRITER, Set.of(user)));
+                new FolderInvite(ProfileSyncUnit.syncUnitId(profile), label, FolderRole.WRITER, Set.of(profile)));
     }
 
-    public static Message send(Device device, UserId sender, UserId recipient, String text) {
+    public static Message send(Device device, ProfileId sender, ProfileId recipient, String text) {
         return send(device, sender, recipient, text, List.of());
     }
 
-    public static Message send(Device device, UserId sender, UserId recipient, String text, List<Path> files,
+    public static Message send(Device device, ProfileId sender, ProfileId recipient, String text, List<Path> files,
             InviteAttachment... invites) {
         FullGuid draftId = device.drafts.create(sender, recipient, text);
         for (Path file : files)
             device.drafts.addFile(sender, draftId, file);
         for (InviteAttachment invite : invites)
-            device.modify(() -> device.userSyncUnit(sender).messages.drafts.addAttachment(draftId, invite));
+            device.modify(() -> device.profileSyncUnit(sender).messages.drafts.addAttachment(draftId, invite));
         return send(device, sender, draftId);
     }
 
     /** Sends a draft which is expected to be valid. */
-    public static Message send(Device device, UserId sender, FullGuid draftId) {
+    public static Message send(Device device, ProfileId sender, FullGuid draftId) {
         return assertInstanceOf(SendResult.Sent.class, device.messages.sendDraft(sender, draftId)).message();
     }
 }

@@ -1,20 +1,20 @@
 # Messages
 
-This document describes direct messages between users: their storage in the USER
+This document describes direct messages between profiles: their storage in the PROFILE
 SyncUnit, the protocol handing them over to devices of the recipient, and the
 security properties.
 
 ## Overview
 
-A user sends a message to another user, identified by its `UserId`. A message
+A profile sends a message to another profile, identified by its `ProfileId`. A message
 contains text and optionally attachments. The message is stored in the outbox of the
 sender. Each device hosting the sender looks for devices hosting the recipient and hands
 the message over. The recipient's device returns a receipt signed by the recipient, and
 the message moves from the outbox to the sent messages.
 
-- Messages from any sender are accepted. The contact list only resolves user ids
+- Messages from any sender are accepted. The contact list only resolves profile ids
   to names.
-- A message to a user of the same device is delivered immediately, without network. If this
+- A message to a profile of the same device is delivered immediately, without network. If this
   fails, the message remains in the outbox and is tried again while the network is running.
 - A message to oneself is put into the sent messages and the inbox by a single
   operation. It is marked as read already.
@@ -72,16 +72,16 @@ removed which are not signed. The object contains the hashes of the text and the
 the signature covers them too, as for
 [operations](core-concepts.md#signed-operations).
 
-A `UserId` is a hash of the public key, so each structure carries the public key of
-the signer. The verifier checks that the key belongs to the expected user, then the
+A `ProfileId` is a hash of the public key, so each structure carries the public key of
+the signer. The verifier checks that the key belongs to the expected profile, then the
 signature. The distinct prefixes prevent using a signature for another purpose.
 
-The message id is a `FullGuid` which is only unique within the USER SyncUnit of the
+The message id is a `FullGuid` which is only unique within the PROFILE SyncUnit of the
 sender. Globally, a message is identified by the sender and the message id.
 
 ## Storage
 
-All data is stored in the USER SyncUnit, in two kinds of structures:
+All data is stored in the PROFILE SyncUnit, in two kinds of structures:
 
 - **Maps** (`BlobPartMap`, see [Blob Parts](data-storage.md#blob-parts)) contain the
   content. Each entry consists of numbered parts: part 0 is a small protobuf object
@@ -182,7 +182,7 @@ Despite the name, this can also be just the text or a file of a draft:
   After an interruption, the transfer continues there. Once the message is complete, the
   `MESSAGE_RECEIVE` operation is created. The signature and the hashes have been verified
   while receiving. A message of
-  another user of the same device is copied by reference from the `outbox` of the sender
+  another profile of the same device is copied by reference from the `outbox` of the sender
   instead, and has no position.
 
 The partial message is removed after the operation has taken over the data. If this does not
@@ -222,15 +222,15 @@ space of its content as long as the operation exists.
 ## Drafts
 
 Messages are written as drafts, and each message is sent from a draft. Drafts are part of
-the replicated state, so they are available on all devices of the user. They are never sent
-to other users. A draft consists of an optional recipient, the text and the attachments.
+the replicated state, so they are available on all devices of the profile. They are never sent
+to other profiles. A draft consists of an optional recipient, the text and the attachments.
 Each attachment has its own id. Its content never changes.
 
 A file is copied when it is attached. The original can be changed or deleted afterwards.
 
 **Sending.** The message gets the id of the draft, and `MESSAGE_SEND` removes the draft.
 The operation contains the text as data part, but only the ids of the attached files, so
-the files are transferred only once between the devices of the user. The draft itself is
+the files are transferred only once between the devices of the profile. The draft itself is
 not referenced, as its text and attachments can be changed concurrently.
 
 **Conflicts.**
@@ -315,7 +315,7 @@ An attachment is thus stored in different ways:
 
 **References in `MESSAGE_SEND`.** The operation contains one attachment id for each file in
 the attachment list, in the same order. Structured attachments have no id there. The data is
-taken from `draftAttachments`, where `DRAFT_ADD_ATTACHMENT` has put it. All devices of the user
+taken from `draftAttachments`, where `DRAFT_ADD_ATTACHMENT` has put it. All devices of the profile
 have it already, so it is not transferred again. The operation is ignored if a file is
 missing, belongs to another draft, or if its name, media type or size differ from the
 attachment list.
@@ -334,13 +334,13 @@ with an invalid signature, do not involve the owner in the expected role, or ref
 missing message are ignored.
 
 The signature of a message is verified before the operation is created. It is not
-verified again on replay. The other devices of the user rely on the signature of the
+verified again on replay. The other devices of the profile rely on the signature of the
 operation, which covers the data parts too.
 
 ## Protocol
 
 A message is only sent to a device which has proven that it hosts the recipient, see
-[User Proofs](core-concepts.md#user-proofs). `MessageProtocol.deliver` refuses to send a
+[Profile Proofs](core-concepts.md#profile-proofs). `MessageProtocol.deliver` refuses to send a
 message to a recipient not proven on the given connection.
 
 The protocol `/p2p-sync/message/1.0.0` uses one stream per message. Requests and
@@ -348,9 +348,9 @@ responses are protobuf messages, each preceded by its length (4 bytes, big endia
 
 1. **Offer.** The sending device sends the id of the message, together with the sender and
    the recipient. The message id is only unique per sender, and the recipient determines
-   the USER SyncUnit. The receiving device returns one of the following:
+   the PROFILE SyncUnit. The receiving device returns one of the following:
    - the receipt, if the message has been received before
-   - a reason for rejection, for example if the USER SyncUnit of the recipient is not
+   - a reason for rejection, for example if the PROFILE SyncUnit of the recipient is not
      available. In this case nothing is transferred.
    - the position (part number, offset) to start from. This is the start of part 0, the
      message object, unless a part of the message has been received before.
@@ -396,10 +396,10 @@ message remains in the outbox until a valid receipt has been received.
 
 ### Known Limitations
 
-- The limitations of the [User Proofs](core-concepts.md#user-proofs) apply: each device
-  which is challenged learns which users the sending device has pending messages for.
+- The limitations of the [Profile Proofs](core-concepts.md#profile-proofs) apply: each device
+  which is challenged learns which profiles the sending device has pending messages for.
 - There is no protection against unwanted messages. As the size of a message is not
-  limited, anybody can fill the storage of a reachable device hosting a known user.
+  limited, anybody can fill the storage of a reachable device hosting a known profile.
 - An offer is not signed. Everybody who knows the sender, the recipient and the id of a
   message can thus find out whether it was received, and obtain the receipt.
 - A device delivers one message after the other. A large message, or a slow recipient,
@@ -410,7 +410,7 @@ message remains in the outbox until a valid receipt has been received.
 
 While the network is running (`Device.startNetwork`), the device listens for connections
 and discovers other devices in the local network using mDNS. A background thread
-delivers the pending messages of all users of the device. It runs when a message is
+delivers the pending messages of all profiles of the device. It runs when a message is
 sent, when a device is discovered or connects, and when a retry is due. It challenges
 all known devices until the recipients have been found. The pending messages are read page by
 page. Only the recipients are kept in memory, together with the outcome of the last
@@ -447,7 +447,7 @@ classDiagram
         Signs and sends drafts, saves files
         Announces messages sent
         +sendDraft(sender, draftId) SendResult
-        +saveContent(user, box, key, part, target)
+        +saveContent(profile, box, key, part, target)
     }
     class MessageDeliveryAppCtrl {
         Background thread, decides when to deliver
@@ -460,8 +460,8 @@ classDiagram
     class MessageDeliveryService {
         Delivers the outbox
         Finds devices of the recipients
-        ~pendingRecipients(progress) Set~UserId~
-        ~deliver(recipients, progress) Set~UserId~
+        ~pendingRecipients(progress) Set~ProfileId~
+        ~deliver(recipients, progress) Set~ProfileId~
         ~forEachPendingMessage(action)
         ~retryDelay(attempts)$ Duration
     }
@@ -471,15 +471,15 @@ classDiagram
         +deliver(connection, message) Outcome
         +initResponder(stream, protocol)
     }
-    class UserProofProtocol {
-        Package user
-        Proves which users a peer hosts
-        +hostedUsers(connection, userIds) Set~UserId~
-        +isProven(connection, userId) boolean
-        +forgetProof(connection, userId)
+    class ProfileProofProtocol {
+        Package profile
+        Proves which profiles a peer hosts
+        +hostedProfiles(connection, profileIds) Set~ProfileId~
+        +isProven(connection, profileId) boolean
+        +forgetProof(connection, profileId)
     }
     class MessageReceptionService {
-        Receives messages for the users of the device
+        Receives messages for the profiles of the device
         Verifies them and creates the receipts
         ~receive(offer, chunks, responses)
         ~receiveLocally(message)
@@ -507,9 +507,9 @@ classDiagram
         +receipt(key) MessageReceipt
         +readContent(box, key, part, offset, length) byte[]
     }
-    class UserSyncUnit {
-        Package user
-        Contains the stores of a user
+    class ProfileSyncUnit {
+        Package profile
+        Contains the stores of a profile
         Records the operations
         +MessageStore messages
         +ContactStore contacts
@@ -550,11 +550,11 @@ classDiagram
 
     MessageService ..> MessageDeliveryAppCtrl : event messageSent
     MessageDeliveryAppCtrl --> MessageDeliveryService : deliver
-    MessageDeliveryService --> UserProofProtocol : hostedUsers
+    MessageDeliveryService --> ProfileProofProtocol : hostedProfiles
     MessageDeliveryService --> MessageProtocol : deliver
     MessageDeliveryService --> MessageReceptionService : receiveLocally
     MessageDeliveryService --> MessageStore : oldestOutbox, markDelivered
-    MessageProtocol --> UserProofProtocol : isProven
+    MessageProtocol --> ProfileProofProtocol : isProven
     MessageProtocol --> MessageReceptionService : receive
     MessageProtocol --> MessageStore : readContent
     MessageService --> MessageSignatures : sign
@@ -571,10 +571,10 @@ classDiagram
     MessageStore *-- DraftStore
     MessageStore *-- PartialMessageStore
     DraftStore --> PartialMessageStore : record
-    UserSyncUnit *-- MessageStore
-    MessageStore --> UserSyncUnit : record
-    PartialMessageStore --> UserSyncUnit : record
-    UserSyncUnit *-- OperationList
+    ProfileSyncUnit *-- MessageStore
+    MessageStore --> ProfileSyncUnit : record
+    PartialMessageStore --> ProfileSyncUnit : record
+    ProfileSyncUnit *-- OperationList
 ```
 
 - **Writing:** `DraftService` copies the text or a file into a partial message, and records
@@ -612,7 +612,7 @@ classDiagram
     class Message {
         Metadata of a message, without the content
         +MessageKey key
-        +UserId recipient
+        +ProfileId recipient
         +long sentAtMillis
         +DataPart text
         +String textPreview
@@ -626,7 +626,7 @@ classDiagram
     }
     class MessageKey {
         Identifies a message
-        +UserId sender
+        +ProfileId sender
         +FullGuid messageId
     }
     class Attachment {
@@ -650,7 +650,7 @@ classDiagram
     class MessageReceipt {
         Proof of the delivery, signed by the recipient
         +MessageKey key
-        +UserId recipient
+        +ProfileId recipient
         +long receivedAtMillis
         +SignedMessageReceiptProto signed
         +create(key, receivedAt, recipientKey)$ MessageReceipt
@@ -660,7 +660,7 @@ classDiagram
     class Draft {
         Message being written
         +FullGuid id
-        +UserId recipient
+        +ProfileId recipient
         +long changedAtMillis
         +DataPart text
         +String textPreview
@@ -728,12 +728,12 @@ classDiagram
     class MessageProto {
         Message object, part 0 of a message
         +GuidProto id
-        +UserIdProto sender
-        +UserIdProto recipient
+        +ProfileIdProto sender
+        +ProfileIdProto recipient
         +int64 sentAtMillis
         +repeated MessageAttachmentProto attachments
         +DataPartProto text
-        +UserPublicKeyProto senderPublicKey
+        +ProfilePublicKeyProto senderPublicKey
         +SignatureProto signature
         +optional SignedMessageReceiptProto receipt
         +optional int64 receivedAtMillis
@@ -754,24 +754,24 @@ classDiagram
         +GuidProto folderId
         +string label
         +FolderRoleProto role
-        +repeated UserIdProto members
+        +repeated ProfileIdProto members
     }
     class SignedMessageReceiptProto {
         Receipt with the signature of the recipient
         +bytes receipt
-        +UserPublicKeyProto recipientPublicKey
+        +ProfilePublicKeyProto recipientPublicKey
         +SignatureProto signature
     }
     class MessageReceiptProto {
         States when a message was received
-        +UserIdProto sender
+        +ProfileIdProto sender
         +GuidProto messageId
-        +UserIdProto recipient
+        +ProfileIdProto recipient
         +int64 receivedAtMillis
     }
     class DraftProto {
         Part 0 of a draft
-        +optional UserIdProto recipient
+        +optional ProfileIdProto recipient
         +int64 changedAtMillis
         +repeated GuidProto attachmentIds
         +DataPartProto text

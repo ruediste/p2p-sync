@@ -23,18 +23,18 @@ class IdentityTest {
         var key = Ed25519PrivateKey.generateKeyPair().publicKey();
         byte[] keyBytes = key.bytes();
         byte[] deviceDomain = "p2p-sync:device-id:v1:".getBytes(StandardCharsets.US_ASCII);
-        byte[] userDomain = "p2p-sync:user-id:v1:".getBytes(StandardCharsets.US_ASCII);
+        byte[] profileDomain = "p2p-sync:profile-id:v1:".getBytes(StandardCharsets.US_ASCII);
 
         var expectedDeviceId = CryptoUtils.sha256(ByteBuffer.allocate(deviceDomain.length + keyBytes.length)
                 .put(deviceDomain).put(keyBytes).array());
-        var expectedUserId = CryptoUtils.sha256(ByteBuffer.allocate(userDomain.length + keyBytes.length)
-                .put(userDomain).put(keyBytes).array());
+        var expectedProfileId = CryptoUtils.sha256(ByteBuffer.allocate(profileDomain.length + keyBytes.length)
+                .put(profileDomain).put(keyBytes).array());
 
         assertArrayEquals(expectedDeviceId, DeviceId.fromPublicKey(key).bytes());
-        assertArrayEquals(expectedUserId, UserId.fromPublicKey(key).bytes());
+        assertArrayEquals(expectedProfileId, ProfileId.fromPublicKey(key).bytes());
         assertEquals(DeviceId.fromPublicKey(key), DeviceId.fromBytes(expectedDeviceId));
-        assertEquals(UserId.fromPublicKey(key), UserId.fromBytes(expectedUserId));
-        assertNotEquals(DeviceId.fromPublicKey(key).hex(), UserId.fromPublicKey(key).hex());
+        assertEquals(ProfileId.fromPublicKey(key), ProfileId.fromBytes(expectedProfileId));
+        assertNotEquals(DeviceId.fromPublicKey(key).hex(), ProfileId.fromPublicKey(key).hex());
     }
 
     /**
@@ -43,7 +43,7 @@ class IdentityTest {
     @Test
     void validatesLengthAndDefensivelyCopiesBytes() {
         assertThrows(IllegalArgumentException.class, () -> DeviceId.fromBytes(new byte[31]));
-        assertThrows(IllegalArgumentException.class, () -> UserId.fromBytes(new byte[33]));
+        assertThrows(IllegalArgumentException.class, () -> ProfileId.fromBytes(new byte[33]));
 
         byte[] source = new byte[32];
         source[0] = 7;

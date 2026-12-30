@@ -28,23 +28,23 @@ import com.github.ruediste.p2psync.device.DeviceState;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
-import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.OperationList;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * Tests merging the operations of several devices hosting the same user. There is
+ * Tests merging the operations of several devices hosting the same profile. There is
  * no network: the operations are transferred directly between the sync units.
  * The state of the devices is compared using a textual description of all
  * contacts, drafts and messages.
@@ -54,10 +54,10 @@ public class MergeTest {
     Path tempDir;
 
     private final PrivKey bobKey = PrivKey.generate(KeyType.ED25519);
-    private final UserId bob = UserId.fromPublicKey(bobKey.publicKey());
+    private final ProfileId bob = ProfileId.fromPublicKey(bobKey.publicKey());
     private final List<Replica> replicas = new ArrayList<>();
-    private UserId alice;
-    private byte[] aliceKeyPair;
+    private ProfileId alice;
+    private byte[] aliceAccessKey;
     /** Messages of bob, which can be received by several devices. */
     private final List<SignedMessage> bobsMessages = new ArrayList<>();
 
@@ -66,7 +66,7 @@ public class MergeTest {
         final String path;
         Device device = new Device();
         /** The merge in progress, if any. */
-        UserSyncUnit.OperationMerger merger;
+        ProfileSyncUnit.OperationMerger merger;
 
         Replica(String name) {
             this(name, false);
@@ -80,19 +80,19 @@ public class MergeTest {
             path = tempDir.resolve(name + ".db").toString();
             device.start(path);
             if (alice == null) {
-                alice = device.createUser("Alice");
-                aliceKeyPair = device.exportUserKeyPair(alice);
+                alice = device.createProfile("Alice");
+                aliceAccessKey = device.exportAccessKey(alice);
                 for (int i = 0; i < 10; i++)
                     bobsMessages.add(SignedMessage.create(bobKey, i, alice, i, "message " + i, new byte[i * 1000]));
             } else if (joining)
-                device.importUserKeyPair(aliceKeyPair);
+                device.importAccessKey(aliceAccessKey);
             else
-                TestDevices.importAndJoin(device, aliceKeyPair, replicas.get(0).device);
+                TestDevices.importAndJoin(device, aliceAccessKey, replicas.get(0).device);
             replicas.add(this);
         }
 
-        UserSyncUnit unit() {
-            return device.findAnyUserSyncUnit(alice);
+        ProfileSyncUnit unit() {
+            return device.findAnyProfileSyncUnit(alice);
         }
 
         MessageStore messages() {
@@ -236,7 +236,7 @@ public class MergeTest {
     }
 
     /**
-     * Performs a random change as a user would do. Can have no effect, for example
+     * Performs a random change as a profile would do. Can have no effect, for example
      * if there are no drafts.
      */
     private void change(Replica replica, Random random) throws Exception {
@@ -255,8 +255,8 @@ public class MergeTest {
                         case 0 -> values.setFirstName("first " + random.nextInt());
                         case 1 -> values.setNotes("notes " + random.nextInt());
                         default -> {
-                            if (contacts.stream().noneMatch(other -> bob.equals(other.userId())))
-                                values.setUserId(bob.toProto());
+                            if (contacts.stream().noneMatch(other -> bob.equals(other.profileId())))
+                                values.setProfileId(bob.toProto());
                         }
                     }
                     replica.updateContact(contact.id(), values.build());
@@ -375,7 +375,7 @@ public class MergeTest {
 
         var sequential = new Replica("sequential", true);
         Map<TimestampP2P, String> states = new HashMap<>();
-        states.put(UserSyncUnit.INITIAL_SNAPSHOT, sequential.stateWithDevices());
+        states.put(ProfileSyncUnit.INITIAL_SNAPSHOT, sequential.stateWithDevices());
         for (var timestamp : TestSyncUnits.operations(first.unit())) {
             assertEquals(1, sequential.retrieve(first, 1));
             assertTrue(sequential.merge());
@@ -384,7 +384,7 @@ public class MergeTest {
         assertEquals(expected, sequential.stateWithDevices());
         for (Replica replica : replicas) {
             var snapshots = TestSyncUnits.snapshots(replica.unit());
-            assertEquals(replica == sequential, snapshots.contains(UserSyncUnit.INITIAL_SNAPSHOT));
+            assertEquals(replica == sequential, snapshots.contains(ProfileSyncUnit.INITIAL_SNAPSHOT));
             assertEquals(snapshots.get(0), replica.unit().baseSnapshot());
             for (var snapshot : snapshots)
                 assertEquals(states.get(snapshot),
@@ -424,7 +424,8 @@ public class MergeTest {
             if (i == 200 || i == 400) {
                 Replica source = pick(random, replicas);
                 var joining = new Replica("joining" + i, true);
-                source.device.modify(() -> source.unit().addParticipant(joining.unit().participantId, "joining", alice));
+                source.device.modify(() -> source.unit().addParticipant(joining.unit().participantId, "joining",
+                        alice));
                 assertTrue(joining.device.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joining.unit())));
                 assertFalse(source.unit().isTruncatedAfter(joining.unit().receivedClocks()));
                 joining.sync(source);
@@ -477,7 +478,7 @@ public class MergeTest {
 
     /**
      * Two devices change different fields and the same field of a contact, and link
-     * two contacts to the same user. Verifies that the changes of different fields
+     * two contacts to the same profile. Verifies that the changes of different fields
      * survive, and that the same one of the conflicting changes wins on both devices.
      */
     @Test
@@ -489,9 +490,9 @@ public class MergeTest {
         b.sync(a);
 
         a.updateContact(first,
-                a.contact(first).toBuilder().setEmail("a").setNotes("a").setUserId(bob.toProto()).build());
+                a.contact(first).toBuilder().setEmail("a").setNotes("a").setProfileId(bob.toProto()).build());
         b.updateContact(first, b.contact(first).toBuilder().setPhone("b").setNotes("b").build());
-        b.updateContact(second, b.contact(second).toBuilder().setUserId(bob.toProto()).build());
+        b.updateContact(second, b.contact(second).toBuilder().setProfileId(bob.toProto()).build());
         a.sync(b);
         b.sync(a);
 
@@ -502,7 +503,7 @@ public class MergeTest {
         assertEquals(
                 ContactProto.newBuilder().setFirstName("First").setEmail("a").setPhone("b").setNotes(notes).build(),
                 a.contact(first));
-        assertEquals(ContactProto.newBuilder().setFirstName("Second").setUserId(bob.toProto()).build(),
+        assertEquals(ContactProto.newBuilder().setFirstName("Second").setProfileId(bob.toProto()).build(),
                 a.contact(second));
     }
 
@@ -644,7 +645,8 @@ public class MergeTest {
         a.sync(b);
         b.sync(a);
         assertEquals(List.of(100L),
-                b.device.read(() -> b.messages().inbox(null, 10).stream().map(InboxMessage::receivedAtMillis).toList()));
+                b.device.read(() -> b.messages().inbox(null, 10).stream().map(InboxMessage::receivedAtMillis)
+                        .toList()));
         assertEquals(1, b.messages().unreadCount());
 
         b.device.modify(() -> b.messages().markRead(key));
@@ -724,8 +726,8 @@ public class MergeTest {
         assertTrue(b.merge());
     }
 
-    private static UserSyncUnitOperationProto operation(int size) {
-        return UserSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
+    private static ProfileSyncUnitOperationProto operation(int size) {
+        return ProfileSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
                 .setContact(ContactProto.newBuilder().setNotes("x".repeat(size)))).build();
     }
 
@@ -890,7 +892,7 @@ public class MergeTest {
 
     /** Requires that contacts are only created, not changed. */
     private static void checkSnapshots(Replica replica, int contacts) {
-        UserSyncUnit unit = replica.unit();
+        ProfileSyncUnit unit = replica.unit();
         assertEquals(contacts, unit.contacts.list().size());
         var operations = TestSyncUnits.operations(unit);
         var snapshots = TestSyncUnits.snapshots(unit);
@@ -998,9 +1000,9 @@ public class MergeTest {
         checkStorage();
     }
 
-    private static boolean createsContact(UserSyncUnit unit, TimestampP2P timestamp) {
+    private static boolean createsContact(ProfileSyncUnit unit, TimestampP2P timestamp) {
         try {
-            return UserSyncUnitOperationProto.parseFrom(unit.operations.get(timestamp).getData()).hasCreate();
+            return ProfileSyncUnitOperationProto.parseFrom(unit.operations.get(timestamp).getData()).hasCreate();
         } catch (InvalidProtocolBufferException e) {
             throw new IllegalStateException(e);
         }

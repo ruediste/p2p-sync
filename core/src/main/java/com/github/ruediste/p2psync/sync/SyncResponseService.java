@@ -13,8 +13,8 @@ import java.util.function.Supplier;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
@@ -76,15 +76,16 @@ public final class SyncResponseService {
      *
      * For the parameters see {@link UnitTransferProtocol.Responder#respond}.
      */
-    void respond(SyncRequestProto request, Function<Set<UserId>, Set<UserId>> provenUsers,
+    void respond(SyncRequestProto request, Function<Set<ProfileId>, Set<ProfileId>> provenProfiles,
             Consumer<SyncResponseProto> responseSender) {
-        OperationBasedSyncUnit<?> unit = access.requestedUnit(request.getUnitId(), provenUsers,
+        OperationBasedSyncUnit<?> unit = access.requestedUnit(request.getUnitId(), provenProfiles,
                 reason -> responseSender
                         .accept(SyncResponseProto.newBuilder().setRejected(reason).build()),
                 // The other device could have removed the author of the removal before, see
                 // OperationBasedSyncUnit.isRemovalEffective(). It does not get any operations
                 // even then, as this cannot be verified
-                removed -> responseSender.accept(new ResponseSender(removed, request, responseSender).userRemoved()));
+                removed -> responseSender.accept(new ResponseSender(removed, request, responseSender)
+                        .profileRemoved()));
         if (unit == null)
             return;
         var sender = new ResponseSender(unit, request, responseSender);
@@ -92,8 +93,8 @@ public final class SyncResponseService {
         // The access could have been removed since it was checked, as verifying the
         // proof takes time. The other device must not join again and lose its copy then
         if (rejection != null && rejection.getRejected() == SyncRejectionProto.SYNC_PARTICIPANT_REMOVED
-                && provenUsers.apply(access.read(unit, unit::accessUsers)).isEmpty())
-            rejection = sender.userRemoved();
+                && provenProfiles.apply(access.read(unit, unit::accessProfiles)).isEmpty())
+            rejection = sender.profileRemoved();
         if (rejection != null)
             responseSender.accept(rejection);
         else
@@ -163,7 +164,7 @@ public final class SyncResponseService {
             });
         }
 
-        SyncResponseProto userRemoved() {
+        SyncResponseProto profileRemoved() {
             return read(() -> {
                 var state = SyncStartProto.newBuilder()
                         .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
@@ -171,7 +172,7 @@ public final class SyncResponseService {
                 // tells the requesting device which of its changes have not been received
                 if (requester != null)
                     state.addAllClocks(AuthorClocksHelper.toProto(Map.of(requester, unit.receivedClock(requester))));
-                return rejection(SyncRejectionProto.SYNC_USER_REMOVED).setRejectedBy(state)
+                return rejection(SyncRejectionProto.SYNC_PROFILE_REMOVED).setRejectedBy(state)
                         .setRemovalCompleted(unit.isRemovalCompleted(requester, requesterClocks)).build();
             });
         }

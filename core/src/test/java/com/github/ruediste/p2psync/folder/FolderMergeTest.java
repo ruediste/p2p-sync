@@ -24,8 +24,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Folder.FileMoveOperationProto;
 import com.github.ruediste.p2psync.proto.Folder.FolderOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -35,7 +35,7 @@ import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
 /**
- * Tests changing a shared folder on several devices of a user, and merging the
+ * Tests changing a shared folder on several devices of a profile, and merging the
  * operations. There is no network: they are transferred directly between the
  * sync units.
  */
@@ -44,8 +44,8 @@ class FolderMergeTest {
     Path tempDir;
 
     private final List<Replica> replicas = new ArrayList<>();
-    private UserId alice;
-    private byte[] aliceKeyPair;
+    private ProfileId alice;
+    private byte[] aliceAccessKey;
     private FullGuid folder;
 
     /** A device of alice. */
@@ -58,12 +58,12 @@ class FolderMergeTest {
             path = tempDir.resolve(name + ".db").toString();
             device.start(path);
             if (replicas.isEmpty()) {
-                alice = device.createUser("Alice");
-                aliceKeyPair = device.exportUserKeyPair(alice);
+                alice = device.createProfile("Alice");
+                aliceAccessKey = device.exportAccessKey(alice);
                 folder = TestFolders.create(device, alice, "folder");
             } else {
                 var source = replicas.getFirst();
-                TestDevices.importAndJoin(device, aliceKeyPair, source.device);
+                TestDevices.importAndJoin(device, aliceAccessKey, source.device);
                 join(source);
             }
             replicas.add(this);
@@ -177,7 +177,7 @@ class FolderMergeTest {
         return list.get(random.nextInt(list.size()));
     }
 
-    /** Performs a random change as a user would do, which can be impossible. */
+    /** Performs a random change as a profile would do, which can be impossible. */
     private void change(Replica replica, Random random, List<FullGuid> ids) {
         var unit = replica.unit();
         var existing = replica.device.read(() -> ids.stream().map(unit.files::get).filter(Objects::nonNull).toList());
@@ -449,11 +449,11 @@ class FolderMergeTest {
     }
 
     /**
-     * Three users use each of the devices. They change their roles, two of them are
+     * Three profiles use each of the devices. They change their roles, two of them are
      * removed and return, and create directories, whenever this is possible according to the
      * state of the device. The operations are only exchanged partially, so many of
      * them turn out to be without the necessary role after merging. Verifies that
-     * the files, members and users of the devices are the same on all devices in the
+     * the files, members and profiles of the devices are the same on all devices in the
      * end, that a manager is left, and that a further device joining gets them too.
      */
     @Tag("integration")
@@ -465,22 +465,22 @@ class FolderMergeTest {
             new Replica(name);
         syncAll();
         var first = replicas.getFirst().device;
-        var users = new ArrayList<UserId>(List.of(alice));
+        var profiles = new ArrayList<ProfileId>(List.of(alice));
         for (String name : List.of("Bob", "Carol")) {
-            var user = first.createUser(name);
-            users.add(user);
+            var profile = first.createProfile(name);
+            profiles.add(profile);
             for (Replica replica : replicas) {
                 if (replica.device != first)
-                    TestDevices.importAndJoin(replica.device, first.exportUserKeyPair(user), first);
-                replica.device.modify(() -> replica.device.userSyncUnit(user).folders.set(folder, "folder"));
+                    TestDevices.importAndJoin(replica.device, first.exportAccessKey(profile), first);
+                replica.device.modify(() -> replica.device.profileSyncUnit(profile).folders.set(folder, "folder"));
             }
         }
         int refused = 0;
         for (int i = 0; i < 600; i++) {
             Replica replica = pick(random, replicas);
             var unit = replica.unit();
-            UserId user = pick(random, users);
-            UserId member = pick(random, users);
+            ProfileId profile = pick(random, profiles);
+            ProfileId member = pick(random, profiles);
             String name = "name" + i;
             try {
                 switch (random.nextInt(12)) {
@@ -488,28 +488,28 @@ class FolderMergeTest {
                     case 2 -> replica.merge();
                     case 3 -> replica.device.modify(() -> unit.truncate(1 + random.nextInt(20)));
                     case 4, 5, 6 -> replica.device.modify(
-                            () -> unit.setMember(user, member, pick(random, List.of(FolderRole.values()))));
+                            () -> unit.setMember(profile, member, pick(random, List.of(FolderRole.values()))));
                     case 7 -> {
-                        // otherwise, devices could be left without users. These are not
+                        // otherwise, devices could be left without profiles. These are not
                         // synchronized anymore, which is not checked when transferring the
                         // operations directly
                         if (!member.equals(alice))
-                            replica.device.modify(() -> unit.removeMember(user, member));
+                            replica.device.modify(() -> unit.removeMember(profile, member));
                     }
                     case 8 -> replica.device.modify(() -> {
-                        if (unit.members.role(user) != null
-                                && !unit.participantUsers(unit.participantId).contains(user))
-                            unit.addParticipantUser(user);
+                        if (unit.members.role(profile) != null
+                                && !unit.participantProfiles(unit.participantId).contains(profile))
+                            unit.addParticipantProfile(profile);
                     });
                     case 9 -> replica.device.modify(() -> {
                         if (unit.needsAcknowledgment())
                             unit.acknowledge(1);
                     });
                     default -> replica.device.modify(
-                            () -> unit.files.createDirectory(user, FolderStore.ROOT, name));
+                            () -> unit.files.createDirectory(profile, FolderStore.ROOT, name));
                 }
             } catch (IllegalArgumentException | IllegalStateException e) {
-                refused++; // not allowed for the user
+                refused++; // not allowed for the profile
             }
         }
         syncAll();
@@ -518,21 +518,21 @@ class FolderMergeTest {
         assertTrue(expected.contains(FolderRole.MANAGER.toString()), expected);
         for (Replica replica : replicas) {
             for (Replica other : replicas)
-                assertEquals(replicas.getFirst().unit().participantUsers(other.unit().participantId),
-                        replica.unit().participantUsers(other.unit().participantId));
+                assertEquals(replicas.getFirst().unit().participantProfiles(other.unit().participantId),
+                        replica.unit().participantProfiles(other.unit().participantId));
         }
         assertEquals(expected, new Replica("joined").state());
     }
 
     /**
-     * A user who is not a member of the folder changes it, on the same device. The
+     * A profile which is not a member of the folder changes it, on the same device. The
      * device refuses it. If such an operation is received from another device, it has no
      * effect.
      */
     @Test
     void onlyMembersCanWrite() {
         var a = new Replica("a");
-        var bob = a.device.createUser("Bob");
+        var bob = a.device.createProfile("Bob");
         assertThrows(IllegalStateException.class,
                 () -> a.device.modify(() -> a.unit().files.createDirectory(bob, FolderStore.ROOT, "x")));
         a.device.modify(() -> a.unit().record(FolderOperations.create(a.unit().nextGuid(), FolderStore.ROOT, "x", true,

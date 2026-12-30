@@ -23,18 +23,18 @@ import com.github.ruediste.p2psync.filesystem.VirtualFileSystem;
 import com.github.ruediste.p2psync.filesystem.VirtualFileSystemException;
 import com.github.ruediste.p2psync.filesystem.VirtualFileSystemException.Error;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.storage.FileTree;
 import com.github.ruediste.p2psync.sync.DataPart;
 
 /**
- * Shows the shared folders of all users of this device as a file system. The root
- * contains a directory for each user, with a directory for each folder. Changes
- * are made on behalf of the user whose directory is used.
+ * Shows the shared folders of all profiles of this device as a file system. The root
+ * contains a directory for each profile, with a directory for each folder. Changes
+ * are made on behalf of the profile whose directory is used.
  *
  * <p>
  * The content written to a file is collected, and recorded when the file is
- * closed. All others opening the file in the directory of the same user see it
+ * closed. All others opening the file in the directory of the same profile see it
  * already before. If another device changes a file while it is open, the current
  * content is shown, as if another application had written to it.
  */
@@ -60,29 +60,29 @@ public final class FolderFileSystem implements VirtualFileSystem {
     // Paths
     // ------------------------------------------------------------------
 
-    /** A file or directory in a folder, as seen by a user. */
-    private record Location(UserId user, FullGuid folder, FullGuid id) {
+    /** A file or directory in a folder, as seen by a profile. */
+    private record Location(ProfileId profile, FullGuid folder, FullGuid id) {
     }
 
-    /** A name in the root directory or in the one of a user. */
+    /** A name in the root directory or in the one of a profile. */
     private record Named<T>(String name, T value) {
     }
 
     /**
      * What a path refers to.
      *
-     * @param user   {@code null} for the root directory
-     * @param folder {@code null} for the root directory and the one of a user
-     * @param entry  {@code null} if there is no folder
+     * @param profile {@code null} for the root directory
+     * @param folder  {@code null} for the root directory and the one of a profile
+     * @param entry   {@code null} if there is no folder
      */
-    private record Target(UserId user, SharedFolderSyncUnit folder, FolderEntry entry) {
+    private record Target(ProfileId profile, SharedFolderSyncUnit folder, FolderEntry entry) {
         Location location() {
-            return new Location(user, folder.id, entry.id());
+            return new Location(profile, folder.id, entry.id());
         }
     }
 
     /** Where something is going to be created. */
-    private record NewEntry(UserId user, SharedFolderSyncUnit folder, FolderEntry directory, String name) {
+    private record NewEntry(ProfileId profile, SharedFolderSyncUnit folder, FolderEntry directory, String name) {
         FolderEntry existing() {
             return folder.files.lookup(directory.id(), name);
         }
@@ -111,24 +111,24 @@ public final class FolderFileSystem implements VirtualFileSystem {
                 .orElseThrow(() -> error(Error.NOT_FOUND));
     }
 
-    private List<Named<UserId>> users() {
-        var labels = new LinkedHashMap<UserId, String>();
-        for (var user : device.localUsers()) {
-            String label = user.config().getUserLabel().replace('/', '_').replace('\0', '_').strip();
-            labels.put(user.id(), FolderListStore.isValidLabel(label) ? label : "user");
+    private List<Named<ProfileId>> profiles() {
+        var labels = new LinkedHashMap<ProfileId, String>();
+        for (var profile : device.localProfiles()) {
+            String label = profile.config().getProfileName().replace('/', '_').replace('\0', '_').strip();
+            labels.put(profile.id(), FolderListStore.isValidLabel(label) ? label : "profile");
         }
         return named(List.copyOf(labels.keySet()), labels::get);
     }
 
-    /** The folders of a user which are available on this device. */
-    private List<Named<SharedFolderSyncUnit>> folders(UserId user) {
-        var unit = device.findUserSyncUnit(user);
+    /** The folders of a profile which are available on this device. */
+    private List<Named<SharedFolderSyncUnit>> folders(ProfileId profile) {
+        var unit = device.findProfileSyncUnit(profile);
         if (unit == null)
             return List.of();
         var labels = new LinkedHashMap<SharedFolderSyncUnit, String>();
         for (var folder : unit.folders.list()) {
             var folderUnit = device.findFolder(folder.id());
-            if (folderUnit != null && folderUnit.canRead(user))
+            if (folderUnit != null && folderUnit.canRead(profile))
                 labels.put(folderUnit, folder.label());
         }
         return named(List.copyOf(labels.keySet()), labels::get);
@@ -146,10 +146,10 @@ public final class FolderFileSystem implements VirtualFileSystem {
     private Target resolve(List<String> names) {
         if (names.isEmpty())
             return new Target(null, null, null);
-        UserId user = find(users(), names.get(0));
+        ProfileId profile = find(profiles(), names.get(0));
         if (names.size() == 1)
-            return new Target(user, null, null);
-        var folder = find(folders(user), names.get(1));
+            return new Target(profile, null, null);
+        var folder = find(folders(profile), names.get(1));
         var entry = folder.files.get(FolderStore.ROOT);
         for (String name : names.subList(2, names.size())) {
             if (!entry.directory())
@@ -158,7 +158,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
             if (entry == null)
                 throw error(Error.NOT_FOUND);
         }
-        return new Target(user, folder, entry);
+        return new Target(profile, folder, entry);
     }
 
     /** A file or directory which can be changed, thus not the root of a folder. */
@@ -166,12 +166,12 @@ public final class FolderFileSystem implements VirtualFileSystem {
         var target = resolve(path);
         if (target.folder == null || target.entry.id().equals(FolderStore.ROOT))
             throw error(Error.ACCESS_DENIED);
-        checkCanWrite(target.user, target.folder);
+        checkCanWrite(target.profile, target.folder);
         return target;
     }
 
-    private static void checkCanWrite(UserId user, SharedFolderSyncUnit folder) {
-        if (!folder.canWrite(user))
+    private static void checkCanWrite(ProfileId profile, SharedFolderSyncUnit folder) {
+        if (!folder.canWrite(profile))
             throw error(Error.ACCESS_DENIED);
     }
 
@@ -184,13 +184,13 @@ public final class FolderFileSystem implements VirtualFileSystem {
             throw error(Error.ACCESS_DENIED);
         if (!parent.entry.directory())
             throw error(Error.NOT_A_DIRECTORY);
-        checkCanWrite(parent.user, parent.folder);
+        checkCanWrite(parent.profile, parent.folder);
         String name = names.get(names.size() - 1);
         if (name.getBytes(StandardCharsets.UTF_8).length > FileTree.MAX_NAME_BYTES)
             throw error(Error.NAME_TOO_LONG);
         if (!FileTree.isValidName(name))
             throw error(Error.INVALID);
-        return new NewEntry(parent.user, parent.folder, parent.entry, name);
+        return new NewEntry(parent.profile, parent.folder, parent.entry, name);
     }
 
     // ------------------------------------------------------------------
@@ -198,10 +198,10 @@ public final class FolderFileSystem implements VirtualFileSystem {
     // ------------------------------------------------------------------
 
     /** Remains the same while mounted, and when mounting again. */
-    private static long inode(UserId user, FullGuid folder, FullGuid entry) {
+    private static long inode(ProfileId profile, FullGuid folder, FullGuid entry) {
         var digest = DataPart.newDigest();
-        if (user != null)
-            digest.update(user.bytes());
+        if (profile != null)
+            digest.update(profile.bytes());
         for (var id : new FullGuid[] { folder, entry }) {
             if (id != null) {
                 digest.update(id.participantId().bytes());
@@ -219,9 +219,9 @@ public final class FolderFileSystem implements VirtualFileSystem {
 
     private Attributes attributes(Target target) {
         if (target.folder == null)
-            return new Attributes(inode(target.user, null, null), true, 0555, 0, 0, 0);
+            return new Attributes(inode(target.profile, null, null), true, 0555, 0, 0, 0);
         var entry = target.entry;
-        boolean writable = target.folder.canWrite(target.user);
+        boolean writable = target.folder.canWrite(target.profile);
         int mode = (writable ? 0644 : 0444)
                 | (entry.directory() || entry.executable() ? 0111 : 0);
         long size = entry.size();
@@ -234,7 +234,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
             size = open.change.size(size);
             modification = open.change.lastChangeNanos();
         }
-        return new Attributes(inode(target.user, target.folder.id, entry.id()), entry.directory(), mode, size,
+        return new Attributes(inode(target.profile, target.folder.id, entry.id()), entry.directory(), mode, size,
                 entry.creationNanos(), modification);
     }
 
@@ -242,8 +242,8 @@ public final class FolderFileSystem implements VirtualFileSystem {
      * The attributes of an entry, including changes of open files which have not
      * been recorded yet. Has to be called while holding the device lock.
      */
-    public Attributes attributes(UserId user, SharedFolderSyncUnit folder, FolderEntry entry) {
-        return attributes(new Target(user, folder, entry));
+    public Attributes attributes(ProfileId profile, SharedFolderSyncUnit folder, FolderEntry entry) {
+        return attributes(new Target(profile, folder, entry));
     }
 
     @Override
@@ -255,7 +255,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
             var entry = folder == null ? null : folder.files.get(location.id);
             if (entry == null)
                 throw error(Error.STALE);
-            return attributes(new Target(location.user, folder, entry));
+            return attributes(new Target(location.profile, folder, entry));
         });
     }
 
@@ -289,17 +289,18 @@ public final class FolderFileSystem implements VirtualFileSystem {
             if (!target.entry.directory())
                 throw error(Error.NOT_A_DIRECTORY);
             for (var entry : target.folder.files.list(target.entry.id(), after, PAGE_SIZE))
-                result.add(new Named<>(entry.name(), new Listed(inode(target.user, target.folder.id, entry.id()),
+                result.add(new Named<>(entry.name(), new Listed(inode(target.profile, target.folder.id, entry.id()),
                         entry.directory(), entry.index())));
             return result;
         }
-        if (target.user != null)
-            for (var folder : folders(target.user))
-                result.add(new Named<>(folder.name, new Listed(inode(target.user, folder.value.id, FolderStore.ROOT),
+        if (target.profile != null)
+            for (var folder : folders(target.profile))
+                result.add(new Named<>(folder.name, new Listed(inode(target.profile, folder.value.id, FolderStore.ROOT),
                         true, result.size())));
         else
-            for (var user : users())
-                result.add(new Named<>(user.name, new Listed(inode(user.value, null, null), true, result.size())));
+            for (var profile : profiles())
+                result.add(new Named<>(profile.name, new Listed(inode(profile.value, null, null), true,
+                        result.size())));
         return result.subList((int) Math.min(after + 1, result.size()), result.size());
     }
 
@@ -309,7 +310,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
             var target = resolveNew(path);
             if (target.existing() != null)
                 throw error(Error.EXISTS);
-            target.folder.files.createDirectory(target.user, target.directory.id(), target.name);
+            target.folder.files.createDirectory(target.profile, target.directory.id(), target.name);
         });
     }
 
@@ -320,7 +321,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
             if (!target.entry.directory())
                 throw error(Error.NOT_A_DIRECTORY);
             checkEmpty(target.folder, target.entry);
-            target.folder.files.delete(target.user, target.entry.id());
+            target.folder.files.delete(target.profile, target.entry.id());
         });
     }
 
@@ -335,7 +336,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
             var target = resolveChangeable(path);
             if (target.entry.directory())
                 throw error(Error.IS_A_DIRECTORY);
-            target.folder.files.delete(target.user, target.entry.id());
+            target.folder.files.delete(target.profile, target.entry.id());
         });
     }
 
@@ -348,7 +349,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         var replaced = device.modify(() -> {
             var source = resolveChangeable(from);
             var target = resolveNew(to);
-            if (!target.folder.id.equals(source.folder.id) || !target.user.equals(source.user))
+            if (!target.folder.id.equals(source.folder.id) || !target.profile.equals(source.profile))
                 throw error(Error.OTHER_FILE_SYSTEM); // the application copies the files
             var files = source.folder.files;
             var existing = target.existing();
@@ -365,14 +366,14 @@ public final class FolderFileSystem implements VirtualFileSystem {
                 if (!source.entry.directory())
                     throw error(Error.IS_A_DIRECTORY);
                 checkEmpty(source.folder, existing);
-                files.delete(source.user, existing.id());
+                files.delete(source.profile, existing.id());
             } else if (existing != null) {
                 if (source.entry.directory())
                     throw error(Error.NOT_A_DIRECTORY);
-                files.replace(source.user, existing.id(), source.entry.id());
-                return new Target(source.user, source.folder, existing).location();
+                files.replace(source.profile, existing.id(), source.entry.id());
+                return new Target(source.profile, source.folder, existing).location();
             }
-            files.move(source.user, source.entry.id(), target.directory.id(), target.name);
+            files.move(source.profile, source.entry.id(), target.directory.id(), target.name);
             return null;
         });
         if (open != null)
@@ -409,7 +410,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         device.modify(() -> {
             var target = resolveChangeable(path);
             if (!target.entry.directory() && target.entry.executable() != executable)
-                target.folder.files.modify(target.user, target.entry.id(), null, executable);
+                target.folder.files.modify(target.profile, target.entry.id(), null, executable);
         });
     }
 
@@ -421,7 +422,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
         device.modify(() -> {
             var target = resolveChangeable(path);
             if (target.entry.modificationNanos() != nanos)
-                target.folder.files.modify(target.user, target.entry.id(), nanos, null);
+                target.folder.files.modify(target.profile, target.entry.id(), nanos, null);
         });
     }
 
@@ -435,7 +436,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
     // Open files
     // ------------------------------------------------------------------
 
-    /** A file which has been opened at least once by a user. */
+    /** A file which has been opened at least once by a profile. */
     private static final class OpenFile {
         /** Changes if the file replaces another one. */
         volatile Location location;
@@ -507,17 +508,17 @@ public final class FolderFileSystem implements VirtualFileSystem {
      * Like {@link #open(String, boolean, boolean)}, identifying the file by its id
      * instead of its path.
      */
-    public long open(UserId user, FullGuid folder, FullGuid file, boolean write, boolean truncate) {
+    public long open(ProfileId profile, FullGuid folder, FullGuid file, boolean write, boolean truncate) {
         long handle = device.read(() -> {
             var unit = device.findFolder(folder);
-            var entry = unit == null || !unit.canRead(user) ? null : unit.files.get(file);
+            var entry = unit == null || !unit.canRead(profile) ? null : unit.files.get(file);
             if (entry == null)
                 throw error(Error.NOT_FOUND);
             if (entry.directory())
                 throw error(Error.IS_A_DIRECTORY);
             if (write)
-                checkCanWrite(user, unit);
-            return addHandle(new Target(user, unit, entry), entry.name(), write);
+                checkCanWrite(profile, unit);
+            return addHandle(new Target(profile, unit, entry), entry.name(), write);
         });
         if (truncate)
             truncate(handle, 0);
@@ -536,9 +537,9 @@ public final class FolderFileSystem implements VirtualFileSystem {
             var files = target.folder.files;
             if (target.existing() != null)
                 throw error(Error.EXISTS);
-            var id = files.createFile(target.user, target.directory.id(), target.name, (mode & EXECUTABLE_BIT) != 0,
+            var id = files.createFile(target.profile, target.directory.id(), target.name, (mode & EXECUTABLE_BIT) != 0,
                     null, null, null);
-            return addHandle(new Target(target.user, target.folder, files.get(id)), path, true);
+            return addHandle(new Target(target.profile, target.folder, files.get(id)), path, true);
         });
     }
 
@@ -617,7 +618,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
                 return;
             open.shownModification = open.change.lastChangeNanos();
             try {
-                open.change.record(open.location.user, open.location.id);
+                open.change.record(open.location.profile, open.location.id);
             } catch (NoSuchElementException e) {
                 // Deleted by another device, or the folder has been removed. Deleting wins
                 open.change.discard();

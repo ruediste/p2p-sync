@@ -13,26 +13,26 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.ruediste.p2psync.device.DeviceState.LocalUser;
+import com.github.ruediste.p2psync.device.DeviceState.LocalProfile;
 import com.github.ruediste.p2psync.folder.FolderService;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
 import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.DraftService;
 import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageReceptionService;
 import com.github.ruediste.p2psync.message.MessageService;
 import com.github.ruediste.p2psync.message.PartialMessageService;
-import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto;
-import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationsProto;
+import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
+import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationsProto;
 import com.github.ruediste.p2psync.proto.Device.FolderSettingsProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.SaveArgs;
-import com.github.ruediste.p2psync.user.DeviceUserConfigs;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
@@ -59,10 +59,10 @@ public class Device implements AutoCloseable {
     public final Event<Throwable> blocked = new Event<>();
 
     /**
-     * Triggered after a user was imported, on the importing thread without holding
+     * Triggered after a profile was imported, on the importing thread without holding
      * the device lock. The listeners must not block.
      */
-    public final Event<UserId> userImported = new Event<>();
+    public final Event<ProfileId> profileImported = new Event<>();
 
     /** See {@link #name()}. */
     private String name;
@@ -73,14 +73,14 @@ public class Device implements AutoCloseable {
     private volatile Throwable blockedBy;
 
     final PartialMessageService partialMessages = new PartialMessageService(this);
-    /** Receiving messages for the users. */
+    /** Receiving messages for the profiles. */
     public final MessageReceptionService messageReception = new MessageReceptionService(this, partialMessages);
-    /** Writing the drafts of the users. */
+    /** Writing the drafts of the profiles. */
     public final DraftService drafts = new DraftService(this, partialMessages);
-    /** Sending the messages of the users. */
+    /** Sending the messages of the profiles. */
     public final MessageService messages = new MessageService(this, partialMessages, messageReception);
 
-    /** Managing the shared folders of the users. */
+    /** Managing the shared folders of the profiles. */
     public final FolderService folders = new FolderService(this);
     /**
      * Triggered at the beginning of {@link #close()}, without holding the device
@@ -151,9 +151,9 @@ public class Device implements AutoCloseable {
         }
     }
 
-    /** The users of this device, in storage order. */
-    public synchronized List<LocalUser> localUsers() {
-        return deviceState.localUsers();
+    /** The profiles of this device, in storage order. */
+    public synchronized List<LocalProfile> localProfiles() {
+        return deviceState.localProfiles();
     }
 
     /** The file containing all data of this device. */
@@ -161,134 +161,135 @@ public class Device implements AutoCloseable {
         return databaseFile;
     }
 
-    /** The user configurations of this device, in storage order. */
-    public synchronized List<DeviceUserConfigurationProto> userConfigurations() {
-        return deviceState.deviceUserConfigurations.getConfigsList();
+    /** The profile configurations of this device, in storage order. */
+    public synchronized List<DeviceProfileConfigurationProto> profileConfigurations() {
+        return deviceState.deviceProfileConfigurations.getConfigsList();
     }
 
     /**
-     * Creates a new user with a newly generated key pair and saves the device.
+     * Creates a new profile with a newly generated access key and saves the device.
      *
-     * @return the id of the new user
+     * @return the id of the new profile
      */
-    public synchronized UserId createUser(String label) {
-        Objects.requireNonNull(label, "label");
-        var config = DeviceUserConfigs.generate(label);
-        var userId = DeviceUserConfigs.userId(config);
+    public synchronized ProfileId createProfile(String name) {
+        Objects.requireNonNull(name, "name");
+        var config = DeviceProfileConfigs.generate(name);
+        var profileId = DeviceProfileConfigs.profileId(config);
         return modifySilently(() -> {
-            addUserSyncUnit(userId, config, false);
-            updateUserConfigurations(deviceState.deviceUserConfigurations.toBuilder().addConfigs(config).build());
-            return userId;
+            addProfileSyncUnit(profileId, config, false);
+            updateProfileConfigurations(deviceState.deviceProfileConfigurations.toBuilder().addConfigs(config).build());
+            return profileId;
         });
     }
 
     /**
-     * Sets the label of the user with the given id and saves the device.
+     * Sets the name of the profile with the given id and saves the device.
      *
-     * @throws IllegalArgumentException if this device has no such user
+     * @throws IllegalArgumentException if this device has no such profile
      */
-    public synchronized void setUserLabel(UserId userId, String label) {
-        Objects.requireNonNull(label, "label");
+    public synchronized void setProfileName(ProfileId profileId, String name) {
+        Objects.requireNonNull(name, "name");
         modifySilently(() -> {
-            int index = userIndex(userId);
-            var configs = deviceState.deviceUserConfigurations.toBuilder();
-            configs.setConfigs(index, configs.getConfigs(index).toBuilder().setUserLabel(label));
-            updateUserConfigurations(configs.build());
+            int index = profileIndex(profileId);
+            var configs = deviceState.deviceProfileConfigurations.toBuilder();
+            configs.setConfigs(index, configs.getConfigs(index).toBuilder().setProfileName(name));
+            updateProfileConfigurations(configs.build());
             return null;
         });
     }
 
     /**
-     * Removes the user with the given id, including its key pair and its USER
-     * sync unit, and saves the device. Unless the key pair was exported, the user
+     * Removes the profile with the given id, including its access key and its PROFILE
+     * sync unit, and saves the device. Unless the access key was exported, the profile
      * identity is lost.
      *
-     * @throws IllegalArgumentException if this device has no such user
+     * @throws IllegalArgumentException if this device has no such profile
      */
-    public synchronized void removeUser(UserId userId) {
+    public synchronized void removeProfile(ProfileId profileId) {
         modifySilently(() -> {
-            removeUserData(userId);
+            removeProfileData(profileId);
             return null;
         });
     }
 
     /**
-     * Like {@link #removeUser}, but has to be called within
-     * {@link #modify(Supplier)}. The folders no other user takes part in are
+     * Like {@link #removeProfile}, but has to be called within
+     * {@link #modify(Supplier)}. The folders no other profile takes part in are
      * removed
      * too.
      */
-    public void removeUserData(UserId userId) {
-        int index = userIndex(userId);
-        allFolders().filter(unit -> folderLocalUsers(unit.id).equals(Set.of(userId))).map(unit -> unit.id)
+    public void removeProfileData(ProfileId profileId) {
+        int index = profileIndex(profileId);
+        allFolders().filter(unit -> folderLocalProfiles(unit.id).equals(Set.of(profileId))).map(unit -> unit.id)
                 .toList().forEach(this::removeFolderUnit);
-        var syncUnitId = UserSyncUnit.syncUnitId(userId);
+        var syncUnitId = ProfileSyncUnit.syncUnitId(profileId);
         if (deviceState.syncUnits.remove(syncUnitId) != null)
             deviceState.removedSyncUnits.add(syncUnitId);
-        updateUserConfigurations(deviceState.deviceUserConfigurations.toBuilder().removeConfigs(index).build());
+        updateProfileConfigurations(deviceState.deviceProfileConfigurations.toBuilder().removeConfigs(index).build());
     }
 
     /**
-     * Marks a user as being removed, see {@link FolderService#startRemovingUser}.
+     * Marks a profile as being removed, see {@link FolderService#startRemovingProfile}.
      * Has to be called within {@link #modify(Supplier)}.
      *
-     * @param onlyCopy whether no other device has the data of the user
+     * @param onlyCopy whether no other device has the data of the profile
      */
-    public void markUserRemoving(UserId userId, boolean onlyCopy) {
-        int index = userIndex(userId);
-        var configs = deviceState.deviceUserConfigurations.toBuilder();
+    public void markProfileRemoving(ProfileId profileId, boolean onlyCopy) {
+        int index = profileIndex(profileId);
+        var configs = deviceState.deviceProfileConfigurations.toBuilder();
         configs.getConfigsBuilder(index).setRemoving(true).setOnlyCopy(onlyCopy);
-        updateUserConfigurations(configs.build());
+        updateProfileConfigurations(configs.build());
     }
 
-    /** Reverts {@link #markUserRemoving}. */
-    public void cancelUserRemoving(UserId userId) {
-        int index = userIndex(userId);
-        var configs = deviceState.deviceUserConfigurations.toBuilder();
+    /** Reverts {@link #markProfileRemoving}. */
+    public void cancelProfileRemoving(ProfileId profileId) {
+        int index = profileIndex(profileId);
+        var configs = deviceState.deviceProfileConfigurations.toBuilder();
         configs.getConfigsBuilder(index).clearRemoving().clearOnlyCopy();
-        updateUserConfigurations(configs.build());
+        updateProfileConfigurations(configs.build());
     }
 
     /**
-     * Exports the key pair and label of the user with the given id. The result
+     * Exports the access key and name of the profile with the given id. The result
      * contains the unencrypted private key and can be passed to
-     * {@link #importUserKeyPair(byte[])} on another device.
+     * {@link #importAccessKey(byte[])} on another device.
      *
-     * @throws IllegalArgumentException if this device has no such user
+     * @throws IllegalArgumentException if this device has no such profile
      */
-    public synchronized byte[] exportUserKeyPair(UserId userId) {
+    public synchronized byte[] exportAccessKey(ProfileId profileId) {
         checkNotBlocked();
-        return DeviceUserConfigs.serialize(deviceState.deviceUserConfigurations.getConfigs(userIndex(userId)));
+        return DeviceProfileConfigs.serialize(deviceState.deviceProfileConfigurations.getConfigs(
+                profileIndex(profileId)));
     }
 
     /**
-     * Imports a key pair exported by {@link #exportUserKeyPair(UserId)} as a new
-     * user of this device and saves the device.
+     * Imports an access key exported by {@link #exportAccessKey(ProfileId)} as a new
+     * profile of this device and saves the device.
      *
      * <p>
-     * The user's USER sync unit already exists on the devices hosting the user. This
+     * The profile's PROFILE sync unit already exists on the devices hosting the profile. This
      * device joins it by retrieving a snapshot and the later operations from one of
      * them as soon as the network is running and such a device is available, see
      * {@code doc/core-concepts.md}. Until this has been completed,
-     * {@link #hasUserSyncUnit(UserId)} is false and the user's data, such as the
+     * {@link #hasProfileSyncUnit(ProfileId)} is false and the profile's data, such as the
      * contacts, is not available. Must not be called while holding the device lock.
      *
-     * @return the id of the imported user
-     * @throws IllegalArgumentException if the data is invalid or the user already
+     * @return the id of the imported profile
+     * @throws IllegalArgumentException if the data is invalid or the profile already
      *                                  exists on this device
      */
-    public UserId importUserKeyPair(byte[] data) {
-        var config = DeviceUserConfigs.parse(data);
-        var userId = DeviceUserConfigs.userId(config);
+    public ProfileId importAccessKey(byte[] data) {
+        var config = DeviceProfileConfigs.parse(data);
+        var profileId = DeviceProfileConfigs.profileId(config);
         modifySilently(() -> {
-            if (findUserIndex(userId) >= 0)
-                throw new IllegalArgumentException("User " + userId + " already exists on this device");
-            addUserSyncUnit(userId, config, true);
-            updateUserConfigurations(deviceState.deviceUserConfigurations.toBuilder().addConfigs(config).build());
+            if (findProfileIndex(profileId) >= 0)
+                throw new IllegalArgumentException("Profile " + profileId + " already exists on this device");
+            addProfileSyncUnit(profileId, config, true);
+            updateProfileConfigurations(deviceState.deviceProfileConfigurations.toBuilder().addConfigs(config).build());
             return null;
         });
-        userImported.trigger(userId);
-        return userId;
+        profileImported.trigger(profileId);
+        return profileId;
     }
 
     /**
@@ -315,7 +316,7 @@ public class Device implements AutoCloseable {
 
     /**
      * Runs a read access to the device state, such as a sync unit obtained by
-     * {@link #userSyncUnit(UserId)}, while holding the device lock.
+     * {@link #profileSyncUnit(ProfileId)}, while holding the device lock.
      */
     public synchronized <T> T read(Supplier<T> reader) {
         checkOpen();
@@ -324,7 +325,7 @@ public class Device implements AutoCloseable {
 
     /**
      * Runs a modification of the device state, such as changing a sync unit
-     * obtained by {@link #userSyncUnit(UserId)}, while holding the device lock, and
+     * obtained by {@link #profileSyncUnit(ProfileId)}, while holding the device lock, and
      * saves the device if the modification completes normally.
      *
      * <p>
@@ -417,30 +418,30 @@ public class Device implements AutoCloseable {
     }
 
     // ------------------------------------------------------------------
-    // Hosted users
+    // Hosted profiles
     // ------------------------------------------------------------------
 
     /**
-     * The private keys of those of the given users which are hosted by this device,
-     * even if their USER sync unit is not available yet.
+     * The access keys of those of the given profiles which are hosted by this device,
+     * even if their PROFILE sync unit is not available yet.
      */
-    public synchronized List<PrivKey> hostedUserKeys(Collection<UserId> userIds) {
+    public synchronized List<PrivKey> hostedAccessKeys(Collection<ProfileId> profileIds) {
         checkNotBlocked();
-        return userIds.stream().filter(userId -> findUserIndex(userId) >= 0)
-                .map(userId -> deviceState.userKey(userId)).toList();
+        return profileIds.stream().filter(profileId -> findProfileIndex(profileId) >= 0)
+                .map(profileId -> deviceState.accessKey(profileId)).toList();
     }
 
     /**
-     * The USER sync units which are available on this device, thus neither being
+     * The PROFILE sync units which are available on this device, thus neither being
      * joined nor left.
      */
-    public Stream<UserSyncUnit> userSyncUnits() {
-        return allUserSyncUnits().filter(Device::isAvailable);
+    public Stream<ProfileSyncUnit> profileSyncUnits() {
+        return allProfileSyncUnits().filter(Device::isAvailable);
     }
 
-    private Stream<UserSyncUnit> allUserSyncUnits() {
+    private Stream<ProfileSyncUnit> allProfileSyncUnits() {
         return deviceState.syncUnits.values().stream()
-                .filter(UserSyncUnit.class::isInstance).map(UserSyncUnit.class::cast);
+                .filter(ProfileSyncUnit.class::isInstance).map(ProfileSyncUnit.class::cast);
     }
 
     /**
@@ -468,12 +469,12 @@ public class Device implements AutoCloseable {
     }
 
     /**
-     * The USER sync unit of a user, or {@code null} if it is not available on this
-     * device, also while it is being joined. Much faster than searching the user
-     * configurations, which derives the user ids from the private keys.
+     * The PROFILE sync unit of a profile, or {@code null} if it is not available on this
+     * device, also while it is being joined. Much faster than searching the profile
+     * configurations, which derives the profile ids from the private keys.
      */
-    public UserSyncUnit findUserSyncUnit(UserId userId) {
-        UserSyncUnit unit = findAnyUserSyncUnit(userId);
+    public ProfileSyncUnit findProfileSyncUnit(ProfileId profileId) {
+        ProfileSyncUnit unit = findAnyProfileSyncUnit(profileId);
         return unit == null || !isAvailable(unit) ? null : unit;
     }
 
@@ -482,11 +483,11 @@ public class Device implements AutoCloseable {
     }
 
     /**
-     * Like {@link #findUserSyncUnit(UserId)}, but also returns a unit which is
+     * Like {@link #findProfileSyncUnit(ProfileId)}, but also returns a unit which is
      * being joined, or which this device has left. Only used to synchronize it.
      */
-    public UserSyncUnit findAnyUserSyncUnit(UserId userId) {
-        return (UserSyncUnit) deviceState.syncUnits.get(UserSyncUnit.syncUnitId(userId));
+    public ProfileSyncUnit findAnyProfileSyncUnit(ProfileId profileId) {
+        return (ProfileSyncUnit) deviceState.syncUnits.get(ProfileSyncUnit.syncUnitId(profileId));
     }
 
     // ------------------------------------------------------------------
@@ -495,17 +496,17 @@ public class Device implements AutoCloseable {
 
     /** Which folders are downloaded. */
     public FolderSettingsProto folderSettings() {
-        return deviceState.deviceUserConfigurations.getFolders();
+        return deviceState.deviceProfileConfigurations.getFolders();
     }
 
     /** Has to be called within {@link #modify(Supplier)}. */
     public void setFolderSettings(FolderSettingsProto settings) {
-        updateUserConfigurations(deviceState.deviceUserConfigurations.toBuilder().setFolders(settings).build());
+        updateProfileConfigurations(deviceState.deviceProfileConfigurations.toBuilder().setFolders(settings).build());
     }
 
-    /** The users of this device who have the folder in their list. */
-    public Set<UserId> folderLocalUsers(FullGuid id) {
-        return deviceState.folderUsers.localUsers(id);
+    /** The profiles of this device which have the folder in their list. */
+    public Set<ProfileId> folderLocalProfiles(FullGuid id) {
+        return deviceState.folderProfiles.localProfiles(id);
     }
 
     /**
@@ -529,10 +530,10 @@ public class Device implements AutoCloseable {
     /**
      * Creates the sync unit of a new folder. Has to be called within
      * {@link #modify(Supplier)}, which also has to add it to the folders of the
-     * user.
+     * profile.
      */
-    public SharedFolderSyncUnit createFolder(UserId creator) {
-        checkUserExists(creator);
+    public SharedFolderSyncUnit createFolder(ProfileId creator) {
+        checkProfileExists(creator);
         return addFolder(SharedFolderSyncUnit.newId(creator), false);
     }
 
@@ -568,7 +569,7 @@ public class Device implements AutoCloseable {
     }
 
     private SharedFolderSyncUnit addFolder(FullGuid id, boolean joining) {
-        var unit = SharedFolderSyncUnit.create(storage, id, deviceState.folderUsers, joining, name);
+        var unit = SharedFolderSyncUnit.create(storage, id, deviceState.folderProfiles, joining, name);
         deviceState.removedSyncUnits.remove(id);
         deviceState.syncUnits.put(id, unit);
         return unit;
@@ -630,68 +631,68 @@ public class Device implements AutoCloseable {
     }
 
     /**
-     * Whether the USER sync unit of the given user is available on this device. It
-     * is available for a user created on this device, but not for an imported user
+     * Whether the PROFILE sync unit of the given profile is available on this device. It
+     * is available for a profile created on this device, but not for an imported profile
      * until the device has joined the sync unit.
      *
-     * @throws IllegalArgumentException if this device has no such user
+     * @throws IllegalArgumentException if this device has no such profile
      */
-    public synchronized boolean hasUserSyncUnit(UserId userId) {
-        if (findUserSyncUnit(userId) != null)
+    public synchronized boolean hasProfileSyncUnit(ProfileId profileId) {
+        if (findProfileSyncUnit(profileId) != null)
             return true;
-        checkUserExists(userId);
+        checkProfileExists(profileId);
         return false;
     }
 
     /**
-     * The USER sync unit of a user of this device. Access it within
+     * The PROFILE sync unit of a profile of this device. Access it within
      * {@link #read(Supplier)} or {@link #modify(Supplier)} only.
      *
-     * @throws IllegalArgumentException if this device has no such user
+     * @throws IllegalArgumentException if this device has no such profile
      * @throws IllegalStateException    if the sync unit is not available, see
-     *                                  {@link #hasUserSyncUnit(UserId)}
+     *                                  {@link #hasProfileSyncUnit(ProfileId)}
      */
-    public synchronized UserSyncUnit userSyncUnit(UserId userId) {
-        UserSyncUnit unit = findUserSyncUnit(userId);
+    public synchronized ProfileSyncUnit profileSyncUnit(ProfileId profileId) {
+        ProfileSyncUnit unit = findProfileSyncUnit(profileId);
         if (unit == null) {
-            checkUserExists(userId);
-            throw new IllegalStateException("The data of user " + userId
-                    + " is not available on this device yet: the device has not joined the user's sync unit");
+            checkProfileExists(profileId);
+            throw new IllegalStateException("The data of profile " + profileId
+                    + " is not available on this device yet: the device has not joined the profile's sync unit");
         }
         return unit;
     }
 
-    /** Creates the USER sync unit of a new user of this device. */
-    private void addUserSyncUnit(UserId userId, DeviceUserConfigurationProto config, boolean joining) {
-        var id = UserSyncUnit.syncUnitId(userId);
+    /** Creates the PROFILE sync unit of a new profile of this device. */
+    private void addProfileSyncUnit(ProfileId profileId, DeviceProfileConfigurationProto config, boolean joining) {
+        var id = ProfileSyncUnit.syncUnitId(profileId);
         deviceState.removedSyncUnits.remove(id);
-        deviceState.syncUnits.put(id, UserSyncUnit.create(storage, userId,
-                DeviceUserConfigs.privateKey(config.getKeyPair()), joining, name));
+        deviceState.syncUnits.put(id, ProfileSyncUnit.create(storage, profileId,
+                DeviceProfileConfigs.privateKey(config.getAccessKey()), joining, name));
     }
 
-    private void updateUserConfigurations(DeviceUserConfigurationsProto configs) {
-        deviceState.deviceUserConfigurations = configs;
-        deviceState.deviceUserConfigurationsChanged = true;
-        deviceState.localUsersChanged();
+    private void updateProfileConfigurations(DeviceProfileConfigurationsProto configs) {
+        deviceState.deviceProfileConfigurations = configs;
+        deviceState.deviceProfileConfigurationsChanged = true;
+        deviceState.localProfilesChanged();
     }
 
-    /** @throws IllegalArgumentException if this device has no such user */
-    private void checkUserExists(UserId userId) {
-        userIndex(userId);
+    /** @throws IllegalArgumentException if this device has no such profile */
+    private void checkProfileExists(ProfileId profileId) {
+        profileIndex(profileId);
     }
 
-    private int userIndex(UserId userId) {
-        int index = findUserIndex(userId);
+    private int profileIndex(ProfileId profileId) {
+        int index = findProfileIndex(profileId);
         if (index < 0)
-            throw new IllegalArgumentException("Unknown user " + userId);
+            throw new IllegalArgumentException("Unknown profile " + profileId);
         return index;
     }
 
-    private int findUserIndex(UserId userId) {
-        Objects.requireNonNull(userId, "userId");
-        var configs = deviceState.deviceUserConfigurations.getConfigsList();
+    private int findProfileIndex(ProfileId profileId) {
+        Objects.requireNonNull(profileId, "profileId");
+        var configs = deviceState.deviceProfileConfigurations.getConfigsList();
         for (int i = 0; i < configs.size(); i++) {
-            if (DeviceUserConfigs.userId(configs.get(i)).equals(userId))
+            if (DeviceProfileConfigs.profileId(configs.get(i)).equals(profileId))
                 return i;
         }
         return -1;

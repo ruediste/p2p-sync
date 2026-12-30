@@ -7,13 +7,13 @@ import java.util.function.Function;
 
 import com.github.ruediste.p2psync.device.MessageFraming;
 import com.github.ruediste.p2psync.device.TransferWatchdog;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
 import com.github.ruediste.p2psync.proto.Sync.SyncKeepAliveProto;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
 import com.github.ruediste.p2psync.util.AppThreads;
 import com.google.protobuf.MessageLite;
 import com.google.protobuf.Parser;
@@ -45,27 +45,27 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     /** Answers the requests of other devices. */
     interface Responder<Q, R> {
         /**
-         * @param provenUsers    challenges the requesting device to prove which of the
-         *                       users it hosts. If some have been proven before, only
+         * @param provenProfiles challenges the requesting device to prove which of the
+         *                       profiles it hosts. If some have been proven before, only
          *                       returns those.
          * @param responseSender sends a response to the requesting device
          */
-        void respond(Q request, Function<Set<UserId>, Set<UserId>> provenUsers, Consumer<R> responseSender);
+        void respond(Q request, Function<Set<ProfileId>, Set<ProfileId>> provenProfiles, Consumer<R> responseSender);
     }
 
     private final ProtocolDescriptor descriptor;
     private final Parser<Q> requestParser;
     private final Parser<R> responseParser;
     private final Responder<Q, R> responder;
-    private final UserProofProtocol userProofs;
+    private final ProfileProofProtocol profileProofs;
 
     UnitTransferProtocol(String protocol, Parser<Q> requestParser, Parser<R> responseParser,
-            Responder<Q, R> responder, UserProofProtocol userProofs) {
+            Responder<Q, R> responder, ProfileProofProtocol profileProofs) {
         descriptor = new ProtocolDescriptor(protocol);
         this.requestParser = requestParser;
         this.responseParser = responseParser;
         this.responder = responder;
-        this.userProofs = userProofs;
+        this.profileProofs = profileProofs;
     }
 
     @Override
@@ -85,16 +85,17 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     /**
      * Sends a request to the device at the other end of the connection.
      *
-     * @param users   who may access the requested sync unit
-     * @param handler processes the responses. The transfer ends when it returns.
+     * @param profiles those which may access the requested sync unit
+     * @param handler  processes the responses. The transfer ends when it returns.
      * @throws IllegalStateException if none of them has been proven on this
      *                               connection using
-     *                               {@link UserProofProtocol#hostedUsers}. Nothing
+     *                               {@link ProfileProofProtocol#hostedProfiles}. Nothing
      *                               is sent in this case.
      */
-    final <T> T request(Connection connection, Set<UserId> users, Q request, Function<ResponseReader<R>, T> handler) {
-        if (!userProofs.isAnyProven(connection, users))
-            throw new IllegalStateException("The peer has not proven that it hosts one of the users " + users);
+    final <T> T request(Connection connection,
+            Set<ProfileId> profiles, Q request, Function<ResponseReader<R>, T> handler) {
+        if (!profileProofs.isAnyProven(connection, profiles))
+            throw new IllegalStateException("The peer has not proven that it hosts one of the profiles " + profiles);
         // Closing the connection wakes this thread, whatever it is waiting for
         try (var watchdog = new TransferWatchdog(connection::close);
                 P2PStream stream = connection.muxerSession().createStream(this)) {
@@ -131,7 +132,7 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
         try (var watchdog = new TransferWatchdog(stream::close)) {
             var request = MessageFraming.read(stream.getIn(), requestParser);
             AppThreads.start("sync-keep-alive", () -> readKeepAlives(stream, watchdog));
-            responder.respond(request, users -> userProofs.proveInitiator(stream, users), response -> {
+            responder.respond(request, profiles -> profileProofs.proveInitiator(stream, profiles), response -> {
                 MessageFraming.write(stream.getOut(), response);
                 watchdog.progress();
             });

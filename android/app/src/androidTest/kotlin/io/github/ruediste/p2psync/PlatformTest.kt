@@ -74,17 +74,17 @@ class PlatformTest {
     @Test
     fun storageIsReopened() {
         val device = start("a")
-        val alice = device.createUser("Alice")
-        device.modifying { device.userSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Bob").build()) }
+        val alice = device.createProfile("Alice")
+        device.modifying { device.profileSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Bob").build()) }
         device.close()
         devices.clear()
         val reopened = start("a")
-        assertEquals(listOf("Bob"), reopened.reading { reopened.userSyncUnit(alice).contacts.list() }.map { it.displayName() })
+        assertEquals(listOf("Bob"), reopened.reading { reopened.profileSyncUnit(alice).contacts.list() }.map { it.displayName() })
     }
 
     /**
-     * Two devices of the same user find each other using mDNS in the Wi-Fi of the phone. Verifies
-     * that one joins the user of the other, and that later changes arrive. This includes the
+     * Two devices of the same profile find each other using mDNS in the Wi-Fi of the phone. Verifies
+     * that one joins the profile of the other, and that later changes arrive. This includes the
      * handshake with X25519 and ChaCha20-Poly1305.
      */
     @Test
@@ -96,16 +96,16 @@ class PlatformTest {
         try {
             val a = start("a")
             val b = start("b")
-            val alice = a.createUser("Alice")
-            a.modifying { a.userSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Bob").build()) }
-            b.importUserKeyPair(a.exportUserKeyPair(alice))
+            val alice = a.createProfile("Alice")
+            a.modifying { a.profileSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Bob").build()) }
+            b.importAccessKey(a.exportAccessKey(alice))
             a.startNetwork(NetworkConfig.localNetwork())
             b.startNetwork(NetworkConfig.localNetwork())
             waitFor("discovery", 40) { a.network().peers().isNotEmpty() && b.network().peers().isNotEmpty() }
-            waitFor("joining") { b.hasUserSyncUnit(alice) }
-            fun names(device: Device) = device.reading { device.userSyncUnit(alice).contacts.list() }.map { it.displayName() }
+            waitFor("joining") { b.hasProfileSyncUnit(alice) }
+            fun names(device: Device) = device.reading { device.profileSyncUnit(alice).contacts.list() }.map { it.displayName() }
             assertEquals(listOf("Bob"), names(b))
-            b.modifying { b.userSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Carol").build()) }
+            b.modifying { b.profileSyncUnit(alice).contacts.create(ContactProto.newBuilder().setFirstName("Carol").build()) }
             waitFor("change") { names(a).size == 2 }
         } finally {
             lock.release()

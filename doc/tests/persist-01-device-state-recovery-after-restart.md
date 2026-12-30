@@ -8,13 +8,13 @@
 
 ## Test Case Description
 
-Verify that configured users, the device peer identity, and file contents are
+Verify that configured profiles, the device peer identity, and file contents are
 restored from `device.db` after a clean restart.
 
 ## Prerequisites
 
 - Common prerequisites from [README.md](README.md) are met.
-- Device A is running with user `alice`.
+- Device A is running with profile `alice`.
 - A folder `Documents` has been created and mounted, see the
   [two-device setup](README.md#two-device-setup). `$FA/persist.txt` exists with content
   `Persistence Test`.
@@ -34,7 +34,7 @@ restored from `device.db` after a clean restart.
 
 3. Start Device A again with the same `device.db` path and the same `--drive` port.
 
-4. Inspect the user list and file content:
+4. Inspect the profile list and file content:
 
    ```bash
    curl -s http://127.0.0.1:9222/state
@@ -43,9 +43,9 @@ restored from `device.db` after a clean restart.
 
 ## Expected Result
 
-- User `alice` is still configured on Device A.
+- Profile `alice` is still configured on Device A.
 - The device peer ID is unchanged.
 - The folders are mounted again, and `persist.txt` contains `Persistence Test`.
-- No corruption error, missing-user error, or storage-open error is reported.
+- No corruption error, missing-profile error, or storage-open error is reported.
 - A subsequent `StorageCheckMain` run would report a structurally valid file
   (covered separately by PERSIST-02).

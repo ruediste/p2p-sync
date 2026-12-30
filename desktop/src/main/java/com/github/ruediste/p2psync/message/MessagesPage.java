@@ -56,18 +56,18 @@ import com.github.ruediste.p2psync.folder.FolderInvite;
 import com.github.ruediste.p2psync.folder.FolderStore;
 import com.github.ruediste.p2psync.folder.ReplaceCopyDialog;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
+import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
-import com.github.ruediste.p2psync.user.UserActions;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
- * The direct messages of the current user: the inbox, the drafts, the outbox
+ * The direct messages of the current profile: the inbox, the drafts, the outbox
  * with the messages waiting for delivery, and the sent messages. The messages
  * are listed on the left; the right shows the selected message or the form for
  * writing one. The form edits a draft, which is saved when leaving the form,
@@ -118,9 +118,9 @@ public final class MessagesPage extends Page {
      *                    recipient
      * @param message     {@code null} for a draft
      */
-    private record Row(MessageKey key, UserId counterpart, String snippet, long timeMillis, boolean unread,
+    private record Row(MessageKey key, ProfileId counterpart, String snippet, long timeMillis, boolean unread,
             String status, Message message) {
-        Row(Message message, UserId counterpart, long timeMillis, boolean unread, String status) {
+        Row(Message message, ProfileId counterpart, long timeMillis, boolean unread, String status) {
             this(message.key(), counterpart, MessagesPage.snippet(message.textPreview(), message.attachments()),
                     timeMillis, unread, status, message);
         }
@@ -131,7 +131,7 @@ public final class MessagesPage extends Page {
     }
 
     /** A recipient offered in the compose form. */
-    private record Recipient(UserId userId, String label) {
+    private record Recipient(ProfileId profileId, String label) {
         @Override
         public String toString() {
             return label;
@@ -139,24 +139,24 @@ public final class MessagesPage extends Page {
     }
 
     /**
-     * The content of a form which could not be saved when another user was
+     * The content of a form which could not be saved when another profile was
      * selected.
      *
      * @param to        as entered
      * @param savedText see {@link MessagesPage#savedText}, also for the following
      */
-    private record UnsavedForm(FullGuid draftId, Object to, String text, String savedText, UserId savedRecipient,
+    private record UnsavedForm(FullGuid draftId, Object to, String text, String savedText, ProfileId savedRecipient,
             long savedChangedAt) {
     }
 
-    private final UserActions actions;
+    private final ProfileActions actions;
     /** Called with the number of unread messages when it might have changed. */
     private final Consumer<Integer> unreadChanged;
 
     private final JLabel owner = Theme.subheading("");
     private final JButton newMessage = Theme.secondaryButton("New message");
-    private final JLabel unavailable = Theme.muted("<html><div>The messages of this user are not available on "
-            + "this device yet. They are downloaded once another device hosting the user is running and can be "
+    private final JLabel unavailable = Theme.muted("<html><div>The messages of this profile are not available on "
+            + "this device yet. They are downloaded once another device hosting the profile is running and can be "
             + "reached, and appear when this has been completed.</div></html>");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
 
@@ -165,13 +165,13 @@ public final class MessagesPage extends Page {
     private final JList<Row> list = new JList<>(listModel);
     private final JButton newer = Theme.ghostButton("Newer");
     private final JButton older = Theme.ghostButton("Older");
-    private final JPanel pageButtons = UserActions.row(newer, older);
+    private final JPanel pageButtons = ProfileActions.row(newer, older);
     private final JLabel emptyList = Theme.muted("");
 
     private final CardLayout detailLayout = new CardLayout();
     private final JPanel detail = new JPanel(detailLayout);
     private final JLabel messageHeading = Theme.subheading("");
-    private final JLabel messageUserId = Theme.mono("");
+    private final JLabel messageProfileId = Theme.mono("");
     private final JLabel messageStatus = Theme.muted("");
     private final JTextArea messageText = Theme.textArea(9, 10);
     private final JPanel messageAttachments = Theme.column();
@@ -195,10 +195,10 @@ public final class MessagesPage extends Page {
      * changed since.
      */
     private String savedText = "";
-    private UserId savedRecipient;
+    private ProfileId savedRecipient;
     private long savedChangedAt;
-    /** Shown again when the user is selected again. */
-    private final Map<UserId, UnsavedForm> unsavedForms = new HashMap<>();
+    /** Shown again when the profile is selected again. */
+    private final Map<ProfileId, UnsavedForm> unsavedForms = new HashMap<>();
     /**
      * Set while files are copied or the draft is sent. The form cannot be changed
      * in the meantime.
@@ -220,14 +220,14 @@ public final class MessagesPage extends Page {
      * another page.
      */
     private Row selected;
-    private UserId shownUser;
-    /** Display names of the linked contacts of the shown user. */
-    private Map<UserId, String> names = Map.of();
+    private ProfileId shownProfile;
+    /** Display names of the linked contacts of the shown profile. */
+    private Map<ProfileId, String> names = Map.of();
     /** Set while the list is rebuilt, to ignore the resulting selection events. */
     private boolean refreshing;
 
-    public MessagesPage(UserActions actions, Consumer<Integer> unreadChanged) {
-        super(NAME, "Messages", "Direct messages of the current user. A message waits in the outbox until a device "
+    public MessagesPage(ProfileActions actions, Consumer<Integer> unreadChanged) {
+        super(NAME, "Messages", "Direct messages of the current profile. A message waits in the outbox until a device "
                 + "of the recipient has been reached.");
         this.actions = actions;
         this.unreadChanged = unreadChanged;
@@ -310,7 +310,7 @@ public final class MessagesPage extends Page {
         emptyList.setBorder(new EmptyBorder(12, 12, 12, 12));
 
         JPanel top = Theme.column();
-        top.add(left(UserActions.row(folderButtons.values().toArray(new JButton[0]))));
+        top.add(left(ProfileActions.row(folderButtons.values().toArray(new JButton[0]))));
         top.add(left(pageButtons));
         top.add(left(emptyList));
         JPanel master = new JPanel(new BorderLayout(0, 8));
@@ -337,8 +337,8 @@ public final class MessagesPage extends Page {
         messageHeading.putClientProperty("html.disable", true);
         message.add(messageHeading);
         message.add(Box.createVerticalStrut(4));
-        messageUserId.setName("messageUserId");
-        message.add(messageUserId);
+        messageProfileId.setName("messageProfileId");
+        message.add(messageProfileId);
         message.add(Box.createVerticalStrut(4));
         messageStatus.setName("messageStatus");
         message.add(messageStatus);
@@ -356,7 +356,7 @@ public final class MessagesPage extends Page {
         });
         delete.setName("deleteMessage");
         delete.addActionListener(event -> deleteSelected());
-        message.add(UserActions.row(reply, delete));
+        message.add(ProfileActions.row(reply, delete));
         detail.add(message, CARD_MESSAGE);
 
         Theme.RoundedPanel compose = Theme.card();
@@ -370,7 +370,7 @@ public final class MessagesPage extends Page {
         recipient.setName("messageRecipient");
         recipient.setEditable(true);
         recipient.setFont(Theme.BODY);
-        compose.add(Theme.formField("To (a contact with a user ID, or a user ID)", recipient));
+        compose.add(Theme.formField("To (a contact with a profile ID, or a profile ID)", recipient));
         compose.add(Box.createVerticalStrut(8));
         composeText.setName("composeText");
         compose.add(Theme.formField("Message", Theme.scroll(composeText)));
@@ -379,13 +379,13 @@ public final class MessagesPage extends Page {
         compose.add(left(composeAttachments));
         attachFiles.setName("attachFiles");
         attachFiles.addActionListener(event -> attachFiles());
-        compose.add(UserActions.row(attachFiles));
+        compose.add(ProfileActions.row(attachFiles));
         compose.add(Box.createVerticalStrut(12));
         send.setName("sendMessage");
         send.addActionListener(event -> send());
         deleteDraft.setName("deleteDraft");
         deleteDraft.addActionListener(event -> deleteDraft());
-        compose.add(UserActions.row(send, deleteDraft));
+        compose.add(ProfileActions.row(send, deleteDraft));
         detail.add(compose, CARD_COMPOSE);
         return detail;
     }
@@ -394,25 +394,25 @@ public final class MessagesPage extends Page {
     public void refresh() {
         if (actions.device.blockedBy() != null)
             return; // keep the content of the form visible
-        var config = actions.currentUserConfiguration();
-        owner.setText(config == null ? "No current user"
-                : "<html>Messages of " + Theme.escape(UserActions.displayName(config)) + "</html>");
-        UserId user = actions.currentUser();
-        boolean available = config != null && actions.device.hasUserSyncUnit(user);
+        var config = actions.currentProfileConfiguration();
+        owner.setText(config == null ? "No current profile"
+                : "<html>Messages of " + Theme.escape(ProfileActions.displayName(config)) + "</html>");
+        ProfileId profile = actions.currentProfile();
+        boolean available = config != null && actions.device.hasProfileSyncUnit(profile);
         unavailable.setVisible(config != null && !available);
         masterDetail.setVisible(available);
         newMessage.setVisible(available);
-        boolean userChanged = !Objects.equals(user, shownUser);
-        if (userChanged) {
+        boolean profileChanged = !Objects.equals(profile, shownProfile);
+        if (profileChanged) {
             boolean left = leaveForm();
-            if (Objects.equals(user, shownUser))
+            if (Objects.equals(profile, shownProfile))
                 return; // already refreshed while an error message was shown
             if (!left) {
-                unsavedForms.put(shownUser, new UnsavedForm(draftId, recipient.getEditor().getItem(),
+                unsavedForms.put(shownProfile, new UnsavedForm(draftId, recipient.getEditor().getItem(),
                         composeText.getText(), savedText, savedRecipient, savedChangedAt));
                 clearForm();
             }
-            shownUser = user;
+            shownProfile = profile;
             selected = null;
             pageStarts.clear();
             detailLayout.show(detail, CARD_EMPTY);
@@ -426,7 +426,7 @@ public final class MessagesPage extends Page {
         int unread = read(unit -> unit.messages.unreadCount());
         unreadChanged.accept(unread);
         refreshNames();
-        if (userChanged)
+        if (profileChanged)
             showUnsavedForm();
 
         folderButtons.forEach((value, button) -> {
@@ -469,7 +469,7 @@ public final class MessagesPage extends Page {
             if (composing)
                 refreshForm();
             if (composing && folder == Folder.DRAFTS && draftId != null)
-                list.setSelectedValue(rowOnPage(new MessageKey(shownUser, draftId)), false);
+                list.setSelectedValue(rowOnPage(new MessageKey(shownProfile, draftId)), false);
         } finally {
             refreshing = false;
         }
@@ -483,15 +483,15 @@ public final class MessagesPage extends Page {
      */
     private void refreshNames() {
         var recipients = new ArrayList<Recipient>();
-        var newNames = new HashMap<UserId, String>();
+        var newNames = new HashMap<ProfileId, String>();
         for (Contact contact : read(unit -> unit.contacts.list())) {
-            if (contact.userId() != null) {
-                newNames.put(contact.userId(), contact.displayName());
-                recipients.add(new Recipient(contact.userId(), contact.displayName()));
+            if (contact.profileId() != null) {
+                newNames.put(contact.profileId(), contact.displayName());
+                recipients.add(new Recipient(contact.profileId(), contact.displayName()));
             }
         }
-        newNames.put(shownUser, "Myself");
-        recipients.add(new Recipient(shownUser, "Myself"));
+        newNames.put(shownProfile, "Myself");
+        recipients.add(new Recipient(shownProfile, "Myself"));
         if (newNames.equals(names))
             return;
         names = newNames;
@@ -500,7 +500,7 @@ public final class MessagesPage extends Page {
         recipient.setSelectedItem(entered);
     }
 
-    private List<Row> rows(UserSyncUnit unit, MessageCursor before, int limit) {
+    private List<Row> rows(ProfileSyncUnit unit, MessageCursor before, int limit) {
         return switch (folder) {
             case INBOX -> unit.messages.inbox(before, limit).stream().map(message -> new Row(message.message(),
                     message.message().sender(), message.receivedAtMillis(), !message.read(),
@@ -508,7 +508,7 @@ public final class MessagesPage extends Page {
                             + dateTime(message.message().sentAtMillis())))
                     .toList();
             case DRAFTS -> unit.messages.drafts.list(before, limit).stream().map(draft -> new Row(
-                    new MessageKey(shownUser, draft.id()), draft.recipient(),
+                    new MessageKey(shownProfile, draft.id()), draft.recipient(),
                     snippet(draft.textPreview(), draft.attachments().stream().map(DraftAttachment::content).toList()),
                     draft.changedAtMillis(), false, "", null)).toList();
             case OUTBOX -> unit.messages.outbox(before, limit).stream()
@@ -543,7 +543,7 @@ public final class MessagesPage extends Page {
     }
 
     /** Whether the message is still in the shown folder, on any page. */
-    private boolean isInFolder(UserSyncUnit unit, MessageKey key) {
+    private boolean isInFolder(ProfileSyncUnit unit, MessageKey key) {
         return unit.messages.contains(messageBox(), key) && (folder == Folder.INBOX
                 || unit.messages.isPending(key) == (folder == Folder.OUTBOX));
     }
@@ -603,7 +603,7 @@ public final class MessagesPage extends Page {
 
     private void show(Row row) {
         messageHeading.setText((folder == Folder.INBOX ? "From " : "To ") + name(row.counterpart()));
-        messageUserId.setText("User ID " + row.counterpart().hex());
+        messageProfileId.setText("Profile ID " + row.counterpart().hex());
         messageStatus.setText("<html><div>" + Theme.escape(row.status()) + "</div></html>");
         // The content does not change. A refresh must not scroll to the top.
         if (!row.key().equals(shownContent))
@@ -621,7 +621,7 @@ public final class MessagesPage extends Page {
      *
      * @param to the recipient to fill in, {@code null} if there is none
      */
-    public void compose(UserId to) {
+    public void compose(ProfileId to) {
         if (!leaveForm())
             return;
         setRecipient(to);
@@ -641,7 +641,7 @@ public final class MessagesPage extends Page {
             Draft draft = read(unit -> unit.messages.drafts.get(id));
             if (draft == null)
                 return; // the resulting change event refreshes the page
-            String text = actions.device.drafts.text(shownUser, id);
+            String text = actions.device.drafts.text(shownProfile, id);
             draftId = id;
             setRecipient(draft.recipient());
             composeText.setText(text);
@@ -667,7 +667,7 @@ public final class MessagesPage extends Page {
     }
 
     private void showUnsavedForm() {
-        UnsavedForm form = unsavedForms.remove(shownUser);
+        UnsavedForm form = unsavedForms.remove(shownProfile);
         if (form == null)
             return;
         draftId = form.draftId;
@@ -689,19 +689,19 @@ public final class MessagesPage extends Page {
     private boolean leaveForm() {
         if (!composing)
             return true;
-        // the user might have been removed
-        if (!actions.device.read(() -> actions.device.findUserSyncUnit(shownUser) != null)) {
+        // the profile might have been removed
+        if (!actions.device.read(() -> actions.device.findProfileSyncUnit(shownProfile) != null)) {
             clearForm();
             return true;
         }
         if (!saveDraft())
             return false;
         if (draftId != null && !busy && composeText.getText().isBlank()) {
-            UserId user = shownUser;
+            ProfileId profile = shownProfile;
             FullGuid id = draftId;
             try {
                 actions.device.modify(() -> {
-                    UserSyncUnit unit = actions.device.userSyncUnit(user);
+                    ProfileSyncUnit unit = actions.device.profileSyncUnit(profile);
                     Draft draft = unit.messages.drafts.get(id);
                     if (draft != null && draft.attachments().isEmpty())
                         unit.messages.drafts.delete(id);
@@ -748,7 +748,7 @@ public final class MessagesPage extends Page {
     private boolean saveDraft() {
         if (!composing || busy)
             return true;
-        UserId to = validRecipient();
+        ProfileId to = validRecipient();
         String text = composeText.getText();
         if (text.equals(savedText) && Objects.equals(to, savedRecipient))
             return true;
@@ -757,12 +757,12 @@ public final class MessagesPage extends Page {
         return storeDraft(to, text);
     }
 
-    private boolean storeDraft(UserId to, String text) {
+    private boolean storeDraft(ProfileId to, String text) {
         try {
             if (draftId == null)
-                draftId = actions.device.drafts.create(shownUser, to, text);
+                draftId = actions.device.drafts.create(shownProfile, to, text);
             else
-                actions.device.drafts.update(shownUser, draftId, to, text);
+                actions.device.drafts.update(shownProfile, draftId, to, text);
             savedText = text;
             savedRecipient = to;
             // the resulting change event refreshes the page
@@ -792,9 +792,10 @@ public final class MessagesPage extends Page {
     }
 
     private String removedReason() {
-        var key = new MessageKey(shownUser, draftId);
-        // the current user could have been changed already
-        return actions.device.read(() -> actions.device.userSyncUnit(shownUser).messages.contains(MessageBox.OUTGOING, key))
+        var key = new MessageKey(shownProfile, draftId);
+        // the current profile could have been changed already
+        return actions.device.read(() -> actions.device.profileSyncUnit(shownProfile).messages.contains(
+                MessageBox.OUTGOING, key))
                 ? "sent"
                 : "deleted";
     }
@@ -826,7 +827,7 @@ public final class MessagesPage extends Page {
             return true;
         boolean unchanged = true;
         savedChangedAt = draft.changedAtMillis();
-        String text = actions.device.drafts.text(shownUser, draftId);
+        String text = actions.device.drafts.text(shownProfile, draftId);
         if (!text.equals(savedText) && !text.equals(composeText.getText())) {
             unchanged = false;
             if (composeText.getText().equals(savedText)) {
@@ -847,7 +848,7 @@ public final class MessagesPage extends Page {
         return unchanged;
     }
 
-    private void setRecipient(UserId to) {
+    private void setRecipient(ProfileId to) {
         recipient.setSelectedItem(to == null ? null
                 : names.containsKey(to) ? new Recipient(to, names.get(to)) : to.hex());
     }
@@ -895,8 +896,8 @@ public final class MessagesPage extends Page {
     }
 
     private JButton acceptButton(FolderInvite invite) {
-        UserId user = actions.currentUser();
-        boolean accepted = actions.device.folders.isAccepted(user, invite);
+        ProfileId profile = actions.currentProfile();
+        boolean accepted = actions.device.folders.isAccepted(profile, invite);
         JButton button = Theme.primaryButton(accepted ? "Accepted" : "Accept");
         button.setName("acceptInvite");
         button.setEnabled(!accepted);
@@ -907,7 +908,7 @@ public final class MessagesPage extends Page {
                         return;
                     actions.device.folders.replaceCopy(invite.folder());
                 }
-                actions.device.folders.accept(user, invite);
+                actions.device.folders.accept(profile, invite);
                 button.setText("Accepted");
                 button.setEnabled(false);
                 actions.status("Joining the folder \"" + invite.safeLabel() + "\"");
@@ -920,7 +921,7 @@ public final class MessagesPage extends Page {
 
     private static void addAttachment(JPanel panel, String description, JButton... buttons) {
         JLabel label = new JLabel();
-        // the text can come from another user
+        // the text can come from another profile
         label.putClientProperty("html.disable", true);
         label.setText(description);
         label.setFont(Theme.BODY);
@@ -930,7 +931,7 @@ public final class MessagesPage extends Page {
         JPanel row = new JPanel(new BorderLayout(8, 0));
         row.setOpaque(false);
         row.add(label, BorderLayout.CENTER);
-        row.add(UserActions.row(buttons), BorderLayout.EAST);
+        row.add(ProfileActions.row(buttons), BorderLayout.EAST);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         panel.add(left(row));
         panel.add(Box.createVerticalStrut(4));
@@ -954,8 +955,8 @@ public final class MessagesPage extends Page {
 
     /** Saves an attachment in the root directory of a shared folder. */
     private void saveToFolder(MessageBox messageBox, MessageKey key, FileAttachment file) {
-        UserId user = actions.currentUser();
-        var folders = actions.device.folders.list(user).stream()
+        ProfileId profile = actions.currentProfile();
+        var folders = actions.device.folders.list(profile).stream()
                 .filter(FolderInfo::writable).toList();
         if (folders.isEmpty()) {
             actions.reportRejection("Could not save the attachment",
@@ -970,7 +971,7 @@ public final class MessagesPage extends Page {
             return;
         var folder = folders.get(choice.getSelectedIndex());
         try {
-            actions.device.folders.saveAttachment(user, messageBox, key, file, folder.id(), FolderStore.ROOT);
+            actions.device.folders.saveAttachment(profile, messageBox, key, file, folder.id(), FolderStore.ROOT);
             actions.status("Saved to the folder \"" + folder.label() + "\"");
         } catch (RuntimeException error) {
             actions.reportError("Could not save the attachment", error);
@@ -978,7 +979,7 @@ public final class MessagesPage extends Page {
     }
 
     private void saveContent(MessageBox messageBox, MessageKey key, int part, String fileName) {
-        UserId user = actions.currentUser();
+        ProfileId profile = actions.currentProfile();
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("Save " + fileName);
         chooser.setSelectedFile(new File(chooser.getCurrentDirectory(), fileName));
@@ -990,7 +991,7 @@ public final class MessagesPage extends Page {
             return;
         actions.status("Saving " + path + "\u2026");
         runInBackground(() -> {
-            actions.device.messages.saveContent(user, messageBox, key, part, path);
+            actions.device.messages.saveContent(profile, messageBox, key, part, path);
             return path;
         }, saved -> actions.status("Saved " + saved),
                 error -> actions.reportError("Could not save " + path, error));
@@ -1030,13 +1031,13 @@ public final class MessagesPage extends Page {
         List<Path> files = Arrays.stream(chooser.getSelectedFiles()).map(File::toPath).toList();
         if (!prepareAttaching())
             return;
-        UserId user = shownUser;
+        ProfileId profile = shownProfile;
         FullGuid id = draftId;
         actions.status("Copying the attached files\u2026");
         // copying large files takes a while
         runBusy("Copying\u2026", () -> {
             for (Path file : files)
-                actions.device.drafts.addFile(user, id, file);
+                actions.device.drafts.addFile(profile, id, file);
             return null;
         }, ignored -> actions.status("Attached " + files.size() + (files.size() == 1 ? " file" : " files")),
                 error -> actions.reportError("Could not attach the files", error));
@@ -1115,7 +1116,7 @@ public final class MessagesPage extends Page {
         // another device could have changed or sent the draft right before
         if (!composing || busy || !refreshForm())
             return;
-        UserId to;
+        ProfileId to;
         try {
             to = enteredRecipient();
         } catch (RuntimeException error) {
@@ -1130,26 +1131,27 @@ public final class MessagesPage extends Page {
         if (!storeDraft(to, text))
             return;
         composeText.setText(text);
-        UserId user = shownUser;
+        ProfileId profile = shownProfile;
         FullGuid id = draftId;
         // reading large files takes a while
-        runBusy("Sending\u2026", () -> actions.device.messages.sendDraft(user, id), result -> sent(user, result),
+        runBusy("Sending\u2026", () -> actions.device.messages.sendDraft(profile, id), result -> sent(profile, result),
                 error -> actions.reportError("Could not send the message", error));
     }
 
-    private void sent(UserId user, SendResult result) {
+    private void sent(ProfileId profile, SendResult result) {
         switch (result) {
-            case SendResult.Sent(Message message) -> sent(user, message);
+            case SendResult.Sent(Message message) -> sent(profile, message);
             case SendResult.Rejected(SendResult.Reason reason) ->
                 actions.reportRejection("Could not send the message", reason.text);
         }
     }
 
-    private void sent(UserId user, Message message) {
-        boolean pending = actions.device.read(() -> actions.device.userSyncUnit(user).messages.isPending(message.key()));
+    private void sent(ProfileId profile, Message message) {
+        boolean pending = actions.device.read(() -> actions.device.profileSyncUnit(profile).messages.isPending(
+                message.key()));
         actions.status(pending ? "The message was put into the outbox" : "The message has been delivered");
         // the user might be looking at something else in the meantime
-        if (user.equals(shownUser) && composing && message.key().messageId().equals(draftId)) {
+        if (profile.equals(shownProfile) && composing && message.key().messageId().equals(draftId)) {
             clearForm();
             showFolder(pending ? Folder.OUTBOX : Folder.SENT);
         }
@@ -1181,7 +1183,7 @@ public final class MessagesPage extends Page {
     }
 
     /** The entered recipient, or {@code null} if it is missing or not valid. */
-    private UserId validRecipient() {
+    private ProfileId validRecipient() {
         try {
             return enteredRecipient();
         } catch (IllegalArgumentException e) {
@@ -1189,10 +1191,10 @@ public final class MessagesPage extends Page {
         }
     }
 
-    private UserId enteredRecipient() {
+    private ProfileId enteredRecipient() {
         Object item = recipient.getEditor().getItem();
         if (item instanceof Recipient entered)
-            return entered.userId();
+            return entered.profileId();
         String text = item == null ? "" : item.toString().strip();
         if (text.isEmpty())
             throw new IllegalArgumentException("Enter a recipient");
@@ -1201,12 +1203,13 @@ public final class MessagesPage extends Page {
             return matches.get(0).getKey();
         if (matches.size() > 1)
             throw new IllegalArgumentException("There are several contacts named \"" + text
-                    + "\": select one of them, or enter the user ID");
+                    + "\": select one of them, or enter the profile ID");
         try {
-            return UserId.fromBytes(HexFormat.of().parseHex(text));
+            return ProfileId.fromBytes(HexFormat.of().parseHex(text));
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("\"" + text + "\" is neither a contact with a user ID nor a user ID of "
-                    + 2 * UserId.LENGTH + " hex digits", e);
+            throw new IllegalArgumentException("\"" + text
+                    + "\" is neither a contact with a profile ID nor a profile ID of "
+                    + 2 * ProfileId.LENGTH + " hex digits", e);
         }
     }
 
@@ -1235,9 +1238,9 @@ public final class MessagesPage extends Page {
         }
     }
 
-    private String name(UserId userId) {
-        return userId == null ? "No recipient"
-                : names.getOrDefault(userId, "User " + userId.hex().substring(0, 8));
+    private String name(ProfileId profileId) {
+        return profileId == null ? "No recipient"
+                : names.getOrDefault(profileId, "Profile " + profileId.hex().substring(0, 8));
     }
 
     private MessageBox messageBox() {
@@ -1268,16 +1271,16 @@ public final class MessagesPage extends Page {
     }
 
     /**
-     * Reads from the USER sync unit of the current user while holding the device
+     * Reads from the PROFILE sync unit of the current profile while holding the device
      * lock.
      */
-    private <T> T read(Function<UserSyncUnit, T> reader) {
-        UserId user = actions.currentUser();
-        return actions.device.read(() -> reader.apply(actions.device.userSyncUnit(user)));
+    private <T> T read(Function<ProfileSyncUnit, T> reader) {
+        ProfileId profile = actions.currentProfile();
+        return actions.device.read(() -> reader.apply(actions.device.profileSyncUnit(profile)));
     }
 
-    private <T> T modify(Function<UserSyncUnit, T> modification) {
-        UserId user = actions.currentUser();
-        return actions.device.modify(() -> modification.apply(actions.device.userSyncUnit(user)));
+    private <T> T modify(Function<ProfileSyncUnit, T> modification) {
+        ProfileId profile = actions.currentProfile();
+        return actions.device.modify(() -> modification.apply(actions.device.profileSyncUnit(profile)));
     }
 }

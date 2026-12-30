@@ -17,7 +17,7 @@ interpreting a result.
   `http://127.0.0.1:9223` for Device B, see [Swing Drive](../swingdrive.md).
 - The devices find each other using mDNS, so they have to be on the same local network. There is
   no way to enter the address of a device. mDNS is only used on physical network interfaces.
-- Neither the device storage nor exported key pairs are encrypted. Use disposable test users
+- Neither the device storage nor exported access keys are encrypted. Use disposable test profiles
   and test data.
 
 ## General Instructions for Scripted Execution
@@ -30,7 +30,7 @@ interpreting a result.
 
 ## Two-Device Setup
 
-Most synchronization tests need two devices hosting the same user. The setup can be done in the
+Most synchronization tests need two devices hosting the same profile. The setup can be done in the
 UI, or scripted using SwingDrive as shown here.
 
 1. Compile once and create a new directory for the databases:
@@ -48,30 +48,30 @@ UI, or scripted using SwingDrive as shown here.
      -Dexec.args="--drive 9222 $T/device-a.db"
    ```
 
-3. Create the user on Device A, and export its key pair on the **Users** page:
+3. Create the profile on Device A, and export its access key on the **Profiles** page:
 
    ```bash
    A=http://127.0.0.1:9222; B=http://127.0.0.1:9223
-   curl -s $A/ui/type -d '{"selector":{"name":"setup-newUserLabel"},"value":"alice"}'
-   curl -s $A/ui/click -d '{"selector":{"name":"setup-createUser"}}'
-   curl -s $A/ui/click -d '{"selector":{"name":"nav-users"}}'
-   curl -s $A/ui/click -d '{"selector":{"name":"exportKeyPair-0"}}'
+   curl -s $A/ui/type -d '{"selector":{"name":"setup-newProfileName"},"value":"alice"}'
+   curl -s $A/ui/click -d '{"selector":{"name":"setup-createProfile"}}'
+   curl -s $A/ui/click -d '{"selector":{"name":"nav-profiles"}}'
+   curl -s $A/ui/click -d '{"selector":{"name":"exportAccessKey-0"}}'
    curl -s $A/ui/choose-file -d "{\"path\":\"$T/alice.p2pkey\"}"
    ```
 
-4. Import the key pair on Device B:
+4. Import the access key on Device B:
 
    ```bash
-   curl -s $B/ui/click -d '{"selector":{"name":"setup-importKeyPair"}}'
+   curl -s $B/ui/click -d '{"selector":{"name":"setup-importAccessKey"}}'
    curl -s $B/ui/choose-file -d "{\"path\":\"$T/alice.p2pkey\"}"
-   curl -s $B/ui/click -d '{"selector":{"name":"nav-users"}}'
+   curl -s $B/ui/click -d '{"selector":{"name":"nav-profiles"}}'
    ```
 
-5. Wait until Device B has downloaded the data of the user. The **Users** page then shows that one
+5. Wait until Device B has downloaded the data of the profile. The **Profiles** page then shows that one
    other device has been found, and when it was last synchronized:
 
    ```bash
-   curl -s $B/ui/wait -d '{"selector":{"name":"userSyncStatus-0"},"containsText":"Last synchronized","timeoutMillis":30000}'
+   curl -s $B/ui/wait -d '{"selector":{"name":"profileSyncStatus-0"},"containsText":"Last synchronized","timeoutMillis":30000}'
    ```
 
 6. For tests with files, create a folder on Device A and mount the folders on both devices. This
@@ -95,7 +95,7 @@ UI, or scripted using SwingDrive as shown here.
    test cases.
 
 Changes normally arrive at the other device within a second. After a connection problem, it can take
-longer until the device is used again. "Sync now" on the **Users** page does this immediately,
+longer until the device is used again. "Sync now" on the **Profiles** page does this immediately,
 and the page shows the last problem.
 
 Use new database files for each scenario, and stop both processes before removing the test
@@ -144,7 +144,7 @@ ip -n a link set eth0 up; ip -n a route replace default dev eth0
 
 | Test ID     | Area            | File                                                                                                             |
 | ----------- | --------------- | ---------------------------------------------------------------------------------------------------------------- |
-| SYNC-01     | Synchronization | [sync-01-basic-user-file-synchronization.md](sync-01-basic-user-file-synchronization.md)                         |
+| SYNC-01     | Synchronization | [sync-01-basic-profile-file-synchronization.md](sync-01-basic-profile-file-synchronization.md)                   |
 | SYNC-02     | Synchronization | [sync-02-file-modification-and-deletion-propagation.md](sync-02-file-modification-and-deletion-propagation.md)   |
 | PERSIST-01  | Persistence     | [persist-01-device-state-recovery-after-restart.md](persist-01-device-state-recovery-after-restart.md)           |
 | PERSIST-02  | Persistence     | [persist-02-storage-consistency-check.md](persist-02-storage-consistency-check.md)                               |

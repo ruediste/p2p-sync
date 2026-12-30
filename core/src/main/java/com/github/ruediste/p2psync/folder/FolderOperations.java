@@ -3,7 +3,7 @@ package com.github.ruediste.p2psync.folder;
 import java.util.List;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Common.GuidProto;
 import com.github.ruediste.p2psync.proto.Folder.FileCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Folder.FileDeleteOperationProto;
@@ -95,14 +95,14 @@ final class FolderOperations {
         return result.build();
     }
 
-    static FolderOperationProto setMember(UserId user, FolderRole role) {
+    static FolderOperationProto setMember(ProfileId profile, FolderRole role) {
         return FolderOperationProto.newBuilder().setMemberSet(FolderMemberSetOperationProto.newBuilder()
-                .setUserId(user.toProto()).setRole(role.toProto())).build();
+                .setProfileId(profile.toProto()).setRole(role.toProto())).build();
     }
 
-    static FolderOperationProto removeMember(UserId user) {
+    static FolderOperationProto removeMember(ProfileId profile) {
         return FolderOperationProto.newBuilder()
-                .setMemberRemove(FolderMemberRemoveOperationProto.newBuilder().setUserId(user.toProto())).build();
+                .setMemberRemove(FolderMemberRemoveOperationProto.newBuilder().setProfileId(profile.toProto())).build();
     }
 
     static FolderOperationProto delete(FullGuid id, long timeNanos) {

@@ -1,40 +1,40 @@
 # Core Concepts
 
-## Users, Devices and SyncUnits
+## Profiles, Devices and SyncUnits
 
-A **user** is an identity with an Ed25519 key pair. Its public key derives a `UserId`; the public key remains the material used to verify signatures. For replication, a user also has a `USER` SyncUnit: an independently replicated unit of data with its own operation history, materialized state, clock and membership rules.
+A **profile** is an identity with an Ed25519 key pair, its **access key**. The public key derives a `ProfileId`; the public key remains the material used to verify signatures. For replication, a profile also has a `PROFILE` SyncUnit: an independently replicated unit of data with its own operation history, materialized state, clock and membership rules.
 
-A **device** is one process with its own device key pair and one `device.db` file. Its public key derives a `DeviceId`; the private key authenticates the device. A device can synchronize several users.
+A **device** is one process with its own device key pair and one `device.db` file. Its public key derives a `DeviceId`; the private key authenticates the device. A device can synchronize several profiles.
 
 A **sync unit** is an independently replicated, identified collection of data
-shared by a set of users. Data is typically synchronized between devices using an operation log, but other forms of data synchronization are possible as well. Each unit defines it's own content and authorization rules.
+shared by a set of profiles. Data is typically synchronized between devices using an operation log, but other forms of data synchronization are possible as well. Each unit defines it's own content and authorization rules.
 
-A device has the `USER` SyncUnit of each of its users, and the units these users take part in. There are two types:
+A device has the `PROFILE` SyncUnit of each of its profiles, and the units these profiles take part in. There are two types:
 
-- `USER`: the data of a single user, see below.
-- `SHARED_FOLDER`: files shared by several users with different roles, see [Shared Folders](shared-folder-storage.md).
+- `PROFILE`: the data of a single profile, see below.
+- `SHARED_FOLDER`: files shared by several profiles with different roles, see [Shared Folders](shared-folder-storage.md).
 
-### User SyncUnits
+### Profile SyncUnits
 
-Every user has exactly one `USER` SyncUnit. Its id is derived from the `UserId`, so every device hosting the user arrives at the same id without any coordination or additional state: the 32 bytes of the `UserId` take the place of the `ParticipantId` in the `FullGuid`, and the counter is 0.
+Every profile has exactly one `PROFILE` SyncUnit. Its id is derived from the `ProfileId`, so every device hosting the profile arrives at the same id without any coordination or additional state: the 32 bytes of the `ProfileId` take the place of the `ParticipantId` in the `FullGuid`, and the counter is 0.
 
 ```C
-struct UserSyncUnitId { // a FullGuid
-    uint8_t userId[32]; // UserId of the owner, in place of the ParticipantId
+struct ProfileSyncUnitId { // a FullGuid
+    uint8_t profileId[32]; // ProfileId of the owner, in place of the ParticipantId
     uint64_t counter;   // always 0
 };
 ```
 
-The owner of a `USER` SyncUnit is recovered from its id the same way.
+The owner of a `PROFILE` SyncUnit is recovered from its id the same way.
 
-How a device obtains the SyncUnit depends on how the user got onto the device:
+How a device obtains the SyncUnit depends on how the profile got onto the device:
 
-- **Creating a user**: the user, and thus its SyncUnit, is new and exists on no other device. The device creates the SyncUnit locally: the Lamport clock is set to 1 and the initial, empty snapshot is stored at timestamp `(0, ParticipantId 0…0)`.
-- **Importing a user**: the SyncUnit already exists on the devices hosting the user. Creating a fresh, empty SyncUnit would start a diverging history, so the importing device instead looks for an existing device hosting the SyncUnit and joins it (see [Joining](#joining)) by retrieving all of its operations. Until the join is complete, the SyncUnit is not available on the importing device, and neither is the user's data, such as the contact list.
+- **Creating a profile**: the profile, and thus its SyncUnit, is new and exists on no other device. The device creates the SyncUnit locally: the Lamport clock is set to 1 and the initial, empty snapshot is stored at timestamp `(0, ParticipantId 0…0)`.
+- **Importing a profile**: the SyncUnit already exists on the devices hosting the profile. Creating a fresh, empty SyncUnit would start a diverging history, so the importing device instead looks for an existing device hosting the SyncUnit and joins it (see [Joining](#joining)) by retrieving all of its operations. Until the join is complete, the SyncUnit is not available on the importing device, and neither is the profile's data, such as the contact list.
 
-When a user is removed from a device, its SyncUnit is removed from that device as well.
+When a profile is removed from a device, its SyncUnit is removed from that device as well.
 
-The SyncUnit contains the user's contact list (see [Contacts](contacts.md)), the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)), and the list of [shared folders](shared-folder-storage.md#folders-of-a-user). Its operations are signed with the user key; see [Signed Operations](#signed-operations).
+The SyncUnit contains the profile's contact list (see [Contacts](contacts.md)), the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)), and the list of [shared folders](shared-folder-storage.md#folders-of-a-profile). Its operations are signed with the access key; see [Signed Operations](#signed-operations).
 
 ## Device State Locking
 
@@ -44,16 +44,16 @@ Each device has a single global lock, protecting the whole device state. Wheneve
 
 The following table gives an overview of the key concepts and terms related to identity.
 
-- **device** (running replica and its local database): One running `Device` instance and its `device.db`. A device has one device key pair and can host multiple users.
+- **device** (running replica and its local database): One running `Device` instance and its `device.db`. A device has one device key pair and can host multiple profiles.
 - **DeviceId** (device identity): A 32-byte identifier derived as `SHA-256(ASCII("p2p-sync:device-id:v1:") || PubKey.bytes())`. `PubKey.bytes()` is the canonical serialized libp2p `PublicKey` protobuf (key type and raw key data). A remote device's identifier may be named `peerDeviceId`.
 - **device key pair** (device key material): The Ed25519 key pair associated with a device. The public key derives its `DeviceId`; the private key authenticates the device.
 - **participant** (a device taking part in a sync unit): One participation of a device in one sync unit. It starts when the device creates or joins the unit, and ends when it leaves or is removed. A device is a separate participant in each of its units. If it joins a unit again, it becomes a new participant, while it remains the same device.
 - **ParticipantId** (participant identity): A random 32-byte identifier, generated for each new participant and stored in the unit. It is used instead of the `DeviceId` in timestamps and guids. The clock and the guid counter of a unit are lost when it is removed from a device. Using the `DeviceId`, the device could create the same timestamps and guids again with a different content after joining again, and the devices would never converge.
-- **author** (role of a participant): The participant which has created an operation. Its `ParticipantId` is part of the timestamp of the operation. Not to be confused with the user who made the change and has signed the operation, see [Signed Operations](#signed-operations).
+- **author** (role of a participant): The participant which has created an operation. Its `ParticipantId` is part of the timestamp of the operation. Not to be confused with the profile which made the change and has signed the operation, see [Signed Operations](#signed-operations).
 - **peer** (communication partner): A device with which this device communicates, typically a remote device. Identify it by the peer's `DeviceId` (`peerDeviceId`). `PeerId` is a distinct libp2p transport encoding, not an alias for `DeviceId`.
-- **user** (user identity): An identity independent of any one device. The same user can be hosted on multiple devices. A user's `USER` SyncUnit is its replicated data, not the identity itself.
-- **user key pair** (user key material): The Ed25519 key pair whose public key derives the `UserId`; the private key signs user-authored operations.
-- **UserId** (user identifier): A 32-byte identifier derived as `SHA-256(ASCII("p2p-sync:user-id:v1:") || PubKey.bytes())`. Public keys are retained separately wherever signature verification is required.
+- **profile** (profile identity): An identity independent of any one device. The same profile can be hosted on multiple devices. A profile's `PROFILE` SyncUnit is its replicated data, not the identity itself.
+- **access key** (profile key material): The Ed25519 key pair whose public key derives the `ProfileId`; the private key signs profile-authored operations.
+- **ProfileId** (profile identifier): A 32-byte identifier derived as `SHA-256(ASCII("p2p-sync:profile-id:v1:") || PubKey.bytes())`. Public keys are retained separately wherever signature verification is required.
 - **device configuration** (device key storage): The device key pair is generated when the `device.db` is created and stored as a `DeviceConfigurationProto` under root ref handle 3. It never changes afterwards.
 - **guid** (entity identifier): A globally unique identifier, built from a `ParticipantId` and a counter. The counter is scoped to a participant, so the id is only unique within its scope. Represented by a `FullGuid` or `ShortGuid`.
 - **`FullGuid`** (full entity identifier): `ParticipantId[32], counter[8]`, a 40-byte representation of the guid, containing the full `ParticipantId` and the counter
@@ -62,35 +62,35 @@ The following table gives an overview of the key concepts and terms related to i
 
 The goal of the short participant ID and the short GUID is to reduce the storage overhead of using the full guid, by mapping the 32 byte participant ID to a much shorter 4 byte local ID. This mapping is local to each device and sync unit, and local IDs are never exchanged between devices, except potentially during initial snapshot transfers. The short IDs are allocated on-demand. Note that the entries are never removed (they might live indefinitely in the data), thus the mapping table grows indefinitely, although slowly.
 
-## User Proofs
+## Profile Proofs
 
-Many protocols need to know which users a peer hosts, for example to deliver messages or to synchronize a sync unit. The protocol `/p2p-sync/user-proof/1.0.0` is a shared function of the device for this purpose. A peer proves that it hosts a user by showing that it knows the user's private key.
+Many protocols need to know which profiles a peer hosts, for example to deliver messages or to synchronize a sync unit. The protocol `/p2p-sync/profile-proof/1.0.0` is a shared function of the device for this purpose. A peer proves that it hosts a profile by showing that it knows the profile's private key.
 
-The verifying device (verifier) sends a random nonce together with the ids of up to 100 users. The other device (prover) returns a proof for each of these users it hosts, signed with the key of the user:
+The verifying device (verifier) sends a random nonce together with the ids of up to 100 profiles. The other device (prover) returns a proof for each of these profiles it hosts, signed with the access key of the profile:
 
 ```C
-struct UserProofData {
-    char    domain[23];         // ASCII "p2p-sync:user-proof:v1:"
+struct ProfileProofData {
+    char    domain[26];         // ASCII "p2p-sync:profile-proof:v1:"
     uint8_t channelBinding[32]; // Noise handshake hash of this connection
     uint8_t verifierDeviceId[32];
     uint8_t proverDeviceId[32];
     uint8_t nonce[32];
-    uint8_t userId[32];
+    uint8_t profileId[32];
 };
 ```
 
 Each side takes the channel binding and the device ids from its own end of the connection, never from received data. The channel binding is the final hash of the Noise handshake. It covers all keys of the handshake, including a fresh ephemeral key of each side, so it is the same on both ends and different for every connection.
 
-If a device forwards the challenge to a device which really hosts the user, that device signs the handshake hash and device ids of _its_ connection to the forwarding device. The verifier expects those of its own connection and rejects the proof. For the same reason, a proof cannot be used on a later connection.
+If a device forwards the challenge to a device which really hosts the profile, that device signs the handshake hash and device ids of _its_ connection to the forwarding device. The verifier expects those of its own connection and rejects the proof. For the same reason, a proof cannot be used on a later connection.
 
-Proofs are remembered for the connection they were made on, and are shared by all protocols using that connection. A user which was not proven is asked for again after five minutes, or on a new connection.
+Proofs are remembered for the connection they were made on, and are shared by all protocols using that connection. A profile which was not proven is asked for again after five minutes, or on a new connection.
 
-A proof only shows that the peer knows the key of the user. It does not show that the user's sync units are available on the peer: an imported user is proven even if its USER SyncUnit has not been joined yet.
+A proof only shows that the peer knows the access key of the profile. It does not show that the profile's sync units are available on the peer: an imported profile is proven even if its PROFILE SyncUnit has not been joined yet.
 
 Known limitations:
 
-- Each challenged device learns which users the verifier is interested in.
-- Everybody who knows a `UserId` can determine whether a reachable device hosts that user. The other users of the device are not revealed.
+- Each challenged device learns which profiles the verifier is interested in.
+- Everybody who knows a `ProfileId` can determine whether a reachable device hosts that profile. The other profiles of the device are not revealed.
 
 ## Distributed Clocks and Ordering
 
@@ -119,7 +119,7 @@ Applying an operation does not read the data parts. If they become part of the s
 
 ### Signed Operations
 
-Operations authored by a user are identified by their `Timestamp`. Part 0 is a `SignedOperationProto`: its `data` field contains the serialized operation (for a `USER` SyncUnit a `UserSyncUnitOperationProto`), its `signature` field the signature, and its `userPublicKey` field the public key of the user who made the change. The `UserId` is derived from this key. The signature is created with the user's private key over the following bytes:
+Operations authored by a profile are identified by their `Timestamp`. Part 0 is a `SignedOperationProto`: its `data` field contains the serialized operation (for a `PROFILE` SyncUnit a `ProfileSyncUnitOperationProto`), its `signature` field the signature, and its `profilePublicKey` field the public key of the profile which made the change. The `ProfileId` is derived from this key. The signature is created with the access key over the following bytes:
 
 ```
 "p2p-sync:operation:v1:" || timestamp || SHA-256(data)
@@ -127,9 +127,9 @@ Operations authored by a user are identified by their `Timestamp`. Part 0 is a `
 
 The data parts are covered by the hashes in the operation. As the operation is only created after the data has been collected, the hashes can be calculated at the same time, so large parts do not have to be read again for signing. An operation taking over data from elsewhere takes over its hash too.
 
-Binding the timestamp into the signature prevents moving an operation to another position in the history. The prefix prevents using a signature created for another purpose as an operation: everything signed with a user key starts with a different prefix.
+Binding the timestamp into the signature prevents moving an operation to another position in the history. The prefix prevents using a signature created for another purpose as an operation: everything signed with an access key starts with a different prefix.
 
-The signature only proves which user has made the change. The unit decides whether this user may do so. Operations of a `USER` SyncUnit are only accepted from its owner. In a shared folder, this depends on the members at the position of the operation in the order. It is therefore only checked when applying the operation, see [Users of a Participant](#users-of-a-participant).
+The signature only proves which profile has made the change. The unit decides whether this profile may do so. Operations of a `PROFILE` SyncUnit are only accepted from its owner. In a shared folder, this depends on the members at the position of the operation in the order. It is therefore only checked when applying the operation, see [Profiles of a Participant](#profiles-of-a-participant).
 
 When authoring an operation locally, the device increments the SyncUnit clock, builds the timestamp from the new clock value and its own `ParticipantId`, signs the operation, appends it to the operation list and applies it to the current state.
 
@@ -143,11 +143,11 @@ As long as it is clear which unit is meant, this document also refers to the dev
 
 The participants are part of the replicated state and are changed by operations, see [Participants of a Unit](#participants-of-a-unit). As operations are applied in the same order everywhere, all devices arrive at the same set.
 
-The other devices wait for the acknowledgments of an active participant before they [remove operations](#log-truncation). A device which is not used anymore therefore has to leave, or has to be removed by another one. The users page lists the devices of each user, tells which ones have not acknowledged the latest changes, and allows renaming and removing them. Devices are only removed if the user decides it, so a device which was just not used for a long time is never removed by mistake.
+The other devices wait for the acknowledgments of an active participant before they [remove operations](#log-truncation). A device which is not used anymore therefore has to leave, or has to be removed by another one. The profiles page lists the devices of each profile, tells which ones have not acknowledged the latest changes, and allows renaming and removing them. Devices are only removed if the user decides it, so a device which was just not used for a long time is never removed by mistake.
 
 ### Joining
 
-When a user is imported, the device creates an empty unit with a new `ParticipantId`, which is marked as _joining_. This is saved, so joining continues after a restart. Importing a user starts joining immediately, otherwise it happens as soon as a device hosting the user is available. There are two steps:
+When a profile is imported, the device creates an empty unit with a new `ParticipantId`, which is marked as _joining_. This is saved, so joining continues after a restart. Importing a profile starts joining immediately, otherwise it happens as soon as a device hosting the profile is available. There are two steps:
 
 1. The device is added to the unit and receives a snapshot, using the [Join Protocol](#join-protocol).
 2. The operations after the snapshot are retrieved and merged by the [Sync Protocol](#sync-protocol), in the same way as for units which are available. They are retrieved from the same device as the snapshot, the _supplier_.
@@ -158,7 +158,7 @@ While joining, the state of the unit is incomplete:
 - No operations can be recorded.
 - The device rejects requests for its operations with `SYNC_UNIT_UNAVAILABLE`. Thus devices which are both joining do not complete each other's units.
 
-The unit becomes available once a transfer of operations has been completed, all of them have been merged, and the device has received the operation adding itself. The device then has everything the other device had at the start of the transfer. If all other devices hosting the user are lost, joining never completes.
+The unit becomes available once a transfer of operations has been completed, all of them have been merged, and the device has received the operation adding itself. The device then has everything the other device had at the start of the transfer. If all other devices hosting the profile are lost, joining never completes.
 
 #### Join Protocol
 
@@ -180,17 +180,17 @@ The base snapshot is used instead of the current state, as operations which are 
 - The supplier had all of these operations when it added the new device, so the new device has received them, or their effect as part of the snapshot.
 - The supplier itself waits for the acknowledgments of the new device, as it has added it before sending anything.
 
-**Supplier lost.** The new device stores the peer id and the name of the supplier. If the supplier cannot be used, for example because it is offline, the new device waits for it. The users page shows this, and if another device hosting the user is known, asks whether to use that one instead. Then the first device which sends a snapshot becomes the new supplier, and everything received before is discarded. If the previous supplier returns first, joining continues where it was interrupted.
+**Supplier lost.** The new device stores the peer id and the name of the supplier. If the supplier cannot be used, for example because it is offline, the new device waits for it. The profiles page shows this, and if another device hosting the profile is known, asks whether to use that one instead. Then the first device which sends a snapshot becomes the new supplier, and everything received before is discarded. If the previous supplier returns first, joining continues where it was interrupted.
 
-**Validation.** The format of each entry is checked before storing it. In the end, `StateCheck`s verify that the entries are consistent, for example that each message in the inbox has an entry in the index. An invalid snapshot is discarded, and the peer is not used for some time. Changes which do not affect the consistency cannot be recognized, such as a missing contact. This is not a restriction, as every device hosting the user can author such changes anyway.
+**Validation.** The format of each entry is checked before storing it. In the end, `StateCheck`s verify that the entries are consistent, for example that each message in the inbox has an entry in the index. An invalid snapshot is discarded, and the peer is not used for some time. Changes which do not affect the consistency cannot be recognized, such as a missing contact. This is not a restriction, as every device hosting the profile can author such changes anyway.
 
 The classes involved are `JoinProtocol`, `JoinService` for the new device, and `JoinResponseService` with the `SnapshotReader` for the responding device. The trees are determined by the slots of the state block, see `SlotBlock.trees`. Thus additions to the state are transferred without further changes, but need a `StateCheck`.
 
 ### Leaving
 
-When a user is removed from a device, the device records `PARTICIPANT_LEAVE` as its last operation. Whoever has applied it has all operations of the device, and does not wait for it anymore. Nothing else has to be agreed upon, so several devices can leave concurrently. If no other active device remains, `PARTICIPANT_LEAVE` has no effect: the last device stays active and keeps the data, and the user is not removed from it. Therefore, a device which has left still retrieves the operations of devices which do not know this yet.
+When a profile is removed from a device, the device records `PARTICIPANT_LEAVE` as its last operation. Whoever has applied it has all operations of the device, and does not wait for it anymore. Nothing else has to be agreed upon, so several devices can leave concurrently. If no other active device remains, `PARTICIPANT_LEAVE` has no effect: the last device stays active and keeps the data, and the profile is not removed from it. Therefore, a device which has left still retrieves the operations of devices which do not know this yet.
 
-Afterwards, the user is not available on the device anymore, but the data is kept until another device has received the operation. The [change notifications](#change-notifications) of the other devices show this. This also works after a restart. If no other device can be reached, the user is asked whether to wait, or to remove the data immediately. In the latter case, the device has to be removed by another one.
+Afterwards, the profile is not available on the device anymore, but the data is kept until another device has received the operation. The [change notifications](#change-notifications) of the other devices show this. This also works after a restart. If no other device can be reached, the user is asked whether to wait, or to remove the data immediately. In the latter case, the device has to be removed by another one.
 
 ### Removing Lost Devices
 
@@ -211,9 +211,9 @@ If a device returns after its participant has been removed, the others reject it
 
 Joining replaces the data of the device with the current state. The operations others have received before the removal are part of it. Changes no other device has received are lost. The dialog for removing a device warns about this. See `OperationBasedSyncUnit.rejoin`.
 
-A device only accepts a supplier hosting a user who is known to have access. The new unit is still empty, so it does not know the members of a shared folder. It therefore remembers the users who had access before. Otherwise, it would not accept a supplier whose user is not listed in the invitation, and joining would never complete.
+A device only accepts a supplier hosting a profile which is known to have access. The new unit is still empty, so it does not know the members of a shared folder. It therefore remembers the profiles which had access before. Otherwise, it would not accept a supplier whose profile is not listed in the invitation, and joining would never complete.
 
-Before a device joins a shared folder again, it is [excluded](#excluded-devices). If there are changes nobody has received, it remains so until the user agrees to lose them, and the files can be exported before. Otherwise, it joins again at once. The data of a user is replaced without asking.
+Before a device joins a shared folder again, it is [excluded](#excluded-devices). If there are changes nobody has received, it remains so until the user agrees to lose them, and the files can be exported before. Otherwise, it joins again at once. The data of a profile is replaced without asking.
 
 A device can also have been added by a removed one, without the others knowing about it. It is recognized because it has operations of the removed device which the others are missing, and has to join again as well.
 
@@ -227,7 +227,7 @@ Devices which cannot reach each other can remove one another. Therefore, they ex
 
 #### Excluded Devices
 
-If a device has been removed because none of its users may access the unit anymore, it does not join again. The others reject its requests with `SYNC_USER_REMOVED`, provided that it proves to host the former user. The device then marks the unit as _excluded_. It keeps the data, but no changes can be made, and nothing is supplied to other devices. It still asks the others in each cycle. If a user has got access again, the request is rejected with `SYNC_PARTICIPANT_REMOVED` instead, and the device joins again like a [returning device](#returning-devices).
+If a device has been removed because none of its profiles may access the unit anymore, it does not join again. The others reject its requests with `SYNC_PROFILE_REMOVED`, provided that it proves to host the former profile. The device then marks the unit as _excluded_. It keeps the data, but no changes can be made, and nothing is supplied to other devices. It still asks the others in each cycle. If a profile has got access again, the request is rejected with `SYNC_PARTICIPANT_REMOVED` instead, and the device joins again like a [returning device](#returning-devices).
 
 The rejection contains the clock of the last operation the other device has received from the excluded one, and whether the removal is completed. This is used as follows:
 
@@ -237,13 +237,13 @@ The rejection contains the clock of the last operation the other device has rece
 
 The excluded device cannot verify the rejection. A malicious member could wrongly claim that the removal is completed. The files remain, but the unpublished changes could then not be sent anymore. See `OperationBasedSyncUnit.exclusionAfter` and `removeObsoleteHistory`.
 
-Two users can remove each other concurrently, each on devices the other side cannot reach. As the earlier removal wins, the following rules apply until a removal is completed:
+Two profiles can remove each other concurrently, each on devices the other side cannot reach. As the earlier removal wins, the following rules apply until a removal is completed:
 
-- A device does not supply operations to the devices of a removed user. The user could claim to have removed the other one before, to get access to further changes.
+- A device does not supply operations to the devices of a removed profile. The profile could claim to have removed the other one before, to get access to further changes.
 - But it still retrieves operations from them, as only they might have the earlier removal. Their operations made after the removal have no effect.
-- The rejection contains the removals known to the rejecting device. The rejected device ignores it if it has removed the author of its removal before, or if the rejection comes from the device of a user it considers to be removed.
+- The rejection contains the removals known to the rejecting device. The rejected device ignores it if it has removed the author of its removal before, or if the rejection comes from the device of a profile it considers to be removed.
 
-If only the devices of these two users exist, none of them can decide this for the other one. Each user then continues with a separate copy.
+If only the devices of these two profiles exist, none of them can decide this for the other one. Each profile then continues with a separate copy.
 
 #### Previous Participants
 
@@ -289,27 +289,27 @@ Applying an operation has to be deterministic. Malformed operations are ignored 
 
 The participants are part of the state of each unit, together with the state defined by the subclass. They are identified by their `ParticipantId`, and changed by the following operations, which are common to all units. The operation message of each unit reserves field 1 for them, see `UnitOperationProto`.
 
-- `PARTICIPANT_ADD`: adds an active participant with the name of its device, which is the host name, and its first user. The first operation of a unit adds the participant creating it. All others are added by an active one when they join, see [Joining](#joining).
+- `PARTICIPANT_ADD`: adds an active participant with the name of its device, which is the host name, and its first profile. The first operation of a unit adds the participant creating it. All others are added by an active one when they join, see [Joining](#joining).
 - `PARTICIPANT_LEAVE`: the last operation of a participant, see [Leaving](#leaving).
 - `PARTICIPANT_REMOVE`: removes another participant, see [Removing Lost Devices](#removing-lost-devices).
-- `PARTICIPANT_USER_ADD`, `PARTICIPANT_USER_REMOVE`: change the users of a participant, see [Users of a Participant](#users-of-a-participant).
+- `PARTICIPANT_PROFILE_ADD`, `PARTICIPANT_PROFILE_REMOVE`: change the profiles of a participant, see [Profiles of a Participant](#profiles-of-a-participant).
 - `PARTICIPANT_RENAME`: changes the name of any participant, also of a lost one. The latest change wins. Initially, two devices on the same computer have the same name.
 - `ACKNOWLEDGE`: contains the clocks up to which the author has received the operations of the other participants, and when it was authored. Only the clocks which changed since the last acknowledgment are included.
 
 Operations of authors which are neither active nor being removed are ignored when they are applied. This is the same on all devices, as the `PARTICIPANT_ADD` always has an earlier timestamp than the other operations of the participant.
 
-For each participant, the state contains its status (active, removing, removed or left), its name, its users, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a participant by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of participants. This is implemented by `ParticipantStore`.
+For each participant, the state contains its status (active, removing, removed or left), its name, its profiles, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a participant by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of participants. This is implemented by `ParticipantStore`.
 
 Operations are acknowledged one minute after they have been merged, so many changes cause a single acknowledgment. `LogMaintenanceAppCtrl` decides when this happens. It also starts the [Log Truncation](#log-truncation).
 
-#### Users of a Participant
+#### Profiles of a Participant
 
-A device takes part in a unit on behalf of one or more of its users. In the unit of a user, this is always the owner. In a shared folder, there can be several, for example if two members use the same computer. A device is still a single participant per unit. The users of each participant are part of the state:
+A device takes part in a unit on behalf of one or more of its profiles. In the unit of a profile, this is always the owner. In a shared folder, there can be several, for example if two members use the same computer. A device is still a single participant per unit. The profiles of each participant are part of the state:
 
-- An operation only has an effect if its user is one of the users of the author, and may still access the unit. There is one exception: `PARTICIPANT_USER_ADD` is signed by the user to be added.
-- A device which joins proves which users it hosts. The responding device chooses one of them who may access the unit as the first user.
-- Devices can be renamed and removed by their own users, and by the managers of a folder.
-- If a user loses the access to the unit, the user is removed from all participants. Those without any other user are removed as well, by the operation of the user removal instead of a `PARTICIPANT_REMOVE`.
+- An operation only has an effect if its profile is one of the profiles of the author, and may still access the unit. There is one exception: `PARTICIPANT_PROFILE_ADD` is signed by the profile to be added.
+- A device which joins proves which profiles it hosts. The responding device chooses one of them who may access the unit as the first profile.
+- Devices can be renamed and removed by their own profiles, and by the managers of a folder.
+- If a profile loses the access to the unit, the profile is removed from all participants. Those without any other profile are removed as well, by the operation of the profile removal instead of a `PARTICIPANT_REMOVE`.
 
 #### Snapshots
 
@@ -348,10 +348,10 @@ The protocol `/p2p-sync/unit-sync/1.0.0` retrieves the operations a device is mi
 sequenceDiagram
     participant A as Requesting device
     participant B as Responding device
-    A->>B: challenge to prove the user
+    A->>B: challenge to prove the profile
     B->>A: proof
     A->>B: SyncRequestProto: unit, progress per author
-    B->>A: challenge to prove the user
+    B->>A: challenge to prove the profile
     A->>B: proof
     B->>A: SyncStartProto: clocks
     loop missing operations
@@ -360,7 +360,7 @@ sequenceDiagram
     B->>A: SyncEndProto
 ```
 
-1. **Proofs.** Both devices prove that they host a user who may access the unit, see [User Proofs](#user-proofs). The operations contain private messages and contacts, so nothing is sent to a device which did not prove it. A proof made earlier on the same connection is sufficient. If the requesting device did not host the user when it was challenged before, it is always challenged again, as the user could have been imported since.
+1. **Proofs.** Both devices prove that they host a profile which may access the unit, see [Profile Proofs](#profile-proofs). The operations contain private messages and contacts, so nothing is sent to a device which did not prove it. A proof made earlier on the same connection is sufficient. If the requesting device did not host the profile when it was challenged before, it is always challenged again, as the profile could have been imported since.
 2. **Request.** It contains the id of the unit, and the progress for each author: the value from the `ReceivedClocks`, and the position within the following operation if it is incomplete. There is at most one per author, as the operations of an author are retrieved in order.
 3. **Start.** The responding device answers with its own `ReceivedClocks`, or with a reason for rejection. Both devices also send their `ParticipantId` and the removals they know, see [Removing Lost Devices](#removing-lost-devices).
 4. **Operations.** They are sent in the order of their timestamps, all parts in chunks of up to 64 KiB. Only complete, verified operations are sent, whether they are merged or not. Thus a device also forwards the operations of others.
@@ -403,7 +403,7 @@ The classes involved are `SyncProtocol`, `SyncService` for the requesting device
 
 ### Scheduling
 
-A device retrieves operations from one peer at a time, and cycles through all known peers. For each peer, it retrieves and merges the operations of all units which can be accessed by a user the peer hosts, see `OperationBasedSyncUnit.supplyingUsers`. The units of users come first. As all operations come from a single peer in the order of their timestamps, an operation always arrives after those it builds upon. Changes also spread through third devices.
+A device retrieves operations from one peer at a time, and cycles through all known peers. For each peer, it retrieves and merges the operations of all units which can be accessed by a profile the peer hosts, see `OperationBasedSyncUnit.supplyingProfiles`. The units of profiles come first. As all operations come from a single peer in the order of their timestamps, an operation always arrives after those it builds upon. Changes also spread through third devices.
 
 There is a pause of one minute between two cycles. The cycle ensures that nothing is missed. To achieve quick updates, a peer is used next, without waiting for the cycle to continue, if
 
@@ -412,16 +412,16 @@ There is a pause of one minute between two cycles. The cycle ensures that nothin
 
 These peers and those of the cycle take turns, so a peer with many changes does not prevent using the others.
 
-The transfer of a unit other than that of a user can take long, as it can contain large files. It is interrupted if a peer notifies the device about changes of a user, and after a minute, so the other peers are used too. The data received so far is kept, and the peer is used again afterwards.
+The transfer of a unit other than that of a profile can take long, as it can contain large files. It is interrupted if a peer notifies the device about changes of a profile, and after a minute, so the other peers are used too. The data received so far is kept, and the peer is used again afterwards.
 
 #### Change Notifications
 
-After a local change, and after merging operations of another device, a device notifies all connected peers which prove that they host a user who may access the unit. Devices which are just being removed are notified too, so they find out soon. It uses the protocol `/p2p-sync/unit-changed/1.0.0`: the `UnitChangedProto` contains the id of the unit and the `ReceivedClocks`, the response is empty.
+After a local change, and after merging operations of another device, a device notifies all connected peers which prove that they host a profile which may access the unit. Devices which are just being removed are notified too, so they find out soon. It uses the protocol `/p2p-sync/unit-changed/1.0.0`: the `UnitChangedProto` contains the id of the unit and the `ReceivedClocks`, the response is empty.
 
 - Changes are combined for half a second. There is at most one notification per peer in progress.
 - Notifications are independent of the cycle, so neither a running transfer nor a slow peer delays them.
 - The receiving device compares the clocks with its own. If it is not missing anything, it does nothing. Thus the notifications end once all devices are up to date.
-- A notification is only a hint. It contains no operations, and both devices prove that they host the user when retrieving. If it is lost, the operations are retrieved in the next cycle.
+- A notification is only a hint. It contains no operations, and both devices prove that they host the profile when retrieving. If it is lost, the operations are retrieved in the next cycle.
 
 #### Failures
 
@@ -473,16 +473,16 @@ The space is not freed at the same time on all devices. The base snapshot of a d
 
 ## Known Limitations
 
-- If a manager removes a user before knowing all devices of the shared folder, the removal can be completed without the missing ones. If one of these has removed the manager before, the excluded device has already dropped its history and remains excluded. It joins again after the user has been removed and invited again.
-- If two devices of a user receive the same message before synchronizing, each issues a receipt with its own receive time. The earlier operation determines the time shown.
-- Everybody who has the user key can author any operation, also in the name of another device. This cannot be prevented by synchronization.
-- A user who has been removed from a shared folder can author operations with an earlier timestamp than the removal, using a modified application. They are accepted until all devices have confirmed the removal.
+- If a manager removes a profile before knowing all devices of the shared folder, the removal can be completed without the missing ones. If one of these has removed the manager before, the excluded device has already dropped its history and remains excluded. It joins again after the profile has been removed and invited again.
+- If two devices of a profile receive the same message before synchronizing, each issues a receipt with its own receive time. The earlier operation determines the time shown.
+- Everybody who has the access key can author any operation, also in the name of another device. This cannot be prevented by synchronization.
+- A profile which has been removed from a shared folder can author operations with an earlier timestamp than the removal, using a modified application. They are accepted until all devices have confirmed the removal.
 - A slow peer delays retrieving from the others: a peer which cannot be reached for up to 10 seconds, one which stopped responding for up to 30 seconds, and a large transfer until it is complete.
 - If an author is new to a device, or authors an operation after a long time, the responding device examines a large part of the log to find the operations. Only the timestamps are read.
-- If all other devices hosting a user are lost, joining never completes.
+- If all other devices hosting a profile are lost, joining never completes.
 - A device which has been added but never completes joining blocks truncation until it is removed.
 - If two groups of devices have completely removed each other, one of them has to join the other. The changes made on its side since then are lost. The same applies to a device which has removed all others by mistake.
-- If a removed device returns, the changes to the data of a user no other device has received are lost without asking. This includes messages it has received: the sender already has the receipt, and does not send them again.
+- If a removed device returns, the changes to the data of a profile no other device has received are lost without asking. This includes messages it has received: the sender already has the receipt, and does not send them again.
 - A device which joins again after it was removed gets the host name as its name again.
 - Changes of a lost device which only another lost device has received are lost.
 - Restoring an old copy of `device.db` can lead to duplicate timestamps, as the device has forgotten its latest operations. After truncation, it can also be missing operations which no other device has anymore.

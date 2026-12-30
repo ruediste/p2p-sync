@@ -3,7 +3,7 @@ package com.github.ruediste.p2psync.sync;
 import java.util.HashMap;
 
 public enum SyncUnitType {
-    USER(0),
+    PROFILE(0),
     SHARED_FOLDER(1);
 
     public final int id;

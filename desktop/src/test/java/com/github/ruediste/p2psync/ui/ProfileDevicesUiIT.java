@@ -31,24 +31,24 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.AccessKeyQrCode;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
-import com.github.ruediste.p2psync.user.UserQrCode;
 
 /**
- * Tests removing a user from a device while another device hosts it too, and
- * managing the devices on the users page. Requires a display.
+ * Tests removing a profile from a device while another device hosts it too, and
+ * managing the devices on the profiles page. Requires a display.
  */
 @Tag("integration")
-public class UserDevicesUiIT {
+public class ProfileDevicesUiIT {
     @TempDir
     Path tempDir;
 
     private final Device other = new Device();
     private Device device = new Device();
-    private UserId alice;
+    private ProfileId alice;
     private final CountDownLatch closed = new CountDownLatch(1);
     private DesktopApp app;
     private SwingDriveServer server;
@@ -61,19 +61,19 @@ public class UserDevicesUiIT {
     void setUp() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
         other.start(tempDir.resolve("other.db").toString());
-        alice = other.createUser("Alice");
+        alice = other.createProfile("Alice");
         other.startNetwork(NetworkConfig.loopback());
         String file = tempDir.resolve("device.db").toString();
         device.start(file);
-        device.importUserKeyPair(other.exportUserKeyPair(alice));
+        device.importAccessKey(other.exportAccessKey(alice));
         device.startNetwork(NetworkConfig.loopback());
         device.network().peerFound(other.network().self());
-        waitFor(() -> device.hasUserSyncUnit(alice));
+        waitFor(() -> device.hasProfileSyncUnit(alice));
         device.close();
         device = new Device();
         device.start(file);
         device.startNetwork(NetworkConfig.loopback());
-        device.modify(() -> device.userSyncUnit(alice).contacts
+        device.modify(() -> device.profileSyncUnit(alice).contacts
                 .create(ContactProto.newBuilder().setFirstName("Bob").build()));
 
         app = new DesktopApp(device, closed::countDown);
@@ -81,7 +81,7 @@ public class UserDevicesUiIT {
         server = SwingDriveServer.start(0, app::frame, app::saveInput);
         ui = new SwingDriveClient(server.port());
         waitFor(() -> app.frame() != null && app.frame().isShowing());
-        ui.click("nav-users");
+        ui.click("nav-profiles");
     }
 
     @AfterEach
@@ -105,56 +105,56 @@ public class UserDevicesUiIT {
     }
 
     /**
-     * Removes the user while the other device cannot be reached, and chooses to wait.
-     * Verifies that the page tells what it is waiting for, and that the user
+     * Removes the profile while the other device cannot be reached, and chooses to wait.
+     * Verifies that the page tells what it is waiting for, and that the profile
      * disappears after the other device has received the contact created before.
      */
     @Test
-    void userIsRemovedAfterPassingOnChanges() throws Exception {
-        ui.click("removeUser-0");
-        ui.waitForDialog("No other device hosting the user can be reached");
+    void profileIsRemovedAfterPassingOnChanges() throws Exception {
+        ui.click("removeProfile-0");
+        ui.waitForDialog("No other device hosting the profile can be reached");
         ui.clickText("Wait");
-        ui.waitForText("userSyncStatus-0", "being removed from this device");
-        assertFalse(device.hasUserSyncUnit(alice));
-        assertNotNull(device.findAnyUserSyncUnit(alice));
+        ui.waitForText("profileSyncStatus-0", "being removed from this device");
+        assertFalse(device.hasProfileSyncUnit(alice));
+        assertNotNull(device.findAnyProfileSyncUnit(alice));
 
         device.network().peerFound(other.network().self());
-        waitFor(() -> device.userConfigurations().isEmpty());
-        assertNull(device.findAnyUserSyncUnit(alice));
-        waitFor(() -> other.read(() -> other.userSyncUnit(alice).contacts.list().size()) == 1);
-        waitFor(() -> ui.query("removeUser-0").isEmpty());
+        waitFor(() -> device.profileConfigurations().isEmpty());
+        assertNull(device.findAnyProfileSyncUnit(alice));
+        waitFor(() -> other.read(() -> other.profileSyncUnit(alice).contacts.list().size()) == 1);
+        waitFor(() -> ui.query("removeProfile-0").isEmpty());
     }
 
     /**
-     * Removes the user without waiting for the other device. Verifies that the user
+     * Removes the profile without waiting for the other device. Verifies that the profile
      * is removed immediately, and that the other device does not have the contact.
      */
     @Test
-    void userIsRemovedWithoutWaiting() throws Exception {
-        ui.click("removeUser-0");
-        ui.waitForDialog("No other device hosting the user can be reached");
+    void profileIsRemovedWithoutWaiting() throws Exception {
+        ui.click("removeProfile-0");
+        ui.waitForDialog("No other device hosting the profile can be reached");
         ui.clickText("Remove now");
-        waitFor(() -> device.userConfigurations().isEmpty());
-        assertEquals(0, other.read(() -> other.userSyncUnit(alice).contacts.list().size()));
+        waitFor(() -> device.profileConfigurations().isEmpty());
+        assertEquals(0, other.read(() -> other.profileSyncUnit(alice).contacts.list().size()));
     }
 
     /**
-     * Shows the QR code of the user. Verifies that a warning appears first, and
+     * Shows the QR code of the profile. Verifies that a warning appears first, and
      * that
-     * scanning what is painted results in the exported user.
+     * scanning what is painted results in the exported profile.
      */
     @Test
-    void qrCodeContainsUser() throws Exception {
+    void qrCodeContainsProfile() throws Exception {
         ui.click("showQrCode-0");
         ui.waitForDialog("Everybody who sees");
-        assertTrue(ui.query("userQrCode").isEmpty());
+        assertTrue(ui.query("accessKeyQrCode").isEmpty());
         ui.clickText("OK");
         ui.waitForDialog("Scan QR code");
         var luminance = new AtomicReference<byte[]>();
         var size = new Dimension();
         SwingUtilities.invokeAndWait(() -> {
             var code = Arrays.stream(Window.getWindows()).filter(Window::isShowing)
-                    .map(window -> find(window, "userQrCode")).filter(Objects::nonNull).findFirst().orElseThrow();
+                    .map(window -> find(window, "accessKeyQrCode")).filter(Objects::nonNull).findFirst().orElseThrow();
             size.setSize(code.getSize());
             var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_BYTE_GRAY);
             var graphics = image.createGraphics();
@@ -162,8 +162,8 @@ public class UserDevicesUiIT {
             graphics.dispose();
             luminance.set(((DataBufferByte) image.getRaster().getDataBuffer()).getData());
         });
-        String content = UserQrCode.scan(luminance.get(), size.width, size.width, size.height).orElseThrow();
-        assertArrayEquals(device.exportUserKeyPair(alice), UserQrCode.parse(content).orElseThrow());
+        String content = AccessKeyQrCode.scan(luminance.get(), size.width, size.width, size.height).orElseThrow();
+        assertArrayEquals(device.exportAccessKey(alice), AccessKeyQrCode.parse(content).orElseThrow());
         ui.clickText("OK");
     }
 
@@ -207,8 +207,8 @@ public class UserDevicesUiIT {
         ui.waitForDialog("Remove the device");
         ui.clickText("OK");
         ui.waitForText("device-0-1", "Is being removed");
-        assertTrue(device.read(() -> device.userSyncUnit(alice).needsAcknowledgment()));
-        device.modify(() -> device.userSyncUnit(alice).acknowledge(1));
+        assertTrue(device.read(() -> device.profileSyncUnit(alice).needsAcknowledgment()));
+        device.modify(() -> device.profileSyncUnit(alice).acknowledge(1));
         waitFor(() -> ui.query("device-0-1").isEmpty());
         assertEquals(1, ui.query("device-0-0").size());
     }

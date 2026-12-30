@@ -24,9 +24,11 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.AuthorProgressProto;
 import com.github.ruediste.p2psync.proto.Sync.IncompleteOperationProto;
@@ -39,8 +41,6 @@ import com.github.ruediste.p2psync.proto.Unit.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Unit.SignedOperationProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -48,7 +48,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 /**
  * Retrieves the operations this device is missing from other devices, see
  * {@code doc/core-concepts.md}, and merges them. Units which are not available
- * yet, such as those of imported users, are joined before, using the
+ * yet, such as those of imported profiles, are joined before, using the
  * {@link JoinService}. The operations are
  * verified and stored first.
  * {@link SyncAppCtrl} decides when this happens. The counterpart on the other
@@ -78,7 +78,7 @@ public final class SyncService {
     private static final int MERGE_PAUSE_FACTOR = 5;
 
     private final Device device;
-    private final UserProofProtocol userProofs;
+    private final ProfileProofProtocol profileProofs;
     private final SyncProtocol protocol;
     private final JoinService joinService;
     /**
@@ -87,9 +87,10 @@ public final class SyncService {
      */
     public final Event<FullGuid> merged = new Event<>();
 
-    public SyncService(Device device, UserProofProtocol userProofs, SyncProtocol protocol, JoinService joinService) {
+    public SyncService(Device device, ProfileProofProtocol profileProofs, SyncProtocol protocol,
+            JoinService joinService) {
         this.device = device;
-        this.userProofs = userProofs;
+        this.profileProofs = profileProofs;
         this.protocol = protocol;
         this.joinService = joinService;
     }
@@ -100,7 +101,7 @@ public final class SyncService {
 
     /**
      * Retrieves and merges the missing operations of all units for which the device
-     * at the other end of the connection hosts a user. The units of users come
+     * at the other end of the connection hosts a profile. The units of profiles come
      * first,
      * so messages do not have to wait for large folders.
      *
@@ -111,13 +112,13 @@ public final class SyncService {
      */
     boolean retrieveAll(Connection connection, RetrievalObserver observer) {
         // the order of the types is the one of their priority
-        var units = new LinkedHashMap<FullGuid, Set<UserId>>();
+        var units = new LinkedHashMap<FullGuid, Set<ProfileId>>();
         device.read(() -> device.allUnits().sorted(Comparator.comparing(unit -> unit.type)).toList())
-                .forEach(unit -> units.put(unit.id, device.read(unit::supplyingUsers)));
-        // asks for all users at once
-        Set<UserId> hosted = userProofs.hostedUsers(connection,
+                .forEach(unit -> units.put(unit.id, device.read(unit::supplyingProfiles)));
+        // asks for all profiles at once
+        Set<ProfileId> hosted = profileProofs.hostedProfiles(connection,
                 units.values().stream().flatMap(Set::stream).collect(Collectors.toSet()));
-        units.values().removeIf(users -> Collections.disjoint(users, hosted));
+        units.values().removeIf(profiles -> Collections.disjoint(profiles, hosted));
         observer.hosted(Set.copyOf(units.keySet()));
         for (FullGuid id : units.keySet()) {
             if (observer.isStopped())
@@ -138,7 +139,7 @@ public final class SyncService {
     }
 
     private static void yieldIfNecessary(OperationBasedSyncUnit<?> unit, RetrievalObserver observer) {
-        if (unit.type != SyncUnitType.USER && observer.hasToYield())
+        if (unit.type != SyncUnitType.PROFILE && observer.hasToYield())
             throw new TransferYieldedException();
     }
 
@@ -156,8 +157,8 @@ public final class SyncService {
             // Devices which know that this one has left reject the request
             var status = retrieve(connection, id).status();
             merge(id);
-            // the other device knows that the user has left, so it has all operations
-            if (status == Status.USER_REMOVED && unit.type == SyncUnitType.SHARED_FOLDER)
+            // the other device knows that the profile has left, so it has all operations
+            if (status == Status.PROFILE_REMOVED && unit.type == SyncUnitType.SHARED_FOLDER)
                 removeLeft(unit);
             return status != Status.INVALID;
         }
@@ -198,10 +199,10 @@ public final class SyncService {
         }
         merge(id);
         SyncResult answer = result;
-        // If the device is removed, but not the user, a user has access. Folders are
+        // If the device is removed, but not the profile, a profile has access. Folders are
         // excluded even then, so nothing is changed anymore while checking whether the
         // user has to be asked before joining again
-        if (result.status() == Status.USER_REMOVED
+        if (result.status() == Status.PROFILE_REMOVED
                 || result.status() != Status.PARTICIPANT_REMOVED && device.read(unit::isExcludedByState)
                 || unit.type == SyncUnitType.SHARED_FOLDER && device.read(() -> unit.canRejoin(answer)))
             exclude(unit);
@@ -315,8 +316,8 @@ public final class SyncService {
     private void removeLeft(OperationBasedSyncUnit<?> unit) {
         FullGuid id = unit.id;
         try {
-            if (unit instanceof UserSyncUnit userUnit)
-                device.removeUser(userUnit.owner);
+            if (unit instanceof ProfileSyncUnit profileUnit)
+                device.removeProfile(profileUnit.owner);
             else
                 device.removeFolder(id);
         } catch (IllegalArgumentException e) {
@@ -424,17 +425,17 @@ public final class SyncService {
     }
 
     /**
-     * The users whose devices are told about changes: those who may access the unit,
-     * and those who just lost the access, so their devices notice it. Empty if this
+     * The profiles whose devices are told about changes: those which may access the unit,
+     * and those which just lost the access, so their devices notice it. Empty if this
      * device does not have the unit.
      */
-    Set<UserId> notifiedUsers(FullGuid id) {
+    Set<ProfileId> notifiedProfiles(FullGuid id) {
         return device.read(() -> {
             var unit = device.findAnyUnit(id);
             if (unit == null)
                 return Set.of();
-            var result = new HashSet<>(unit.accessUsers());
-            result.addAll(unit.participantStore.usersOfRemovingAndLeft());
+            var result = new HashSet<>(unit.accessProfiles());
+            result.addAll(unit.participantStore.profilesOfRemovingAndLeft());
             return result;
         });
     }
@@ -466,10 +467,10 @@ public final class SyncService {
         });
     }
 
-    /** Whether a notification concerns the unit of a user. */
-    boolean isUserUnit(UnitChangedProto notification) {
+    /** Whether a notification concerns the unit of a profile. */
+    boolean isProfileUnit(UnitChangedProto notification) {
         FullGuid unitId = FullGuid.fromProto(notification.getUnitId());
-        return device.read(() -> device.findAnyUnit(unitId) instanceof UserSyncUnit);
+        return device.read(() -> device.findAnyUnit(unitId) instanceof ProfileSyncUnit);
     }
 
     // ------------------------------------------------------------------
@@ -506,18 +507,18 @@ public final class SyncService {
         if (!unit.startReceiving())
             return new SyncResult(Status.BUSY, 0);
         try {
-            Set<UserId> users = device.read(unit::supplyingUsers);
-            Set<UserId> hosted = userProofs.hostedUsers(connection, users);
+            Set<ProfileId> profiles = device.read(unit::supplyingProfiles);
+            Set<ProfileId> hosted = profileProofs.hostedProfiles(connection, profiles);
             if (hosted.isEmpty())
                 return new SyncResult(Status.NOT_HOSTED, 0);
             var receiver = new Receiver(unit, listener);
-            var result = protocol.request(connection, users, receiver.request(), receiver::receive);
-            if (result.status() == Status.NOT_HOSTED && unit instanceof UserSyncUnit userUnit)
-                userProofs.forgetProof(connection, userUnit.owner);
+            var result = protocol.request(connection, profiles, receiver.request(), receiver::receive);
+            if (result.status() == Status.NOT_HOSTED && unit instanceof ProfileSyncUnit profileUnit)
+                profileProofs.forgetProof(connection, profileUnit.owner);
             // Those who have been removed cannot remove others anymore. Only their
-            // operations count, see supplyingUsers()
-            if (result.status() == Status.USER_REMOVED
-                    && device.read(() -> !unit.hasLeft() && Collections.disjoint(unit.accessUsers(), hosted)))
+            // operations count, see supplyingProfiles()
+            if (result.status() == Status.PROFILE_REMOVED
+                    && device.read(() -> !unit.hasLeft() && Collections.disjoint(unit.accessProfiles(), hosted)))
                 return new SyncResult(Status.PEER_REMOVED, 0);
             if (result.status() == Status.INVALID)
                 LOG.warn("Peer {} sent invalid operations of unit {}", connection.secureSession().getRemoteId(), id);
@@ -653,12 +654,12 @@ public final class SyncService {
 
         private SyncResult rejection(SyncResponseProto response) throws InvalidDataException {
             Status status = Status.of(response.getRejected());
-            boolean userRemoved = status == Status.USER_REMOVED && response.hasRejectedBy();
-            if (!userRemoved && status != Status.PARTICIPANT_REMOVED)
+            boolean profileRemoved = status == Status.PROFILE_REMOVED && response.hasRejectedBy();
+            if (!profileRemoved && status != Status.PARTICIPANT_REMOVED)
                 return new SyncResult(status, 0);
             readState(response.getRejectedBy());
             boolean completed = response.getRemovalCompleted();
-            boolean effective = read(() -> userRemoved
+            boolean effective = read(() -> profileRemoved
                     ? unit.hasLeft() || unit.isRemovalEffective(removals, completed)
                     : unit.hasToRejoin(peer, available, removals, completed));
             if (!effective)
@@ -828,7 +829,7 @@ public final class SyncService {
             try {
                 var operation = SignedOperationProto.parseFrom(object.toByteArray());
                 if (!SignedOperations.verify(timestamp, operation)
-                        || !read(() -> unit.acceptsOperationsOf(SignedOperations.user(operation))))
+                        || !read(() -> unit.acceptsOperationsOf(SignedOperations.profile(operation))))
                     throw new InvalidDataException("The signature of operation " + timestamp + " is not valid");
                 verify(() -> verifier = new DataPartsVerifier(unit.expectedParts(operation.getData())));
             } catch (InvalidProtocolBufferException e) {

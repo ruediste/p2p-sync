@@ -38,7 +38,6 @@
     "unmarshal",
     "Unmarshals",
     "Upgrader",
-    "userkey",
     "Varint",
     "Yamux"
   ],

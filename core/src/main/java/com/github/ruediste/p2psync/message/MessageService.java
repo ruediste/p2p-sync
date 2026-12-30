@@ -12,7 +12,7 @@ import java.util.function.Function;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.SendResult.Reason;
@@ -22,7 +22,7 @@ import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
 
 /**
- * Sends the messages of the users of a device and saves their content to files,
+ * Sends the messages of the profiles of a device and saves their content to files,
  * see {@code doc/messages.md}. Drafts are written using {@link DraftService}.
  * None of the methods may be called while holding the device lock.
  *
@@ -37,13 +37,13 @@ import com.google.protobuf.ByteString;
  * Uses:
  * <ul>
  * <li>{@link MessageStore} of the sender to read the draft and to put the
- * message into the outbox, and that of any user to read the content to be
+ * message into the outbox, and that of any profile to read the content to be
  * saved</li>
  * <li>{@link PartialMessageService} for the copy of the text which is
  * signed</li>
  * <li>{@link MessageSignatures} to sign the message</li>
  * <li>{@link MessageReceptionService} to hand over the message if the recipient
- * is a user of this device</li>
+ * is a profile of this device</li>
  * <li>{@link Device} for the device lock and the key of the sender</li>
  * </ul>
  */
@@ -71,7 +71,7 @@ public final class MessageService {
      *
      * @throws IllegalStateException if the sender has been removed
      */
-    public SendResult sendDraft(UserId sender, FullGuid draftId) {
+    public SendResult sendDraft(ProfileId sender, FullGuid draftId) {
         MessageKey partial = partialMessages.nextKey(sender);
         SendResult result;
         try {
@@ -92,10 +92,10 @@ public final class MessageService {
     /**
      * @param partial used for the copy of the text. Removed if the draft is sent.
      */
-    private SendResult signAndSend(UserId sender, FullGuid draftId, MessageKey partial) {
+    private SendResult signAndSend(ProfileId sender, FullGuid draftId, MessageKey partial) {
         // the draft can be changed while it is being sent, so use a copy of the text
         Draft draft = device.modifySilently(() -> {
-            MessageStore store = device.userSyncUnit(sender).messages;
+            MessageStore store = device.profileSyncUnit(sender).messages;
             Draft existing = store.drafts.get(draftId);
             if (existing != null)
                 store.drafts.copyText(draftId, partial);
@@ -116,15 +116,15 @@ public final class MessageService {
             return new Rejected(Reason.EMPTY);
 
         // the hashes of the text and the files are known from the draft
-        var userKey = device.hostedUserKeys(List.of(sender)).stream().findFirst()
+        var accessKey = device.hostedAccessKeys(List.of(sender)).stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("The sender has been removed"));
-        ByteString operation = MessageStore.sendOperation(MessageSignatures.sign(object, userKey),
+        ByteString operation = MessageStore.sendOperation(MessageSignatures.sign(object, accessKey),
                 draft.attachments().stream().filter(attachment -> attachment.content() instanceof FileAttachment)
                         .map(DraftAttachment::id).toList());
-        return device.modify(() -> device.userSyncUnit(sender).messages.send(draftId, partial, operation));
+        return device.modify(() -> device.profileSyncUnit(sender).messages.send(draftId, partial, operation));
     }
 
-    private boolean isTextBlank(UserId sender, MessageKey partial, long length) {
+    private boolean isTextBlank(ProfileId sender, MessageKey partial, long length) {
         for (long pos = 0; pos < length; pos += PartialMessageService.CHUNK_SIZE) {
             long offset = pos;
             byte[] text = read(sender, store -> store.partialMessages.read(partial, Message.TEXT_PART, offset,
@@ -142,14 +142,14 @@ public final class MessageService {
      * @param part see {@link MessageStore#readContent}
      * @throws NoSuchElementException if the message does not exist anymore
      */
-    public void saveContent(UserId user, MessageBox box, MessageKey key, int part, Path target)
+    public void saveContent(ProfileId profile, MessageBox box, MessageKey key, int part, Path target)
             throws IOException {
         Path temporary = Files.createTempFile(target.toAbsolutePath().getParent(), ".p2p-sync-", ".tmp");
         try {
             // unlike createTempFile, this uses the default permissions
             Files.delete(temporary);
             try (var out = Files.newOutputStream(temporary, StandardOpenOption.CREATE_NEW)) {
-                writeContent(user, box, key, part, out);
+                writeContent(profile, box, key, part, out);
             }
             Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
         } finally {
@@ -162,17 +162,17 @@ public final class MessageService {
      *
      * @throws java.util.NoSuchElementException if the message does not exist
      */
-    public void writeContent(UserId user, MessageBox box, MessageKey key, int part, OutputStream out)
+    public void writeContent(ProfileId profile, MessageBox box, MessageKey key, int part, OutputStream out)
             throws IOException {
-        long length = device.read(() -> device.userSyncUnit(user).messages.contentLength(box, key, part));
+        long length = device.read(() -> device.profileSyncUnit(profile).messages.contentLength(box, key, part));
         for (long pos = 0; pos < length; pos += PartialMessageService.CHUNK_SIZE) {
             long offset = pos;
-            out.write(device.read(() -> device.userSyncUnit(user).messages.readContent(box, key, part, offset,
+            out.write(device.read(() -> device.profileSyncUnit(profile).messages.readContent(box, key, part, offset,
                     PartialMessageService.CHUNK_SIZE)));
         }
     }
 
-    private <T> T read(UserId owner, Function<MessageStore, T> reader) {
-        return device.read(() -> reader.apply(device.userSyncUnit(owner).messages));
+    private <T> T read(ProfileId owner, Function<MessageStore, T> reader) {
+        return device.read(() -> reader.apply(device.profileSyncUnit(owner).messages));
     }
 }

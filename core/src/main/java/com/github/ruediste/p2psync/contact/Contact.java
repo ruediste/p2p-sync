@@ -4,14 +4,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.proto.Common.UserIdProto;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.proto.Common.ProfileIdProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactUpdateProto;
 
 /**
- * A contact of a user's contact list, as materialized in the current state of
- * the user's sync unit. See {@code doc/contacts.md}.
+ * A contact of a profile's contact list, as materialized in the current state of
+ * the profile's sync unit. See {@code doc/contacts.md}.
  */
 public record Contact(FullGuid id, ContactProto data) {
 
@@ -33,9 +33,9 @@ public record Contact(FullGuid id, ContactProto data) {
         Objects.requireNonNull(data, "data");
     }
 
-    /** The linked user, or {@code null} if the contact is not linked. */
-    public UserId userId() {
-        return userId(data);
+    /** The linked profile, or {@code null} if the contact is not linked. */
+    public ProfileId profileId() {
+        return profileId(data);
     }
 
     /** The derived display name, see {@code doc/contacts.md}. */
@@ -47,29 +47,29 @@ public record Contact(FullGuid id, ContactProto data) {
             return data.getEmail();
         if (!data.getPhone().isEmpty())
             return data.getPhone();
-        UserId userId = userId();
-        if (userId != null)
-            return "User " + userId.hex().substring(0, 8);
+        ProfileId profileId = profileId();
+        if (profileId != null)
+            return "Profile " + profileId.hex().substring(0, 8);
         return "Contact " + id.participantId().hex().substring(0, 8) + "-" + id.counter();
     }
 
     /**
-     * The user id of a contact; {@code null} if the contact is not linked.
+     * The profile id of a contact; {@code null} if the contact is not linked.
      *
-     * @throws IllegalArgumentException if the stored user id is malformed
+     * @throws IllegalArgumentException if the stored profile id is malformed
      */
-    static UserId userId(ContactProto contact) {
-        return contact.hasUserId() ? userId(contact.getUserId()) : null;
+    static ProfileId profileId(ContactProto contact) {
+        return contact.hasProfileId() ? profileId(contact.getProfileId()) : null;
     }
 
-    /** {@code null} for an empty user id. */
-    static UserId userId(UserIdProto proto) {
-        return proto.getData().isEmpty() ? null : UserId.fromBytes(proto.getData().toByteArray());
+    /** {@code null} for an empty profile id. */
+    static ProfileId profileId(ProfileIdProto proto) {
+        return proto.getData().isEmpty() ? null : ProfileId.fromBytes(proto.getData().toByteArray());
     }
 
     /** Whether at least one field of the contact is set. */
     static boolean isNonEmpty(ContactProto contact) {
-        return userId(contact) != null || !contact.getFirstName().isEmpty() || !contact.getLastName().isEmpty()
+        return profileId(contact) != null || !contact.getFirstName().isEmpty() || !contact.getLastName().isEmpty()
                 || !contact.getEmail().isEmpty() || !contact.getPhone().isEmpty() || !contact.getNotes().isEmpty();
     }
 
@@ -89,7 +89,7 @@ public record Contact(FullGuid id, ContactProto data) {
                     "The " + field + " is too long: " + size + " bytes, at most " + maxBytes + " are possible");
     }
 
-    /** Trims the text fields and removes an empty user id. */
+    /** Trims the text fields and removes an empty profile id. */
     static ContactProto normalize(ContactProto contact) {
         var builder = contact.toBuilder()
                 .setFirstName(contact.getFirstName().strip())
@@ -97,13 +97,13 @@ public record Contact(FullGuid id, ContactProto data) {
                 .setEmail(contact.getEmail().strip())
                 .setPhone(contact.getPhone().strip())
                 .setNotes(contact.getNotes().strip());
-        if (contact.hasUserId() && contact.getUserId().getData().isEmpty())
-            builder.clearUserId();
+        if (contact.hasProfileId() && contact.getProfileId().getData().isEmpty())
+            builder.clearProfileId();
         return builder.build();
     }
 
     /**
-     * Trims the present text fields and turns an empty user id into an absent one.
+     * Trims the present text fields and turns an empty profile id into an absent one.
      */
     static ContactUpdateProto normalize(ContactUpdateProto update) {
         var builder = update.toBuilder();
@@ -117,19 +117,19 @@ public record Contact(FullGuid id, ContactProto data) {
             builder.setPhone(update.getPhone().strip());
         if (update.hasNotes())
             builder.setNotes(update.getNotes().strip());
-        if (!update.getHasUserId() || update.getUserId().getData().isEmpty())
-            builder.clearUserId();
+        if (!update.getHasProfileId() || update.getProfileId().getData().isEmpty())
+            builder.clearProfileId();
         return builder.build();
     }
 
     /** Applies the present fields of the update to the contact. */
     static ContactProto apply(ContactProto contact, ContactUpdateProto update) {
         var builder = contact.toBuilder();
-        if (update.getHasUserId()) {
-            if (update.hasUserId() && !update.getUserId().getData().isEmpty())
-                builder.setUserId(update.getUserId());
+        if (update.getHasProfileId()) {
+            if (update.hasProfileId() && !update.getProfileId().getData().isEmpty())
+                builder.setProfileId(update.getProfileId());
             else
-                builder.clearUserId();
+                builder.clearProfileId();
         }
         if (update.hasFirstName())
             builder.setFirstName(update.getFirstName());

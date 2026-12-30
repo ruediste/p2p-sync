@@ -12,7 +12,7 @@ import java.util.function.Consumer;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.storage.FileTree;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
@@ -325,10 +325,10 @@ public final class FileChange {
      * @throws NoSuchElementException if the file has been deleted. The change is
      *                                kept.
      */
-    public synchronized void record(UserId user, FullGuid file) {
+    public synchronized void record(ProfileId profile, FullGuid file) {
         if (!isEmpty())
-            record(unit -> unit.files.checkCanWrite(user, file), (unit, data) -> {
-                unit.files.write(user, file, sizeChange.truncateTo, ranges, pendingKey, data, lastChangeNanos);
+            record(unit -> unit.files.checkCanWrite(profile, file), (unit, data) -> {
+                unit.files.write(profile, file, sizeChange.truncateTo, ranges, pendingKey, data, lastChangeNanos);
                 return null;
             });
     }
@@ -337,12 +337,12 @@ public final class FileChange {
      * Creates a file with the data collected, which has to start at the beginning
      * of the file and must not have gaps. Returns the id of the file.
      */
-    synchronized FullGuid recordNew(UserId user, FullGuid directory, String name, boolean executable,
+    synchronized FullGuid recordNew(ProfileId profile, FullGuid directory, String name, boolean executable,
             Long modificationNanos) {
         if (sizeChange.truncateTo != null || ranges.size() > 1 || !ranges.isEmpty() && ranges.get(0).offset() != 0)
             throw new IllegalStateException("Not the content of a new file");
-        return record(unit -> unit.files.checkCanCreate(user, directory, name), (unit, data) -> unit.files
-                .createFile(user, directory, name, executable, modificationNanos, pendingKey, data));
+        return record(unit -> unit.files.checkCanCreate(profile, directory, name), (unit, data) -> unit.files
+                .createFile(profile, directory, name, executable, modificationNanos, pendingKey, data));
     }
 
     private <T> T record(Consumer<SharedFolderSyncUnit> check, BiFunction<SharedFolderSyncUnit, DataPart, T> recorder) {

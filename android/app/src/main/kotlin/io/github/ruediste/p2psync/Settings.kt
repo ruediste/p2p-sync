@@ -2,7 +2,7 @@ package io.github.ruediste.p2psync
 
 import android.content.Context
 import androidx.core.content.edit
-import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.sync.SyncWindowRules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,10 +32,10 @@ class Settings(context: Context) {
         synchronized(mutableVersion) { mutableVersion.value++ }
     }
 
-    /** The user selected last. It might not exist anymore. */
-    var currentUser: UserId?
-        get() = preferences.getString("currentUser", null)?.let { UserId.fromBytes(HexFormat.of().parseHex(it)) }
-        set(value) = change { putString("currentUser", value?.hex()) }
+    /** The profile selected last. It might not exist anymore. */
+    var currentProfile: ProfileId?
+        get() = preferences.getString("currentProfile", null)?.let { ProfileId.fromBytes(HexFormat.of().parseHex(it)) }
+        set(value) = change { putString("currentProfile", value?.hex()) }
 
     /** The time between two sync windows, `null` to not synchronize in the background. */
     var syncInterval: Duration?
@@ -75,8 +75,8 @@ class Settings(context: Context) {
     }
 
     /** The receive time of the latest message the user has been notified about. */
-    fun notifiedUntil(user: UserId): Long = preferences.getLong("notified-" + user.hex(), 0)
+    fun notifiedUntil(profile: ProfileId): Long = preferences.getLong("notified-" + profile.hex(), 0)
 
-    fun setNotifiedUntil(user: UserId, millis: Long) =
-        preferences.edit { putLong("notified-" + user.hex(), millis) }
+    fun setNotifiedUntil(profile: ProfileId, millis: Long) =
+        preferences.edit { putLong("notified-" + profile.hex(), millis) }
 }

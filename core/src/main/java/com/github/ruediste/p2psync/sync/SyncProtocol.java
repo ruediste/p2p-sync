@@ -1,8 +1,8 @@
 package com.github.ruediste.p2psync.sync;
 
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
  * The protocol retrieving the operations of a sync unit from another device, see
@@ -12,7 +12,7 @@ import com.github.ruediste.p2psync.user.UserProofProtocol;
 public final class SyncProtocol extends UnitTransferProtocol<SyncRequestProto, SyncResponseProto> {
     public static final String PROTOCOL = "/p2p-sync/unit-sync/1.0.0";
 
-    public SyncProtocol(SyncResponseService service, UserProofProtocol userProofs) {
-        super(PROTOCOL, SyncRequestProto.parser(), SyncResponseProto.parser(), service::respond, userProofs);
+    public SyncProtocol(SyncResponseService service, ProfileProofProtocol profileProofs) {
+        super(PROTOCOL, SyncRequestProto.parser(), SyncResponseProto.parser(), service::respond, profileProofs);
     }
 }

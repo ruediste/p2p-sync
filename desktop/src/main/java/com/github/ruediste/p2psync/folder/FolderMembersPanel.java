@@ -17,9 +17,9 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.ui.Theme;
-import com.github.ruediste.p2psync.user.UserActions;
 
 /**
  * Shows the members of a shared folder with their devices. Managers can invite
@@ -30,7 +30,7 @@ final class FolderMembersPanel extends JPanel {
     private static final long serialVersionUID = 1L;
 
     /** A contact which can be invited. */
-    private record Invitee(UserId user, String name) {
+    private record Invitee(ProfileId profile, String name) {
         @Override
         public String toString() {
             return name;
@@ -38,16 +38,16 @@ final class FolderMembersPanel extends JPanel {
     }
 
     /** What is shown, to find out whether something has changed. */
-    private record Shown(UserId user, String label, List<FolderMember> members, boolean canManage,
-            Map<UserId, String> names) {
+    private record Shown(ProfileId profile, String label, List<FolderMember> members, boolean canManage,
+            Map<ProfileId, String> names) {
     }
 
-    private final transient UserActions actions;
+    private final transient ProfileActions actions;
     /** {@code null} if none is shown. */
     private transient FullGuid folder;
     private transient Shown shown;
 
-    FolderMembersPanel(UserActions actions) {
+    FolderMembersPanel(ProfileActions actions) {
         this.actions = actions;
         setOpaque(false);
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
@@ -61,8 +61,8 @@ final class FolderMembersPanel extends JPanel {
         shown = null;
     }
 
-    /** @param folders those of the user */
-    void refresh(UserId user, List<FolderInfo> folders) {
+    /** @param folders those of the profile */
+    void refresh(ProfileId profile, List<FolderInfo> folders) {
         var info = folders.stream().filter(existing -> existing.id().equals(folder)
                 && existing.state() == FolderInfo.State.AVAILABLE).findFirst();
         setVisible(info.isPresent());
@@ -71,8 +71,8 @@ final class FolderMembersPanel extends JPanel {
             shown = null;
             return;
         }
-        var current = new Shown(user, info.get().label(), actions.device.folders.members(user, folder),
-                actions.device.folders.canManage(user, folder), names(user));
+        var current = new Shown(profile, info.get().label(), actions.device.folders.members(profile, folder),
+                actions.device.folders.canManage(profile, folder), names(profile));
         // keep the components while the user might be using them
         if (current.equals(shown))
             return;
@@ -80,19 +80,19 @@ final class FolderMembersPanel extends JPanel {
         rebuild();
     }
 
-    /** The names of the users known to the current one. */
-    private Map<UserId, String> names(UserId user) {
-        var result = new LinkedHashMap<UserId, String>();
-        actions.device.read(() -> actions.device.userSyncUnit(user).contacts.list()).forEach(contact -> {
-            if (contact.userId() != null)
-                result.putIfAbsent(contact.userId(), contact.displayName());
+    /** The names of the profiles known to the current one. */
+    private Map<ProfileId, String> names(ProfileId profile) {
+        var result = new LinkedHashMap<ProfileId, String>();
+        actions.device.read(() -> actions.device.profileSyncUnit(profile).contacts.list()).forEach(contact -> {
+            if (contact.profileId() != null)
+                result.putIfAbsent(contact.profileId(), contact.displayName());
         });
-        result.put(user, "You");
+        result.put(profile, "You");
         return result;
     }
 
-    private String name(UserId user) {
-        return shown.names.getOrDefault(user, "User " + user.hex().substring(0, 8));
+    private String name(ProfileId profile) {
+        return shown.names.getOrDefault(profile, "Profile " + profile.hex().substring(0, 8));
     }
 
     private static <T extends JComponent> T left(T component) {
@@ -101,7 +101,7 @@ final class FolderMembersPanel extends JPanel {
     }
 
     private static JLabel plain(JLabel label, String text) {
-        // names can come from other users
+        // names can come from other profiles
         label.putClientProperty("html.disable", true);
         label.setText(text);
         return label;
@@ -124,25 +124,25 @@ final class FolderMembersPanel extends JPanel {
     }
 
     private void addMember(int index, FolderMember member) {
-        var name = plain(Theme.subheading(""), name(member.user()));
+        var name = plain(Theme.subheading(""), name(member.profile()));
         name.setName("member-" + index);
-        boolean self = member.user().equals(shown.user);
+        boolean self = member.profile().equals(shown.profile);
         if (shown.canManage && !self) {
             var role = roles(member.role());
             role.setName("memberRole-" + index);
             role.addActionListener(event -> {
                 if (role.getSelectedItem() != member.role())
-                    run("Could not change the role", () -> actions.device.folders.setRole(shown.user, folder,
-                            member.user(), (FolderRole) role.getSelectedItem()));
+                    run("Could not change the role", () -> actions.device.folders.setRole(shown.profile, folder,
+                            member.profile(), (FolderRole) role.getSelectedItem()));
             });
             JButton remove = Theme.dangerButton("Remove\u2026");
             remove.setName("removeMember-" + index);
             remove.addActionListener(event -> remove(member));
-            add(left(UserActions.row(name, role, remove)));
+            add(left(ProfileActions.row(name, role, remove)));
         } else {
             var role = Theme.muted(member.role().label());
             role.setName("memberRole-" + index);
-            add(left(UserActions.row(name, role)));
+            add(left(ProfileActions.row(name, role)));
         }
         var devices = plain(Theme.muted(""), member.devices().isEmpty() ? "Has not accepted the invitation yet"
                 : "Devices: " + String.join(", ", member.devices()));
@@ -169,10 +169,10 @@ final class FolderMembersPanel extends JPanel {
 
     private void addInvite() {
         var invitees = shown.names.entrySet().stream()
-                .filter(entry -> shown.members.stream().noneMatch(member -> member.user().equals(entry.getKey())))
+                .filter(entry -> shown.members.stream().noneMatch(member -> member.profile().equals(entry.getKey())))
                 .map(entry -> new Invitee(entry.getKey(), entry.getValue())).toArray(Invitee[]::new);
         if (invitees.length == 0) {
-            add(left(Theme.muted("To invite somebody, add the user to your contacts first.")));
+            add(left(Theme.muted("To invite somebody, add the profile to your contacts first.")));
             return;
         }
         var contact = new JComboBox<>(invitees);
@@ -184,23 +184,23 @@ final class FolderMembersPanel extends JPanel {
         invite.setName("inviteMember");
         invite.addActionListener(event -> {
             var invitee = (Invitee) contact.getSelectedItem();
-            if (run("Could not invite " + invitee.name, () -> actions.device.folders.invite(shown.user, folder,
-                    invitee.user, (FolderRole) role.getSelectedItem(),
+            if (run("Could not invite " + invitee.name, () -> actions.device.folders.invite(shown.profile, folder,
+                    invitee.profile, (FolderRole) role.getSelectedItem(),
                     "I would like to share the folder \"" + shown.label + "\" with you.")))
                 actions.status("Invited " + invitee.name + " to the folder \"" + shown.label + "\"");
         });
-        add(left(Theme.formField("Invite a contact", UserActions.row(contact, role, invite))));
+        add(left(Theme.formField("Invite a contact", ProfileActions.row(contact, role, invite))));
     }
 
     private void remove(FolderMember member) {
-        String name = name(member.user());
+        String name = name(member.profile());
         if (JOptionPane.showConfirmDialog(actions.frame(),
                 "<html><b>Remove " + Theme.escape(name) + " from the folder?</b><br><br>"
                         + "The files already on the devices of this member remain there, but further changes<br>"
                         + "are not exchanged anymore.</html>",
                 "Remove member", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.OK_OPTION)
             run("Could not remove the member",
-                    () -> actions.device.folders.removeMember(shown.user, folder, member.user()));
+                    () -> actions.device.folders.removeMember(shown.profile, folder, member.profile()));
     }
 
     private boolean run(String failure, Runnable action) {

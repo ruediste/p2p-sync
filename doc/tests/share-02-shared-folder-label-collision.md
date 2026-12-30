@@ -8,13 +8,13 @@
 
 ## Test Case Description
 
-Verify that two folders of a user with the same name can both be used.
+Verify that two folders of a profile with the same name can both be used.
 
 ## Prerequisites
 
 - The [common prerequisites](README.md#common-prerequisites) are met.
-- Device A with the user `alice` and Device B with the user `bob` are running and connected. Both
-  users have each other in the contacts, linked by the user id.
+- Device A with the profile `alice` and Device B with the profile `bob` are running and connected. Both
+  profiles have each other in the contacts, linked by the profile id.
 - Alice has created the folder `Team`. The folders are mounted on both devices, see step 6 of the
   [two-device setup](README.md#two-device-setup).
 

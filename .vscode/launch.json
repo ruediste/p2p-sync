@@ -68,7 +68,7 @@
     {
       "id": "deviceMountDirectory",
       "type": "promptString",
-      "description": "Existing or new user filesystem mount directory",
+      "description": "Existing or new filesystem mount directory",
       "default": "device-mount"
     }
   ]

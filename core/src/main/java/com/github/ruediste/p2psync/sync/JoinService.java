@@ -15,6 +15,8 @@ import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Join.JoinRequestProto;
 import com.github.ruediste.p2psync.proto.Join.JoinResponseProto;
 import com.github.ruediste.p2psync.proto.Join.JoinStartProto;
@@ -25,8 +27,6 @@ import com.github.ruediste.p2psync.proto.Join.SnapshotPositionProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
 import com.github.ruediste.p2psync.storage.SerializedTree;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
@@ -50,12 +50,12 @@ public final class JoinService {
     private static final int CHECK_ENTRIES = 200;
 
     private final Device device;
-    private final UserProofProtocol userProofs;
+    private final ProfileProofProtocol profileProofs;
     private final JoinProtocol protocol;
 
-    public JoinService(Device device, UserProofProtocol userProofs, JoinProtocol protocol) {
+    public JoinService(Device device, ProfileProofProtocol profileProofs, JoinProtocol protocol) {
         this.device = device;
-        this.userProofs = userProofs;
+        this.profileProofs = profileProofs;
         this.protocol = protocol;
     }
 
@@ -82,7 +82,7 @@ public final class JoinService {
                     written);
             Status status;
             try {
-                status = protocol.request(connection, device.read(unit::supplyingUsers), receiver.request(),
+                status = protocol.request(connection, device.read(unit::supplyingProfiles), receiver.request(),
                         receiver::receive);
                 // the other device does not have to wait for this
                 if (status == Status.COMPLETED)
@@ -93,8 +93,8 @@ public final class JoinService {
                 receiver.discard();
                 status = Status.INVALID;
             }
-            if (status == Status.NOT_HOSTED && unit instanceof UserSyncUnit userUnit)
-                userProofs.forgetProof(connection, userUnit.owner);
+            if (status == Status.NOT_HOSTED && unit instanceof ProfileSyncUnit profileUnit)
+                profileProofs.forgetProof(connection, profileUnit.owner);
             return new SyncResult(status, 0);
         } finally {
             unit.endReceiving();
@@ -144,7 +144,8 @@ public final class JoinService {
         JoinRequestProto request() {
             return JoinRequestProto.newBuilder().setUnitId(unit.id.toProto())
                     .setParticipant(ParticipantAddOperationProto.newBuilder()
-                            .setParticipantId(ByteString.copyFrom(unit.participantId.bytes())).setDeviceName(device.name()))
+                            .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
+                            .setDeviceName(device.name()))
                     .setState(initialState).build();
         }
 

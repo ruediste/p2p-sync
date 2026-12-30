@@ -8,7 +8,7 @@ import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Folder.FileCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Folder.FileModifyOperationProto;
 import com.github.ruediste.p2psync.proto.Folder.FileMoveOperationProto;
@@ -26,7 +26,7 @@ import com.github.ruediste.p2psync.sync.StateCheck;
  * The files in the current state of a {@link SharedFolderSyncUnit}, see
  * {@code doc/shared-folder-storage.md}. The methods changing something record
  * an
- * operation on behalf of a user, who has to be allowed to write.
+ * operation on behalf of a profile, which has to be allowed to write.
  *
  * <p>
  * The changes of other devices can remove or move a file at any time. The methods
@@ -164,8 +164,8 @@ public final class FolderStore {
     }
 
     /** Creates an empty directory. Returns its id. */
-    public FullGuid createDirectory(UserId user, FullGuid parent, String name) {
-        return create(user, parent, name, true, false, null, null, null);
+    public FullGuid createDirectory(ProfileId profile, FullGuid parent, String name) {
+        return create(profile, parent, name, true, false, null, null, null);
     }
 
     /**
@@ -177,17 +177,17 @@ public final class FolderStore {
      * @param content           describes the content, {@code null} for an empty
      *                          file
      */
-    public FullGuid createFile(UserId user, FullGuid parent, String name, boolean executable, Long modificationNanos,
-            Long pending, DataPart content) {
-        return create(user, parent, name, false, executable, modificationNanos, pending, content);
+    public FullGuid createFile(ProfileId profile, FullGuid parent, String name, boolean executable,
+            Long modificationNanos, Long pending, DataPart content) {
+        return create(profile, parent, name, false, executable, modificationNanos, pending, content);
     }
 
-    private FullGuid create(UserId user, FullGuid parent, String name, boolean directory, boolean executable,
+    private FullGuid create(ProfileId profile, FullGuid parent, String name, boolean directory, boolean executable,
             Long modificationNanos, Long pending, DataPart content) {
-        checkCanCreate(user, parent, name);
+        checkCanCreate(profile, parent, name);
         var id = unit.nextGuid();
         unit.record(FolderOperations.create(id, parent, name, directory, executable, nowNanos(), modificationNanos,
-                content), user, pending);
+                content), profile, pending);
         return id;
     }
 
@@ -203,17 +203,17 @@ public final class FolderStore {
      * @param data       describes this data, {@code null} if there is none
      * @param timeNanos  the new modification time
      */
-    public void write(UserId user, FullGuid file, Long truncateTo, List<FileRange> ranges, Long pending,
+    public void write(ProfileId profile, FullGuid file, Long truncateTo, List<FileRange> ranges, Long pending,
             DataPart data, long timeNanos) {
-        checkCanWrite(user, file);
-        unit.record(FolderOperations.write(file, truncateTo, ranges, data, timeNanos), user, pending);
+        checkCanWrite(profile, file);
+        unit.record(FolderOperations.write(file, truncateTo, ranges, data, timeNanos), profile, pending);
     }
 
     /** Changes the attributes which are not {@code null}. */
-    public void modify(UserId user, FullGuid id, Long modificationNanos, Boolean executable) {
-        checkCanWrite(user);
+    public void modify(ProfileId profile, FullGuid id, Long modificationNanos, Boolean executable) {
+        checkCanWrite(profile);
         require(id);
-        unit.record(FolderOperations.modify(id, modificationNanos, executable), user, null);
+        unit.record(FolderOperations.modify(id, modificationNanos, executable), profile, null);
     }
 
     /**
@@ -221,15 +221,15 @@ public final class FolderStore {
      *
      * @throws IllegalArgumentException if a directory would be moved into itself
      */
-    public void move(UserId user, FullGuid id, FullGuid newParent, String newName) {
-        checkCanWrite(user);
+    public void move(ProfileId profile, FullGuid id, FullGuid newParent, String newName) {
+        checkCanWrite(profile);
         require(id);
         checkCanAdd(newParent, newName);
         for (FullGuid parent = newParent; !parent.equals(ROOT); parent = get(parent).parent()) {
             if (parent.equals(id))
                 throw new IllegalArgumentException("A directory cannot be moved into itself");
         }
-        unit.record(FolderOperations.move(id, newParent, newName, nowNanos()), user, null);
+        unit.record(FolderOperations.move(id, newParent, newName, nowNanos()), profile, null);
     }
 
     /**
@@ -239,39 +239,39 @@ public final class FolderStore {
      *
      * @param id the file with the new content, which does not exist afterwards
      */
-    public void replace(UserId user, FullGuid replaced, FullGuid id) {
-        checkCanWrite(user, id);
-        checkCanWrite(user, replaced);
+    public void replace(ProfileId profile, FullGuid replaced, FullGuid id) {
+        checkCanWrite(profile, id);
+        checkCanWrite(profile, replaced);
         if (id.equals(replaced))
             throw new IllegalArgumentException("A file cannot replace itself");
         var entry = require(replaced);
-        unit.record(FolderOperations.replace(replaced, entry.parent(), entry.name(), id, nowNanos()), user, null);
+        unit.record(FolderOperations.replace(replaced, entry.parent(), entry.name(), id, nowNanos()), profile, null);
     }
 
     /** Deletes a file, or a directory with everything in it. */
-    public void delete(UserId user, FullGuid id) {
-        checkCanWrite(user);
+    public void delete(ProfileId profile, FullGuid id) {
+        checkCanWrite(profile);
         if (id.equals(ROOT))
             throw new IllegalArgumentException("The root directory cannot be deleted");
         require(id);
-        unit.record(FolderOperations.delete(id, nowNanos()), user, null);
+        unit.record(FolderOperations.delete(id, nowNanos()), profile, null);
     }
 
     /** Has to be called before storing the data of a new file. */
-    void checkCanCreate(UserId user, FullGuid parent, String name) {
-        checkCanWrite(user);
+    void checkCanCreate(ProfileId profile, FullGuid parent, String name) {
+        checkCanWrite(profile);
         checkCanAdd(parent, name);
     }
 
     /** Has to be called before storing data for a file. */
-    void checkCanWrite(UserId user, FullGuid file) {
-        checkCanWrite(user);
+    void checkCanWrite(ProfileId profile, FullGuid file) {
+        checkCanWrite(profile);
         requireFile(file);
     }
 
-    private void checkCanWrite(UserId user) {
-        if (!unit.canWrite(user))
-            throw new IllegalStateException("The user is not allowed to change the folder: " + user);
+    private void checkCanWrite(ProfileId profile) {
+        if (!unit.canWrite(profile))
+            throw new IllegalStateException("The profile is not allowed to change the folder: " + profile);
     }
 
     private void checkCanAdd(FullGuid parent, String name) {
@@ -293,8 +293,8 @@ public final class FolderStore {
      * @throws IllegalArgumentException if the operation is malformed. Nothing is
      *                                  changed in this case.
      */
-    void apply(TimestampP2P timestamp, UserId user, FolderOperationProto operation) {
-        if (!unit.members.canWrite(user))
+    void apply(TimestampP2P timestamp, ProfileId profile, FolderOperationProto operation) {
+        if (!unit.members.canWrite(profile))
             return;
         switch (operation.getOperationCase()) {
             case CREATE -> applyCreate(timestamp, operation.getCreate());

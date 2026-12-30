@@ -27,8 +27,8 @@ import com.github.ruediste.p2psync.device.MessageFraming;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
@@ -36,6 +36,8 @@ import com.github.ruediste.p2psync.libp2p.core.PeerInfo;
 import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.profile.ProfileProofs;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
@@ -44,12 +46,10 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
-import com.github.ruediste.p2psync.user.UserProofs;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
- * Tests retrieving the operations of a user from other devices, over loopback TCP
+ * Tests retrieving the operations of a profile from other devices, over loopback TCP
  * connections. The logs of the devices are compared byte by byte. How operations
  * are merged is tested by {@code MergeTest}.
  */
@@ -59,8 +59,8 @@ public class SyncServiceTest {
 
     private final List<Device> devices = new ArrayList<>();
     private final List<Host> hosts = new ArrayList<>();
-    private UserId alice;
-    private byte[] aliceKeyPair;
+    private ProfileId alice;
+    private byte[] aliceAccessKey;
 
     @AfterEach
     void tearDown() throws Exception {
@@ -70,7 +70,7 @@ public class SyncServiceTest {
             host.stop().get(10, TimeUnit.SECONDS);
     }
 
-    /** Starts a device without users. */
+    /** Starts a device without profiles. */
     private Device startEmpty(String name) {
         Device device = new Device();
         device.start(tempDir.resolve(name + ".db").toString());
@@ -86,11 +86,11 @@ public class SyncServiceTest {
     private Device start(String name) {
         Device device = startEmpty(name);
         if (alice == null) {
-            alice = device.createUser("Alice");
-            aliceKeyPair = device.exportUserKeyPair(alice);
+            alice = device.createProfile("Alice");
+            aliceAccessKey = device.exportAccessKey(alice);
         } else {
             Device source = devices.stream().filter(other -> other != device && unit(other) != null).findFirst().get();
-            TestDevices.importAndJoin(device, aliceKeyPair, source);
+            TestDevices.importAndJoin(device, aliceAccessKey, source);
             for (Device other : devices) {
                 if (other == device || unit(other) == null)
                     continue;
@@ -107,8 +107,8 @@ public class SyncServiceTest {
         });
     }
 
-    private UserSyncUnit unit(Device device) {
-        return device.findAnyUserSyncUnit(alice);
+    private ProfileSyncUnit unit(Device device) {
+        return device.findAnyProfileSyncUnit(alice);
     }
 
     private static Connection connect(Device device, Device peer) {
@@ -117,7 +117,7 @@ public class SyncServiceTest {
     }
 
     private SyncResult retrieve(Device target, Device source) {
-        return target.network().sync.retrieve(connect(target, source), UserSyncUnit.syncUnitId(alice));
+        return target.network().sync.retrieve(connect(target, source), ProfileSyncUnit.syncUnitId(alice));
     }
 
     private static SyncResult result(Status status, int operations) {
@@ -218,7 +218,7 @@ public class SyncServiceTest {
             return false;
         });
         assertThrows(RuntimeException.class,
-                () -> b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
+                () -> b.network().sync.retrieve(connection, ProfileSyncUnit.syncUnitId(alice)));
         b.close();
         Device b2 = startEmpty("b");
         var incomplete = b2.read(() -> unit(b2).incompleteOperations());
@@ -227,7 +227,7 @@ public class SyncServiceTest {
         assertTrue(entry.getValue().getPart() > 0);
         assertTrue(entry.getValue().getOffset() >= 1_000_000 && entry.getValue().getOffset() < 4_000_000);
 
-        var request = SyncService.request(UserSyncUnit.syncUnitId(alice), unit(b2).receivedClocks(), incomplete);
+        var request = SyncService.request(ProfileSyncUnit.syncUnitId(alice), unit(b2).receivedClocks(), incomplete);
         var first = respond(c, request).get(1).getChunk();
         assertEquals(entry.getKey().toProto(), first.getTimestamp());
         assertEquals(entry.getValue().getPart(), first.getPart());
@@ -238,10 +238,10 @@ public class SyncServiceTest {
         assertSameOperations(a, b2);
     }
 
-    /** The responses of a device, as if the requesting device had proven the user. */
+    /** The responses of a device, as if the requesting device had proven the profile. */
     private static List<SyncResponseProto> respond(Device device, SyncRequestProto request) {
         var result = new ArrayList<SyncResponseProto>();
-        new SyncResponseService(device).respond(request, users -> users, result::add);
+        new SyncResponseService(device).respond(request, profiles -> profiles, result::add);
         return result;
     }
 
@@ -273,8 +273,8 @@ public class SyncServiceTest {
         var expected = TestSyncUnits.operations(unit(a)).stream().map(TimestampP2P::toProto).toList();
         var responses = new ArrayList<SyncResponseProto>();
         new SyncResponseService(a).respond(
-                SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build(),
-                users -> users, response -> {
+                SyncRequestProto.newBuilder().setUnitId(ProfileSyncUnit.syncUnitId(alice).toProto()).build(),
+                profiles -> profiles, response -> {
                     if (response.hasStart())
                         createContact(a, "Carol");
                     responses.add(response);
@@ -309,8 +309,8 @@ public class SyncServiceTest {
         var clocks = unit(b).receivedClocks();
 
         var sent = new ArrayList<TimestampP2P>();
-        new SyncResponseService(b).respond(SyncService.request(UserSyncUnit.syncUnitId(alice), Map.of(), Map.of()),
-                users -> users, response -> {
+        new SyncResponseService(b).respond(SyncService.request(ProfileSyncUnit.syncUnitId(alice), Map.of(), Map.of()),
+                profiles -> profiles, response -> {
                     if (response.hasChunk())
                         sent.add(TimestampP2P.fromProto(response.getChunk().getTimestamp()));
                     if (sent.size() == before.size() - 1)
@@ -320,7 +320,7 @@ public class SyncServiceTest {
         var after = TestSyncUnits.operations(unit(b));
         assertTrue(after.indexOf(inserted) < before.size() - 1, "Not inserted before the position reached");
 
-        var remaining = respond(b, SyncService.request(UserSyncUnit.syncUnitId(alice), clocks, Map.of())).stream()
+        var remaining = respond(b, SyncService.request(ProfileSyncUnit.syncUnitId(alice), clocks, Map.of())).stream()
                 .filter(SyncResponseProto::hasChunk)
                 .map(response -> TimestampP2P.fromProto(response.getChunk().getTimestamp())).toList();
         assertEquals(after.stream().filter(timestamp -> !before.contains(timestamp)).toList(), remaining);
@@ -417,7 +417,7 @@ public class SyncServiceTest {
         b.network().peerFound(SimulatedPeer.info(peer));
         var before = TestSyncUnits.operations(unit(b));
         assertEquals(result(Status.INVALID, 0),
-                b.network().sync.retrieve(b.network().connect(peer.peerId()), UserSyncUnit.syncUnitId(alice)));
+                b.network().sync.retrieve(b.network().connect(peer.peerId()), ProfileSyncUnit.syncUnitId(alice)));
         assertEquals(before, TestSyncUnits.operations(unit(b)));
         assertNull(b.blockedBy());
     }
@@ -431,7 +431,7 @@ public class SyncServiceTest {
     }
 
     /**
-     * Retrieves operations from a peer which hosts the user, but violates the
+     * Retrieves operations from a peer which hosts the profile, but violates the
      * protocol. Verifies that each response is recognized as invalid, that nothing
      * is stored, and that the device continues to work.
      */
@@ -439,11 +439,11 @@ public class SyncServiceTest {
     void protocolViolationsAreRejected() throws Exception {
         Device a = start("a");
         Device b = startEmpty("b");
-        b.importUserKeyPair(aliceKeyPair); // joining, thus without own operations
+        b.importAccessKey(aliceAccessKey); // joining, thus without own operations
         createContact(a, "Bob");
         // adding device a, and the contact
         var valid = respond(a,
-                SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build());
+                SyncRequestProto.newBuilder().setUnitId(ProfileSyncUnit.syncUnitId(alice).toProto()).build());
         assertEquals(4, valid.size());
         SyncResponseProto start = valid.get(0), first = valid.get(1), second = valid.get(2), end = valid.get(3);
         ParticipantId author = unit(a).participantId;
@@ -483,14 +483,14 @@ public class SyncServiceTest {
             responses.clear();
             responses.addAll(responseCase);
             var result = b.network().sync.retrieve(b.network().connect(malicious.peerId()),
-                    UserSyncUnit.syncUnitId(alice));
+                    ProfileSyncUnit.syncUnitId(alice));
             assertEquals(Status.INVALID, result.status(), () -> "case " + cases.indexOf(responseCase));
             // the first operation is kept if it was sent correctly
             assertEquals(result.operations(), TestSyncUnits.operations(unit(b)).size());
             assertEquals(Map.of(), unit(b).incompleteOperations());
             if (result.operations() > 0) {
-                b.removeUser(alice);
-                b.importUserKeyPair(aliceKeyPair);
+                b.removeProfile(alice);
+                b.importAccessKey(aliceAccessKey);
             }
         }
         assertNull(b.blockedBy());
@@ -522,13 +522,13 @@ public class SyncServiceTest {
      * data.
      */
     @Test
-    void operationsAreOnlySentToDevicesHostingTheUser() throws Exception {
+    void operationsAreOnlySentToDevicesHostingTheProfile() throws Exception {
         Device a = start("a");
         createContact(a, "Bob");
         var notProven = SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NOT_PROVEN).build();
         assertEquals(notProven, request(a, startHost(null, context -> context, P2PStream::close)));
         assertEquals(notProven, request(a, startHost(aliceKey(),
-                context -> new UserProofs.Context(new byte[32], context.verifier(), context.prover(),
+                context -> new ProfileProofs.Context(new byte[32], context.verifier(), context.prover(),
                         context.nonce()),
                 P2PStream::close)));
         assertTrue(request(a, startHost(aliceKey(), context -> context, P2PStream::close)).hasStart());
@@ -542,34 +542,34 @@ public class SyncServiceTest {
         try (P2PStream stream = connection.muxerSession()
                 .createStream(new SimulatedPeer.RawProtocol(SyncProtocol.PROTOCOL, P2PStream::close))) {
             MessageFraming.write(stream.getOut(),
-                    SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build());
+                    SyncRequestProto.newBuilder().setUnitId(ProfileSyncUnit.syncUnitId(alice).toProto()).build());
             return MessageFraming.read(stream.getIn(), SyncResponseProto.parser());
         }
     }
 
     /**
-     * Requests operations from devices which do not host the user, or do not have its
-     * data. Verifies the results. Then the user is imported on a device which was
+     * Requests operations from devices which do not host the profile, or do not have its
+     * data. Verifies the results. Then the profile is imported on a device which was
      * asked for it just before on the same connection. Verifies that its request is
      * accepted at once.
      */
     @Test
-    void userImportedAfterChallengeIsAccepted() {
+    void profileImportedAfterChallengeIsAccepted() {
         Device a = start("a");
         Device b = startEmpty("b");
         createContact(a, "Bob");
         Connection connection = connect(a, b);
         assertEquals(result(Status.NOT_HOSTED, 0),
-                a.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
-        b.importUserKeyPair(aliceKeyPair);
-        assertEquals(Set.of(), a.network().userProofs.hostedUsers(connection, List.of(alice)));
+                a.network().sync.retrieve(connection, ProfileSyncUnit.syncUnitId(alice)));
+        b.importAccessKey(aliceAccessKey);
+        assertEquals(Set.of(), a.network().profileProofs.hostedProfiles(connection, List.of(alice)));
         assertEquals(result(Status.COMPLETED, 2), retrieve(b, a)); // adding device a, and the contact
 
         Device c = startEmpty("c");
-        c.importUserKeyPair(aliceKeyPair);
+        c.importAccessKey(aliceAccessKey);
         assertEquals(result(Status.UNIT_UNAVAILABLE, 0), retrieve(a, c));
         assertThrows(IllegalArgumentException.class,
-                () -> startEmpty("d").network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
+                () -> startEmpty("d").network().sync.retrieve(connection, ProfileSyncUnit.syncUnitId(alice)));
     }
 
     /**
@@ -584,24 +584,24 @@ public class SyncServiceTest {
         Connection connection = connect(b, a);
         var concurrent = new ArrayList<SyncResult>();
         TestDevices.failCommits(b, () -> {
-            concurrent.add(b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
+            concurrent.add(b.network().sync.retrieve(connection, ProfileSyncUnit.syncUnitId(alice)));
             return false;
         });
         assertEquals(result(Status.COMPLETED, 1),
-                b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
+                b.network().sync.retrieve(connection, ProfileSyncUnit.syncUnitId(alice)));
         assertEquals(List.of(result(Status.BUSY, 0)), concurrent);
         assertEquals(result(Status.COMPLETED, 0),
-                b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
+                b.network().sync.retrieve(connection, ProfileSyncUnit.syncUnitId(alice)));
     }
 
     private PrivKey aliceKey() {
-        return devices.get(0).hostedUserKeys(List.of(alice)).get(0);
+        return devices.get(0).hostedAccessKeys(List.of(alice)).get(0);
     }
 
     /** See {@link SimulatedPeer#start}, for synchronization requests only. */
-    private Host startHost(PrivKey userKey, Function<UserProofs.Context, UserProofs.Context> context,
+    private Host startHost(PrivKey accessKey, Function<ProfileProofs.Context, ProfileProofs.Context> context,
             Consumer<P2PStream> responder) throws Exception {
-        Host host = SimulatedPeer.start(userKey, context,
+        Host host = SimulatedPeer.start(accessKey, context,
                 new SimulatedPeer.RawProtocol(SyncProtocol.PROTOCOL, responder));
         hosts.add(host);
         return host;

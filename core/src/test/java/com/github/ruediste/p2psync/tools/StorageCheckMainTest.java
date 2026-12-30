@@ -28,7 +28,7 @@ public class StorageCheckMainTest {
     }
 
     /**
-     * Checks the database of a device containing users and a message with a file.
+     * Checks the database of a device containing profiles and a message with a file.
      * Verifies that the check passes, and that all root handles are known, as their
      * blocks would be reported as unreferenced otherwise.
      */
@@ -38,8 +38,8 @@ public class StorageCheckMainTest {
         Path file = Files.write(tempDir.resolve("file"), new byte[1_000_000]);
         try (Device device = new Device()) {
             device.start(db.toString());
-            var alice = device.createUser("Alice");
-            var bob = device.createUser("Bob");
+            var alice = device.createProfile("Alice");
+            var bob = device.createProfile("Bob");
             TestMessages.send(device, alice, bob, "hello", List.of(file));
         }
         assertEquals(0, run(db), output::toString);

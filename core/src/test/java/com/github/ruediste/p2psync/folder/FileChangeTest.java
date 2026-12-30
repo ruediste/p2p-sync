@@ -22,7 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
 /** Tests collecting changes of a file. */
@@ -31,14 +31,14 @@ class FileChangeTest {
     Path tempDir;
 
     private final Device device = new Device();
-    private UserId alice;
+    private ProfileId alice;
     private FullGuid folder;
     private FullGuid file;
 
     @BeforeEach
     void setUp() {
         device.start(tempDir.resolve("device.db").toString());
-        alice = device.createUser("Alice");
+        alice = device.createProfile("Alice");
         folder = device.folders.create(alice, "folder");
         file = device.modify(() -> TestFolders.createFile(unit(), alice, FolderStore.ROOT, "file", new byte[0]));
     }

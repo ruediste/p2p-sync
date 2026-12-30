@@ -19,16 +19,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.profile.ProfileSignatures;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.StorageCheck;
-import com.github.ruediste.p2psync.user.UserSignatures;
 import com.google.protobuf.ByteString;
 
 /**
@@ -97,12 +97,12 @@ public class OperationListTest {
         assertEquals(List.of(0, 1, 2, 3), list.log.parts(timestamp));
         assertArrayEquals(large, list.log.read(timestamp, 1, 0, large.length));
         assertTrue(isValid(list, timestamp));
-        assertEquals(UserId.fromPublicKey(key.publicKey()), SignedOperations.user(list.get(timestamp)));
+        assertEquals(ProfileId.fromPublicKey(key.publicKey()), SignedOperations.profile(list.get(timestamp)));
         list.log.writeObject(timestamp, list.get(timestamp).toBuilder()
-                .setUserPublicKey(UserSignatures.toProto(PrivKey.generate(KeyType.ED25519).publicKey())).build());
-        assertFalse(isValid(list, timestamp)); // signed by another user
+                .setProfilePublicKey(ProfileSignatures.toProto(PrivKey.generate(KeyType.ED25519).publicKey())).build());
+        assertFalse(isValid(list, timestamp)); // signed by another profile
         list.log.writeObject(timestamp, list.get(timestamp).toBuilder()
-                .setUserPublicKey(UserSignatures.toProto(key.publicKey())).build());
+                .setProfilePublicKey(ProfileSignatures.toProto(key.publicKey())).build());
         assertThrows(IllegalArgumentException.class, () -> list.append(timestamp, DATA, key));
 
         list.log.write(timestamp, 1, large.length - 1, new byte[] { (byte) ~large[large.length - 1] });

@@ -18,7 +18,7 @@ import java.util.stream.Collectors;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.proto.Join.JoinStateProto;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
@@ -273,16 +273,16 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     // ------------------------------------------------------------------
 
     /**
-     * The users who may access this unit. Its data is only exchanged with devices
+     * The profiles which may access this unit. Its data is only exchanged with devices
      * hosting at least one of them, and its id is not revealed to others.
      */
-    public abstract Set<UserId> accessUsers();
+    public abstract Set<ProfileId> accessProfiles();
 
     /**
-     * The unit is only retrieved from devices hosting at least one of these users.
+     * The unit is only retrieved from devices hosting at least one of these profiles.
      */
-    public Set<UserId> supplyingUsers() {
-        return accessUsersAndRemoved();
+    public Set<ProfileId> supplyingProfiles() {
+        return accessProfilesAndRemoved();
     }
 
     /**
@@ -290,10 +290,10 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * the current state. Like {@link #applyOperation}, the result has to be
      * deterministic.
      *
-     * @param author the device which has authored the operation
-     * @param user   who has signed it
+     * @param author  the device which has authored the operation
+     * @param profile the one which has signed it
      */
-    protected boolean isEffective(ParticipantId author, UserId user, CommonOperationProto operation) {
+    protected boolean isEffective(ParticipantId author, ProfileId profile, CommonOperationProto operation) {
         return true;
     }
 
@@ -329,10 +329,10 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * the operation remains in the list.
      *
      * @param timestamp identifies the data parts in {@link #operations}
-     * @param user      who made the change
+     * @param profile   the one which made the change
      * @param data      the content of the operation object
      */
-    protected abstract void applyOperation(TimestampP2P timestamp, UserId user, ByteString data);
+    protected abstract void applyOperation(TimestampP2P timestamp, ProfileId profile, ByteString data);
 
     /**
      * Called after applying an operation which can change the result of
@@ -382,25 +382,25 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * Whether operations authored on behalf of the given user are received from
-     * other devices at all. If yes, but the user may not make a change, the operation
+     * Whether operations authored on behalf of the given profile are received from
+     * other devices at all. If yes, but the profile may not make a change, the operation
      * has to be ignored when applying it.
      */
-    protected abstract boolean acceptsOperationsOf(UserId user);
+    protected abstract boolean acceptsOperationsOf(ProfileId profile);
 
     /**
-     * The user signing the operations of this device which are not caused by a
+     * The profile signing the operations of this device which are not caused by a
      * certain
-     * user, such as acknowledgments.
+     * profile, such as acknowledgments.
      *
      * @throws IllegalStateException if there is none
      */
-    protected abstract UserId defaultUser();
+    protected abstract ProfileId defaultProfile();
 
     /**
-     * The key of a user of this device, {@code null} if it is not available anymore.
+     * The access key of a profile of this device, {@code null} if it is not available anymore.
      */
-    protected abstract PrivKey userKey(UserId user);
+    protected abstract PrivKey accessKey(ProfileId profile);
 
     // ------------------------------------------------------------------
     // Loading and saving
@@ -429,7 +429,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * Sets up a new unit: the clock is set to 1, and the initial snapshot is
      * created. Unless joining, this device is added as the first active one.
      *
-     * @param joining  see {@link #isJoining()}
+     * @param joining    see {@link #isJoining()}
      * @param deviceName the name of this device shown to the user, not used if joining
      */
     protected final void initialize(boolean joining, String deviceName) {
@@ -438,7 +438,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         snapshotTree.put(INITIAL_SNAPSHOT, storage.writeNewBlock(currentState()));
         changed = true;
         if (!joining)
-            recordCommon(ParticipantStore.participantAddOperation(participantId, deviceName, defaultUser()));
+            recordCommon(ParticipantStore.participantAddOperation(participantId, deviceName, defaultProfile()));
     }
 
     /** The participant id contained in the root block of a unit. */
@@ -568,14 +568,14 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * acknowledgments.
      *
      * @param deviceName the name of the device shown to the user
-     * @param user     one of the users of the device who may access the unit. The
-     *                 device adds the others itself.
+     * @param profile    one of the profiles of the device which may access the unit. The
+     *                   device adds the others itself.
      * @throws IllegalArgumentException if the name is too long
      */
-    public final void addParticipant(ParticipantId participant, String deviceName, UserId user) {
+    public final void addParticipant(ParticipantId participant, String deviceName, ProfileId profile) {
         if (participantStore.contains(participant))
             return;
-        var operation = ParticipantStore.participantAddOperation(participant, deviceName, user);
+        var operation = ParticipantStore.participantAddOperation(participant, deviceName, profile);
         // the more the snapshot contains, the fewer operations have to be transferred
         advanceBaseSnapshot();
         recordCommon(operation);
@@ -655,7 +655,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     final void startSnapshot(SnapshotIdProto id, JoinSupplierProto supplier) {
         discardJoining();
         joinState = JoinStateProto.newBuilder().setSnapshot(id).build();
-        joinSupplier = supplier.toBuilder().addAllPreviousUsers(joinSupplier.getPreviousUsersList()).build();
+        joinSupplier = supplier.toBuilder().addAllPreviousProfiles(joinSupplier.getPreviousProfilesList()).build();
     }
 
     /**
@@ -678,7 +678,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         setCurrentState(stateType.blockType.newInstance());
         snapshotTree.put(INITIAL_SNAPSHOT, storage.writeNewBlock(currentState()));
         joinState = JoinStateProto.getDefaultInstance();
-        joinSupplier = JoinSupplierProto.newBuilder().addAllPreviousUsers(joinSupplier.getPreviousUsersList()).build();
+        joinSupplier = JoinSupplierProto.newBuilder().addAllPreviousProfiles(joinSupplier.getPreviousProfilesList())
+                .build();
     }
 
     /**
@@ -794,17 +795,17 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * wait for its acknowledgments anymore. If the device returns, it has to join
      * again as a new participant.
      */
-    public final void removeParticipant(ParticipantId participant, UserId user) {
+    public final void removeParticipant(ParticipantId participant, ProfileId profile) {
         if (participant.equals(participantId) || !participantStore.isActive(participant))
             throw new IllegalArgumentException("Not another active device: " + participant);
-        recordCommon(ParticipantStore.participantRemoveOperation(participant), user);
+        recordCommon(ParticipantStore.participantRemoveOperation(participant), profile);
     }
 
     /**
-     * Whether a user of this device may rename and remove a device of the unit.
+     * Whether a profile of this device may rename and remove a device of the unit.
      */
-    public final boolean canChangeParticipant(ParticipantId participant, UserId user) {
-        return isEffective(participantId, user, ParticipantStore.participantRemoveOperation(participant));
+    public final boolean canChangeParticipant(ParticipantId participant, ProfileId profile) {
+        return isEffective(participantId, profile, ParticipantStore.participantRemoveOperation(participant));
     }
 
     /**
@@ -813,10 +814,10 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * @throws IllegalArgumentException if the device does not exist, or the name is
      *                                  blank or too long
      */
-    public final void renameParticipant(ParticipantId participant, String name, UserId user) {
+    public final void renameParticipant(ParticipantId participant, String name, ProfileId profile) {
         if (!participantStore.contains(participant))
             throw new IllegalArgumentException("Unknown device: " + participant);
-        recordCommon(ParticipantStore.participantRenameOperation(participant, name), user);
+        recordCommon(ParticipantStore.participantRenameOperation(participant, name), profile);
     }
 
     /** The participants which are active or being removed. */
@@ -833,65 +834,65 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     // ------------------------------------------------------------------
-    // Users
+    // Profiles
     // ------------------------------------------------------------------
 
-    /** The users of a device who take part in the unit. */
-    public final Set<UserId> participantUsers(ParticipantId participant) {
-        return participantStore.users(participant);
+    /** The profiles of a device which take part in the unit. */
+    public final Set<ProfileId> participantProfiles(ParticipantId participant) {
+        return participantStore.profiles(participant);
     }
 
-    /** Adds a user of this device, who may access the unit. */
-    public final void addParticipantUser(UserId user) {
-        recordCommon(ParticipantStore.participantUserAddOperation(), user);
+    /** Adds a profile of this device, which may access the unit. */
+    public final void addParticipantProfile(ProfileId profile) {
+        recordCommon(ParticipantStore.participantProfileAddOperation(), profile);
     }
 
     /**
-     * Records that a user of this device does not take part in the unit anymore.
+     * Records that a profile of this device does not take part in the unit anymore.
      * There
      * has to be another one.
      */
-    public final void removeParticipantUser(UserId user) {
-        recordCommon(ParticipantStore.participantUserRemoveOperation(user));
+    public final void removeParticipantProfile(ProfileId profile) {
+        recordCommon(ParticipantStore.participantProfileRemoveOperation(profile));
     }
 
-    /** Whether there is an active device with another user. */
-    protected final boolean hasOtherParticipantUsers(UserId user) {
-        return participantStore.hasOtherUsers(user);
+    /** Whether there is an active device with another profile. */
+    protected final boolean hasOtherParticipantProfiles(ProfileId profile) {
+        return participantStore.hasOtherProfiles(profile);
     }
 
-    /** See {@link ParticipantStore#removeUser(TimestampP2P, UserId)}. */
-    protected final void removeUserParticipants(TimestampP2P timestamp, UserId user) {
-        participantStore.removeUser(timestamp, user);
+    /** See {@link ParticipantStore#removeProfile(TimestampP2P, ProfileId)}. */
+    protected final void removeProfileParticipants(TimestampP2P timestamp, ProfileId profile) {
+        participantStore.removeProfile(timestamp, profile);
     }
 
     /**
-     * The users who may access the unit, and those of the devices being removed. They
+     * The profiles which may access the unit, and those of the devices being removed. They
      * could have removed the author of the removal before, and only their devices
      * have
      * this operation. Operations made after the removal are not applied.
      */
-    protected final Set<UserId> accessUsersAndRemoved() {
-        var result = new HashSet<>(accessUsers());
-        result.addAll(participantStore.usersOfRemoving());
+    protected final Set<ProfileId> accessProfilesAndRemoved() {
+        var result = new HashSet<>(accessProfiles());
+        result.addAll(participantStore.profilesOfRemoving());
         return result;
     }
 
     /**
-     * The users who may not access this unit anymore. Their devices can be told that
+     * The profiles which may not access this unit anymore. Their devices can be told that
      * they have been removed.
      */
-    final Set<UserId> formerUsers() {
-        var result = participantStore.usersOfInactive();
-        result.removeAll(accessUsers());
+    final Set<ProfileId> formerProfiles() {
+        var result = participantStore.profilesOfInactive();
+        result.removeAll(accessProfiles());
         return result;
     }
 
     /**
      * Whether this device has been removed and does not take part anymore. The data
      * is
-     * kept, but not synchronized, and nothing can be recorded. Either no user of
-     * this device may access the unit, or see {@link #isAccessRestored()}. If a user
+     * kept, but not synchronized, and nothing can be recorded. Either no profile of
+     * this device may access the unit, or see {@link #isAccessRestored()}. If a profile
      * has access, this device joins again. The changes nobody has received are lost
      * then, see {@link #needsReplacementConfirmation()}.
      */
@@ -943,7 +944,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
 
     /**
      * Whether this device has been removed, but can join again using the device which
-     * has answered a request: a user of this device may access the unit.
+     * has answered a request: a profile of this device may access the unit.
      */
     final boolean canRejoin(SyncResult result) {
         return switch (result.status()) {
@@ -960,7 +961,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      */
     private boolean isRemovalCanceled() {
         if (exclusion.getCompleted() || !participantStore.isActive(participantId)
-                || accessUsers().stream().allMatch(user -> userKey(user) == null))
+                || accessProfiles().stream().allMatch(profile -> accessKey(profile) == null))
             return false;
         // Excluded because of its own state, which has changed. If the access is
         // restored, this device has been added by a removed one instead
@@ -995,7 +996,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * Whether a user of this excluded device may access the unit: the user got access
+     * Whether a profile of this excluded device may access the unit: the profile got access
      * again, or only the device has been removed.
      */
     public final boolean isAccessRestored() {
@@ -1047,11 +1048,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * Whether this device has been removed because none of its users may access the
+     * Whether this device has been removed because none of its profiles may access the
      * unit anymore, according to the current state.
      */
     final boolean isExcludedByState() {
-        return isRemoved() && accessUsers().stream().allMatch(user -> userKey(user) == null);
+        return isRemoved() && accessProfiles().stream().allMatch(profile -> accessKey(profile) == null);
     }
 
     /** Whether operations can be exchanged with another device. */
@@ -1073,8 +1074,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * pass on further operations, not all devices would receive them.
      *
      * @param participant the other device, {@code null} if not known
-     * @param clocks   what the other device has
-     * @param removals see {@link ParticipantStore#removals()}, of the other device
+     * @param clocks      what the other device has
+     * @param removals    see {@link ParticipantStore#removals()}, of the other device
      */
     final PeerStatus peerStatus(ParticipantId participant, Map<ParticipantId, Long> clocks,
             Map<ParticipantId, TimestampP2P> removals) {
@@ -1123,11 +1124,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * Otherwise, both have been removed by the devices on the other side. Then the
      * side with the first removal remains, so not all of them join again.
      *
-     * @param participant    the other device
-     * @param clocks    what the other device has
-     * @param removals  see {@link ParticipantStore#removals()}, of the other device
-     * @param completed {@link #isRemovalCompleted} for this device, as seen by the
-     *                  other one
+     * @param participant the other device
+     * @param clocks      what the other device has
+     * @param removals    see {@link ParticipantStore#removals()}, of the other device
+     * @param completed   {@link #isRemovalCompleted} for this device, as seen by the
+     *                    other one
      */
     final boolean hasToRejoin(ParticipantId participant, Map<ParticipantId, Long> clocks,
             Map<ParticipantId, TimestampP2P> removals,
@@ -1145,7 +1146,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * Whether the removal of a user of this device, reported by another device, remains
+     * Whether the removal of a profile of this device, reported by another device, remains
      * effective. Otherwise, this device has removed the author of the removal before.
      * The other device then retrieves this operation from this device. Or this device has
      * joined again, and the other one does not know it yet.
@@ -1177,20 +1178,20 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         changed = true;
         previous.previousIds.forEach(previousIds::put);
         previousIds.put(previous.participantId, 0L);
-        // Removed users are not included, as they must not supply the new state
-        var users = previous.isJoining() ? previous.supplyingUsers() : previous.accessUsers();
+        // Removed profiles are not included, as they must not supply the new state
+        var profiles = previous.isJoining() ? previous.supplyingProfiles() : previous.accessProfiles();
         joinSupplier = JoinSupplierProto.newBuilder().setPeerId(supplier)
-                .addAllPreviousUsers(users.stream().sorted().map(UserId::toProto).toList()).build();
+                .addAllPreviousProfiles(profiles.stream().sorted().map(ProfileId::toProto).toList()).build();
     }
 
     /**
-     * The users who had access to the unit before this device was removed and started
+     * The profiles which had access to the unit before this device was removed and started
      * joining again, see {@link #rejoin}. The state is not known while joining, but
-     * the supplier has to host a user known to have access. Empty if this device is
+     * the supplier has to host a profile known to have access. Empty if this device is
      * not joining again.
      */
-    protected final Set<UserId> previousUsers() {
-        return joinSupplier.getPreviousUsersList().stream().map(UserId::fromProto).collect(Collectors.toSet());
+    protected final Set<ProfileId> previousProfiles() {
+        return joinSupplier.getPreviousProfilesList().stream().map(ProfileId::fromProto).collect(Collectors.toSet());
     }
 
     /**
@@ -1205,7 +1206,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             return Optional.empty();
         for (var entry : previousIds) {
             if (participantStore.isActive(entry.key)
-                    && participantUsers(participantId).stream().anyMatch(user -> canChangeParticipant(entry.key, user)))
+                    && participantProfiles(participantId).stream().anyMatch(profile -> canChangeParticipant(entry.key,
+                            profile)))
                 return Optional.of(entry.key);
         }
         return Optional.empty();
@@ -1238,17 +1240,18 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     private void recordCommon(CommonOperationProto operation) {
-        // the changes of some users can be limited
-        recordCommon(operation, participantUsers(participantId).stream().sorted()
-                .filter(user -> userKey(user) != null && isEffective(participantId, user, operation)).findFirst()
-                .orElseGet(this::defaultUser));
+        // the changes of some profiles can be limited
+        recordCommon(operation, participantProfiles(participantId).stream().sorted()
+                .filter(profile -> accessKey(profile) != null && isEffective(participantId, profile, operation))
+                .findFirst()
+                .orElseGet(this::defaultProfile));
     }
 
-    /** @throws IllegalArgumentException if the user may not do this */
-    private void recordCommon(CommonOperationProto operation, UserId user) {
-        if (!isEffective(participantId, user, operation))
-            throw new IllegalArgumentException("The user is not allowed to do this");
-        record(UnitOperationProto.newBuilder().setCommon(operation).build().toByteString(), user);
+    /** @throws IllegalArgumentException if the profile may not do this */
+    private void recordCommon(CommonOperationProto operation, ProfileId profile) {
+        if (!isEffective(participantId, profile, operation))
+            throw new IllegalArgumentException("The profile is not allowed to do this");
+        record(UnitOperationProto.newBuilder().setCommon(operation).build().toByteString(), profile);
     }
 
     /**
@@ -1276,17 +1279,17 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
 
     /**
      * Records a new local operation: advances the clock, signs the operation with
-     * the key of the user, appends it to the operation list and applies it to the
+     * the access key of the profile, appends it to the operation list and applies it to the
      * current
      * state. As it is later than all complete operations, it can be applied
      * directly. The order relative to operations which are not merged yet is
      * established by merging them, see {@link #startMerge()}.
      */
-    protected final void record(ByteString data, UserId user) {
+    protected final void record(ByteString data, ProfileId profile) {
         OperationList.checkDataSize(data);
         if (!expectedParts(data).isEmpty())
             throw new IllegalArgumentException("The data parts of the operation are missing");
-        PrivKey key = requireUserKey(user);
+        PrivKey key = requireAccessKey(profile);
         TimestampP2P timestamp = nextTimestamp();
         operations.append(timestamp, data, key);
         applyLocal(timestamp);
@@ -1296,19 +1299,19 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * Records a new local operation with data parts. For the parameters see
      * {@link OperationList#append(TimestampP2P, ByteString, PrivKey, BlobPartMap, Object, List)}.
      */
-    protected final <K> void record(ByteString data, UserId user, BlobPartMap<K> source, K sourceKey) {
+    protected final <K> void record(ByteString data, ProfileId profile, BlobPartMap<K> source, K sourceKey) {
         OperationList.checkDataSize(data);
         List<DataPart> parts = expectedParts(data);
-        PrivKey key = requireUserKey(user);
+        PrivKey key = requireAccessKey(profile);
         TimestampP2P timestamp = nextTimestamp();
         operations.append(timestamp, data, key, source, sourceKey, parts);
         applyLocal(timestamp);
     }
 
-    private PrivKey requireUserKey(UserId user) {
-        PrivKey key = userKey(user);
+    private PrivKey requireAccessKey(ProfileId profile) {
+        PrivKey key = accessKey(profile);
         if (key == null)
-            throw new IllegalStateException("Not a user of this device: " + user);
+            throw new IllegalStateException("Not a profile of this device: " + profile);
         return key;
     }
 
@@ -1325,7 +1328,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         if (hasLeft())
             throw new IllegalStateException("The device has left the sync unit");
         if (isExcluded())
-            throw new IllegalStateException("The users of this device may not access the sync unit anymore");
+            throw new IllegalStateException("The profiles of this device may not access the sync unit anymore");
         changed = true;
         receivedClocks.put(participantId, ++clock);
         return new TimestampP2P(clock, participantId);
@@ -1664,12 +1667,12 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         // acknowledged again.
         if (common != null && common.hasAcknowledge() && operationsSinceSnapshot > 0)
             createSnapshot(lastApplied());
-        UserId user = SignedOperations.user(operation);
+        ProfileId profile = SignedOperations.profile(operation);
         // the author has to be considered active in any case
-        if (common != null && !isEffective(timestamp.participantId(), user, common))
+        if (common != null && !isEffective(timestamp.participantId(), profile, common))
             common = CommonOperationProto.getDefaultInstance();
-        if (participantStore.apply(timestamp, user, common) && common == null)
-            applyOperation(timestamp, user, operation.getData());
+        if (participantStore.apply(timestamp, profile, common) && common == null)
+            applyOperation(timestamp, profile, operation.getData());
         if (common != null)
             participantsChanged();
         lastApplied = timestamp;

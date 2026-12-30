@@ -19,27 +19,27 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
+import com.github.ruediste.p2psync.profile.ProfileSignatures;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Common.GuidProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactCreateOperationProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactUpdateOperationProto;
 import com.github.ruediste.p2psync.proto.Contact.ContactUpdateProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.SignedOperationProto;
-import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.SignedOperations;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
-import com.github.ruediste.p2psync.user.DeviceUserConfigs;
-import com.github.ruediste.p2psync.user.UserSignatures;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
- * Verifies the contact list of a user: local mutations through
- * {@link UserSyncUnit} within {@link Device#modify}, the signed operations they
+ * Verifies the contact list of a profile: local mutations through
+ * {@link ProfileSyncUnit} within {@link Device#modify}, the signed operations they
  * record, persistence, and the replay semantics of {@link TestSyncUnits#apply}.
  */
 public class ContactsTest {
@@ -55,14 +55,14 @@ public class ContactsTest {
 
     private String dbPath;
     private Device device;
-    private UserId alice;
+    private ProfileId alice;
 
     @BeforeEach
     void setUp() {
         dbPath = tempDir.resolve("device.db").toString();
         device = new Device();
         device.start(dbPath);
-        alice = device.createUser("Alice");
+        alice = device.createProfile("Alice");
     }
 
     @AfterEach
@@ -88,44 +88,44 @@ public class ContactsTest {
     }
 
     private ParticipantId participantId() {
-        return device.userSyncUnit(alice).participantId;
+        return device.profileSyncUnit(alice).participantId;
     }
 
     private List<Contact> contacts() {
-        return device.read(() -> device.userSyncUnit(alice).contacts.list());
+        return device.read(() -> device.profileSyncUnit(alice).contacts.list());
     }
 
     private FullGuid create(ContactProto contact) {
-        return device.modify(() -> device.userSyncUnit(alice).contacts.create(contact));
+        return device.modify(() -> device.profileSyncUnit(alice).contacts.create(contact));
     }
 
     private void update(FullGuid id, ContactProto values) {
-        device.modify(() -> device.userSyncUnit(alice).contacts.update(id, values));
+        device.modify(() -> device.profileSyncUnit(alice).contacts.update(id, values));
     }
 
     private void delete(FullGuid id) {
-        device.modify(() -> device.userSyncUnit(alice).contacts.delete(id));
+        device.modify(() -> device.profileSyncUnit(alice).contacts.delete(id));
     }
 
     private static ContactProto contact(String firstName, String lastName) {
         return ContactProto.newBuilder().setFirstName(firstName).setLastName(lastName).build();
     }
 
-    private static UserId randomUser() {
-        return DeviceUserConfigs.userId(DeviceUserConfigs.generate(""));
+    private static ProfileId randomProfile() {
+        return DeviceProfileConfigs.profileId(DeviceProfileConfigs.generate(""));
     }
 
     /** All operations but the first one, which adds the device to the unit. */
     private List<SignedEntry> operations() {
         var result = new ArrayList<SignedEntry>();
-        for (var entry : device.userSyncUnit(alice).operations)
+        for (var entry : device.profileSyncUnit(alice).operations)
             result.add(new SignedEntry(entry.timestamp(), entry.operation()));
         return result.subList(1, result.size());
     }
 
     private record SignedEntry(TimestampP2P timestamp, SignedOperationProto operation) {
-        UserSyncUnitOperationProto parse() throws Exception {
-            return UserSyncUnitOperationProto.parseFrom(operation.getData());
+        ProfileSyncUnitOperationProto parse() throws Exception {
+            return ProfileSyncUnitOperationProto.parseFrom(operation.getData());
         }
     }
 
@@ -161,7 +161,7 @@ public class ContactsTest {
     /**
      * Records a create, an update and a delete. Verifies that each change is stored
      * as an operation with increasing timestamps of the participant id of the unit, that
-     * the signature verifies with the user's public key but not with another key or
+     * the signature verifies with the profile's public key but not with another key or
      * another timestamp, and that the update only contains the changed field.
      */
     @Test
@@ -173,14 +173,14 @@ public class ContactsTest {
 
         var ops = operations();
         assertEquals(3, ops.size());
-        var otherKey = DeviceUserConfigs.publicKey(DeviceUserConfigs.generate(""));
+        var otherKey = DeviceProfileConfigs.publicKey(DeviceProfileConfigs.generate(""));
         for (int i = 0; i < ops.size(); i++) {
             var op = ops.get(i);
             assertEquals(participantId(), op.timestamp().participantId());
             assertTrue(SignedOperations.verify(op.timestamp(), op.operation()));
-            assertEquals(alice, SignedOperations.user(op.operation()));
+            assertEquals(alice, SignedOperations.profile(op.operation()));
             assertFalse(SignedOperations.verify(op.timestamp(),
-                    op.operation().toBuilder().setUserPublicKey(UserSignatures.toProto(otherKey)).build()));
+                    op.operation().toBuilder().setProfilePublicKey(ProfileSignatures.toProto(otherKey)).build()));
             assertFalse(SignedOperations.verify(new TimestampP2P(op.timestamp().counter() + 100,
                     op.timestamp().participantId()), op.operation()));
             if (i > 0)
@@ -194,21 +194,21 @@ public class ContactsTest {
 
     /**
      * Attempts invalid local mutations: an empty contact, a contact linked to
-     * the owner, a second contact linked to an already linked user, clearing the
+     * the owner, a second contact linked to an already linked profile, clearing the
      * last field, and changing an unknown contact. Verifies each is rejected
      * without recording an operation.
      */
     @Test
     void invalidLocalMutationsAreRejected() {
-        var dave = randomUser();
-        var bob = create(contact("Bob", "").toBuilder().setUserId(dave.toProto()).build());
+        var dave = randomProfile();
+        var bob = create(contact("Bob", "").toBuilder().setProfileId(dave.toProto()).build());
         int opCount = operations().size();
 
         assertThrows(IllegalArgumentException.class, () -> create(contact("  ", "")));
         assertThrows(IllegalArgumentException.class, () -> create(
-                ContactProto.newBuilder().setUserId(alice.toProto()).build()));
+                ContactProto.newBuilder().setProfileId(alice.toProto()).build()));
         assertThrows(IllegalArgumentException.class, () -> create(
-                ContactProto.newBuilder().setUserId(dave.toProto()).build()));
+                ContactProto.newBuilder().setProfileId(dave.toProto()).build()));
         assertThrows(IllegalArgumentException.class,
                 () -> update(bob, ContactProto.getDefaultInstance()));
         var unknown = new FullGuid(participantId(), 999);
@@ -229,50 +229,50 @@ public class ContactsTest {
         var bob = create(contact("Bob", "Old").toBuilder().setEmail("old").build());
         var shown = contacts().get(0).data();
         update(bob, shown.toBuilder().setLastName("New").setEmail("theirs").build());
-        device.modify(() -> device.userSyncUnit(alice).contacts.update(bob, shown,
+        device.modify(() -> device.profileSyncUnit(alice).contacts.update(bob, shown,
                 shown.toBuilder().setFirstName(" Robert ").setEmail("mine").build()));
         assertEquals(contact("Robert", "New").toBuilder().setEmail("mine").build(), contacts().get(0).data());
 
         delete(bob);
         assertThrows(IllegalArgumentException.class, () -> device.modify(
-                () -> device.userSyncUnit(alice).contacts.update(bob, shown, contact("Robert", ""))));
+                () -> device.profileSyncUnit(alice).contacts.update(bob, shown, contact("Robert", ""))));
     }
 
     /**
      * Applies operations directly, as replay would. Verifies the conflict rules:
-     * assigning a user id already used by another contact unlinks the other
+     * assigning a profile id already used by another contact unlinks the other
      * contact; a contact left without fields by the unlinking is removed; updates
      * to deleted contacts and malformed operations are ignored; and an update
      * clearing the last field removes the contact.
      */
     @Test
     void replayResolvesConflicts() {
-        var unit = device.userSyncUnit(alice);
-        var dave = randomUser();
+        var unit = device.profileSyncUnit(alice);
+        var dave = randomProfile();
         var participantId = participantId();
         var bob = new FullGuid(participantId, 101);
         var onlyLink = new FullGuid(participantId, 102);
         var carol = new FullGuid(participantId, 103);
 
         TestSyncUnits.apply(unit, OPERATION_TIME,
-                createOp(bob, contact("Bob", "").toBuilder().setUserId(dave.toProto()).build()));
+                createOp(bob, contact("Bob", "").toBuilder().setProfileId(dave.toProto()).build()));
         TestSyncUnits.apply(unit, OPERATION_TIME,
-                createOp(onlyLink, ContactProto.newBuilder().setUserId(randomUser().toProto()).build()));
+                createOp(onlyLink, ContactProto.newBuilder().setProfileId(randomProfile().toProto()).build()));
         TestSyncUnits.apply(unit, OPERATION_TIME, createOp(carol, contact("Carol", "")));
         assertEquals(3, unit.contacts.list().size());
 
         // carol takes the link of bob: bob stays, unlinked
-        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, ContactUpdateProto.newBuilder().setHasUserId(true)
-                .setUserId(dave.toProto()).build()));
-        assertNull(unit.contacts.get(bob).userId());
-        assertEquals(dave, unit.contacts.get(carol).userId());
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(carol, ContactUpdateProto.newBuilder().setHasProfileId(true)
+                .setProfileId(dave.toProto()).build()));
+        assertNull(unit.contacts.get(bob).profileId());
+        assertEquals(dave, unit.contacts.get(carol).profileId());
 
         // a contact consisting only of its link is removed when the link moves
-        var onlyLinkUser = unit.contacts.get(onlyLink).userId();
-        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, ContactUpdateProto.newBuilder().setHasUserId(true)
-                .setUserId(onlyLinkUser.toProto()).build()));
+        var onlyLinkProfile = unit.contacts.get(onlyLink).profileId();
+        TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, ContactUpdateProto.newBuilder().setHasProfileId(true)
+                .setProfileId(onlyLinkProfile.toProto()).build()));
         assertNull(unit.contacts.get(onlyLink));
-        assertEquals(onlyLinkUser, unit.contacts.get(bob).userId());
+        assertEquals(onlyLinkProfile, unit.contacts.get(bob).profileId());
 
         // updates to a deleted contact are ignored
         TestSyncUnits.apply(unit, OPERATION_TIME,
@@ -281,26 +281,26 @@ public class ContactsTest {
 
         // malformed operations are ignored
         TestSyncUnits.apply(unit, OPERATION_TIME,
-                UserSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
+                ProfileSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
                         .setId(GuidProto.newBuilder().setData(ByteString.copyFrom(new byte[3])))
                         .setContact(contact("Bad", ""))).build());
-        TestSyncUnits.apply(unit, OPERATION_TIME, UserSyncUnitOperationProto.getDefaultInstance());
+        TestSyncUnits.apply(unit, OPERATION_TIME, ProfileSyncUnitOperationProto.getDefaultInstance());
         assertEquals(2, unit.contacts.list().size());
 
         // clearing the last field removes the contact
         TestSyncUnits.apply(unit, OPERATION_TIME,
-                updateOp(carol, ContactUpdateProto.newBuilder().setFirstName("").setHasUserId(true).build()));
+                updateOp(carol, ContactUpdateProto.newBuilder().setFirstName("").setHasProfileId(true).build()));
         assertNull(unit.contacts.get(carol));
         assertEquals(1, unit.contacts.list().size());
     }
 
-    private static UserSyncUnitOperationProto createOp(FullGuid id, ContactProto contact) {
-        return UserSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
+    private static ProfileSyncUnitOperationProto createOp(FullGuid id, ContactProto contact) {
+        return ProfileSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
                 .setId(id.toProto()).setContact(contact)).build();
     }
 
-    private static UserSyncUnitOperationProto updateOp(FullGuid id, ContactUpdateProto update) {
-        return UserSyncUnitOperationProto.newBuilder().setUpdate(ContactUpdateOperationProto.newBuilder()
+    private static ProfileSyncUnitOperationProto updateOp(FullGuid id, ContactUpdateProto update) {
+        return ProfileSyncUnitOperationProto.newBuilder().setUpdate(ContactUpdateOperationProto.newBuilder()
                 .setId(id.toProto()).setUpdate(update)).build();
     }
 
@@ -330,7 +330,7 @@ public class ContactsTest {
 
     /**
      * Creates several contacts with all fields at the maximum size and linked to a
-     * user, so the blocks of the tree have to be split. Then creates and updates
+     * profile, so the blocks of the tree have to be split. Then creates and updates
      * contacts with a single field which is one byte longer. Verifies that only the
      * latter are rejected, without recording an operation, and that the storage is
      * consistent.
@@ -338,7 +338,7 @@ public class ContactsTest {
     @Test
     void sizeOfFieldsIsLimited() {
         for (int i = 0; i < 20; i++)
-            create(largestContact().toBuilder().setUserId(randomUser().toProto()).build());
+            create(largestContact().toBuilder().setProfileId(randomProfile().toProto()).build());
         var bob = create(contact("Bob", ""));
         int opCount = operations().size();
 
@@ -374,7 +374,7 @@ public class ContactsTest {
         var unknown = new FullGuid(participantId(), 103);
 
         device.modify(() -> {
-            var unit = device.userSyncUnit(alice);
+            var unit = device.profileSyncUnit(alice);
             TestSyncUnits.apply(unit, OPERATION_TIME, createOp(bob, contact("Bob", "")));
             TestSyncUnits.apply(unit, OPERATION_TIME, createOp(carol, contact("Carol", "")));
             updates.forEach(update -> TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, update)));
@@ -383,7 +383,7 @@ public class ContactsTest {
             assertEquals(expected, unit.contacts.get(carol).data());
 
             for (var update : tooLongUpdates()) {
-                var withLink = update.toBuilder().setHasUserId(true).setUserId(randomUser().toProto()).build();
+                var withLink = update.toBuilder().setHasProfileId(true).setProfileId(randomProfile().toProto()).build();
                 TestSyncUnits.apply(unit, OPERATION_TIME, updateOp(bob, withLink));
                 TestSyncUnits.apply(unit, OPERATION_TIME,
                         createOp(unknown, Contact.apply(ContactProto.getDefaultInstance(), withLink)));

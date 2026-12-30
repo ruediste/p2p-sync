@@ -4,12 +4,12 @@ import java.util.Objects;
 
 import com.github.ruediste.p2psync.identity.DomainSignatures;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.SignatureDomain;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.profile.ProfileSignatures;
 import com.github.ruediste.p2psync.proto.Message.MessageReceiptProto;
 import com.github.ruediste.p2psync.proto.Message.SignedMessageReceiptProto;
-import com.github.ruediste.p2psync.user.UserSignatures;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
@@ -20,7 +20,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
  *               passed on and stored as proof of the delivery, as it cannot be
  *               recreated from the other fields.
  */
-public record MessageReceipt(MessageKey key, UserId recipient, long receivedAtMillis,
+public record MessageReceipt(MessageKey key, ProfileId recipient, long receivedAtMillis,
         SignedMessageReceiptProto signed) {
     public MessageReceipt {
         Objects.requireNonNull(key, "key");
@@ -38,12 +38,12 @@ public record MessageReceipt(MessageKey key, UserId recipient, long receivedAtMi
         ByteString data = MessageReceiptProto.newBuilder()
                 .setSender(key.sender().toProto())
                 .setMessageId(key.messageId().toProto())
-                .setRecipient(UserId.fromPublicKey(recipientKey.publicKey()).toProto())
+                .setRecipient(ProfileId.fromPublicKey(recipientKey.publicKey()).toProto())
                 .setReceivedAtMillis(receivedAtMillis)
                 .build().toByteString();
         return parse(SignedMessageReceiptProto.newBuilder()
                 .setReceipt(data)
-                .setRecipientPublicKey(UserSignatures.toProto(recipientKey.publicKey()))
+                .setRecipientPublicKey(ProfileSignatures.toProto(recipientKey.publicKey()))
                 .setSignature(DomainSignatures.sign(SignatureDomain.MESSAGE_RECEIPT, data, recipientKey))
                 .build());
     }
@@ -56,7 +56,7 @@ public record MessageReceipt(MessageKey key, UserId recipient, long receivedAtMi
      */
     public static MessageReceipt verify(SignedMessageReceiptProto signed) {
         MessageReceipt receipt = parse(signed);
-        UserSignatures.verify(SignatureDomain.MESSAGE_RECEIPT, signed.getReceipt(), signed.getRecipientPublicKey(),
+        ProfileSignatures.verify(SignatureDomain.MESSAGE_RECEIPT, signed.getReceipt(), signed.getRecipientPublicKey(),
                 signed.getSignature(), receipt.recipient());
         return receipt;
     }
@@ -66,8 +66,8 @@ public record MessageReceipt(MessageKey key, UserId recipient, long receivedAtMi
         try {
             var proto = MessageReceiptProto.parseFrom(signed.getReceipt());
             return new MessageReceipt(
-                    new MessageKey(UserId.fromProto(proto.getSender()), FullGuid.fromProto(proto.getMessageId())),
-                    UserId.fromProto(proto.getRecipient()), proto.getReceivedAtMillis(), signed);
+                    new MessageKey(ProfileId.fromProto(proto.getSender()), FullGuid.fromProto(proto.getMessageId())),
+                    ProfileId.fromProto(proto.getRecipient()), proto.getReceivedAtMillis(), signed);
         } catch (InvalidProtocolBufferException e) {
             throw new IllegalArgumentException("Malformed message receipt", e);
         }

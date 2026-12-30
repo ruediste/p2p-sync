@@ -12,7 +12,7 @@ import com.google.protobuf.ByteString;
 /**
  * A full entity id consisting of a 32-byte {@link ParticipantId} followed by an
  * 8-byte counter. The byte representation is the 40-byte big-endian encoding
- * stored in user operations and file-tree state.
+ * stored in profile operations and file-tree state.
  */
 public final class FullGuid {
     public static final int LENGTH = ParticipantId.LENGTH + Long.BYTES;

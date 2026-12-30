@@ -20,7 +20,7 @@ import java.util.stream.Stream;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.MessageKey;
@@ -28,7 +28,7 @@ import com.github.ruediste.p2psync.message.SendResult;
 import com.github.ruediste.p2psync.sync.Participant;
 
 /**
- * Manages the shared folders of the users, and which of them are downloaded to
+ * Manages the shared folders of the profiles, and which of them are downloaded to
  * this device, see {@code doc/shared-folder-storage.md}. Also exchanges files
  * with
  * the file system. The methods must not be called while holding the device lock.
@@ -44,29 +44,29 @@ public final class FolderService {
     }
 
     // ------------------------------------------------------------------
-    // Folders of a user
+    // Folders of a profile
     // ------------------------------------------------------------------
 
-    /** All folders of a user, also those which are not downloaded. */
-    public List<FolderInfo> list(UserId user) {
+    /** All folders of a profile, also those which are not downloaded. */
+    public List<FolderInfo> list(ProfileId profile) {
         return device.read(() -> {
-            var userUnit = device.findUserSyncUnit(user);
-            return userUnit == null ? List.of()
-                    : userUnit.folders.list().stream().map(folder -> info(user, folder)).toList();
+            var profileUnit = device.findProfileSyncUnit(profile);
+            return profileUnit == null ? List.of()
+                    : profileUnit.folders.list().stream().map(folder -> info(profile, folder)).toList();
         });
     }
 
-    private FolderInfo info(UserId user, FolderListStore.Folder folder) {
+    private FolderInfo info(ProfileId profile, FolderListStore.Folder folder) {
         var unit = (SharedFolderSyncUnit) device.findAnyUnit(folder.id());
-        var state = state(user, unit);
+        var state = state(profile, unit);
         boolean available = state == FolderInfo.State.AVAILABLE;
         return new FolderInfo(folder.id(), folder.label(), state, isSelected(folder.id()),
-                available && unit.hasOtherParticipants(), available ? unit.members.role(user) : null,
-                available && unit.canWrite(user), available ? unit.members.users().size() : 0);
+                available && unit.hasOtherParticipants(), available ? unit.members.role(profile) : null,
+                available && unit.canWrite(profile), available ? unit.members.profiles().size() : 0);
     }
 
     /** @param unit {@code null} if the folder is not on this device */
-    private static FolderInfo.State state(UserId user, SharedFolderSyncUnit unit) {
+    private static FolderInfo.State state(ProfileId profile, SharedFolderSyncUnit unit) {
         if (unit == null)
             return FolderInfo.State.NOT_DOWNLOADED;
         if (unit.isJoining())
@@ -75,7 +75,7 @@ public final class FolderService {
             return FolderInfo.State.LEAVING;
         if (unit.isAccessRestored() && unit.needsReplacementConfirmation())
             return FolderInfo.State.REPLACEABLE;
-        return unit.isExcluded() || unit.members.role(user) == null ? FolderInfo.State.EXCLUDED
+        return unit.isExcluded() || unit.members.role(profile) == null ? FolderInfo.State.EXCLUDED
                 : FolderInfo.State.AVAILABLE;
     }
 
@@ -84,11 +84,11 @@ public final class FolderService {
      *
      * @throws IllegalArgumentException if the label is not valid
      */
-    public FullGuid create(UserId user, String label) {
+    public FullGuid create(ProfileId profile, String label) {
         checkLabel(label);
         return device.modify(() -> {
-            var list = device.userSyncUnit(user).folders;
-            var unit = device.createFolder(user);
+            var list = device.profileSyncUnit(profile).folders;
+            var unit = device.createFolder(profile);
             list.set(unit.id, label);
             if (device.folderSettings().getOnlySelected())
                 setSelected(unit.id, true);
@@ -102,33 +102,33 @@ public final class FolderService {
     }
 
     /**
-     * Changes the label a user sees.
+     * Changes the label a profile sees.
      *
      * @throws IllegalArgumentException if the label is not valid
      */
-    public void setLabel(UserId user, FullGuid folder, String label) {
+    public void setLabel(ProfileId profile, FullGuid folder, String label) {
         checkLabel(label);
         device.modify(() -> {
-            var list = device.userSyncUnit(user).folders;
+            var list = device.profileSyncUnit(profile).folders;
             if (list.get(folder) != null)
                 list.set(folder, label);
         });
     }
 
     /**
-     * Removes a folder from the list of a user. All devices on which no other user
-     * has the folder remove the files. The user is not a member afterwards.
+     * Removes a folder from the list of a profile. All devices on which no other profile
+     * has the folder remove the files. The profile is not a member afterwards.
      *
-     * @throws IllegalArgumentException if the user is the only manager, and there
+     * @throws IllegalArgumentException if the profile is the only manager, and there
      *                                  are other members
      */
-    public void remove(UserId user, FullGuid folder) {
+    public void remove(ProfileId profile, FullGuid folder) {
         device.modify(() -> {
             var unit = device.findFolder(folder);
-            if (unit != null && unit.canManage(user) && unit.members.users().size() > 1
-                    && !unit.members.canRemove(user, user))
+            if (unit != null && unit.canManage(profile) && unit.members.profiles().size() > 1
+                    && !unit.members.canRemove(profile, profile))
                 throw new IllegalArgumentException("Make another member manager first, or remove the other members");
-            device.userSyncUnit(user).folders.remove(folder);
+            device.profileSyncUnit(profile).folders.remove(folder);
         });
     }
 
@@ -137,60 +137,60 @@ public final class FolderService {
     // ------------------------------------------------------------------
 
     /**
-     * The members of a folder, the user first. Empty if it is not available on this
+     * The members of a folder, the profile first. Empty if it is not available on this
      * device or the
-     * user is not a member.
+     * profile is not a member.
      */
-    public List<FolderMember> members(UserId user, FullGuid folder) {
+    public List<FolderMember> members(ProfileId profile, FullGuid folder) {
         return device.read(() -> {
             var unit = device.findFolder(folder);
-            if (unit == null || unit.isExcluded() || unit.members.role(user) == null)
+            if (unit == null || unit.isExcluded() || unit.members.role(profile) == null)
                 return List.of();
             var devices = unit.participants();
-            return unit.members.users().stream()
-                    .sorted(Comparator.comparing((UserId member) -> !member.equals(user))
+            return unit.members.profiles().stream()
+                    .sorted(Comparator.comparing((ProfileId member) -> !member.equals(profile))
                             .thenComparing(Comparator.naturalOrder()))
                     .map(member -> new FolderMember(member, unit.members.role(member),
-                            devices.stream().filter(other -> other.users().contains(member) && !other.removing())
+                            devices.stream().filter(other -> other.profiles().contains(member) && !other.removing())
                                     .map(Participant::name).toList()))
                     .toList();
         });
     }
 
-    /** Whether a user may change the members of a folder. */
-    public boolean canManage(UserId user, FullGuid folder) {
-        return device.read(() -> device.findFolder(folder) != null && device.findFolder(folder).canManage(user));
+    /** Whether a profile may change the members of a folder. */
+    public boolean canManage(ProfileId profile, FullGuid folder) {
+        return device.read(() -> device.findFolder(folder) != null && device.findFolder(folder).canManage(profile));
     }
 
     /**
-     * Makes another user a member, and sends a message with the invitation. An
+     * Makes another profile a member, and sends a message with the invitation. An
      * existing member is only sent the message.
      *
-     * @throws IllegalArgumentException if the user may not do this
+     * @throws IllegalArgumentException if the profile may not do this
      */
-    public void invite(UserId user, FullGuid folder, UserId invited, FolderRole role, String text) {
+    public void invite(ProfileId profile, FullGuid folder, ProfileId invited, FolderRole role, String text) {
         var invite = device.modify(() -> {
             var unit = requireFolder(folder);
-            var label = device.userSyncUnit(user).folders.get(folder).label();
-            if (!unit.canManage(user))
+            var label = device.profileSyncUnit(profile).folders.get(folder).label();
+            if (!unit.canManage(profile))
                 throw new IllegalArgumentException("Only a manager can invite others");
             if (unit.members.role(invited) == null)
-                unit.setMember(user, invited, role);
+                unit.setMember(profile, invited, role);
             // the sender is always contained
-            var members = Stream.concat(Stream.of(user), unit.members.users().stream()
-                    .filter(member -> !member.equals(user) && !member.equals(invited)).sorted())
+            var members = Stream.concat(Stream.of(profile), unit.members.profiles().stream()
+                    .filter(member -> !member.equals(profile) && !member.equals(invited)).sorted())
                     .limit(FolderInvite.MAX_MEMBERS).collect(Collectors.toSet());
             return new FolderInvite(folder, label, unit.members.role(invited), members);
         });
-        var draft = device.drafts.create(user, invited, text);
-        device.drafts.addInvite(user, draft, invite);
-        if (!(device.messages.sendDraft(user, draft) instanceof SendResult.Sent))
+        var draft = device.drafts.create(profile, invited, text);
+        device.drafts.addInvite(profile, draft, invite);
+        if (!(device.messages.sendDraft(profile, draft) instanceof SendResult.Sent))
             throw new IllegalStateException("The invitation could not be sent");
     }
 
-    /** Whether the folder is in the list of the user, and still accessible. */
-    public boolean isAccepted(UserId user, FolderInvite invite) {
-        return list(user).stream().anyMatch(folder -> folder.id().equals(invite.folder())
+    /** Whether the folder is in the list of the profile, and still accessible. */
+    public boolean isAccepted(ProfileId profile, FolderInvite invite) {
+        return list(profile).stream().anyMatch(folder -> folder.id().equals(invite.folder())
                 && folder.state() != FolderInfo.State.EXCLUDED && folder.state() != FolderInfo.State.REPLACEABLE);
     }
 
@@ -207,7 +207,7 @@ public final class FolderService {
     }
 
     /**
-     * Agrees to replace the copy of a removed device as soon as the user is a member.
+     * Agrees to replace the copy of a removed device as soon as the profile is a member.
      * The changes nobody has received are lost.
      */
     public void replaceCopy(FullGuid folder) {
@@ -220,12 +220,12 @@ public final class FolderService {
     }
 
     /**
-     * Adds the folder to the list of the user, and downloads it to this device. See
+     * Adds the folder to the list of the profile, and downloads it to this device. See
      * {@link #needsReplacementConfirmation}, which should be checked before.
      */
-    public void accept(UserId user, FolderInvite invite) {
+    public void accept(ProfileId profile, FolderInvite invite) {
         device.modify(() -> {
-            var list = device.userSyncUnit(user).folders;
+            var list = device.profileSyncUnit(profile).folders;
             var existing = list.get(invite.folder());
             list.set(invite.folder(), existing == null ? invite.safeLabel() : existing.label(), invite.members());
             if (device.folderSettings().getOnlySelected())
@@ -235,13 +235,13 @@ public final class FolderService {
         device.foldersChanged.trigger(device);
     }
 
-    /** @throws IllegalArgumentException if the user may not do this */
-    public void setRole(UserId user, FullGuid folder, UserId member, FolderRole role) {
+    /** @throws IllegalArgumentException if the profile may not do this */
+    public void setRole(ProfileId profile, FullGuid folder, ProfileId member, FolderRole role) {
         device.modify(() -> {
             var unit = requireFolder(folder);
             if (unit.members.role(member) == null)
                 throw new IllegalArgumentException("Not a member anymore");
-            unit.setMember(user, member, role);
+            unit.setMember(profile, member, role);
         });
     }
 
@@ -249,13 +249,13 @@ public final class FolderService {
      * Removes another member. The devices of the member keep the files, but do not
      * get any further changes.
      *
-     * @throws IllegalArgumentException if the user may not do this
+     * @throws IllegalArgumentException if the profile may not do this
      */
-    public void removeMember(UserId user, FullGuid folder, UserId member) {
+    public void removeMember(ProfileId profile, FullGuid folder, ProfileId member) {
         device.modify(() -> {
             var unit = requireFolder(folder);
             if (unit.members.role(member) != null)
-                unit.removeMember(user, member);
+                unit.removeMember(profile, member);
         });
     }
 
@@ -327,38 +327,39 @@ public final class FolderService {
     // ------------------------------------------------------------------
 
     /**
-     * Whether removing a user from this device affects other devices, so they have to
+     * Whether removing a profile from this device affects other devices, so they have to
      * be
-     * told. See {@link #startRemovingUser}.
+     * told. See {@link #startRemovingProfile}.
      */
-    public boolean hasOtherDevices(UserId user) {
+    public boolean hasOtherDevices(ProfileId profile) {
         return device.read(() -> {
-            var unit = device.findUserSyncUnit(user);
-            return unit != null && (unit.hasOtherParticipants() || foldersOnlyOf(user)
+            var unit = device.findProfileSyncUnit(profile);
+            return unit != null && (unit.hasOtherParticipants() || foldersOnlyOf(profile)
                     .anyMatch(folder -> !folder.isJoining() && folder.hasOtherParticipants()));
         });
     }
 
-    /** The folders on this device no other user takes part in. */
-    private Stream<SharedFolderSyncUnit> foldersOnlyOf(UserId user) {
-        return device.allFolders().filter(unit -> device.folderLocalUsers(unit.id).equals(Set.of(user)));
+    /** The folders on this device no other profile takes part in. */
+    private Stream<SharedFolderSyncUnit> foldersOnlyOf(ProfileId profile) {
+        return device.allFolders().filter(unit -> device.folderLocalProfiles(unit.id).equals(Set.of(profile)));
     }
 
     /**
-     * Whether files are lost if a user is removed from this device, as no other device
+     * Whether files are lost if a profile is removed from this device, as no other device
      * has them.
      */
-    public boolean hasOnlyCopy(UserId user) {
-        return device.read(() -> foldersOnlyOf(user)
+    public boolean hasOnlyCopy(ProfileId profile) {
+        return device.read(() -> foldersOnlyOf(profile)
                 .anyMatch(folder -> !folder.isJoining() && !folder.hasOtherParticipants()));
     }
 
     /**
-     * Removes a user from this device, once the folders no other user takes part in,
-     * and then the data of the user, have been passed on to another device.
+     * Removes a profile from this device, once the folders no other profile takes part in,
+     * and then the data of the profile, have been passed on to another device.
      */
-    public void startRemovingUser(UserId user) {
-        device.modify(() -> device.markUserRemoving(user, !device.findAnyUserSyncUnit(user).hasOtherParticipants()));
+    public void startRemovingProfile(ProfileId profile) {
+        device.modify(() -> device.markProfileRemoving(profile, !device.findAnyProfileSyncUnit(profile)
+                .hasOtherParticipants()));
     }
 
     /**
@@ -380,10 +381,10 @@ public final class FolderService {
         boolean changes = false;
         var wanted = new HashSet<FullGuid>();
         boolean complete = true;
-        for (var user : device.localUsers()) {
-            if (user.config().getRemoving())
+        for (var profile : device.localProfiles()) {
+            if (profile.config().getRemoving())
                 continue;
-            var unit = device.findUserSyncUnit(user.id());
+            var unit = device.findProfileSyncUnit(profile.id());
             if (unit == null)
                 complete = false; // its folders are not known yet
             else
@@ -400,73 +401,73 @@ public final class FolderService {
         }
         for (FullGuid id : wanted) {
             if (device.findFolder(id) != null)
-                changes |= updateUsers(device.findFolder(id), change);
+                changes |= updateProfiles(device.findFolder(id), change);
         }
         if (complete)
             for (var unit : device.allFolders().filter(unit -> !wanted.contains(unit.id)).toList())
                 changes |= leave(unit, change);
-        for (var user : device.localUsers()) {
-            if (user.config().getRemoving())
-                changes |= removeUser(user.id(), user.config().getOnlyCopy(), change);
+        for (var profile : device.localProfiles()) {
+            if (profile.config().getRemoving())
+                changes |= removeProfile(profile.id(), profile.config().getOnlyCopy(), change);
         }
         return changes;
     }
 
     /**
-     * Updates which users of this device take part in a folder, while there is at
+     * Updates which profiles of this device take part in a folder, while there is at
      * least one.
      */
-    private boolean updateUsers(SharedFolderSyncUnit unit, boolean change) {
+    private boolean updateProfiles(SharedFolderSyncUnit unit, boolean change) {
         if (!unit.canRecord())
             return false;
-        var users = unit.participantUsers(unit.participantId);
-        var localUsers = device.folderLocalUsers(unit.id).stream()
-                .filter(user -> unit.members.role(user) != null).collect(Collectors.toSet());
+        var profiles = unit.participantProfiles(unit.participantId);
+        var localProfiles = device.folderLocalProfiles(unit.id).stream()
+                .filter(profile -> unit.members.role(profile) != null).collect(Collectors.toSet());
         boolean changes = false;
-        for (var user : localUsers) {
-            if (users.contains(user) || isRemoving(user))
+        for (var profile : localProfiles) {
+            if (profiles.contains(profile) || isRemoving(profile))
                 continue;
             changes = true;
             if (change)
-                unit.addParticipantUser(user);
+                unit.addParticipantProfile(profile);
         }
         // only somebody who is not a member anymore still has the folder in the list
-        if (localUsers.isEmpty())
+        if (localProfiles.isEmpty())
             return leave(unit, change);
-        if (!users.stream().anyMatch(localUsers::contains))
+        if (!profiles.stream().anyMatch(localProfiles::contains))
             return changes; // continues once the operations above have been recorded
-        for (var user : users) {
-            if (localUsers.contains(user))
+        for (var profile : profiles) {
+            if (localProfiles.contains(profile))
                 continue;
-            if (unit.userKey(user) != null && device.findUserSyncUnit(user) == null)
-                continue; // the folders of the user are not known yet
+            if (unit.accessKey(profile) != null && device.findProfileSyncUnit(profile) == null)
+                continue; // the folders of the profile are not known yet
             changes = true;
             if (!change)
                 continue;
-            // the user has either removed the folder, or has been removed from this device
-            if (unit.userKey(user) != null && unit.canRemoveMember(user, user))
-                unit.removeMember(user, user);
+            // the profile has either removed the folder, or has been removed from this device
+            if (unit.accessKey(profile) != null && unit.canRemoveMember(profile, profile))
+                unit.removeMember(profile, profile);
             else
-                unit.removeParticipantUser(user);
+                unit.removeParticipantProfile(profile);
         }
         return changes;
     }
 
-    /** Ends the membership of the users who have removed the folder. */
+    /** Ends the membership of the profiles which have removed the folder. */
     private static void removeMembers(SharedFolderSyncUnit unit) {
-        for (var user : unit.participantUsers(unit.participantId)) {
-            if (unit.userKey(user) != null && unit.canRemoveMember(user, user))
-                unit.removeMember(user, user);
+        for (var profile : unit.participantProfiles(unit.participantId)) {
+            if (unit.accessKey(profile) != null && unit.canRemoveMember(profile, profile))
+                unit.removeMember(profile, profile);
         }
     }
 
     private boolean leave(SharedFolderSyncUnit unit, boolean change) {
-        var localUsers = device.folderLocalUsers(unit.id).stream()
-                .filter(user -> unit.isJoining() || unit.members.role(user) != null).collect(Collectors.toSet());
+        var localProfiles = device.folderLocalProfiles(unit.id).stream()
+                .filter(profile -> unit.isJoining() || unit.members.role(profile) != null).collect(Collectors.toSet());
         // Removed from all lists, so the other devices remove it as well. They would wait
         // for each other
-        boolean deleted = localUsers.isEmpty()
-                && unit.members.users().stream().allMatch(user -> unit.userKey(user) != null);
+        boolean deleted = localProfiles.isEmpty()
+                && unit.members.profiles().stream().allMatch(profile -> unit.accessKey(profile) != null);
         if (unit.isJoining() || unit.isExcluded() || deleted) {
             if (change)
                 device.removeFolderUnit(unit.id);
@@ -474,12 +475,12 @@ public final class FolderService {
             return false; // has left, or has been removed and joins again
         else if (unit.hasOtherParticipants()) {
             if (change) {
-                if (localUsers.isEmpty())
+                if (localProfiles.isEmpty())
                     removeMembers(unit);
                 if (!unit.hasLeft())
                     unit.leave();
             }
-        } else if (localUsers.stream().allMatch(this::isRemoving)) {
+        } else if (localProfiles.stream().allMatch(this::isRemoving)) {
             if (change)
                 device.removeFolderUnit(unit.id);
         } else if (change)
@@ -488,22 +489,22 @@ public final class FolderService {
         return true;
     }
 
-    private boolean isRemoving(UserId user) {
-        return device.localUsers().stream()
-                .anyMatch(local -> local.config().getRemoving() && local.id().equals(user));
+    private boolean isRemoving(ProfileId profile) {
+        return device.localProfiles().stream()
+                .anyMatch(local -> local.config().getRemoving() && local.id().equals(profile));
     }
 
     /**
-     * Continues removing a user, see {@link #startRemovingUser}.
+     * Continues removing a profile, see {@link #startRemovingProfile}.
      *
      * @param onlyCopy whether the data has to be removed although no other device has
      *                 it
      */
-    private boolean removeUser(UserId user, boolean onlyCopy, boolean change) {
-        var unit = device.findAnyUserSyncUnit(user);
+    private boolean removeProfile(ProfileId profile, boolean onlyCopy, boolean change) {
+        var unit = device.findAnyProfileSyncUnit(profile);
         if (unit != null && !unit.isJoining() && unit.hasOtherParticipants()) {
             // the key is needed until the folders have been passed on
-            if (unit.hasLeft() || foldersOnlyOf(user).findAny().isPresent())
+            if (unit.hasLeft() || foldersOnlyOf(profile).findAny().isPresent())
                 return false;
             if (change)
                 unit.leave();
@@ -512,13 +513,13 @@ public final class FolderService {
         if (unit != null && !unit.isJoining() && !onlyCopy) {
             // the other devices have left concurrently, this is the only one remaining
             if (change)
-                device.cancelUserRemoving(user);
+                device.cancelProfileRemoving(profile);
             return true;
         }
-        if (foldersOnlyOf(user).findAny().isPresent())
+        if (foldersOnlyOf(profile).findAny().isPresent())
             return false;
         if (change)
-            device.removeUserData(user);
+            device.removeProfileData(profile);
         return true;
     }
 
@@ -539,22 +540,22 @@ public final class FolderService {
      * @throws UncheckedIOException   if the file cannot be read
      * @throws NoSuchElementException if the directory does not exist
      */
-    public FullGuid importFile(UserId user, FullGuid folder, FullGuid directory, Path path) {
+    public FullGuid importFile(ProfileId profile, FullGuid folder, FullGuid directory, Path path) {
         String name = path.getFileName().toString();
         try {
             if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                var id = device.modify(() -> requireFolder(folder).files.createDirectory(user, directory, name));
+                var id = device.modify(() -> requireFolder(folder).files.createDirectory(profile, directory, name));
                 try (var children = Files.newDirectoryStream(path)) {
                     for (Path child : children) {
                         if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
                                 || Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS))
-                            importFile(user, folder, id, child);
+                            importFile(profile, folder, id, child);
                     }
                 }
                 return id;
             }
             try (InputStream in = Files.newInputStream(path)) {
-                return importFile(user, folder, directory, name, Files.isExecutable(path),
+                return importFile(profile, folder, directory, name, Files.isExecutable(path),
                         Files.getLastModifiedTime(path).to(TimeUnit.NANOSECONDS), in);
             }
         } catch (IOException e) {
@@ -567,7 +568,7 @@ public final class FolderService {
      *
      * @throws NoSuchElementException if the directory does not exist
      */
-    public FullGuid importFile(UserId user, FullGuid folder, FullGuid directory, String name, boolean executable,
+    public FullGuid importFile(ProfileId profile, FullGuid folder, FullGuid directory, String name, boolean executable,
             long modificationNanos, InputStream in) throws IOException {
         var change = newChange(folder);
         try {
@@ -576,7 +577,7 @@ public final class FolderService {
                 change.write(offset, data);
                 offset += data.length;
             }
-            return change.recordNew(user, directory, name, executable, modificationNanos);
+            return change.recordNew(profile, directory, name, executable, modificationNanos);
         } finally {
             if (device.blockedBy() == null)
                 change.discard();
@@ -638,13 +639,13 @@ public final class FolderService {
      *
      * @throws NoSuchElementException if the message or the directory does not exist
      */
-    public FullGuid saveAttachment(UserId user, MessageBox box, MessageKey message, FileAttachment attachment,
+    public FullGuid saveAttachment(ProfileId profile, MessageBox box, MessageKey message, FileAttachment attachment,
             FullGuid folder, FullGuid directory) {
         return device.modify(() -> {
             var unit = requireFolder(folder);
-            var messages = device.userSyncUnit(user).messages;
+            var messages = device.profileSyncUnit(profile).messages;
             String name = attachment.safeName();
-            unit.files.checkCanCreate(user, directory, name);
+            unit.files.checkCanCreate(profile, directory, name);
             if (messages.contentLength(box, message, attachment.part()) != attachment.content().length())
                 throw new IllegalArgumentException("The attachment does not match the message");
             Long pending = null;
@@ -652,7 +653,7 @@ public final class FolderService {
                 pending = unit.nextPendingKey();
                 unit.copyToPending(pending, messages, box, message, attachment.part());
             }
-            return unit.files.createFile(user, directory, name, false, null, pending,
+            return unit.files.createFile(profile, directory, name, false, null, pending,
                     pending == null ? null : attachment.content());
         });
     }

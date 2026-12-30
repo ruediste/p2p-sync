@@ -14,14 +14,14 @@ import javax.swing.JTextField;
 import javax.swing.Timer;
 
 import com.github.ruediste.p2psync.fuse.FuseMount;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.profile.UnitStatusPanel;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
-import com.github.ruediste.p2psync.user.UnitStatusPanel;
-import com.github.ruediste.p2psync.user.UserActions;
 
 /**
- * Manages the shared folders of the current user: creates, renames and removes
+ * Manages the shared folders of the current profile: creates, renames and removes
  * them, and selects which are downloaded to this device. Shows how the
  * synchronization is going, and the files of a folder, see
  * {@link FolderBrowser}.
@@ -31,7 +31,7 @@ public final class FoldersPage extends Page {
 
     private static final int STATUS_INTERVAL_MILLIS = 500;
 
-    private final UserActions actions;
+    private final ProfileActions actions;
     private final FolderMountAppCtrl folderMount;
     private final JCheckBox onlySelected = new JCheckBox("Only download the selected folders to this device");
     private final JTextField newName = Theme.textField(24);
@@ -48,12 +48,12 @@ public final class FoldersPage extends Page {
     });
     /** What is shown at the moment. */
     private List<FolderInfo> shownFolders;
-    private UserId shownUser;
+    private ProfileId shownProfile;
     private boolean shownOnlySelected;
 
-    public FoldersPage(UserActions actions, FolderMountAppCtrl folderMount) {
-        super(NAME, "Folders", "The shared folders of the current user. Their files are the same on all devices "
-                + "of the user on which they are downloaded.");
+    public FoldersPage(ProfileActions actions, FolderMountAppCtrl folderMount) {
+        super(NAME, "Folders", "The shared folders of the current profile. Their files are the same on all devices "
+                + "of the profile on which they are downloaded.");
         this.actions = actions;
         this.folderMount = folderMount;
         browser = new FolderBrowser(actions);
@@ -78,7 +78,7 @@ public final class FoldersPage extends Page {
         JButton create = Theme.primaryButton("Create folder");
         create.setName("createFolder");
         create.addActionListener(event -> create());
-        content.add(left(Theme.formField("Name", UserActions.row(newName, create))));
+        content.add(left(Theme.formField("Name", ProfileActions.row(newName, create))));
         content.add(Box.createVerticalStrut(20));
         content.add(section("Use the folders in other applications"));
         content.add(Box.createVerticalStrut(10));
@@ -88,8 +88,8 @@ public final class FoldersPage extends Page {
                 .orElse(Path.of(System.getProperty("user.home"), "p2p-sync")).toString());
         mount.setName("mountFolders");
         mount.addActionListener(event -> changeMount());
-        content.add(left(Theme.formField("Empty directory in which the folders of all users of this device appear",
-                UserActions.row(mountPath, mount))));
+        content.add(left(Theme.formField("Empty directory in which the folders of all profiles of this device appear",
+                ProfileActions.row(mountPath, mount))));
         content.add(Box.createVerticalStrut(6));
         mountStatus.setName("mountStatus");
         content.add(left(mountStatus));
@@ -144,31 +144,31 @@ public final class FoldersPage extends Page {
     }
 
     private void create() {
-        UserId user = actions.currentUser();
+        ProfileId profile = actions.currentProfile();
         String name = newName.getText().strip();
-        if (run("Could not create the folder", () -> browser.show(actions.device.folders.create(user, name)))) {
+        if (run("Could not create the folder", () -> browser.show(actions.device.folders.create(profile, name)))) {
             newName.setText("");
             actions.status("Created the folder \"" + name + "\"");
         }
     }
 
     private void rename(FolderInfo folder) {
-        UserId user = actions.currentUser();
+        ProfileId profile = actions.currentProfile();
         Object name = JOptionPane.showInputDialog(actions.frame(), "Name of the folder", "Rename folder",
                 JOptionPane.PLAIN_MESSAGE, null, null, folder.label());
         if (name != null)
             run("Could not rename the folder",
-                    () -> actions.device.folders.setLabel(user, folder.id(), name.toString().strip()));
+                    () -> actions.device.folders.setLabel(profile, folder.id(), name.toString().strip()));
     }
 
     private void remove(FolderInfo folder) {
-        UserId user = actions.currentUser();
+        ProfileId profile = actions.currentProfile();
         if (confirm("Remove the folder \"" + folder.label() + "\"?",
-                "The folder and its files are removed from <b>all devices</b> of this user. If there are other<br>"
-                        + "members, they keep it, and this user is not a member anymore. Otherwise, <b>the files are "
-                        + "lost</b>.",
+                "The folder and its files are removed from <b>all devices</b> of this profile. If there are other<br>"
+                        + "members, they keep it, and this profile is not a member anymore. Otherwise, <b>the "
+                        + "files are lost</b>.",
                 "Remove folder"))
-            run("Could not remove the folder", () -> actions.device.folders.remove(user, folder.id()));
+            run("Could not remove the folder", () -> actions.device.folders.remove(profile, folder.id()));
     }
 
     private void select(FolderInfo folder, boolean selected) {
@@ -192,18 +192,19 @@ public final class FoldersPage extends Page {
     public void refresh() {
         if (actions.device.blockedBy() != null)
             return;
-        UserId user = actions.currentUser();
-        List<FolderInfo> folders = user == null ? List.of() : actions.device.folders.list(user);
-        browser.refresh(user, folders);
-        membersPanel.refresh(user, folders);
+        ProfileId profile = actions.currentProfile();
+        List<FolderInfo> folders = profile == null ? List.of() : actions.device.folders.list(profile);
+        browser.refresh(profile, folders);
+        membersPanel.refresh(profile, folders);
         boolean selectable = actions.device.folders.isOnlySelected();
         onlySelected.setSelected(selectable);
         refreshMount();
         // keep the components while the user might be using them
-        if (folders.equals(shownFolders) && user != null && user.equals(shownUser) && selectable == shownOnlySelected)
+        if (folders.equals(shownFolders) && profile != null && profile.equals(shownProfile)
+                && selectable == shownOnlySelected)
             return;
         shownFolders = folders;
-        shownUser = user;
+        shownProfile = profile;
         shownOnlySelected = selectable;
         foldersPanel.removeAll();
         statusPanels.clear();
@@ -222,7 +223,7 @@ public final class FoldersPage extends Page {
         Theme.RoundedPanel card = Theme.card();
         card.setName("folder-" + index);
         JLabel heading = Theme.subheading("");
-        // the label can come from another user
+        // the label can come from another profile
         heading.putClientProperty("html.disable", true);
         heading.setText(folder.label());
         heading.setName("folderHeading-" + index);
@@ -236,8 +237,8 @@ public final class FoldersPage extends Page {
             case EXCLUDED -> "You are not a member of this folder anymore. The files on this device are kept, but they "
                     + "cannot be changed and are not synchronized.<br>";
             case REPLACEABLE -> "This device was removed from the folder, but can join again. Its copy contains "
-                    + "changes no other device has received. They are lost when it is replaced with the current files, so "
-                    + "export what you need first.<br>";
+                    + "changes no other device has received. They are lost when it is replaced with the current "
+                    + "files, so export what you need first.<br>";
             case JOINING, AVAILABLE -> "";
         });
         statusPanels.add(status);
@@ -273,13 +274,13 @@ public final class FoldersPage extends Page {
         JButton remove = Theme.dangerButton("Remove folder\u2026");
         remove.setName("removeFolder-" + index);
         remove.addActionListener(event -> remove(folder));
-        card.add(UserActions.row(open, members, rename, remove));
+        card.add(ProfileActions.row(open, members, rename, remove));
         if (folder.state() == FolderInfo.State.REPLACEABLE) {
             JButton replace = Theme.secondaryButton("Replace copy\u2026");
             replace.setName("replaceCopy-" + index);
             replace.addActionListener(event -> replaceCopy(folder));
             card.add(Box.createVerticalStrut(8));
-            card.add(left(UserActions.row(replace)));
+            card.add(left(ProfileActions.row(replace)));
         }
         return card;
     }

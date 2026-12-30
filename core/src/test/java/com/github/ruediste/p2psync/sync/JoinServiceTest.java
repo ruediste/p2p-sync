@@ -32,12 +32,13 @@ import com.github.ruediste.p2psync.device.MessageFraming;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Join.JoinRequestProto;
 import com.github.ruediste.p2psync.proto.Join.JoinResponseProto;
@@ -47,11 +48,10 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
- * Tests joining the sync unit of a user using a snapshot, over loopback TCP
+ * Tests joining the sync unit of a profile using a snapshot, over loopback TCP
  * connections. That a snapshot contains the whole state is also tested by
  * {@code MergeTest}, using random changes.
  */
@@ -64,8 +64,8 @@ public class JoinServiceTest {
 
     private final Map<String, Device> devices = new HashMap<>();
     private final List<Host> hosts = new ArrayList<>();
-    private UserId alice;
-    private byte[] aliceKeyPair;
+    private ProfileId alice;
+    private byte[] aliceAccessKey;
 
     @AfterEach
     void tearDown() throws Exception {
@@ -101,14 +101,14 @@ public class JoinServiceTest {
     /** Starts the device on which alice is created. */
     private Device startFirst() {
         Device device = start("a");
-        alice = device.createUser("Alice");
-        aliceKeyPair = device.exportUserKeyPair(alice);
+        alice = device.createProfile("Alice");
+        aliceAccessKey = device.exportAccessKey(alice);
         return device;
     }
 
     private Device startJoining(String name) {
         Device device = start(name);
-        device.importUserKeyPair(aliceKeyPair);
+        device.importAccessKey(aliceAccessKey);
         return device;
     }
 
@@ -122,8 +122,8 @@ public class JoinServiceTest {
         assertTrue(target.network().sync.retrieveAll(connect(target, source), () -> false));
     }
 
-    private UserSyncUnit unit(Device device) {
-        return device.findAnyUserSyncUnit(alice);
+    private ProfileSyncUnit unit(Device device) {
+        return device.findAnyProfileSyncUnit(alice);
     }
 
     private JoinStateProto joinState(Device device) {
@@ -157,8 +157,8 @@ public class JoinServiceTest {
     @Test
     void devicesJoinUsingSnapshot() throws Exception {
         Device a = startFirst();
-        UserId bob = a.createUser("Bob");
-        a.removeUser(bob); // cannot be delivered
+        ProfileId bob = a.createProfile("Bob");
+        a.removeProfile(bob); // cannot be delivered
         for (int i = 0; i < 3; i++)
             createContact(a, "" + i);
         var draft = a.drafts.create(alice, bob, "x".repeat(300_000));
@@ -172,12 +172,12 @@ public class JoinServiceTest {
 
         Device b = startJoining("b");
         sync(b, a);
-        assertTrue(b.hasUserSyncUnit(alice));
+        assertTrue(b.hasProfileSyncUnit(alice));
         // only the one adding the device
         assertEquals(1, TestSyncUnits.operations(unit(b)).size());
         Device c = startJoining("c");
         sync(c, b);
-        assertTrue(c.hasUserSyncUnit(alice));
+        assertTrue(c.hasProfileSyncUnit(alice));
         sync(a, c);
         assertEquals(3, unit(a).participantStore.active().size());
         for (Device device : List.of(b, c)) {
@@ -234,7 +234,7 @@ public class JoinServiceTest {
         sync(c, a);
         assertTrue(steps.get() >= 4, steps + " steps");
         assertEquals(1, base.size());
-        assertTrue(c.hasUserSyncUnit(alice));
+        assertTrue(c.hasProfileSyncUnit(alice));
         sync(b, a);
         sync(a, b);
         sync(c, a);
@@ -254,7 +254,7 @@ public class JoinServiceTest {
         });
         assertThrows(RuntimeException.class, () -> device.network().sync.retrieveAll(connection, () -> false));
         active.set(false);
-        assertFalse(device.hasUserSyncUnit(alice));
+        assertFalse(device.hasProfileSyncUnit(alice));
         assertTrue(joinState(device).hasPosition());
     }
 
@@ -264,7 +264,7 @@ public class JoinServiceTest {
      * only the remaining data is sent, as the new device keeps the base snapshot from
      * advancing. Then does the same with a further device, which continues with
      * another supplying device having a snapshot at the same operation, as agreed by
-     * the user. Verifies that
+     * the profile. Verifies that
      * the transfer starts again, as the short participant ids can differ.
      */
     @Test
@@ -296,7 +296,7 @@ public class JoinServiceTest {
             if (!continued)
                 device.modify(() -> unit(device).allowOtherSupplier());
             sync(device, source);
-            assertTrue(device.hasUserSyncUnit(alice));
+            assertTrue(device.hasProfileSyncUnit(alice));
             assertEquals(contacts(source), contacts(device));
             assertEquals(text, device.drafts.text(alice, draft));
         }
@@ -304,10 +304,10 @@ public class JoinServiceTest {
 
     /** Lets a device receive the snapshot, but not the later operations. */
     private void receiveSnapshot(Device device, Device source) {
-        var joinService = new JoinService(device, device.network().userProofs,
-                new JoinProtocol(new JoinResponseService(device), device.network().userProofs));
+        var joinService = new JoinService(device, device.network().profileProofs,
+                new JoinProtocol(new JoinResponseService(device), device.network().profileProofs));
         Connection connection = connect(device, source);
-        device.network().userProofs.hostedUsers(connection, List.of(alice));
+        device.network().profileProofs.hostedProfiles(connection, List.of(alice));
         assertEquals(SyncResult.Status.COMPLETED, joinService.join(connection, unit(device), bytes -> {
         }).status());
         assertTrue(joinState(device).getSnapshotReceived());
@@ -320,7 +320,7 @@ public class JoinServiceTest {
      * other one, without the contact which only the lost device had.
      */
     @Test
-    void userCanSwitchToAnotherSupplier() throws Exception {
+    void profileCanSwitchToAnotherSupplier() throws Exception {
         Device a = startFirst();
         createContact(a, "1");
         Device b = startJoining("b");
@@ -333,13 +333,13 @@ public class JoinServiceTest {
         assertEquals(a.name(), unit(c2).joinSupplier().getDeviceName());
         createContact(b, "2");
         sync(c2, b);
-        assertFalse(c2.hasUserSyncUnit(alice));
+        assertFalse(c2.hasProfileSyncUnit(alice));
         assertTrue(joinState(c2).getSnapshotReceived());
 
         c2.modify(() -> unit(c2).allowOtherSupplier());
         assertTrue(joinState(c2).getSnapshotReceived()); // nothing has been discarded yet
         sync(c2, b);
-        assertTrue(c2.hasUserSyncUnit(alice));
+        assertTrue(c2.hasProfileSyncUnit(alice));
         assertEquals(List.of("1", "2"), contacts(c2));
         createContact(c2, "3");
         sync(b, c2);
@@ -363,7 +363,7 @@ public class JoinServiceTest {
         c.modify(() -> unit(c).allowOtherSupplier());
         createContact(a, "2");
         sync(c, a);
-        assertTrue(c.hasUserSyncUnit(alice));
+        assertTrue(c.hasProfileSyncUnit(alice));
         assertEquals(snapshots.getFirst(), c.read(() -> unit(c).baseSnapshot()));
         assertEquals(List.of("1", "2"), contacts(c));
         createContact(c, "3");
@@ -371,15 +371,15 @@ public class JoinServiceTest {
         assertEquals(List.of("1", "2", "3"), contacts(b));
     }
 
-    /** The responses of a device, as if the requesting device had proven the user. */
+    /** The responses of a device, as if the requesting device had proven the profile. */
     private List<JoinResponseProto> respond(Device device, ParticipantId author, JoinStateProto state) {
         var result = new ArrayList<JoinResponseProto>();
-        new JoinResponseService(device).respond(request(author, state), users -> users, result::add);
+        new JoinResponseService(device).respond(request(author, state), profiles -> profiles, result::add);
         return result;
     }
 
     private JoinRequestProto request(ParticipantId author, JoinStateProto state) {
-        return JoinRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto())
+        return JoinRequestProto.newBuilder().setUnitId(ProfileSyncUnit.syncUnitId(alice).toProto())
                 .setParticipant(ParticipantAddOperationProto.newBuilder()
                         .setParticipantId(ByteString.copyFrom(author.bytes()))
                         .setDeviceName("name"))
@@ -387,23 +387,23 @@ public class JoinServiceTest {
     }
 
     /**
-     * Requests to join without proving to host the user. Verifies that nothing is
+     * Requests to join without proving to host the profile. Verifies that nothing is
      * sent, and that the device is not added.
      */
     @Test
-    void deviceHasToHostTheUser() {
+    void deviceHasToHostTheProfile() {
         Device a = startFirst();
         var responses = new ArrayList<JoinResponseProto>();
         new JoinResponseService(a).respond(
                 request(ParticipantId.generate(), JoinStateProto.getDefaultInstance()),
-                users -> Set.of(), responses::add);
+                profiles -> Set.of(), responses::add);
         assertEquals(List.of(
                 JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NOT_PROVEN).build()), responses);
         assertEquals(1, unit(a).participantStore.active().size());
     }
 
     /**
-     * A peer hosting the user sends a snapshot which violates the protocol, or has
+     * A peer hosting the profile sends a snapshot which violates the protocol, or has
      * missing or modified entries: each chunk is removed, repeated, given another
      * key, and its data is replaced. Verifies that each of them is recognized as
      * invalid, that nothing is kept, that the device is not blocked, and that it can
@@ -413,8 +413,8 @@ public class JoinServiceTest {
     @Tag("integration") // takes longer than a second
     void malformedSnapshotsAreRejected() throws Exception {
         Device a = startFirst();
-        UserId bob = a.createUser("Bob");
-        a.removeUser(bob);
+        ProfileId bob = a.createProfile("Bob");
+        a.removeProfile(bob);
         createContact(a, "contact");
         var draft = a.drafts.create(alice, bob, "draft");
         a.drafts.addFile(alice, draft, randomFile(1000));
@@ -464,7 +464,7 @@ public class JoinServiceTest {
         }
 
         var responses = new ArrayList<JoinResponseProto>();
-        Host malicious = SimulatedPeer.start(a.hostedUserKeys(List.of(alice)).get(0), context -> context,
+        Host malicious = SimulatedPeer.start(a.hostedAccessKeys(List.of(alice)).get(0), context -> context,
                 new SimulatedPeer.RawProtocol(JoinProtocol.PROTOCOL, stream -> {
                     MessageFraming.read(stream.getIn(), JoinRequestProto.parser());
                     for (var response : responses)
@@ -475,10 +475,10 @@ public class JoinServiceTest {
                 }));
         hosts.add(malicious);
         b.network().peerFound(SimulatedPeer.info(malicious));
-        var service = new JoinService(b, b.network().userProofs,
-                new JoinProtocol(new JoinResponseService(b), b.network().userProofs));
+        var service = new JoinService(b, b.network().profileProofs,
+                new JoinProtocol(new JoinResponseService(b), b.network().profileProofs));
         var connection = b.network().connect(malicious.peerId());
-        b.network().userProofs.hostedUsers(connection, List.of(alice));
+        b.network().profileProofs.hostedProfiles(connection, List.of(alice));
         for (int i = 0; i < cases.size(); i++) {
             responses.clear();
             responses.addAll(cases.get(i));
@@ -489,7 +489,7 @@ public class JoinServiceTest {
             assertEquals(JoinStateProto.getDefaultInstance(), joinState(b));
         }
         sync(b, a);
-        assertTrue(b.hasUserSyncUnit(alice));
+        assertTrue(b.hasProfileSyncUnit(alice));
         assertEquals(contacts(a), contacts(b));
         assertNotEquals(unit(a).participantId, unit(b).participantId);
     }

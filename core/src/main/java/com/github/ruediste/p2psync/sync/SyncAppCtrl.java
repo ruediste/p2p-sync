@@ -17,11 +17,11 @@ import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.DeviceNetwork;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.RetryDelayHelper;
 
@@ -34,7 +34,7 @@ import com.github.ruediste.p2psync.util.RetryDelayHelper;
 public final class SyncAppCtrl {
     private static final Logger LOG = LoggerFactory.getLogger(SyncAppCtrl.class);
     /**
-     * After this time, the transfer of units other than those of users is
+     * After this time, the transfer of units other than those of profiles is
      * interrupted, so the other peers are used as well.
      */
     private static final long MAX_TRANSFER_NANOS = TimeUnit.MINUTES.toNanos(1);
@@ -75,7 +75,7 @@ public final class SyncAppCtrl {
     /** The remaining peers of the current cycle. */
     private final Queue<PeerId> cycle = new ArrayDeque<>();
     /**
-     * The peers with changes of a user. Transfers of other units are interrupted
+     * The peers with changes of a profile. Transfers of other units are interrupted
      * for
      * them.
      */
@@ -147,12 +147,12 @@ public final class SyncAppCtrl {
     }
 
     /**
-     * Retrieves the operations of an imported user from any peer without waiting
+     * Retrieves the operations of an imported profile from any peer without waiting
      * for the next cycle.
      */
-    public synchronized void userImported(UserId user) {
-        // the user could have been removed before
-        lastCompleted.remove(UserSyncUnit.syncUnitId(user));
+    public synchronized void profileImported(ProfileId profile) {
+        // the profile could have been removed before
+        lastCompleted.remove(ProfileSyncUnit.syncUnitId(profile));
         requested.addAll(network.peers());
         notifyAll();
     }
@@ -175,7 +175,7 @@ public final class SyncAppCtrl {
      */
     public int syncNow() {
         Set<PeerId> peers = network.peers();
-        peers.forEach(network.userProofs::forgetNotHosted);
+        peers.forEach(network.profileProofs::forgetNotHosted);
         synchronized (this) {
             skips.clear();
             requested.addAll(peers);
@@ -204,7 +204,7 @@ public final class SyncAppCtrl {
         if (!service.isMissingOperations(notification))
             return;
         peerAvailable(peer);
-        if (service.isUserUnit(notification))
+        if (service.isProfileUnit(notification))
             synchronized (this) {
                 if (requested.contains(peer))
                     urgent.add(peer);
@@ -215,9 +215,9 @@ public final class SyncAppCtrl {
     // Status
     // ------------------------------------------------------------------
 
-    /** The status of the sync unit of a user. */
-    public SyncStatus status(UserId user) {
-        return status(UserSyncUnit.syncUnitId(user));
+    /** The status of the sync unit of a profile. */
+    public SyncStatus status(ProfileId profile) {
+        return status(ProfileSyncUnit.syncUnitId(profile));
     }
 
     public SyncStatus status(FullGuid unit) {
@@ -316,15 +316,15 @@ public final class SyncAppCtrl {
                     case UNIT_UNAVAILABLE -> state.rejections.put(unit,
                             "The data is not available there yet either");
                     case NOT_PROVEN -> state.rejections.put(unit,
-                            "It did not accept the proof that this device hosts the user");
+                            "It did not accept the proof that this device hosts the profile");
                     case TRUNCATED -> state.rejections.put(unit,
                             "It has removed changes which are missing on this device");
                     case PEER_REMOVED -> state.rejections.put(unit,
                             "It has been removed from the devices, and has to join again");
                     case PARTICIPANT_REMOVED -> state.rejections.put(unit,
                             "This device has been removed from the devices, and joins again");
-                    case USER_REMOVED -> state.rejections.put(unit,
-                            "The user does not have access anymore");
+                    case PROFILE_REMOVED -> state.rejections.put(unit,
+                            "The profile does not have access anymore");
                     case INVALID, BUSY -> {
                         // the peer is skipped, or the operations are retrieved by someone else
                     }

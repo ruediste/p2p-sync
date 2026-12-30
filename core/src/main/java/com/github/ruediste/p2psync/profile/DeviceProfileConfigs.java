@@ -1,36 +1,36 @@
-package com.github.ruediste.p2psync.user;
+package com.github.ruediste.p2psync.profile;
 
 import java.util.Arrays;
 
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.Marshaling;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
-import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto;
+import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
 import com.github.ruediste.p2psync.proto.Libp2P.KeyPairProto;
 import com.github.ruediste.p2psync.proto.Libp2P.PrivateKeyProto;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * Conversion and validation helpers for {@link DeviceUserConfigurationProto}.
+ * Conversion and validation helpers for {@link DeviceProfileConfigurationProto}.
  *
  * <p>
  * A {@link KeyPairProto} stores the key type together with the raw private key
  * material ({@link PrivKey#raw()}, the 32-byte seed for Ed25519) and the raw
  * public key ({@link PubKey#raw()}).
  */
-public final class DeviceUserConfigs {
+public final class DeviceProfileConfigs {
 
-    private DeviceUserConfigs() {
+    private DeviceProfileConfigs() {
     }
 
-    /** Creates a configuration with a newly generated Ed25519 user key pair. */
-    public static DeviceUserConfigurationProto generate(String userLabel) {
-        return DeviceUserConfigurationProto.newBuilder()
-                .setKeyPair(toProto(PrivKey.generate(KeyType.ED25519)))
-                .setUserLabel(userLabel)
+    /** Creates a configuration with a newly generated Ed25519 access key. */
+    public static DeviceProfileConfigurationProto generate(String profileName) {
+        return DeviceProfileConfigurationProto.newBuilder()
+                .setAccessKey(toProto(PrivKey.generate(KeyType.ED25519)))
+                .setProfileName(profileName)
                 .build();
     }
 
@@ -59,35 +59,35 @@ public final class DeviceUserConfigs {
         return privateKey;
     }
 
-    public static PubKey publicKey(DeviceUserConfigurationProto config) {
-        return privateKey(config.getKeyPair()).publicKey();
+    public static PubKey publicKey(DeviceProfileConfigurationProto config) {
+        return privateKey(config.getAccessKey()).publicKey();
     }
 
-    public static UserId userId(DeviceUserConfigurationProto config) {
-        return UserId.fromPublicKey(publicKey(config));
+    public static ProfileId profileId(DeviceProfileConfigurationProto config) {
+        return ProfileId.fromPublicKey(publicKey(config));
     }
 
-    /** Serializes a configuration (key pair and user label) for export. */
-    public static byte[] serialize(DeviceUserConfigurationProto config) {
+    /** Serializes a configuration (access key and profile name) for export. */
+    public static byte[] serialize(DeviceProfileConfigurationProto config) {
         return config.toByteArray();
     }
 
     /**
      * Parses and validates an exported configuration.
      *
-     * @throws IllegalArgumentException if the data is not a valid exported user
+     * @throws IllegalArgumentException if the data is not a valid exported profile
      *                                  configuration
      */
-    public static DeviceUserConfigurationProto parse(byte[] data) {
-        DeviceUserConfigurationProto config;
+    public static DeviceProfileConfigurationProto parse(byte[] data) {
+        DeviceProfileConfigurationProto config;
         try {
-            config = DeviceUserConfigurationProto.parseFrom(data);
+            config = DeviceProfileConfigurationProto.parseFrom(data);
         } catch (InvalidProtocolBufferException e) {
-            throw new IllegalArgumentException("Not an exported user key pair", e);
+            throw new IllegalArgumentException("Not an exported access key", e);
         }
-        if (!config.hasKeyPair())
-            throw new IllegalArgumentException("The data does not contain a key pair");
-        privateKey(config.getKeyPair());
+        if (!config.hasAccessKey())
+            throw new IllegalArgumentException("The data does not contain an access key");
+        privateKey(config.getAccessKey());
         return config;
     }
 }

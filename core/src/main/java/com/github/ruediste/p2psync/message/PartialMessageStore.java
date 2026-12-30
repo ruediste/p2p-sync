@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.message;
 
 import java.util.ArrayList;
 
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.proto.Message.PartialMessageStateProto;
 import com.github.ruediste.p2psync.storage.BTree;
@@ -12,11 +13,10 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
- * The partial messages of a {@link UserSyncUnit}, see {@code doc/messages.md}:
+ * The partial messages of a {@link ProfileSyncUnit}, see {@code doc/messages.md}:
  * data which is kept here until it is complete and an operation takes it over.
  * This is the text or a file the owner is adding to a draft, the text of a
  * draft being sent, or a message being received. Large data is written chunk by
@@ -42,14 +42,14 @@ public final class PartialMessageStore {
         }
     }
 
-    private final UserSyncUnit unit;
+    private final ProfileSyncUnit unit;
     final TypedBlobPartMap<MessageKey, MessageProto> messages;
     /** The progress of the messages being received from other devices. */
     private final BTree<MessageKey, PartialMessageStateProto> states;
     /** Ensures that each message is only received by one thread at a time. */
     final MessageReceptions receptions = new MessageReceptions();
 
-    PartialMessageStore(DataStorage storage, UserSyncUnit unit) {
+    PartialMessageStore(DataStorage storage, ProfileSyncUnit unit) {
         this.unit = unit;
         messages = new TypedBlobPartMap<>(storage, MESSAGES_CONFIG, MessageProto.parser());
         states = new BTree<>(storage, STATES_CONFIG, 0);

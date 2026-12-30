@@ -7,12 +7,13 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.InboxKey;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.OutgoingKey;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.InboxIndexEntryProto;
 import com.github.ruediste.p2psync.proto.Message.InboxStateProto;
@@ -24,7 +25,7 @@ import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.proto.Message.MessageReceiveOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageSendOperationProto;
 import com.github.ruediste.p2psync.proto.Message.OutgoingIndexEntryProto;
-import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
@@ -38,12 +39,11 @@ import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.OperationList;
 import com.github.ruediste.p2psync.sync.ShortParticipantIdMap;
 import com.github.ruediste.p2psync.sync.StateCheck;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * The outbox, the sent messages and the inbox of a {@link UserSyncUnit}, see
+ * The outbox, the sent messages and the inbox of a {@link ProfileSyncUnit}, see
  * {@code doc/messages.md}. Contains the stores for the drafts and the partial
  * messages, which messages are created from.
  */
@@ -88,8 +88,8 @@ public final class MessageStore {
         }
     }
 
-    private final UserSyncUnit unit;
-    private final UserId owner;
+    private final ProfileSyncUnit unit;
+    private final ProfileId owner;
     private final ShortParticipantIdMap shortParticipantIds;
     private final OperationList operations;
     /**
@@ -115,7 +115,7 @@ public final class MessageStore {
     public final PartialMessageStore partialMessages;
     public final DraftStore drafts;
 
-    public MessageStore(DataStorage storage, UserSyncUnit unit) {
+    public MessageStore(DataStorage storage, ProfileSyncUnit unit) {
         this.unit = unit;
         owner = unit.owner;
         shortParticipantIds = unit.shortParticipantIds;
@@ -150,7 +150,7 @@ public final class MessageStore {
         drafts.save(state.drafts);
     }
 
-    /** See {@link UserSyncUnit#addChecks}. */
+    /** See {@link ProfileSyncUnit#addChecks}. */
     public void addChecks(List<StateCheck<?>> checks) {
         checks.add(new StateCheck<>(outbox, key -> isValidOutgoing(outbox, key, false)));
         checks.add(new StateCheck<>(sent, key -> isValidOutgoing(sent, key, true)));
@@ -212,7 +212,7 @@ public final class MessageStore {
      *                      message, in order
      */
     public static ByteString sendOperation(MessageProto signedObject, List<FullGuid> attachmentIds) {
-        return UserSyncUnitOperationProto.newBuilder()
+        return ProfileSyncUnitOperationProto.newBuilder()
                 .setMessageSend(MessageSendOperationProto.newBuilder().setMessage(signedObject)
                         .addAllAttachmentIds(attachmentIds.stream().map(FullGuid::toProto).toList()))
                 .build().toByteString();
@@ -220,7 +220,7 @@ public final class MessageStore {
 
     /** The serialized operation receiving a message. */
     public static ByteString receiveOperation(MessageProto signedObject, long receivedAtMillis) {
-        return UserSyncUnitOperationProto.newBuilder()
+        return ProfileSyncUnitOperationProto.newBuilder()
                 .setMessageReceive(MessageReceiveOperationProto.newBuilder()
                         .setMessage(signedObject)
                         .setReceivedAtMillis(receivedAtMillis))
@@ -257,9 +257,9 @@ public final class MessageStore {
         return new SendResult.Sent(message);
     }
 
-    private static UserSyncUnitOperationProto parse(ByteString operation) {
+    private static ProfileSyncUnitOperationProto parse(ByteString operation) {
         try {
-            return UserSyncUnitOperationProto.parseFrom(operation);
+            return ProfileSyncUnitOperationProto.parseFrom(operation);
         } catch (InvalidProtocolBufferException e) {
             throw new IllegalArgumentException("Malformed operation", e);
         }
@@ -444,7 +444,7 @@ public final class MessageStore {
      */
     public MessageReceipt receipt(MessageKey key) {
         InboxIndexEntryProto entry = key.sender().equals(owner) ? null : inboxIndex.get(key);
-        return entry == null ? null : MessageReceipt.create(key, entry.getReceivedAtMillis(), unit.userKey);
+        return entry == null ? null : MessageReceipt.create(key, entry.getReceivedAtMillis(), unit.accessKey);
     }
 
     /**
@@ -491,7 +491,7 @@ public final class MessageStore {
             return;
         if (!receipt.confirms(load(outbox, key)))
             throw new IllegalArgumentException("The receipt is not from the recipient of the message");
-        unit.record(UserSyncUnitOperationProto.newBuilder()
+        unit.record(ProfileSyncUnitOperationProto.newBuilder()
                 .setMessageDelivered(MessageDeliveredOperationProto.newBuilder().setReceipt(receipt.signed()))
                 .build());
     }
@@ -504,7 +504,7 @@ public final class MessageStore {
         InboxIndexEntryProto entry = inboxIndex.get(key);
         if (entry == null || entry.getState() != InboxStateProto.UNREAD)
             return;
-        unit.record(UserSyncUnitOperationProto.newBuilder()
+        unit.record(ProfileSyncUnitOperationProto.newBuilder()
                 .setMessageMarkRead(MessageMarkReadOperationProto.newBuilder()
                         .setSender(key.sender().toProto())
                         .setMessageId(key.messageId().toProto()))
@@ -532,7 +532,7 @@ public final class MessageStore {
     }
 
     private void deleteMessage(MessageBoxProto box, MessageKey key) {
-        unit.record(UserSyncUnitOperationProto.newBuilder()
+        unit.record(ProfileSyncUnitOperationProto.newBuilder()
                 .setMessageDelete(MessageDeleteOperationProto.newBuilder()
                         .setBox(box)
                         .setSender(key.sender().toProto())
@@ -542,7 +542,7 @@ public final class MessageStore {
 
     /**
      * Uses a message in the outbox as partial message of the recipient, which is
-     * another user of this device. The content is shared, not copied.
+     * another profile of this device. The content is shared, not copied.
      *
      * @return false if the message is not in the outbox, for example because it was
      *         deleted
@@ -566,8 +566,8 @@ public final class MessageStore {
     // Operations
     // ------------------------------------------------------------------
 
-    /** See {@link UserSyncUnit#dataParts}. */
-    public static List<DataPart> dataParts(UserSyncUnitOperationProto operation) {
+    /** See {@link ProfileSyncUnit#dataParts}. */
+    public static List<DataPart> dataParts(ProfileSyncUnitOperationProto operation) {
         return switch (operation.getOperationCase()) {
             // the files are those of the draft
             case MESSAGESEND -> List.of(DataPart.fromProto(operation.getMessageSend().getMessage().getText()));
@@ -577,12 +577,12 @@ public final class MessageStore {
     }
 
     /**
-     * See {@link UserSyncUnit#apply}.
+     * See {@link ProfileSyncUnit#apply}.
      *
      * @return false if the operation is not a message or draft operation
      * @throws IllegalArgumentException if the operation is malformed
      */
-    public boolean apply(TimestampP2P timestamp, UserSyncUnitOperationProto operation) {
+    public boolean apply(TimestampP2P timestamp, ProfileSyncUnitOperationProto operation) {
         switch (operation.getOperationCase()) {
             case MESSAGESEND -> applyMessageSend(timestamp, operation.getMessageSend());
             case MESSAGEDELIVERED -> applyMessageDelivered(operation.getMessageDelivered());
@@ -602,7 +602,7 @@ public final class MessageStore {
         return true;
     }
 
-    /** See {@link UserSyncUnit#participantsChanged}. */
+    /** See {@link ProfileSyncUnit#participantsChanged}. */
     public void participantsChanged() {
         drafts.removeAcknowledged();
     }
@@ -690,7 +690,8 @@ public final class MessageStore {
     }
 
     private void applyMessageMarkRead(MessageMarkReadOperationProto markRead) {
-        var key = new MessageKey(UserId.fromProto(markRead.getSender()), FullGuid.fromProto(markRead.getMessageId()));
+        var key = new MessageKey(ProfileId.fromProto(markRead.getSender()),
+                FullGuid.fromProto(markRead.getMessageId()));
         InboxIndexEntryProto entry = inboxIndex.get(key);
         if (entry != null && entry.getState() == InboxStateProto.UNREAD)
             putInboxIndex(key, entry, entry.toBuilder().setState(InboxStateProto.READ).build());
@@ -700,7 +701,7 @@ public final class MessageStore {
         FullGuid messageId = FullGuid.fromProto(delete.getMessageId());
         switch (delete.getBox()) {
             case INBOX -> {
-                var key = new MessageKey(UserId.fromProto(delete.getSender()), messageId);
+                var key = new MessageKey(ProfileId.fromProto(delete.getSender()), messageId);
                 InboxIndexEntryProto entry = inboxIndex.get(key);
                 if (entry != null && entry.getState() != InboxStateProto.DELETED) {
                     inbox.remove(new InboxKey(entry.getReceivedAtMillis(), key));

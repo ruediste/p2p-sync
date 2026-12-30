@@ -7,11 +7,12 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Folder.FolderListEntryProto;
 import com.github.ruediste.p2psync.proto.Folder.FolderListRemoveOperationProto;
 import com.github.ruediste.p2psync.proto.Folder.FolderListSetOperationProto;
-import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -19,11 +20,10 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.sync.StateCheck;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
- * The shared folders a user takes part in, in the current state of the
- * {@link UserSyncUnit}. As it is replicated, all devices of the user know the
+ * The shared folders a profile takes part in, in the current state of the
+ * {@link ProfileSyncUnit}. As it is replicated, all devices of the profile know the
  * folders, also those which are not downloaded.
  */
 public final class FolderListStore {
@@ -42,23 +42,23 @@ public final class FolderListStore {
     }
 
     /**
-     * A folder of a user.
+     * A folder of a profile.
      *
      * @param id      of the {@link SharedFolderSyncUnit}
      * @param label   the name chosen by the user. Not necessarily unique.
      * @param members the members known from the invitation, empty if there was none
      */
-    public record Folder(FullGuid id, String label, Set<UserId> members) {
+    public record Folder(FullGuid id, String label, Set<ProfileId> members) {
         private static Folder of(FullGuid id, FolderListEntryProto entry) {
             return new Folder(id, entry.getLabel(),
-                    entry.getMembersList().stream().map(UserId::fromProto).collect(Collectors.toSet()));
+                    entry.getMembersList().stream().map(ProfileId::fromProto).collect(Collectors.toSet()));
         }
     }
 
-    private final UserSyncUnit unit;
+    private final ProfileSyncUnit unit;
     private final BTree<FullGuid, FolderListEntryProto> folders;
 
-    public FolderListStore(DataStorage storage, UserSyncUnit unit) {
+    public FolderListStore(DataStorage storage, ProfileSyncUnit unit) {
         this.unit = unit;
         folders = new BTree<>(storage, CONFIG, 0);
     }
@@ -71,14 +71,14 @@ public final class FolderListStore {
         slots.folders.blockOffset = folders.rootOffset;
     }
 
-    /** See {@link UserSyncUnit#addChecks}. */
+    /** See {@link ProfileSyncUnit#addChecks}. */
     public void addChecks(List<StateCheck<?>> checks) {
         checks.add(new StateCheck<>(folders, id -> isValid(folders.get(id))));
     }
 
     private static boolean isValid(FolderListEntryProto entry) {
         return isValidLabel(entry.getLabel()) && entry.getMembersCount() <= FolderInvite.MAX_MEMBERS
-                && entry.getMembersList().stream().allMatch(member -> member.getData().size() == UserId.LENGTH);
+                && entry.getMembersList().stream().allMatch(member -> member.getData().size() == ProfileId.LENGTH);
     }
 
     /** Whether a label can be used. It is also the name of a directory. */
@@ -87,14 +87,14 @@ public final class FolderListStore {
                 && label.indexOf('/') < 0 && label.indexOf('\0') < 0 && !label.equals(".") && !label.equals("..");
     }
 
-    /** All folders of the user. */
+    /** All folders of the profile. */
     public List<Folder> list() {
         var result = new ArrayList<Folder>();
         folders.forEach((id, entry) -> result.add(Folder.of(id, entry)));
         return result;
     }
 
-    /** {@code null} if the user does not take part in the folder. */
+    /** {@code null} if the profile does not take part in the folder. */
     public Folder get(FullGuid id) {
         var entry = folders.get(id);
         return entry == null ? null : Folder.of(id, entry);
@@ -114,32 +114,32 @@ public final class FolderListStore {
      *
      * @param members see {@link Folder#members()}
      */
-    void set(FullGuid id, String label, Set<UserId> members) {
+    void set(FullGuid id, String label, Set<ProfileId> members) {
         if (!isValidLabel(label))
             throw new IllegalArgumentException("Invalid folder name");
         var existing = get(id);
         if (existing == null || !existing.label.equals(label) || !existing.members.containsAll(members))
-            unit.record(UserSyncUnitOperationProto.newBuilder()
+            unit.record(ProfileSyncUnitOperationProto.newBuilder()
                     .setFolderListSet(FolderListSetOperationProto.newBuilder().setFolderId(id.toProto())
-                            .setLabel(label).addAllMembers(members.stream().sorted().map(UserId::toProto).toList()))
+                            .setLabel(label).addAllMembers(members.stream().sorted().map(ProfileId::toProto).toList()))
                     .build());
     }
 
     /** Removes a folder from the list. Does nothing if it is missing. */
     public void remove(FullGuid id) {
         if (folders.contains(id))
-            unit.record(UserSyncUnitOperationProto.newBuilder()
+            unit.record(ProfileSyncUnitOperationProto.newBuilder()
                     .setFolderListRemove(FolderListRemoveOperationProto.newBuilder().setFolderId(id.toProto()))
                     .build());
     }
 
     /**
-     * See {@link UserSyncUnit#apply}.
+     * See {@link ProfileSyncUnit#apply}.
      *
      * @return false if the operation is not one of the folder list
      * @throws IllegalArgumentException if the operation is malformed
      */
-    public boolean apply(UserSyncUnitOperationProto operation) {
+    public boolean apply(ProfileSyncUnitOperationProto operation) {
         switch (operation.getOperationCase()) {
             case FOLDERLISTSET -> {
                 var set = operation.getFolderListSet();

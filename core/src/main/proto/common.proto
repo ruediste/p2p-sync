@@ -3,9 +3,9 @@ syntax = "proto3";
 
 package com.github.ruediste.p2psync.proto;
 
-// Identifies a user. See UserId and doc/core-concepts.md
-message UserIdProto {
-  // 32 bytes: SHA-256("p2p-sync:user-id:v1:" || public key of the user), where the
+// Identifies a profile. See ProfileId and doc/core-concepts.md
+message ProfileIdProto {
+  // 32 bytes: SHA-256("p2p-sync:profile-id:v1:" || public key of the profile), where the
   // key is a serialized libp2p PublicKey
   bytes data = 1;
 }
@@ -14,8 +14,8 @@ message UserIdProto {
 // unit itself. See FullGuid and doc/core-concepts.md
 message GuidProto {
   // 40 bytes: the ParticipantId (32 bytes), followed by a counter (8 bytes, big endian).
-  // The order is the opposite of P2PTimestampProto. The id of a USER sync unit contains
-  // the UserId of the owner instead of the ParticipantId, and the counter is 0.
+  // The order is the opposite of P2PTimestampProto. The id of a PROFILE sync unit contains
+  // the ProfileId of the owner instead of the ParticipantId, and the counter is 0.
   bytes data = 1;
 }
 
@@ -34,6 +34,6 @@ message DataPartProto {
   bytes sha256 = 2; // 32 bytes
 }
 
-message UserPublicKeyProto {
+message ProfilePublicKeyProto {
   bytes data = 1; // serialized libp2p PublicKey
 }

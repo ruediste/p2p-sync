@@ -14,13 +14,13 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
-import com.github.ruediste.p2psync.proto.User.UserProofRequestProto;
-import com.github.ruediste.p2psync.proto.User.UserProofResponseProto;
-import com.github.ruediste.p2psync.user.UserProofProtocol;
-import com.github.ruediste.p2psync.user.UserProofs;
+import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
+import com.github.ruediste.p2psync.profile.ProfileProofs;
+import com.github.ruediste.p2psync.proto.Profile.ProfileProofRequestProto;
+import com.github.ruediste.p2psync.proto.Profile.ProfileProofResponseProto;
 
 /**
- * A host which is not a device, but can prove that it hosts a user. Its behavior
+ * A host which is not a device, but can prove that it hosts a profile. Its behavior
  * is defined by the test.
  */
 final class SimulatedPeer {
@@ -49,23 +49,23 @@ final class SimulatedPeer {
     /**
      * Starts a peer. The caller has to stop it.
      *
-     * @param userKey   used to prove a user, {@code null} to return no proofs
+     * @param accessKey used to prove a profile, {@code null} to return no proofs
      * @param context   modifies what the proofs are bound to
      * @param protocols handle requests of devices
      */
-    static Host start(PrivKey userKey, Function<UserProofs.Context, UserProofs.Context> context,
+    static Host start(PrivKey accessKey, Function<ProfileProofs.Context, ProfileProofs.Context> context,
             RawProtocol... protocols) throws Exception {
         PrivKey hostKey = PrivKey.generate(KeyType.ED25519);
         var builder = new HostBuilder().privateKey(hostKey).listenAddress("/ip4/127.0.0.1/tcp/0")
-                .protocolHandler(new RawProtocol(UserProofProtocol.PROTOCOL, stream -> {
-                    var request = MessageFraming.read(stream.getIn(), UserProofRequestProto.parser());
+                .protocolHandler(new RawProtocol(ProfileProofProtocol.PROTOCOL, stream -> {
+                    var request = MessageFraming.read(stream.getIn(), ProfileProofRequestProto.parser());
                     var verifier = stream.getRemotePeer().get();
-                    var response = UserProofResponseProto.newBuilder();
-                    if (userKey != null)
-                        response.addProofs(UserProofs.create(context.apply(new UserProofs.Context(
+                    var response = ProfileProofResponseProto.newBuilder();
+                    if (accessKey != null)
+                        response.addProofs(ProfileProofs.create(context.apply(new ProfileProofs.Context(
                                 verifier.channelBinding(), DeviceId.fromPublicKey(verifier.publicKey()),
                                 DeviceId.fromPublicKey(hostKey.publicKey()), request.getNonce().toByteArray())),
-                                userKey));
+                                accessKey));
                     MessageFraming.write(stream.getOut(), response.build());
                     stream.close();
                 }));

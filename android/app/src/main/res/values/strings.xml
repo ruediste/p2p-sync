@@ -24,10 +24,10 @@
     <string name="action_failed">This did not work</string>
     <string name="copying">Copying…</string>
     <string name="file_unavailable">The file is not available</string>
-    <string name="unknown_user">User %1$s</string>
-    <string name="unnamed_user">Unnamed user</string>
+    <string name="unknown_profile">Profile %1$s</string>
+    <string name="unnamed_profile">Unnamed profile</string>
     <string name="myself">Myself</string>
-    <string name="data_unavailable">The data of this user is not available on this phone yet. It appears once another device of the user has been found and everything is downloaded.</string>
+    <string name="data_unavailable">The data of this profile is not available on this phone yet. It appears once another device of the profile has been found and everything is downloaded.</string>
     <string name="unit_unavailable">The data is not available on this phone anymore</string>
 
     <!-- device -->
@@ -37,44 +37,44 @@
     <string name="restart_explanation">What you did last could not be saved. Everything saved before is still there. Restart the app to continue.</string>
     <string name="restart">Restart</string>
 
-    <!-- setup and users -->
-    <string name="users">Users</string>
+    <!-- setup and profiles -->
+    <string name="profiles">Profiles</string>
     <string name="welcome">Welcome to P2P Sync</string>
-    <string name="welcome_text">Messages, contacts and folders are exchanged directly between your devices and those of your contacts, without a server. For this, the app needs access to the devices in your local network, and it notifies you of new messages. You are asked for both permissions after creating a user.</string>
-    <string name="create_user">Create user</string>
-    <string name="create_user_text">Start here if you are new. The name is only visible on this phone.</string>
-    <string name="create_user_failed">Could not create the user</string>
-    <string name="import_user">Use an existing user</string>
-    <string name="import_user_text">If you use P2P Sync on another device, show the QR code of the user there and scan it, or export the key pair and import the file. This phone then has the same messages, contacts and folders.</string>
+    <string name="welcome_text">Messages, contacts and folders are exchanged directly between your devices and those of your contacts, without a server. For this, the app needs access to the devices in your local network, and it notifies you of new messages. You are asked for both permissions after creating a profile.</string>
+    <string name="create_profile">Create profile</string>
+    <string name="create_profile_text">Start here if you are new. The name is only visible on this phone.</string>
+    <string name="create_profile_failed">Could not create the profile</string>
+    <string name="import_profile">Use an existing profile</string>
+    <string name="import_profile_text">If you use P2P Sync on another device, show the QR code of the profile there and scan it, or export the access key and import the file. This phone then has the same messages, contacts and folders.</string>
     <string name="import_key">Import file</string>
     <string name="scan_code">Scan QR code</string>
     <string name="scan_help">Point the camera at the QR code shown on your other device</string>
-    <string name="scan_other_code">This is not the QR code of a P2P Sync user</string>
+    <string name="scan_other_code">This is not the QR code of a P2P Sync profile</string>
     <string name="scan_failed">The camera could not be used</string>
     <string name="scan_not_permitted">The access to the camera is not allowed. You can change this in the app settings, or import a file instead.</string>
-    <string name="user_imported">The user has been imported</string>
+    <string name="profile_imported">The profile has been imported</string>
     <string name="show_code">QR code</string>
     <string name="show_code_help">On your other phone, select “Scan QR code”. Make sure that nobody else sees this code.</string>
     <string name="show_code_failed">Could not show the QR code</string>
     <string name="save_file">Save file</string>
-    <string name="import_failed">Could not import the key pair</string>
-    <string name="export_key">Export key pair</string>
-    <string name="export_warning">Everybody who sees the QR code or has the exported file can act as this user and read everything. Only use them to set up your own devices, and delete the file afterwards.</string>
-    <string name="current_user">Current user</string>
-    <string name="select_user">Switch to</string>
-    <string name="user_id">User ID</string>
+    <string name="import_failed">Could not import the access key</string>
+    <string name="export_key">Export access key</string>
+    <string name="export_warning">Everybody who sees the QR code or has the exported file can act as this profile and read everything. Only use them to set up your own devices, and delete the file afterwards.</string>
+    <string name="current_profile">Current profile</string>
+    <string name="select_profile">Switch to</string>
+    <string name="profile_id">Profile ID</string>
     <string name="copy_id">Copy ID</string>
-    <string name="user_removing">This user is being removed. Waiting until another device has received the latest changes.</string>
-    <string name="remove_user_title">Remove %1$s from this phone?</string>
-    <string name="remove_user_only">No other device has this user. Unless you have exported the key pair, the user and all its data are lost.</string>
-    <string name="remove_user_reachable">The user remains on the other devices. The latest changes are passed on to them first.</string>
-    <string name="remove_user_unreachable">No other device of this user can be reached at the moment. You can wait until one has received the latest changes. If you remove the user now, changes no other device has received are lost, and you have to remove this phone on another device as well.</string>
+    <string name="profile_removing">This profile is being removed. Waiting until another device has received the latest changes.</string>
+    <string name="remove_profile_title">Remove %1$s from this phone?</string>
+    <string name="remove_profile_only">No other device has this profile. Unless you have exported the access key, the profile and all its data are lost.</string>
+    <string name="remove_profile_reachable">The profile remains on the other devices. The latest changes are passed on to them first.</string>
+    <string name="remove_profile_unreachable">No other device of this profile can be reached at the moment. You can wait until one has received the latest changes. If you remove the profile now, changes no other device has received are lost, and you have to remove this phone on another device as well.</string>
     <string name="folders_lost">No other device has some of the folders. Their files are lost.</string>
     <string name="wait">Wait</string>
     <string name="remove_now">Remove now</string>
 
     <!-- status of a unit -->
-    <string name="unit_user">user</string>
+    <string name="unit_profile">profile</string>
     <string name="unit_folder">folder</string>
     <string name="unit_joining">The data of this %1$s is being downloaded from another device.</string>
     <string name="not_connected">Not connected</string>
@@ -106,12 +106,12 @@
     <string name="last_name">Last name</string>
     <string name="email">Email</string>
     <string name="phone">Phone</string>
-    <string name="user_id_help">Required to send messages. Ask your contact for it.</string>
+    <string name="profile_id_help">Required to send messages. Ask your contact for it.</string>
     <string name="notes">Notes</string>
     <string name="send_message">Send message</string>
     <string name="contact_deleted">This contact was deleted on another device. Save it to keep what you have entered.</string>
     <string name="delete_contact">Delete this contact?</string>
-    <string name="invalid_user_id">This is neither the name of a contact with a user ID nor a user ID, which has %1$d digits from 0 to 9 and a to f</string>
+    <string name="invalid_profile_id">This is neither the name of a contact with a profile ID nor a profile ID, which has %1$d digits from 0 to 9 and a to f</string>
 
     <!-- messages -->
     <string name="messages">Messages</string>
@@ -141,9 +141,9 @@
     <string name="delete_message">Delete this message?</string>
     <string name="delete_pending">It has not been delivered yet and will not be sent.</string>
     <string name="save_to_folder">Save to folder</string>
-    <string name="recipient">To (contact or user ID)</string>
+    <string name="recipient">To (contact or profile ID)</string>
     <string name="enter_recipient">Enter a recipient</string>
-    <string name="ambiguous_recipient">There are several contacts named %1$s, enter the user ID</string>
+    <string name="ambiguous_recipient">There are several contacts named %1$s, enter the profile ID</string>
     <string name="attach">Attach files</string>
     <string name="remove_attachment">Remove %1$s</string>
     <string name="send">Send</string>
@@ -206,7 +206,7 @@
     <string name="invite">Invite</string>
     <string name="invited">Invited %1$s</string>
     <string name="invite_text">I would like to share the folder “%1$s” with you.</string>
-    <string name="no_candidates">To invite somebody, add a contact with a user ID first.</string>
+    <string name="no_candidates">To invite somebody, add a contact with a profile ID first.</string>
     <string name="invitation">Invitation</string>
     <string name="invitation_to">Invitation to the folder %1$s</string>
     <string name="accept">Accept</string>

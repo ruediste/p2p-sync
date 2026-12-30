@@ -26,13 +26,13 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.TestMessages;
 
 /**
- * Tests creating, selecting and removing folders on two devices of a user, which
+ * Tests creating, selecting and removing folders on two devices of a profile, which
  * are connected and synchronize automatically.
  */
 class FolderServiceTest {
@@ -42,12 +42,12 @@ class FolderServiceTest {
     private final List<Device> devices = new ArrayList<>();
     private Device a;
     private Device b;
-    private UserId alice;
+    private ProfileId alice;
 
     @BeforeEach
     void setUp() {
         a = start("a");
-        alice = a.createUser("Alice");
+        alice = a.createProfile("Alice");
     }
 
     @AfterEach
@@ -69,9 +69,9 @@ class FolderServiceTest {
     /** Starts the second device of alice. */
     private void startSecond() throws Exception {
         b = start("b");
-        b.importUserKeyPair(a.exportUserKeyPair(alice));
+        b.importAccessKey(a.exportAccessKey(alice));
         connect();
-        waitFor(() -> b.hasUserSyncUnit(alice));
+        waitFor(() -> b.hasProfileSyncUnit(alice));
     }
 
     private void connect() {
@@ -104,8 +104,8 @@ class FolderServiceTest {
         return device.read(() -> device.allFolders().anyMatch(unit -> unit.id.equals(folder)));
     }
 
-    private static FolderInfo.State state(Device device, UserId user, FullGuid folder) {
-        return device.folders.list(user).stream().filter(info -> info.id().equals(folder)).findFirst()
+    private static FolderInfo.State state(Device device, ProfileId profile, FullGuid folder) {
+        return device.folders.list(profile).stream().filter(info -> info.id().equals(folder)).findFirst()
                 .map(FolderInfo::state).orElse(null);
     }
 
@@ -163,7 +163,8 @@ class FolderServiceTest {
         waitFor(() -> state(b, alice, second) == FolderInfo.State.NOT_DOWNLOADED);
         // the first device has received the file, but might not have merged it yet
         waitFor(() -> names(a, second).equals(List.of("1", "2")));
-        waitFor(() -> !a.folders.list(alice).getLast().otherDevices() || !a.folders.list(alice).getFirst().otherDevices());
+        waitFor(() -> !a.folders.list(alice).getLast().otherDevices() || !a.folders.list(alice).getFirst()
+                .otherDevices());
         a.folders.importFile(alice, second, FolderStore.ROOT, file("3", "content"));
         b.folders.select(second, true);
         waitFor(() -> names(b, second).equals(List.of("1", "2", "3")));
@@ -175,13 +176,13 @@ class FolderServiceTest {
     }
 
     /**
-     * Removes the user from the second device while the first one cannot be reached,
-     * after adding a file. The user is only removed after the file has been passed
-     * on, although the unit of the user has no changes.
+     * Removes the profile from the second device while the first one cannot be reached,
+     * after adding a file. The profile is only removed after the file has been passed
+     * on, although the unit of the profile has no changes.
      */
     @Test
     @Tag("integration") // takes longer than a second
-    void removingUserPassesOnFolders() throws Exception {
+    void removingProfilePassesOnFolders() throws Exception {
         var folder = a.folders.create(alice, "folder");
         startSecond();
         waitFor(() -> state(b, alice, folder) == FolderInfo.State.AVAILABLE);
@@ -190,23 +191,23 @@ class FolderServiceTest {
         b.folders.importFile(alice, folder, FolderStore.ROOT, file("last", "content"));
         assertTrue(b.folders.hasOtherDevices(alice));
         assertFalse(b.folders.hasOnlyCopy(alice));
-        b.folders.startRemovingUser(alice);
-        assertEquals(1, b.userConfigurations().size());
+        b.folders.startRemovingProfile(alice);
+        assertEquals(1, b.profileConfigurations().size());
         a.startNetwork(NetworkConfig.loopback());
         b.startNetwork(NetworkConfig.loopback());
         connect();
-        waitFor(() -> b.userConfigurations().isEmpty());
+        waitFor(() -> b.profileConfigurations().isEmpty());
         assertEquals(0, b.read(() -> b.allUnits().count()));
         assertEquals(List.of("last"), names(a, folder));
         waitFor(() -> !a.folders.hasOtherDevices(alice));
         assertTrue(a.folders.hasOnlyCopy(alice));
-        a.removeUser(alice);
+        a.removeProfile(alice);
         assertEquals(0, a.read(() -> a.allUnits().count()));
     }
 
     /**
      * Both devices deselect a folder while they cannot reach each other, then both
-     * remove the user. In both cases, one of the devices keeps the data.
+     * remove the profile. In both cases, one of the devices keeps the data.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -229,13 +230,13 @@ class FolderServiceTest {
 
         for (Device device : devices) {
             device.stopNetwork();
-            device.folders.startRemovingUser(alice);
+            device.folders.startRemovingProfile(alice);
         }
         startNetworks();
-        waitFor(() -> devices.stream().filter(device -> device.userConfigurations().isEmpty()).count() == 1);
-        Device last = a.userConfigurations().isEmpty() ? b : a;
-        waitFor(() -> !last.userConfigurations().getFirst().getRemoving());
-        assertTrue(last.hasUserSyncUnit(alice));
+        waitFor(() -> devices.stream().filter(device -> device.profileConfigurations().isEmpty()).count() == 1);
+        Device last = a.profileConfigurations().isEmpty() ? b : a;
+        waitFor(() -> !last.profileConfigurations().getFirst().getRemoving());
+        assertTrue(last.hasProfileSyncUnit(alice));
     }
 
     private void startNetworks() {
@@ -245,16 +246,16 @@ class FolderServiceTest {
     }
 
     /**
-     * Two users of a device take part in a folder. Removing one of them does not
+     * Two profiles of a device take part in a folder. Removing one of them does not
      * remove the folder.
      */
     @Test
-    void folderRemainsForOtherUser() {
-        var bob = a.createUser("Bob");
+    void folderRemainsForOtherProfile() {
+        var bob = a.createProfile("Bob");
         var folder = a.folders.create(alice, "folder");
-        a.modify(() -> a.userSyncUnit(bob).folders.set(folder, "of alice"));
-        a.folders.startRemovingUser(bob);
-        assertEquals(1, a.userConfigurations().size());
+        a.modify(() -> a.profileSyncUnit(bob).folders.set(folder, "of alice"));
+        a.folders.startRemovingProfile(bob);
+        assertEquals(1, a.profileConfigurations().size());
         assertEquals(FolderInfo.State.AVAILABLE, state(a, alice, folder));
         a.folders.remove(alice, folder);
         assertFalse(hasUnit(a, folder));
@@ -299,7 +300,7 @@ class FolderServiceTest {
         var attachment = (FileAttachment) message.attachments().getFirst();
         var id = a.folders.saveAttachment(alice, MessageBox.INBOX, message.key(), attachment, folder,
                 FolderStore.ROOT);
-        a.modify(() -> a.userSyncUnit(alice).messages.deleteInboxMessage(message.key()));
+        a.modify(() -> a.profileSyncUnit(alice).messages.deleteInboxMessage(message.key()));
         Path target = tempDir.resolve("target");
         a.folders.exportFile(folder, id, target);
         assertEquals(content, Files.readString(target));

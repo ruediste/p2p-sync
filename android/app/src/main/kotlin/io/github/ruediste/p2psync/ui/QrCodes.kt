@@ -49,8 +49,8 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.github.ruediste.p2psync.identity.UserId
-import com.github.ruediste.p2psync.user.UserQrCode
+import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.profile.AccessKeyQrCode
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.R
 import kotlinx.coroutines.Dispatchers
@@ -59,16 +59,16 @@ import java.util.concurrent.Executors
 import kotlin.math.floor
 
 /**
- * Shows the key pair of a user as QR code. It does not appear in screenshots and in the list of the
+ * Shows the access key of a profile as QR code. It does not appear in screenshots and in the list of the
  * recent apps, and is closed when the app is not visible anymore.
  */
 @Composable
-fun UserCodeDialog(user: UserId, name: String, onDismiss: () -> Unit) {
+fun AccessKeyDialog(profile: ProfileId, name: String, onDismiss: () -> Unit) {
     val ui = LocalUi.current
     var code by remember { mutableStateOf<Array<BooleanArray>?>(null) }
-    LaunchedEffect(user) {
+    LaunchedEffect(profile) {
         try {
-            code = withContext(Dispatchers.IO) { UserQrCode.create(ui.device.exportUserKeyPair(user)) }
+            code = withContext(Dispatchers.IO) { AccessKeyQrCode.create(ui.device.exportAccessKey(profile)) }
         } catch (e: RuntimeException) {
             ui.message(ui.text(R.string.show_code_failed) + ": " + e.message)
             onDismiss()
@@ -91,7 +91,7 @@ fun UserCodeDialog(user: UserId, name: String, onDismiss: () -> Unit) {
 @Composable
 fun QrCode(code: Array<BooleanArray>, modifier: Modifier) {
     val description = stringResource(R.string.show_code)
-    Canvas(modifier.aspectRatio(1f).background(Color.White).testTag("userCode")
+    Canvas(modifier.aspectRatio(1f).background(Color.White).testTag("accessKeyCode")
         .semantics { contentDescription = description }) {
         // whole pixels, so all modules have the same size
         val scale = floor(size.minDimension / code.size).coerceAtLeast(1f)
@@ -114,24 +114,24 @@ class QrCodeAnalyzer(private val onContent: (String) -> Unit) : ImageAnalysis.An
         plane.buffer.get(data)
         // the last row can be shorter than the others
         val complete = data.copyOf(plane.rowStride * it.height)
-        UserQrCode.scan(complete, plane.rowStride, it.width, it.height).ifPresent(onContent)
+        AccessKeyQrCode.scan(complete, plane.rowStride, it.width, it.height).ifPresent(onContent)
     }
 }
 
 /**
- * Scans the QR code of a user with the camera. The permission has to be granted already.
+ * Scans the QR code of a profile with the camera. The permission has to be granted already.
  *
- * @param onScanned called once, with the exported user
+ * @param onScanned called once, with the exported profile
  */
 @Composable
-fun ScanUserDialog(onDismiss: () -> Unit, onScanned: (ByteArray) -> Unit) {
+fun ScanProfileDialog(onDismiss: () -> Unit, onScanned: (ByteArray) -> Unit) {
     var otherCode by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box {
                 Camera({ content ->
-                    val exported = UserQrCode.parse(content)
+                    val exported = AccessKeyQrCode.parse(content)
                     if (exported.isPresent) onScanned(exported.get()) else otherCode = true
                 }, { failed = true })
                 Surface(Modifier.align(Alignment.TopCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)) {

@@ -4,56 +4,56 @@ import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 
-import com.github.ruediste.p2psync.proto.Device.DeviceUserConfigurationProto;
+import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
+import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
-import com.github.ruediste.p2psync.user.DeviceUserConfigs;
-import com.github.ruediste.p2psync.user.UserActions;
 
 /** Start page with a summary of the device. */
 public final class OverviewPage extends Page {
     public static final String NAME = "overview";
 
-    private final UserActions actions;
+    private final ProfileActions actions;
     private final Device device;
-    private final Theme.RoundedPanel usersCard = Theme.card();
-    private final JLabel usersSummary = Theme.muted("");
-    private final JLabel usersList = Theme.subheading("");
+    private final Theme.RoundedPanel profilesCard = Theme.card();
+    private final JLabel profilesSummary = Theme.muted("");
+    private final JLabel profilesList = Theme.subheading("");
 
-    public OverviewPage(UserActions actions, Runnable showUsers) {
+    public OverviewPage(ProfileActions actions, Runnable showProfiles) {
         super(NAME, "Overview", "A summary of this p2p-sync device.");
         this.actions = actions;
         this.device = actions.device;
 
-        usersCard.setName("overview-users");
-        usersCard.add(Theme.subheading("Users"));
-        usersCard.add(Box.createVerticalStrut(4));
-        usersSummary.setName("overview-usersSummary");
-        usersCard.add(usersSummary);
-        usersCard.add(Box.createVerticalStrut(6));
-        usersList.setName("overview-usersList");
-        usersCard.add(usersList);
-        usersCard.add(Box.createVerticalStrut(12));
-        JButton manage = Theme.secondaryButton("Manage users");
-        manage.setName("overview-manageUsers");
-        manage.addActionListener(event -> showUsers.run());
-        usersCard.add(UserActions.row(manage));
-        content.add(left(usersCard));
+        profilesCard.setName("overview-profiles");
+        profilesCard.add(Theme.subheading("Profiles"));
+        profilesCard.add(Box.createVerticalStrut(4));
+        profilesSummary.setName("overview-profilesSummary");
+        profilesCard.add(profilesSummary);
+        profilesCard.add(Box.createVerticalStrut(6));
+        profilesList.setName("overview-profilesList");
+        profilesCard.add(profilesList);
+        profilesCard.add(Box.createVerticalStrut(12));
+        JButton manage = Theme.secondaryButton("Manage profiles");
+        manage.setName("overview-manageProfiles");
+        manage.addActionListener(event -> showProfiles.run());
+        profilesCard.add(ProfileActions.row(manage));
+        content.add(left(profilesCard));
     }
 
     @Override
     public void refresh() {
-        var configs = device.userConfigurations();
-        usersSummary.setText(configs.size() == 1 ? "This device synchronizes 1 user."
-                : "This device synchronizes " + configs.size() + " users.");
+        var configs = device.profileConfigurations();
+        profilesSummary.setText(configs.size() == 1 ? "This device synchronizes 1 profile."
+                : "This device synchronizes " + configs.size() + " profiles.");
         StringBuilder names = new StringBuilder("<html>");
-        for (DeviceUserConfigurationProto config : configs) {
+        for (DeviceProfileConfigurationProto config : configs) {
             if (names.length() > "<html>".length())
                 names.append("<br>");
-            names.append(Theme.escape(UserActions.displayName(config)));
-            if (DeviceUserConfigs.userId(config).equals(actions.currentUser()))
+            names.append(Theme.escape(ProfileActions.displayName(config)));
+            if (DeviceProfileConfigs.profileId(config).equals(actions.currentProfile()))
                 names.append(" <span style='font-weight:normal'>(current)</span>");
         }
-        usersList.setText(names.append("</html>").toString());
+        profilesList.setText(names.append("</html>").toString());
     }
 }

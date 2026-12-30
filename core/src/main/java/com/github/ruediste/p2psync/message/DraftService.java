@@ -14,7 +14,7 @@ import java.util.function.Function;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.folder.FolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.sync.DataPart;
@@ -41,7 +41,7 @@ public final class DraftService {
      * @param recipient {@code null} if there is none yet
      * @return the id of the draft
      */
-    public FullGuid create(UserId owner, UserId recipient, String text) {
+    public FullGuid create(ProfileId owner, ProfileId recipient, String text) {
         FullGuid id = modify(owner, store -> store.drafts.nextId());
         record(owner, null, content -> DraftOperations.create(id, recipient, content), text);
         return id;
@@ -53,15 +53,15 @@ public final class DraftService {
      *
      * @throws NoSuchElementException if the draft does not exist
      */
-    public void update(UserId owner, FullGuid id, UserId recipient, String text) {
+    public void update(ProfileId owner, FullGuid id, ProfileId recipient, String text) {
         Draft draft = read(owner, store -> store.drafts.require(id));
         boolean recipientChanged = !Objects.equals(draft.recipient(), recipient);
         if (!draft.text().equals(DataPart.of(text.getBytes(StandardCharsets.UTF_8))))
             record(owner, id, content -> DraftOperations.update(id, recipientChanged, recipient, content), text);
         else if (recipientChanged)
             device.modify(() -> {
-                device.userSyncUnit(owner).messages.drafts.require(id);
-                device.userSyncUnit(owner).messages.drafts
+                device.profileSyncUnit(owner).messages.drafts.require(id);
+                device.profileSyncUnit(owner).messages.drafts
                         .record(DraftOperations.update(id, true, recipient, null), null);
             });
     }
@@ -71,7 +71,7 @@ public final class DraftService {
      *
      * @throws NoSuchElementException if the draft does not exist
      */
-    public String text(UserId owner, FullGuid id) {
+    public String text(ProfileId owner, FullGuid id) {
         byte[] text = read(owner, store -> {
             store.drafts.require(id);
             return store.drafts.readText(id, 0, Math.toIntExact(store.drafts.textLength(id)));
@@ -87,7 +87,7 @@ public final class DraftService {
      * @throws IllegalArgumentException if the file does not exist, or the draft has
      *                                  too many attachments
      */
-    public FullGuid addFile(UserId owner, FullGuid draftId, Path path) {
+    public FullGuid addFile(ProfileId owner, FullGuid draftId, Path path) {
         if (!Files.isRegularFile(path))
             throw new IllegalArgumentException(path + " is not a file");
         try (InputStream in = Files.newInputStream(path)) {
@@ -99,13 +99,13 @@ public final class DraftService {
     }
 
     /**
-     * Like {@link #addFile(UserId, FullGuid, Path)}, for a file which is not in the
+     * Like {@link #addFile(ProfileId, FullGuid, Path)}, for a file which is not in the
      * file system.
      *
      * @param mediaType {@code null} if not known
      * @param length    the number of bytes which are going to be read
      */
-    public FullGuid addFile(UserId owner, FullGuid draftId, String name, String mediaType, InputStream data,
+    public FullGuid addFile(ProfileId owner, FullGuid draftId, String name, String mediaType, InputStream data,
             long length) {
         FullGuid id = modify(owner, store -> {
             store.drafts.checkCanAttach(draftId);
@@ -128,12 +128,12 @@ public final class DraftService {
      * @throws NoSuchElementException   if the draft does not exist
      * @throws IllegalArgumentException if the draft has too many attachments
      */
-    public FullGuid addInvite(UserId owner, FullGuid draftId, FolderInvite invite) {
-        return device.modify(() -> device.userSyncUnit(owner).messages.drafts.addAttachment(draftId,
+    public FullGuid addInvite(ProfileId owner, FullGuid draftId, FolderInvite invite) {
+        return device.modify(() -> device.profileSyncUnit(owner).messages.drafts.addAttachment(draftId,
                 new InviteAttachment(invite)));
     }
 
-    private void record(UserId owner, FullGuid draftId, Function<DataPart, ByteString> operation, String text) {
+    private void record(ProfileId owner, FullGuid draftId, Function<DataPart, ByteString> operation, String text) {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         try {
             record(owner, draftId, operation, new ByteArrayInputStream(bytes), bytes.length, "The text");
@@ -150,13 +150,13 @@ public final class DraftService {
      * @param operation creates the operation, given the description of the data
      * @param name      of the data, for error messages
      */
-    private void record(UserId owner, FullGuid draftId, Function<DataPart, ByteString> operation, InputStream data,
+    private void record(ProfileId owner, FullGuid draftId, Function<DataPart, ByteString> operation, InputStream data,
             long length, String name) throws IOException {
         MessageKey partial = partialMessages.nextKey(owner);
         try {
             DataPart content = partialMessages.copy(owner, partial, 1, data, length, name);
             device.modify(() -> {
-                DraftStore drafts = device.userSyncUnit(owner).messages.drafts;
+                DraftStore drafts = device.profileSyncUnit(owner).messages.drafts;
                 if (draftId != null)
                     drafts.require(draftId);
                 drafts.record(operation.apply(content), partial);
@@ -170,11 +170,11 @@ public final class DraftService {
         }
     }
 
-    private <T> T read(UserId owner, Function<MessageStore, T> reader) {
-        return device.read(() -> reader.apply(device.userSyncUnit(owner).messages));
+    private <T> T read(ProfileId owner, Function<MessageStore, T> reader) {
+        return device.read(() -> reader.apply(device.profileSyncUnit(owner).messages));
     }
 
-    private <T> T modify(UserId owner, Function<MessageStore, T> modification) {
-        return device.modifySilently(() -> modification.apply(device.userSyncUnit(owner).messages));
+    private <T> T modify(ProfileId owner, Function<MessageStore, T> modification) {
+        return device.modifySilently(() -> modification.apply(device.profileSyncUnit(owner).messages));
     }
 }

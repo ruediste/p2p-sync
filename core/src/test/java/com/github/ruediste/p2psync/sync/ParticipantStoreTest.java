@@ -18,8 +18,9 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Unit.AcknowledgeOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.AuthorClockProto;
@@ -28,7 +29,6 @@ import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantRenameOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantStatusProto;
 import com.github.ruediste.p2psync.proto.Unit.UnitOperationProto;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
@@ -42,8 +42,8 @@ public class ParticipantStoreTest {
     Path tempDir;
 
     private final List<Device> devices = new ArrayList<>();
-    private UserId alice;
-    private byte[] aliceKeyPair;
+    private ProfileId alice;
+    private byte[] aliceAccessKey;
 
     @AfterEach
     void tearDown() {
@@ -55,15 +55,15 @@ public class ParticipantStoreTest {
         device.start(tempDir.resolve(name + ".db").toString());
         devices.add(device);
         if (alice == null) {
-            alice = device.createUser("Alice");
-            aliceKeyPair = device.exportUserKeyPair(alice);
+            alice = device.createProfile("Alice");
+            aliceAccessKey = device.exportAccessKey(alice);
         } else
-            TestDevices.importAndJoin(device, aliceKeyPair, devices.get(0));
+            TestDevices.importAndJoin(device, aliceAccessKey, devices.get(0));
         return device;
     }
 
-    private UserSyncUnit unit(Device device) {
-        return device.userSyncUnit(alice);
+    private ProfileSyncUnit unit(Device device) {
+        return device.profileSyncUnit(alice);
     }
 
     private void createContact(Device device, String name) {
@@ -93,7 +93,7 @@ public class ParticipantStoreTest {
     }
 
     /**
-     * Creates a user and imports it on another device. Verifies that the first device
+     * Creates a profile and imports it on another device. Verifies that the first device
      * is active on its own at first, and that both are known to each other with
      * their names after joining, also after a restart. A device which has not been
      * added cannot complete joining.
@@ -106,9 +106,9 @@ public class ParticipantStoreTest {
         Device notAdded = new Device();
         devices.add(notAdded);
         notAdded.start(tempDir.resolve("notAdded.db").toString());
-        notAdded.importUserKeyPair(aliceKeyPair);
+        notAdded.importAccessKey(aliceAccessKey);
         assertThrows(IllegalStateException.class,
-                () -> notAdded.modify(() -> notAdded.findAnyUserSyncUnit(alice).completeJoining()));
+                () -> notAdded.modify(() -> notAdded.findAnyProfileSyncUnit(alice).completeJoining()));
 
         Device b = start("b");
         ParticipantId participantB = unit(b).participantId;
@@ -195,7 +195,7 @@ public class ParticipantStoreTest {
         Device c = new Device();
         c.start(tempDir.resolve("c.db").toString());
         devices.add(c);
-        TestDevices.importAndJoin(c, aliceKeyPair, b); // not known to a
+        TestDevices.importAndJoin(c, aliceAccessKey, b); // not known to a
         createContact(c, "Bob");
         var timestamp = TestSyncUnits.operations(unit(c)).getLast();
         a.modify(() -> {
@@ -228,7 +228,7 @@ public class ParticipantStoreTest {
             assertFalse(store.apply(new TimestampP2P(10, unknown), alice, valid)); // the author is not active
             var tooLong = CommonOperationProto.newBuilder().setParticipantAdd(ParticipantAddOperationProto.newBuilder()
                     .setParticipantId(ByteString.copyFrom(unknown.bytes())).setDeviceName(name)
-                    .setUserId(alice.toProto()))
+                    .setProfileId(alice.toProto()))
                     .build();
             assertFalse(store.apply(new TimestampP2P(10, unknown), alice, tooLong));
             for (var operation : List.of(tooLong,

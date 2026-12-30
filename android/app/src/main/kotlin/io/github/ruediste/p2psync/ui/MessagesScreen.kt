@@ -51,7 +51,7 @@ import androidx.navigation.NavController
 import com.github.ruediste.p2psync.folder.FolderInfo
 import com.github.ruediste.p2psync.folder.FolderInvite
 import com.github.ruediste.p2psync.folder.FolderStore
-import com.github.ruediste.p2psync.identity.UserId
+import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.Message
 import com.github.ruediste.p2psync.message.Message.Attachment
 import com.github.ruediste.p2psync.message.Message.FileAttachment
@@ -59,7 +59,7 @@ import com.github.ruediste.p2psync.message.Message.InviteAttachment
 import com.github.ruediste.p2psync.message.MessageBox
 import com.github.ruediste.p2psync.message.MessageCursor
 import com.github.ruediste.p2psync.message.MessageKey
-import com.github.ruediste.p2psync.user.UserSyncUnit
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit
 import io.github.ruediste.p2psync.R
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -75,12 +75,12 @@ enum class Mailbox(val label: Int, val empty: Int) {
 }
 
 /** A message or draft in a list. */
-private class Entry(val key: MessageKey, val counterpart: UserId?, val snippet: String, val timeMillis: Long,
+private class Entry(val key: MessageKey, val counterpart: ProfileId?, val snippet: String, val timeMillis: Long,
     val unread: Boolean)
 
 private const val PAGE_SIZE = 50
 
-private fun Ui.rows(unit: UserSyncUnit, box: Mailbox, before: MessageCursor?): List<Entry> {
+private fun Ui.rows(unit: ProfileSyncUnit, box: Mailbox, before: MessageCursor?): List<Entry> {
     val limit = PAGE_SIZE + 1 // to find out whether there are more
     return when (box) {
         Mailbox.INBOX -> unit.messages.inbox(before, limit).map {
@@ -111,19 +111,19 @@ private fun Ui.snippet(preview: String, attachments: List<Attachment>): String {
     return "$line $first".trim()
 }
 
-private class Page(val rows: List<Entry>, val hasOlder: Boolean, val names: Map<UserId, String>)
+private class Page(val rows: List<Entry>, val hasOlder: Boolean, val names: Map<ProfileId, String>)
 
 @Composable
 fun MessagesScreen(padding: PaddingValues, navigation: NavController) {
     val ui = LocalUi.current
     var box by rememberSaveable { mutableStateOf(Mailbox.INBOX) }
-    val user by deviceValue<UserId?>(initial = null) { currentUser() }
-    val available by deviceValue(user, initial = true) { user?.let { device.hasUserSyncUnit(it) } ?: true }
+    val profile by deviceValue<ProfileId?>(initial = null) { currentProfile() }
+    val available by deviceValue(profile, initial = true) { profile?.let { device.hasProfileSyncUnit(it) } ?: true }
     // where the pages up to the shown one start, the latest page first. Only one page is loaded
-    var starts by remember(box, user) { mutableStateOf(listOf<MessageCursor>()) }
-    val page by deviceValue<Page?>(box, user, starts, initial = null) {
-        val owner = user ?: return@deviceValue null
-        if (!device.hasUserSyncUnit(owner))
+    var starts by remember(box, profile) { mutableStateOf(listOf<MessageCursor>()) }
+    val page by deviceValue<Page?>(box, profile, starts, initial = null) {
+        val owner = profile ?: return@deviceValue null
+        if (!device.hasProfileSyncUnit(owner))
             return@deviceValue null
         val rows = read(owner) { rows(it, box, starts.lastOrNull()) }
         Page(rows.take(PAGE_SIZE), rows.size > PAGE_SIZE, names(owner))
@@ -179,7 +179,7 @@ fun MessagesScreen(padding: PaddingValues, navigation: NavController) {
 }
 
 @Composable
-private fun MessageRow(row: Entry, names: Map<UserId, String>, onClick: () -> Unit) {
+private fun MessageRow(row: Entry, names: Map<ProfileId, String>, onClick: () -> Unit) {
     val ui = LocalUi.current
     val weight = if (row.unread) FontWeight.Bold else FontWeight.Normal
     val unread = stringResource(R.string.unread)
@@ -200,13 +200,13 @@ private fun MessageRow(row: Entry, names: Map<UserId, String>, onClick: () -> Un
 private const val MAX_SHOWN_TEXT_BYTES = 1024 * 1024
 
 private class ShownMessage(val message: Message, val status: String, val text: String, val textLength: Long,
-    val names: Map<UserId, String>)
+    val names: Map<ProfileId, String>)
 
 /** `null` if the message is not in the list anymore. */
-private fun Ui.load(user: UserId, box: Mailbox, key: MessageKey): ShownMessage? {
-    val names = names(user)
+private fun Ui.load(profile: ProfileId, box: Mailbox, key: MessageKey): ShownMessage? {
+    val names = names(profile)
     val delivery = device.messageDelivery()
-    return read(user) { unit ->
+    return read(profile) { unit ->
         val messages = unit.messages
         if (!messages.contains(box.messageBox, key))
             return@read null
@@ -238,17 +238,17 @@ private fun Ui.load(user: UserId, box: Mailbox, key: MessageKey): ShownMessage? 
 @Composable
 fun MessageScreen(box: Mailbox, key: MessageKey, navigation: NavController) {
     val ui = LocalUi.current
-    val user = remember { ui.currentUser() }
+    val profile = remember { ui.currentProfile() }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val state by deviceValue<Pair<Boolean, ShownMessage?>>(key, initial = false to null) {
-        true to user?.let { load(it, box, key) }
+        true to profile?.let { load(it, box, key) }
     }
     val (loaded, shown) = state
     LaunchedEffect(loaded, shown == null) {
         if (loaded && shown == null)
             navigation.popBackStack() // deleted, possibly on another device
         else if (shown != null && box == Mailbox.INBOX)
-            ui.run(R.string.action_failed) { ui.modify(user!!) { it.messages.markRead(key) } }
+            ui.run(R.string.action_failed) { ui.modify(profile!!) { it.messages.markRead(key) } }
     }
     val title = if (shown == null) "" else if (box == Mailbox.INBOX)
         stringResource(R.string.from, shortName(ui, shown.names, shown.message.sender()))
@@ -256,25 +256,25 @@ fun MessageScreen(box: Mailbox, key: MessageKey, navigation: NavController) {
     DetailScreen(title, { navigation.popBackStack() }, actions = {
         ActionIcon(R.drawable.ic_delete, stringResource(R.string.delete), { confirmDelete = true })
     }) { padding ->
-        if (shown == null || user == null)
+        if (shown == null || profile == null)
             return@DetailScreen
         ScrollColumn(padding) {
             Muted(shown.status)
             SelectionContainer { Text(shown.text) }
             if (shown.textLength > MAX_SHOWN_TEXT_BYTES)
                 Section(stringResource(R.string.text_shortened, size(ui.app, shown.textLength))) {
-                    SaveButton(user, box, key, Message.TEXT_PART, "message.txt", "text/plain")
+                    SaveButton(profile, box, key, Message.TEXT_PART, "message.txt", "text/plain")
                 }
             for (attachment in shown.message.attachments())
                 when (attachment) {
                     is FileAttachment -> Section(attachment.safeName()) {
                         Muted(size(ui.app, attachment.size()))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SaveButton(user, box, key, attachment.part(), attachment.safeName(), attachment.mediaType())
-                            SaveToFolderButton(user, box, key, attachment)
+                            SaveButton(profile, box, key, attachment.part(), attachment.safeName(), attachment.mediaType())
+                            SaveToFolderButton(profile, box, key, attachment)
                         }
                     }
-                    is InviteAttachment -> Invite(user, attachment.invite(), box == Mailbox.INBOX)
+                    is InviteAttachment -> Invite(profile, attachment.invite(), box == Mailbox.INBOX)
                 }
             Button(onClick = {
                 navigation.navigate("compose?to=" +
@@ -282,13 +282,13 @@ fun MessageScreen(box: Mailbox, key: MessageKey, navigation: NavController) {
             }) { Text(stringResource(if (box == Mailbox.INBOX) R.string.reply else R.string.write_again)) }
         }
     }
-    if (confirmDelete && user != null)
+    if (confirmDelete && profile != null)
         ConfirmDialog(stringResource(R.string.delete_message),
             stringResource(if (box == Mailbox.OUTBOX) R.string.delete_pending else R.string.delete_everywhere),
             stringResource(R.string.delete), { confirmDelete = false }) {
             // the screen is closed when the message has disappeared
             ui.run(R.string.delete_failed) {
-                ui.modify(user) {
+                ui.modify(profile) {
                     if (box == Mailbox.INBOX) it.messages.deleteInboxMessage(key)
                     else it.messages.deleteOutgoingMessage(key.messageId())
                 }
@@ -297,7 +297,7 @@ fun MessageScreen(box: Mailbox, key: MessageKey, navigation: NavController) {
 }
 
 @Composable
-private fun SaveButton(user: UserId, box: Mailbox, key: MessageKey, part: Int, name: String, mediaType: String) {
+private fun SaveButton(profile: ProfileId, box: Mailbox, key: MessageKey, part: Int, name: String, mediaType: String) {
     val ui = LocalUi.current
     // the type was chosen by the sender
     val type = if (Regex("[\\w.+-]+/[\\w.+-]+").matches(mediaType)) mediaType else "application/octet-stream"
@@ -305,17 +305,17 @@ private fun SaveButton(user: UserId, box: Mailbox, key: MessageKey, part: Int, n
         if (uri != null)
             ui.run(R.string.save_failed, { ui.message(ui.text(R.string.saved, name)) }) {
                 (ui.app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(ui.text(R.string.file_unavailable)))
-                    .use { ui.device.messages.writeContent(user, box.messageBox, key, part, it) }
+                    .use { ui.device.messages.writeContent(profile, box.messageBox, key, part, it) }
             }
     }
     OutlinedButton(onClick = { launcher.launch(name) }) { Text(stringResource(R.string.save)) }
 }
 
 @Composable
-private fun SaveToFolderButton(user: UserId, box: Mailbox, key: MessageKey, file: FileAttachment) {
+private fun SaveToFolderButton(profile: ProfileId, box: Mailbox, key: MessageKey, file: FileAttachment) {
     val ui = LocalUi.current
     var choosing by remember { mutableStateOf(false) }
-    val folders by deviceValue(initial = emptyList<FolderInfo>()) { device.folders.list(user).filter { it.writable() } }
+    val folders by deviceValue(initial = emptyList<FolderInfo>()) { device.folders.list(profile).filter { it.writable() } }
     if (folders.isEmpty())
         return
     OutlinedButton(onClick = { choosing = true }) { Text(stringResource(R.string.save_to_folder)) }
@@ -327,7 +327,7 @@ private fun SaveToFolderButton(user: UserId, box: Mailbox, key: MessageKey, file
                         ListItem({ Text(folder.label()) }, Modifier.clickable {
                             choosing = false
                             ui.run(R.string.save_failed, { ui.message(ui.text(R.string.saved, file.safeName())) }) {
-                                ui.device.folders.saveAttachment(user, box.messageBox, key, file, folder.id(), FolderStore.ROOT)
+                                ui.device.folders.saveAttachment(profile, box.messageBox, key, file, folder.id(), FolderStore.ROOT)
                             }
                         })
                     }
@@ -337,15 +337,15 @@ private fun SaveToFolderButton(user: UserId, box: Mailbox, key: MessageKey, file
 }
 
 @Composable
-private fun Invite(user: UserId, invite: FolderInvite, received: Boolean) {
+private fun Invite(profile: ProfileId, invite: FolderInvite, received: Boolean) {
     val ui = LocalUi.current
     var confirm by remember { mutableStateOf(false) }
-    val accepted by deviceValue(initial = true) { device.folders.isAccepted(user, invite) }
+    val accepted by deviceValue(initial = true) { device.folders.isAccepted(profile, invite) }
     val replaces by deviceValue(initial = false) { device.folders.needsReplacementConfirmation(invite.folder()) }
     fun accept() = ui.run(R.string.action_failed, { ui.message(ui.text(R.string.joining_folder, invite.safeLabel())) }) {
         if (replaces)
             ui.device.folders.replaceCopy(invite.folder())
-        ui.device.folders.accept(user, invite)
+        ui.device.folders.accept(profile, invite)
         // accepting it means that the user wants to have the files here
         if (ui.device.folders.isOnlySelected)
             ui.device.folders.select(invite.folder(), true)
