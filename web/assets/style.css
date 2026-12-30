@@ -1,0 +1,34 @@
+/* The colors are those of the Android app, see Kit.kt */
+:root {
+  --text: #191c1a; --muted: #4b635a; --background: #f8faf8; --surface: #ecf1ed; --accent: #1b6b4a; --line: #cfd8d2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e0e4e0; --muted: #b4ccc0; --background: #101412; --surface: #1b211e; --accent: #8fd6b2; --line: #344c42;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--background); color: var(--text);
+  font: 1.0625rem/1.6 system-ui, sans-serif; overflow-wrap: break-word;
+}
+header, main, footer { max-width: 46rem; margin: 0 auto; padding: 1.25rem; }
+.brand { display: inline-flex; align-items: center; gap: .6rem; color: var(--text); font-weight: 600; text-decoration: none; }
+h1 { font-size: 2rem; line-height: 1.2; margin: .5rem 0 1rem; }
+h2 { font-size: 1.35rem; line-height: 1.3; margin: 2.5rem 0 .5rem; }
+h3 { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
+a { color: var(--accent); }
+a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+li { margin: .35rem 0; }
+code, pre { font-family: ui-monospace, monospace; font-size: .9em; background: var(--surface); border-radius: 4px; }
+code { padding: .1em .3em; }
+pre { padding: .9rem; overflow-x: auto; }
+pre code { padding: 0; background: none; font-size: 1em; }
+.lead { font-size: 1.25rem; color: var(--muted); }
+.note { background: var(--surface); border-left: 4px solid var(--accent); padding: .75rem 1rem; }
+.screenshots { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1.25rem; margin: 2rem 0; }
+.screenshots figure { margin: 0; }
+.screenshots img { display: block; width: 100%; max-width: 18rem; height: auto; margin: 0 auto; border: 1px solid var(--line); border-radius: 14px; }
+.screenshots figcaption { margin-top: .5rem; color: var(--muted); font-size: .95rem; text-align: center; }
+footer { margin-top: 3rem; border-top: 1px solid var(--line); font-size: .95rem; }
+footer nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }

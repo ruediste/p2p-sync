@@ -2,6 +2,8 @@
 
 Java implementation of the p2p-sync peer-to-peer file storage and synchronization protocol. It ports parts of jvm-libp2p from Kotlin to Java and extends it with functionality from nabu. Project documentation lives in [doc](doc).
 
+The [web page](https://ruediste.github.io/p2p-sync/) introduces the application to users. See [Web Page](doc/web-page.md) for how it is changed and published.
+
 ## Requirements
 
 - Java 25

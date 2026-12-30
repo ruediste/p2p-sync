@@ -17,7 +17,6 @@ Also needed for Google Play:
 
 - [ ] **Blocking users** ([#1](https://github.com/ruediste/p2p-sync/issues/1)). The [policy for user-generated content](https://support.google.com/googleplay/android-developer/answer/9876937) requires that users can be blocked in apps with direct messages. The app does not have this yet.
 - [ ] **Terms of use** ([#4](https://github.com/ruediste/p2p-sync/issues/4)). The same policy requires that users accept terms before they can create content. The app does not have this yet.
-- [ ] **Privacy policy on a web page** ([#2](https://github.com/ruediste/p2p-sync/issues/2), [#3](https://github.com/ruediste/p2p-sync/issues/3)).
 - [ ] **Type of the background service** ([#6](https://github.com/ruediste/p2p-sync/issues/6)). The sync windows use the type `dataSync`, which Google [only allows](https://support.google.com/googleplay/android-developer/answer/13392821) for work started by the user, so a rejection is likely. `connectedDevice` is planned instead, and works technically. The reviewers still decide whether they accept it.
 
 ## Setup
@@ -214,7 +213,7 @@ To take a screenshot, use a test user with invented data, and run `adb exec-out 
 
 For the page _App content_ of the Play Console. Check that they are still correct before each release.
 
-- **Privacy policy:** has to be a public website. The text is [privacy.txt](../android/app/src/main/assets/privacy.txt), available at `https://github.com/ruediste/p2p-sync/blob/main/android/app/src/main/assets/privacy.txt`. A page on GitHub Pages looks better.
+- **Privacy policy:** `https://ruediste.github.io/p2p-sync/privacy`. The name of the developer in the text has to be the one shown in the store, see [Web Page](web-page.md).
 - **Ads:** none.
 - **Access to the app:** everything can be used without credentials. Explain to the reviewers that messages and folders need a second device in the same Wi-Fi, but a message can be sent to _Myself_.
 - **Content rating:** the app lets users exchange messages and files. There is no moderation, as there is no server.
@@ -224,7 +223,7 @@ For the page _App content_ of the Play Console. Check that they are still correc
   - _Sharing:_ transfers started by the user, such as sending a message.
 
   The page does not mention direct connections between devices, so this is our interpretation.
-- **Deleting data:** the app does not let users create an account. Accounts which are [created and used offline](https://support.google.com/googleplay/android-developer/answer/13327111) do not count.
+- **Deleting data:** the app does not let users create an account. Accounts which are [created and used offline](https://support.google.com/googleplay/android-developer/answer/13327111) do not count. If an address is asked for nevertheless, use `https://ruediste.github.io/p2p-sync/delete`.
 - **Child safety:** the [standards](https://support.google.com/googleplay/android-developer/answer/14747720) apply to the categories _Social_ and _Dating_, and to anonymous and random chats. Choose the category _Communication_.
 - **Foreground service** (see the [open question](#before-the-first-release) about its type):
   - _What it does:_ synchronizes messages, contacts and files with the other devices of the user in the local network, at times chosen by the user on the page _Sync_. It takes about 90 seconds and shows a notification.
