@@ -9,8 +9,10 @@ import java.util.Objects;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 
 /**
- * Identifies a node within a sync unit, as author of operations and creator of
- * objects. It is part of the {@link TimestampP2P}s and {@link FullGuid}s.
+ * Identifies a participant: a node taking part in a sync unit, from creating or
+ * joining it until leaving or being removed. The participant which has created
+ * an operation is its author. The id is part of the {@link TimestampP2P}s and
+ * {@link FullGuid}s.
  *
  * <p>
  * In contrast to the {@link NodeId}, it is random and generated each time a

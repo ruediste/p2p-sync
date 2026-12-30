@@ -6,8 +6,9 @@ import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 
 /**
- * A node of a sync unit, as shown to the user.
+ * A node taking part in a sync unit, as shown to the user.
  *
+ * @param name               the name of the node
  * @param users              the users of the node who take part in the unit
  * @param local              whether it is this node
  * @param removing           whether it has been removed, but not all nodes have

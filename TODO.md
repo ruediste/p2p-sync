@@ -33,7 +33,7 @@ The design of the file tree is described in [Shared Folders](doc/shared-folder-s
 - **Participation list:** part of the `UserSyncUnit`. Contains the folder units the user is a member of, with a label for each. As it is replicated, all nodes of the user know the folders.
 - **Downloaded folder:** a folder unit this node takes part in, because it is in the participation list of one of its users, and is selected or all folders are downloaded. Only then is the node one of the active nodes of the unit.
 - **Member:** a user with a role in a folder unit.
-- **Users of a node:** the members on whose behalf a node takes part in a unit, part of the replicated state. A node has a single `AuthorId` per unit. Each operation also contains the user who made the change, and is signed with the key of this user.
+- **Users of a participant:** the members on whose behalf a node takes part in a unit, part of the replicated state. A node is a single participant per unit. Each operation also contains the user who made the change, and is signed with the key of this user.
 
 ### Step 1: FUSE Prototype (done)
 
@@ -118,11 +118,11 @@ The operation object contains the length and the SHA-256 hash of each data part,
 ### Step 8: Members and Invitations (done)
 
 - [x] Operations: add a member with a role, change the role, remove a member. The creator of the folder is the first manager. There is always at least one manager: an operation removing the last one has no effect.
-- [x] `NODE_ADD` contains the first user of the node. Add an operation for further users of the same node, and one for removing them.
+- [x] `PARTICIPANT_ADD` contains the first user of the node. Add an operation for further users of the same node, and one for removing them.
 - [x] The signature is verified before an operation is merged. Applying it checks that the user is one of the users of the authoring node, and has the necessary role. Acknowledging, leaving and adding a joining node is allowed for all roles.
 - [x] A node is only added if its user is a member, and proves this when joining.
 - [x] Nodes can be removed by their own users and by managers. Otherwise, a member who is never online would block truncation for all.
-- [x] Removing a member also removes the user from all nodes. Nodes without any remaining user are removed, using the existing `NODE_REMOVE`, and do not join again. They keep a read-only copy which is not synchronized anymore, as it cannot be taken away from them. Once the removal is completed, only the current state is kept, without the operations. If the user is invited again, they join again without publishing old changes. If there are changes nobody has received, the user is asked before the copy is replaced.
+- [x] Removing a member also removes the user from all nodes. Nodes without any remaining user are removed, using the existing `PARTICIPANT_REMOVE`, and do not join again. They keep a read-only copy which is not synchronized anymore, as it cannot be taken away from them. Once the removal is completed, only the current state is kept, without the operations. If the user is invited again, they join again without publishing old changes. If there are changes nobody has received, the user is asked before the copy is replaced.
 - [x] Invitation as message attachment, replacing the `SampleInvite`: contains the unit, the name of the folder and the role. Accepting it adds the folder to the participation list, and selects it on this node. The node then joins using a node of any member listed in the invitation. The contacts are not asked, as they should not learn about the folder.
 - [x] Members page of a folder: invite from the contacts, change roles, remove, show the nodes of each member.
 - [x] Tests: a reader authors a change; a member is removed while changing files offline; two managers remove each other; accepting on two nodes of the same user; joining from a member other than the sender of the invitation; a member is removed while another member uses the same node.

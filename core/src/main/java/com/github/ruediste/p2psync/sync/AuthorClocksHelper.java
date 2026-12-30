@@ -22,7 +22,7 @@ final class AuthorClocksHelper {
                 .toList();
     }
 
-    /** @throws IllegalArgumentException if an participant id is malformed */
+    /** @throws IllegalArgumentException if a participant id is malformed */
     static Map<ParticipantId, Long> fromProto(List<AuthorClockProto> protos) {
         var result = new HashMap<ParticipantId, Long>();
         for (var proto : protos)

@@ -28,7 +28,7 @@ Each contact has a stable internal contact ID and the following fields:
 | notes        | no       | Free-form text                                  |
 
 The contact ID is generated like file and directory entity IDs: the 32-byte
-`AuthorId` followed by a per-SyncUnit counter. Local edits trim leading and
+`ParticipantId` followed by a per-SyncUnit counter. Local edits trim leading and
 trailing whitespace from text fields. Empty values are stored as empty strings;
 an unset user ID is stored as `null`.
 
@@ -98,7 +98,7 @@ and the protobuf serialized contact as value.
 ## Conflict Resolution
 
 Operations are applied in the existing total order: Lamport clock first, then
-`AuthorId`. Within one contact and one field, the later operation wins.
+`ParticipantId`. Within one contact and one field, the later operation wins.
 
 - Concurrent updates to the same field: the later value wins.
 - Concurrent updates to different fields: both changes survive.

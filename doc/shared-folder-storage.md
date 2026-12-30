@@ -192,7 +192,7 @@ The operations are stored in the operation list, see [Operation Storage and Sync
 | `memberSet`    | adds a member, or changes the role                                  |                           |
 | `memberRemove` | removes a member                                                    |                           |
 
-In addition, there are the [operations changing the nodes](core-concepts.md#nodes-of-a-unit).
+In addition, there are the [operations changing the participants](core-concepts.md#participants-of-a-unit).
 
 - As operations are exchanged between nodes, they contain full GUIDs. These are mapped to short GUIDs when an operation is applied.
 - A `move` contains the file which had the new name, if there was one. If it still exists when applying the operation, it takes over the content of the moved file, see [Writing](#writing).

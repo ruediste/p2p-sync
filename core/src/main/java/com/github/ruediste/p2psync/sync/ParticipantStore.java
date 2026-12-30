@@ -37,7 +37,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.google.protobuf.ByteString;
 
 /**
- * The nodes of a sync unit and what they have acknowledged, see
+ * The participants of a sync unit and what they have acknowledged, see
  * {@code doc/core-concepts.md}. This is the part of the replicated state which
  * is common to all operation based units. Only changed by applying operations.
  */
@@ -74,7 +74,7 @@ public final class ParticipantStore {
     private static final BTreeConfig<AcknowledgmentKey, Long> ACKNOWLEDGMENTS_CONFIG = BTreeConfig.create(Area.META,
             AcknowledgmentKey.KEY_TYPE, BTreeConfig.valueType(DataStorage.LONG_SERIALIZER));
 
-    /** The slots of a block referencing the entries. */
+    /** The slots of a block referencing the participants. */
     static final class Slots {
         private final RefSlot entries;
         private final RefSlot acknowledgments;
@@ -85,7 +85,7 @@ public final class ParticipantStore {
         }
     }
 
-    /** All nodes which have ever been added, including those not active anymore. */
+    /** All participants ever added, including those not active anymore. */
     final BTree<ParticipantId, ParticipantProto> entries;
     /**
      * The clock value up to which a node has acknowledged the operations of an
@@ -141,7 +141,7 @@ public final class ParticipantStore {
         return participant != null && participant.getStatus() == ParticipantStatusProto.PARTICIPANT_LEFT;
     }
 
-    /** All active nodes, including the local one. */
+    /** All active participants, including the local one. */
     List<ParticipantId> active() {
         return find(ParticipantStore::isActive);
     }
@@ -190,7 +190,7 @@ public final class ParticipantStore {
         return removing().stream().flatMap(participant -> users(participant).stream()).collect(Collectors.toSet());
     }
 
-    /** The nodes being removed, see {@link #completeRemovals()}. */
+    /** The participants being removed, see {@link #completeRemovals()}. */
     List<ParticipantId> removing() {
         return find(ParticipantStore::isRemoving);
     }
@@ -213,7 +213,7 @@ public final class ParticipantStore {
         return result;
     }
 
-    /** The nodes which have been removed, and the operation which removed them. */
+    /** The participants which have been removed, and the operation which removed them. */
     Map<ParticipantId, TimestampP2P> removals() {
         var result = new HashMap<ParticipantId, TimestampP2P>();
         entries.forEach((id, participant) -> {
@@ -238,7 +238,7 @@ public final class ParticipantStore {
         return result;
     }
 
-    /** Whether the node has ever been added, even if it is not active anymore. */
+    /** Whether the participant has ever been added, even if it is not active anymore. */
     boolean contains(ParticipantId id) {
         return entries.contains(id);
     }
@@ -579,7 +579,7 @@ public final class ParticipantStore {
         }
         // The node creating the unit adds itself, all others are added by an active
         // one.
-        // A node which was removed cannot return with the same id.
+        // If its node returns, it has to join as a new participant
         boolean first = added.equals(author) && !entries.iterator().hasNext();
         if (!isValidName(operation.getNodeName()) || entries.contains(added)
                 || !first && !isApplied(entries.get(author)))

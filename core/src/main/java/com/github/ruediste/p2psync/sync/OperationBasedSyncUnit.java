@@ -298,7 +298,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * Creates an empty unit with the same id and a new participant id, which is joining.
+     * Creates an empty unit with the same id, which is joining as a new participant.
      * Used after this node has been removed from the unit, see {@link #rejoin}.
      *
      * @param nodeName the name of this node shown to the user
@@ -790,8 +790,9 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * Removes another node which has been lost, so the others do not wait for its
-     * acknowledgments anymore. If it returns, it has to join again.
+     * Removes the participant of a node which has been lost, so the others do not
+     * wait for its acknowledgments anymore. If the node returns, it has to join
+     * again as a new participant.
      */
     public final void removeParticipant(ParticipantId participant, UserId user) {
         if (participant.equals(participantId) || !participantStore.isActive(participant))
@@ -818,7 +819,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         recordCommon(ParticipantStore.participantRenameOperation(participant, name), user);
     }
 
-    /** The nodes which are active or being removed. */
+    /** The participants which are active or being removed. */
     public final List<Participant> participants() {
         return participantStore.list(participantId);
     }
@@ -1193,7 +1194,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * An participant id this node does not use anymore, but which is still active. This
+     * A participant id this node does not use anymore, but which is still active. This
      * happens if this node had to join again because it did not agree with the
      * others about the removal of a third one. The others would wait for its
      * acknowledgments forever, so it has to be removed using
