@@ -90,6 +90,29 @@ public final class ContactStore {
         return contact == null ? null : new Contact(id, contact);
     }
 
+    /** The contact linked to a profile, or {@code null} if there is none. */
+    public Contact find(ProfileId profileId) {
+        for (var entry : contacts) {
+            if (profileId.equals(Contact.profileId(entry.value)))
+                return new Contact(shortParticipantIds.toFull(entry.key), entry.value);
+        }
+        return null;
+    }
+
+    /**
+     * Adds the person who has given the code. Does nothing if there is a contact for
+     * the profile already.
+     *
+     * @return the new or existing contact
+     * @throws IllegalArgumentException if it is the code of the owner
+     */
+    public Contact add(ContactCode code) {
+        if (code.profileId().equals(owner))
+            throw new IllegalArgumentException("This is your own contact code");
+        Contact existing = find(code.profileId());
+        return existing != null ? existing : get(create(code.toContact()));
+    }
+
     /**
      * Creates a contact by authoring a {@code CONTACT_CREATE} operation. The text
      * fields are trimmed.

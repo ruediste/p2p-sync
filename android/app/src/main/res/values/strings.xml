@@ -44,7 +44,7 @@
     <string name="welcome">Welcome to P2P Sync</string>
     <string name="welcome_text">Messages, contacts and folders are exchanged directly between your devices and those of your contacts, without a server. For this, the app needs access to the devices in your local network, and it notifies you of new messages. You are asked for both permissions after creating a profile.</string>
     <string name="create_profile">Create profile</string>
-    <string name="create_profile_text">Start here if you are new. The name is only visible on this phone.</string>
+    <string name="create_profile_text">Start here if you are new. People you write to, or give your contact code to, see this name.</string>
     <string name="create_profile_failed">Could not create the profile</string>
     <string name="import_profile">Use an existing profile</string>
     <string name="import_profile_text">If you use P2P Sync on another device, show the QR code of the profile there and scan it, or export the access key and import the file. This phone then has the same messages, contacts and folders.</string>
@@ -52,8 +52,9 @@
     <string name="scan_code">Scan QR code</string>
     <string name="scan_help">Point the camera at the QR code shown on your other device</string>
     <string name="scan_other_code">This is not the QR code of a P2P Sync profile</string>
+    <string name="scan_is_contact_code">This is the contact code of a person. Show the QR code of your profile on your other device instead.</string>
     <string name="scan_failed">The camera could not be used</string>
-    <string name="scan_not_permitted">The access to the camera is not allowed. You can change this in the app settings, or import a file instead.</string>
+    <string name="scan_not_permitted">The access to the camera is not allowed. You can change this in the app settings.</string>
     <string name="profile_imported">The profile has been imported</string>
     <string name="show_code">QR code</string>
     <string name="show_code_help">On your other phone, select “Scan QR code”. Make sure that nobody else sees this code.</string>
@@ -107,16 +108,30 @@
     <string name="contact">Contact</string>
     <string name="no_contacts">No contacts yet</string>
     <string name="new_contact">New contact</string>
+    <string name="add_contact">Add contact</string>
+    <string name="add">Add</string>
+    <string name="contact_code">Contact code</string>
+    <string name="contact_code_of_other">The code of your contact</string>
+    <string name="scan_contact_help">Point the camera at the contact code shown on the other phone</string>
+    <string name="paste_contact_code">Or paste the message with the code you got from them:</string>
+    <string name="own_contact_code_title">Your contact code</string>
+    <string name="own_contact_code_text">Let your contact scan this code, or send it to them. It is not secret, and does not give access to your data. You both need the code of each other to exchange messages.</string>
+    <string name="send_contact_code">Send my code</string>
+    <string name="contact_code_message">Add me as a contact in P2P Sync. Copy this whole message, and paste it there: %1$s</string>
+    <string name="enter_by_hand">Enter the details by hand</string>
+    <string name="not_a_contact_code">This is not a complete contact code</string>
+    <string name="own_contact_code">This is your own contact code</string>
+    <string name="code_is_access_key">This is an access key, not a contact code. It gives full access to a profile, so nobody should show or send it to you.</string>
     <string name="first_name">First name</string>
     <string name="last_name">Last name</string>
     <string name="email">Email</string>
     <string name="phone">Phone</string>
-    <string name="profile_id_help">Required to send messages. Ask your contact for it.</string>
+    <string name="profile_id_help">Required to send messages. You can also paste the contact code here.</string>
     <string name="notes">Notes</string>
     <string name="send_message">Send message</string>
     <string name="contact_deleted">This contact was deleted on another device. Save it to keep what you have entered.</string>
     <string name="delete_contact">Delete this contact?</string>
-    <string name="invalid_profile_id">This is neither the name of a contact with a profile ID nor a profile ID, which has %1$d digits from 0 to 9 and a to f</string>
+    <string name="invalid_profile_id">This is neither a contact code nor a profile ID, which has %1$d digits from 0 to 9 and a to f</string>
 
     <!-- messages -->
     <string name="messages">Messages</string>

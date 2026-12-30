@@ -57,6 +57,28 @@ Within one profile's contact list:
 Local mutations reject duplicate or self-referencing profile IDs. Replay resolves
 conflicts deterministically as described below.
 
+### Contact Code
+
+A person gives their contact code to others, so they can add the person as contact without
+copying a profile ID. It consists of the profile ID and the name of the person
+(`ContactCode`), and is shown as QR code or sent as text, for example by email:
+
+```
+p2psync-contact:<base64url of ContactCodeProto and the first 4 bytes of its SHA-256>
+```
+
+- The code is not secret. It is clearly different from the access key, which starts with
+  `p2psync-access-key:`. Both apps tell the user if one is used in place of the other.
+- The code is found within a longer text, so a whole message can be pasted.
+- The checksum recognizes codes which have not been copied completely.
+- Adding a code creates a contact with the name as first name, or shows the existing
+  contact of the profile.
+
+The exchange has to happen in both directions, as messages are only delivered to devices found
+in the local network, and both sides need the profile ID of the other one. However, a
+person who has received a message can add the sender as contact without a code, see
+[Messages](messages.md).
+
 ### Display Name
 
 The display name is derived and not stored:
@@ -124,6 +146,8 @@ The Contacts page shows the contact list of the current profile as a
 master-detail view. The list on the left shows the contacts ordered by display
 name; the detail on the right edits the selected contact (first and last name,
 email, phone number, profile ID as 64 hex digits, notes). Saving records a
-`CONTACT_UPDATE` with the changed fields, deleting a `CONTACT_DELETE`. "New
-contact" switches the detail to an empty form; adding records a
-`CONTACT_CREATE` and selects the new contact.
+`CONTACT_UPDATE` with the changed fields, deleting a `CONTACT_DELETE`. "Add
+contact" shows the own contact code and a field to paste the one of the contact. The
+details can also be entered by hand. Both record a `CONTACT_CREATE` and select the new
+contact. On Android, the code of the contact can be scanned, and the own one is sent using
+other apps.

@@ -147,7 +147,7 @@ public class DraftsTest {
 
     private void applySend(FullGuid id, ProfileId recipient, String text, List<Message.Attachment> attachments,
             List<FullGuid> attachmentIds) {
-        var message = new Message(new MessageKey(alice, id), recipient, 5, describe(text), "", attachments);
+        var message = new Message(new MessageKey(alice, id), "", recipient, 5, describe(text), "", attachments);
         apply(MessageStore.sendOperation(message.toProto(), attachmentIds), text.getBytes(StandardCharsets.UTF_8));
     }
 

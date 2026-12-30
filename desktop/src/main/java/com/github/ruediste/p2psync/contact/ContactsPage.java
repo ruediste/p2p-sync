@@ -1,11 +1,14 @@
 package com.github.ruediste.p2psync.contact;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HexFormat;
@@ -33,23 +36,36 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.text.JTextComponent;
 
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.AccessKeyQrCode;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.Page;
+import com.github.ruediste.p2psync.ui.QrCodeComponent;
 import com.github.ruediste.p2psync.ui.Theme;
+import com.github.ruediste.p2psync.util.QrCodes;
 
 /**
  * The contact list of the current profile as a master-detail view: the contacts
- * are listed on the left, the selected contact is edited on the right. "New
- * contact" switches the detail to an empty form for adding a contact. Each
+ * are listed on the left, the selected contact is edited on the right. "Add
+ * contact" shows the contact code of the current profile, and asks for the one of
+ * the contact. The details can also be entered by hand. Each
  * change is recorded as an operation signed by the current profile. Changes of
  * other devices are shown immediately, but do not replace what has been entered
  * and not saved yet.
  */
 public final class ContactsPage extends Page {
     public static final String NAME = "contacts";
-    private static final String NEW_HEADING = "New contact";
+
+    /** What is shown on the right. */
+    private enum Detail {
+        /** The {@link #selected} contact. */
+        CONTACT,
+        /** The empty form for a new contact. */
+        NEW,
+        /** The contact codes. */
+        CODES
+    }
 
     private final ProfileActions actions;
     private final JLabel owner = Theme.subheading("");
@@ -57,14 +73,18 @@ public final class ContactsPage extends Page {
     private final DefaultListModel<Contact> listModel = new DefaultListModel<>();
     private final JList<Contact> list = new JList<>(listModel);
     private final JLabel emptyList = Theme.muted("No contacts yet.");
-    private final JButton newContact = Theme.secondaryButton("New contact");
+    private final JButton newContact = Theme.primaryButton("Add contact");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
     private final JLabel unavailable = Theme.muted("<html><div>The contacts of this profile are not available on "
             + "this device yet. They are downloaded once another device hosting the profile is running and can be "
             + "reached, and appear when this has been completed.</div></html>");
 
+    private final CardLayout detailLayout = new CardLayout();
+    private final JPanel detail = new JPanel(detailLayout);
+    private final JPanel ownCode = Theme.column();
+    private final JTextArea codeOfContact = Theme.textArea(3, 10);
+
     private final JLabel detailHeading = Theme.subheading("");
-    private final JLabel detailId = Theme.mono("");
     /** Tells that the contact was deleted while it was edited. */
     private final JLabel deletedNotice = Theme.muted("<html><div>This contact was deleted, probably on another "
             + "device. Add it again to keep what you have entered.</div></html>");
@@ -73,7 +93,8 @@ public final class ContactsPage extends Page {
     private final JButton sendMessage = Theme.secondaryButton("Send message");
     private final JButton delete = Theme.dangerButton("Delete\u2026");
 
-    /** The contact shown in the detail; {@code null} while adding a new contact. */
+    private Detail shownDetail = Detail.CODES;
+    /** {@code null} while adding a new contact. */
     private Contact selected;
     /** The profile whose contacts are shown. */
     private ProfileId shownProfile;
@@ -82,8 +103,8 @@ public final class ContactsPage extends Page {
 
     /** @param composeMessage opens the form for writing a message to a profile */
     public ContactsPage(ProfileActions actions, Consumer<ProfileId> composeMessage) {
-        super(NAME, "Contacts", "The contact list of the current profile. Contacts are replicated with the profile, "
-                + "not with the device. Link a contact to a profile by entering its profile ID.");
+        super(NAME, "Contacts", "The people you exchange messages and folders with. They are the same on all your "
+                + "devices.");
         this.actions = actions;
         sendMessage.setName("sendMessageToContact");
         sendMessage.addActionListener(event -> {
@@ -92,8 +113,8 @@ public final class ContactsPage extends Page {
         });
 
         owner.setName("contacts-owner");
-        newContact.setName("newContact");
-        newContact.addActionListener(event -> showNewContact());
+        newContact.setName("addContact");
+        newContact.addActionListener(event -> showCodes());
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
         header.add(owner, BorderLayout.WEST);
@@ -108,7 +129,10 @@ public final class ContactsPage extends Page {
         masterDetail.setName("contacts-masterDetail");
         masterDetail.setOpaque(false);
         masterDetail.add(buildMaster(), BorderLayout.WEST);
-        masterDetail.add(buildDetail(), BorderLayout.CENTER);
+        detail.setOpaque(false);
+        detail.add(buildDetail(), Detail.CONTACT.name());
+        detail.add(buildCodes(), Detail.CODES.name());
+        masterDetail.add(detail, BorderLayout.CENTER);
         content.add(left(masterDetail));
     }
 
@@ -160,9 +184,6 @@ public final class ContactsPage extends Page {
         card.setName("contactDetail");
         detailHeading.setName("contactHeading");
         card.add(detailHeading);
-        card.add(Box.createVerticalStrut(4));
-        detailId.setName("contactId");
-        card.add(detailId);
         card.add(Box.createVerticalStrut(12));
         deletedNotice.setName("contactDeletedNotice");
         deletedNotice.setForeground(Theme.DANGER);
@@ -177,6 +198,99 @@ public final class ContactsPage extends Page {
         delete.addActionListener(event -> deleteSelected());
         card.add(ProfileActions.row(save, sendMessage, delete));
         return card;
+    }
+
+    private JPanel buildCodes() {
+        Theme.RoundedPanel card = Theme.card();
+        card.setName("contactCodes");
+        card.add(Theme.subheading("Your contact code"));
+        card.add(Box.createVerticalStrut(4));
+        card.add(Theme.muted("<html><div>Let your contact scan this code in the app, or send it to them. It is not "
+                + "secret, and does not give access to your data.</div></html>"));
+        card.add(Box.createVerticalStrut(10));
+        card.add(left(ownCode));
+        JButton copy = Theme.secondaryButton("Copy code to send it");
+        copy.setName("copyContactCode");
+        copy.addActionListener(event -> copyOwnCode());
+        card.add(ProfileActions.row(copy));
+        card.add(Box.createVerticalStrut(20));
+
+        card.add(Theme.subheading("The code of your contact"));
+        card.add(Box.createVerticalStrut(4));
+        card.add(Theme.muted("<html><div>Paste the message you got from them. You both need the code of each "
+                + "other to exchange messages.</div></html>"));
+        card.add(Box.createVerticalStrut(10));
+        codeOfContact.setName("contactCode");
+        card.add(left(Theme.scroll(codeOfContact)));
+        card.add(Box.createVerticalStrut(8));
+        JButton add = Theme.primaryButton("Add");
+        add.setName("addContactCode");
+        add.addActionListener(event -> addCode());
+        JButton enter = Theme.ghostButton("Enter the details by hand");
+        enter.setName("newContact");
+        enter.addActionListener(event -> showNewContact());
+        card.add(ProfileActions.row(add, enter));
+        return card;
+    }
+
+    private void showCodes() {
+        selected = null;
+        shownDetail = Detail.CODES;
+        list.clearSelection();
+        codeOfContact.setText("");
+        refreshOwnCode();
+        detailLayout.show(detail, Detail.CODES.name());
+    }
+
+    private void refreshOwnCode() {
+        ownCode.removeAll();
+        var config = actions.currentProfileConfiguration();
+        if (config != null) {
+            ContactCode code = ContactCode.of(config);
+            var image = new QrCodeComponent(QrCodes.create(code.text()), 200);
+            image.setName("ownContactCode");
+            ownCode.add(left(image));
+            ownCode.add(Box.createVerticalStrut(4));
+            JLabel name = Theme.muted("");
+            name.setName("ownContactName");
+            name.putClientProperty("html.disable", true);
+            name.setText(code.name().isEmpty() ? "You have not entered your name yet." : code.name());
+            ownCode.add(left(name));
+            ownCode.add(Box.createVerticalStrut(8));
+        }
+        revalidate();
+        repaint();
+    }
+
+    private void copyOwnCode() {
+        String text = "Add me as a contact in P2P Sync. Copy this whole message, and paste it there: "
+                + ContactCode.of(actions.currentProfileConfiguration()).text();
+        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+        actions.status("Copied. Paste it into an email or a message to your contact.");
+    }
+
+    private void addCode() {
+        String text = codeOfContact.getText();
+        ContactCode code = ContactCode.find(text).orElse(null);
+        if (code == null) {
+            actions.reportRejection("Could not add the contact", AccessKeyQrCode.isAccessKey(text)
+                    ? "This is an access key, not a contact code. It gives full access to a profile, so nobody "
+                            + "should send it to you."
+                    : text.isBlank() ? "Paste the code of your contact first."
+                            : "The text does not contain a complete contact code.");
+            return;
+        }
+        try {
+            Contact contact = modify(unit -> unit.contacts.add(code));
+            // the resulting change event refreshes the page
+            showContact(contact);
+            actions.changed();
+            actions.status("Added contact " + contact.displayName());
+        } catch (IllegalArgumentException error) {
+            actions.reportRejection("Could not add the contact", error.getMessage());
+        } catch (RuntimeException error) {
+            actions.reportError("Could not add the contact", error);
+        }
     }
 
     @Override
@@ -212,10 +326,10 @@ public final class ContactsPage extends Page {
         ProfileId profile = actions.currentProfile();
         boolean profileChanged = !Objects.equals(profile, shownProfile);
         shownProfile = profile;
-        if (!profileChanged && selected == null && detailHeading.getText().equals(NEW_HEADING)) {
-            // adding a new contact: keep the entered values
-            return;
-        }
+        if (shownDetail == Detail.CODES)
+            refreshOwnCode();
+        if (!profileChanged && selected == null && shownDetail != Detail.CONTACT)
+            return; // adding a new contact: keep the entered values
         if (!profileChanged && selected != null) {
             Contact current = contacts.stream().filter(c -> c.id().equals(selected.id())).findFirst().orElse(null);
             if (current != null) {
@@ -229,7 +343,7 @@ public final class ContactsPage extends Page {
             }
         }
         if (contacts.isEmpty())
-            showNewContact();
+            showCodes();
         else
             showContact(contacts.get(0));
     }
@@ -254,6 +368,8 @@ public final class ContactsPage extends Page {
     /** Shows everything but the values in the form. */
     private void showHeader(Contact contact) {
         selected = contact;
+        shownDetail = Detail.CONTACT;
+        detailLayout.show(detail, Detail.CONTACT.name());
         refreshing = true;
         try {
             // a refresh must not scroll
@@ -263,9 +379,6 @@ public final class ContactsPage extends Page {
         }
         deletedNotice.setVisible(false);
         detailHeading.setText(contact.displayName());
-        detailId.setText("Contact ID " + contact.id().hex());
-        detailId.setToolTipText(contact.id().hex());
-        detailId.setVisible(true);
         save.setText("Save");
         sendMessage.setVisible(contact.profileId() != null);
         delete.setVisible(true);
@@ -283,9 +396,10 @@ public final class ContactsPage extends Page {
     }
 
     private void showNewHeader() {
+        shownDetail = Detail.NEW;
+        detailLayout.show(detail, Detail.CONTACT.name());
         list.clearSelection();
-        detailHeading.setText(NEW_HEADING);
-        detailId.setVisible(false);
+        detailHeading.setText("New contact");
         save.setText("Add contact");
         save.setEnabled(actions.currentProfile() != null);
         sendMessage.setVisible(false);
@@ -331,8 +445,7 @@ public final class ContactsPage extends Page {
 
     /** Shows the values as they have been stored. */
     private void saved(Contact contact) {
-        form.fill(contact.data());
-        selected = contact;
+        showContact(contact);
         actions.changed();
         list.ensureIndexIsVisible(list.getSelectedIndex());
     }
@@ -415,7 +528,7 @@ public final class ContactsPage extends Page {
             add(1, 0, 1, field("Last name", lastName));
             add(0, 1, 1, field("Email", email));
             add(1, 1, 1, field("Phone number", phone));
-            add(0, 2, 2, field("Profile ID (64 hex digits, optional)", profileId));
+            add(0, 2, 2, field("Contact code or profile ID (required for messages)", profileId));
             add(0, 3, 2, field("Notes", Theme.scroll(notes)));
         }
 
@@ -481,8 +594,7 @@ public final class ContactsPage extends Page {
         /**
          * The entered values.
          *
-         * @throws IllegalArgumentException if the profile id is not a valid hex
-         *                                  encoded profile id
+         * @throws IllegalArgumentException if the profile is not valid
          */
         ContactProto read() {
             var builder = ContactProto.newBuilder()
@@ -491,20 +603,21 @@ public final class ContactsPage extends Page {
                     .setEmail(email.getText())
                     .setPhone(phone.getText())
                     .setNotes(notes.getText());
-            String hex = profileId.getText().strip();
-            if (!hex.isEmpty()) {
-                byte[] bytes;
-                try {
-                    bytes = HexFormat.of().parseHex(hex);
-                } catch (IllegalArgumentException e) {
-                    throw new IllegalArgumentException("The profile ID must be hex encoded", e);
-                }
-                if (bytes.length != ProfileId.LENGTH)
-                    throw new IllegalArgumentException(
-                            "The profile ID must consist of " + 2 * ProfileId.LENGTH + " hex digits");
-                builder.setProfileId(ProfileId.fromBytes(bytes).toProto());
-            }
+            String code = profileId.getText().strip();
+            if (!code.isEmpty())
+                builder.setProfileId(parseProfileId(code).toProto());
             return builder.build();
+        }
+
+        private static ProfileId parseProfileId(String text) {
+            return ContactCode.find(text).map(ContactCode::profileId).orElseGet(() -> {
+                try {
+                    return ProfileId.fromBytes(HexFormat.of().parseHex(text));
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("This is neither a complete contact code nor a profile ID, "
+                            + "which has " + 2 * ProfileId.LENGTH + " digits from 0 to 9 and a to f", e);
+                }
+            });
         }
     }
 }

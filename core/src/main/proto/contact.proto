@@ -14,6 +14,12 @@ message ContactProto {
   string                  notes     = 6;
 }
 
+// What a person gives to others to be added as a contact, see ContactCode
+message ContactCodeProto {
+  ProfileIdProto profileId = 1;
+  string         name      = 2;
+}
+
 // Updates individual fields of a contact. Only the fields which are present
 // are changed. The profile id is changed if hasProfileId is set; it is cleared if
 // profileId is absent or empty.

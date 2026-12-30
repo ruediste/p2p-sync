@@ -10,6 +10,7 @@ import java.util.stream.Stream;
 import com.github.ruediste.p2psync.folder.SharedFolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.ProfileNames;
 import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
@@ -20,12 +21,14 @@ import com.github.ruediste.p2psync.sync.DataPart;
  * and the attached files can be large. They are read using
  * {@link MessageStore#readContent}.
  *
+ * @param senderName   the name the sender has chosen, can be empty. Must not be
+ *                     trusted, see {@link ProfileNames#clean}
  * @param sentAtMillis wall clock of the sender, informational only
  * @param text         describes the text in UTF-8
  * @param textPreview  the beginning of the text
  */
-public record Message(MessageKey key, ProfileId recipient, long sentAtMillis, DataPart text, String textPreview,
-        List<Attachment> attachments) {
+public record Message(MessageKey key, String senderName, ProfileId recipient, long sentAtMillis, DataPart text,
+        String textPreview, List<Attachment> attachments) {
     /** The part containing the text in UTF-8. */
     public static final int TEXT_PART = 1;
     /** Maximum size of the message object. */
@@ -95,6 +98,7 @@ public record Message(MessageKey key, ProfileId recipient, long sentAtMillis, Da
 
     public Message {
         Objects.requireNonNull(key, "key");
+        ProfileNames.checkSize(senderName);
         Objects.requireNonNull(recipient, "recipient");
         Objects.requireNonNull(text, "text");
         Objects.requireNonNull(textPreview, "textPreview");
@@ -148,7 +152,7 @@ public record Message(MessageKey key, ProfileId recipient, long sentAtMillis, Da
             attachments.add(Attachment.fromProto(attachment, part));
         }
         return new Message(new MessageKey(ProfileId.fromProto(object.getSender()), FullGuid.fromProto(object.getId())),
-                ProfileId.fromProto(object.getRecipient()), object.getSentAtMillis(),
+                object.getSenderName(), ProfileId.fromProto(object.getRecipient()), object.getSentAtMillis(),
                 DataPart.fromProto(object.getText()), textPreview, attachments);
     }
 
@@ -172,6 +176,7 @@ public record Message(MessageKey key, ProfileId recipient, long sentAtMillis, Da
         var object = MessageProto.newBuilder()
                 .setId(key.messageId().toProto())
                 .setSender(sender().toProto())
+                .setSenderName(senderName)
                 .setRecipient(recipient.toProto())
                 .setSentAtMillis(sentAtMillis)
                 .setText(text.toProto());

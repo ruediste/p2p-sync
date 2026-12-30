@@ -249,11 +249,11 @@ public class MessagesTest {
         var first = new FileAttachment("a", "text/plain", DataPart.of(new byte[5]), 2);
         var second = new FileAttachment("b", "", EMPTY, 3);
         var key = fromBob(1, "", 1).key();
-        var message = new Message(key, alice, 7, EMPTY, "", List.of(first, TestMessages.invite("join"), second));
+        var message = new Message(key, "", alice, 7, EMPTY, "", List.of(first, TestMessages.invite("join"), second));
         assertEquals(message, Message.fromProto(message.toProto(), ""));
         for (var files : List.of(List.of(second), List.of(first, first), List.of(second, first)))
             assertThrows(IllegalArgumentException.class,
-                    () -> new Message(key, alice, 7, EMPTY, "", List.copyOf(files)));
+                    () -> new Message(key, "", alice, 7, EMPTY, "", List.copyOf(files)));
     }
 
     /**
@@ -264,7 +264,7 @@ public class MessagesTest {
     void numberOfAttachmentsIsLimited() {
         var key = fromBob(1, "", 1).key();
         var max = Collections.nCopies(Message.MAX_ATTACHMENTS, TestMessages.invite("join"));
-        var proto = new Message(key, alice, 7, EMPTY, "", List.copyOf(max)).toProto();
+        var proto = new Message(key, "", alice, 7, EMPTY, "", List.copyOf(max)).toProto();
         assertEquals(max, Message.fromProto(proto, "").attachments());
         var tooMany = proto.toBuilder().addAttachments(proto.getAttachments(0)).build();
         assertThrows(IllegalArgumentException.class, () -> Message.fromProto(tooMany, ""));
@@ -556,7 +556,7 @@ public class MessagesTest {
         var valid = fromBob(1, "text", 1);
         var other = SignedMessage.create(bobKey, 2, ProfileId.fromPublicKey(PrivKey.generate(KeyType.ED25519)
                 .publicKey()), 1, "text");
-        var file = new Message(fromBob(3, "", 1).key(), alice, 1, EMPTY, "",
+        var file = new Message(fromBob(3, "", 1).key(), "", alice, 1, EMPTY, "",
                 List.of(new FileAttachment("a", "", DataPart.of(new byte[5]), 2)));
         device.modify(() -> {
             var partial = unit().messages.partialMessages;
@@ -570,7 +570,7 @@ public class MessagesTest {
                     () -> unit().messages.receive(key, MessageStore.receiveOperation(object, 1))));
         }
         FullGuid draft = device.drafts.create(alice, bob, "draft");
-        var message = new Message(new MessageKey(alice, draft), bob, 1, EMPTY, "", List.of());
+        var message = new Message(new MessageKey(alice, draft), "", bob, 1, EMPTY, "", List.of());
         assertEquals(new SendResult.Rejected(SendResult.Reason.INVALID), device.modify(() -> unit().messages.send(draft,
                 new MessageKey(alice, draft), MessageStore.sendOperation(message.toProto(), List.of()))));
         assertEquals(List.of(), inboxTexts());

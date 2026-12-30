@@ -1,5 +1,7 @@
 package io.github.ruediste.p2psync.ui
 
+import android.content.ComponentName
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +19,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -34,9 +38,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.github.ruediste.p2psync.contact.Contact
+import com.github.ruediste.p2psync.contact.ContactCode
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.profile.AccessKeyQrCode
 import com.github.ruediste.p2psync.proto.Contact.ContactProto
+import com.github.ruediste.p2psync.util.QrCodes
 import io.github.ruediste.p2psync.R
 import java.util.HexFormat
 
@@ -64,11 +71,74 @@ fun ContactsScreen(padding: PaddingValues, navigation: NavController) {
                     HorizontalDivider()
                 }
             }
-            ExtendedFloatingActionButton(onClick = { navigation.navigate("contact") },
+            ExtendedFloatingActionButton(onClick = { navigation.navigate("addContact") },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 // the text is not read by a screen reader
-                icon = { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.new_contact)) },
-                text = { Text(stringResource(R.string.new_contact)) })
+                icon = { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_contact)) },
+                text = { Text(stringResource(R.string.add_contact)) })
+        }
+    }
+}
+
+/** Shows the own contact code, and asks for the one of the contact. */
+@Composable
+fun AddContactScreen(navigation: NavController) {
+    val ui = LocalUi.current
+    val context = LocalContext.current
+    val own by deviceValue<ContactCode?>(initial = null) {
+        val current = currentProfile()
+        device.localProfiles().find { it.id() == current }?.let { ContactCode.of(it.config()) }
+    }
+    var text by rememberSaveable { mutableStateOf("") }
+
+    /** Returns why the code cannot be used, or `null` if the contact is being added. */
+    fun add(content: String): Int? {
+        if (AccessKeyQrCode.isAccessKey(content))
+            return R.string.code_is_access_key
+        val code = ContactCode.find(content).orElse(null) ?: return R.string.not_a_contact_code
+        if (code.profileId() == own?.profileId())
+            return R.string.own_contact_code
+        val profile = ui.currentProfile() ?: return R.string.save_failed
+        var added: Contact? = null
+        ui.run(R.string.save_failed, {
+            navigation.popBackStack()
+            navigation.navigate("contact?id=${added!!.id().hex()}")
+        }) { added = ui.modify(profile) { it.contacts.add(code) } }
+        return null
+    }
+
+    val scan = qrCodeScanner(R.string.scan_contact_help) { add(it) }
+    DetailScreen(stringResource(R.string.add_contact), { navigation.popBackStack() }) { padding ->
+        ScrollColumn(padding) {
+            Section(stringResource(R.string.contact_code_of_other)) {
+                Button(onClick = scan) { Text(stringResource(R.string.scan_code)) }
+                Muted(stringResource(R.string.paste_contact_code))
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().testTag("contactCode"),
+                    label = { Text(stringResource(R.string.contact_code)) }, maxLines = 4)
+                OutlinedButton(onClick = { add(text)?.let { ui.message(ui.text(it)) } }, enabled = text.isNotBlank()) {
+                    Text(stringResource(R.string.add))
+                }
+            }
+            Section(stringResource(R.string.own_contact_code_title)) {
+                Muted(stringResource(R.string.own_contact_code_text))
+                own?.let { code ->
+                    val image = remember(code) { QrCodes.create(code.text()) }
+                    QrCode(image, stringResource(R.string.own_contact_code_title),
+                        Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally))
+                    Text(code.name(), Modifier.align(Alignment.CenterHorizontally))
+                    OutlinedButton(onClick = {
+                        val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, ui.text(R.string.contact_code_message, code.text()))
+                        // this app is not of any use here
+                        context.startActivity(Intent.createChooser(intent, null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+                            arrayOf(ComponentName(context, MainActivity::class.java))))
+                    }) { Text(stringResource(R.string.send_contact_code)) }
+                }
+            }
+            TextButton(onClick = {
+                navigation.popBackStack()
+                navigation.navigate("contact")
+            }) { Text(stringResource(R.string.enter_by_hand)) }
         }
     }
 }
@@ -178,7 +248,7 @@ fun ContactScreen(id: FullGuid?, navigation: NavController) {
 
 /** @throws IllegalArgumentException with a text for the user */
 fun parseProfileId(ui: Ui, text: String): ProfileId = try {
-    ProfileId.fromBytes(HexFormat.of().parseHex(text.trim()))
+    ContactCode.find(text).map { it.profileId() }.orElse(null) ?: ProfileId.fromBytes(HexFormat.of().parseHex(text.trim()))
 } catch (e: IllegalArgumentException) {
     throw IllegalArgumentException(ui.text(R.string.invalid_profile_id, 2 * ProfileId.LENGTH))
 }

@@ -1,6 +1,10 @@
 package io.github.ruediste.p2psync.ui
 
+import android.Manifest
 import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -30,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +56,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.profile.AccessKeyQrCode
+import com.github.ruediste.p2psync.util.QrCodes
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.R
 import kotlinx.coroutines.Dispatchers
@@ -79,7 +85,7 @@ fun AccessKeyDialog(profile: ProfileId, name: String, onDismiss: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, title = { Text(name) },
         text = {
             Column {
-                QrCode(shown, Modifier.fillMaxWidth())
+                QrCode(shown, stringResource(R.string.show_code), Modifier.fillMaxWidth())
                 Muted(stringResource(R.string.show_code_help), Modifier.padding(top = 12.dp))
             }
         },
@@ -89,9 +95,8 @@ fun AccessKeyDialog(profile: ProfileId, name: String, onDismiss: () -> Unit) {
 
 /** Always black on white, as not all apps can scan inverted codes. */
 @Composable
-fun QrCode(code: Array<BooleanArray>, modifier: Modifier) {
-    val description = stringResource(R.string.show_code)
-    Canvas(modifier.aspectRatio(1f).background(Color.White).testTag("accessKeyCode")
+fun QrCode(code: Array<BooleanArray>, description: String, modifier: Modifier) {
+    Canvas(modifier.aspectRatio(1f).background(Color.White).testTag("qrCode")
         .semantics { contentDescription = description }) {
         // whole pixels, so all modules have the same size
         val scale = floor(size.minDimension / code.size).coerceAtLeast(1f)
@@ -105,6 +110,23 @@ fun QrCode(code: Array<BooleanArray>, modifier: Modifier) {
     }
 }
 
+/**
+ * Asks for the permission to use the camera, and opens the [ScanDialog].
+ *
+ * @return starts scanning
+ */
+@Composable
+fun qrCodeScanner(@StringRes help: Int, onContent: (String) -> Int?): () -> Unit {
+    val ui = LocalUi.current
+    var scanning by rememberSaveable { mutableStateOf(false) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scanning = true else ui.message(ui.text(R.string.scan_not_permitted))
+    }
+    if (scanning)
+        ScanDialog(help, { scanning = false }) { content -> onContent(content).also { if (it == null) scanning = false } }
+    return { camera.launch(Manifest.permission.CAMERA) }
+}
+
 /** Searches the code in the images of the camera. Calls [onContent] on a background thread. */
 class QrCodeAnalyzer(private val onContent: (String) -> Unit) : ImageAnalysis.Analyzer {
     override fun analyze(image: ImageProxy) = image.use {
@@ -114,32 +136,26 @@ class QrCodeAnalyzer(private val onContent: (String) -> Unit) : ImageAnalysis.An
         plane.buffer.get(data)
         // the last row can be shorter than the others
         val complete = data.copyOf(plane.rowStride * it.height)
-        AccessKeyQrCode.scan(complete, plane.rowStride, it.width, it.height).ifPresent(onContent)
+        QrCodes.scan(complete, plane.rowStride, it.width, it.height).ifPresent(onContent)
     }
 }
 
 /**
- * Scans the QR code of a profile with the camera. The permission has to be granted already.
+ * Scans a QR code with the camera. The permission has to be granted already.
  *
- * @param onScanned called once, with the exported profile
+ * @param help      what to scan
+ * @param onContent called for each code. Returns why it is not the expected one, or `null` if it was accepted
  */
 @Composable
-fun ScanProfileDialog(onDismiss: () -> Unit, onScanned: (ByteArray) -> Unit) {
-    var otherCode by remember { mutableStateOf(false) }
+fun ScanDialog(@StringRes help: Int, onDismiss: () -> Unit, onContent: (String) -> Int?) {
+    var refused by remember { mutableStateOf<Int?>(null) }
     var failed by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box {
-                Camera({ content ->
-                    val exported = AccessKeyQrCode.parse(content)
-                    if (exported.isPresent) onScanned(exported.get()) else otherCode = true
-                }, { failed = true })
+                Camera({ refused = onContent(it) }, { failed = true })
                 Surface(Modifier.align(Alignment.TopCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)) {
-                    Text(stringResource(when {
-                        failed -> R.string.scan_failed
-                        otherCode -> R.string.scan_other_code
-                        else -> R.string.scan_help
-                    }), Modifier.padding(16.dp))
+                    Text(stringResource(if (failed) R.string.scan_failed else refused ?: help), Modifier.padding(16.dp))
                 }
                 Button(onClick = onDismiss, Modifier.align(Alignment.BottomCenter).padding(32.dp)) {
                     Text(stringResource(R.string.cancel))

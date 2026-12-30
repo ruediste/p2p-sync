@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.DesktopApp;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
@@ -132,6 +134,7 @@ public class ContactsUiIT {
      */
     @Test
     void changesAppearWhileAdding() {
+        ui.click("addContact");
         ui.click("newContact");
         ui.type("contactFirstName", "Dave");
         create("Carol");
@@ -140,5 +143,34 @@ public class ContactsUiIT {
         ui.click("saveContact");
         ui.waitForText("contactList", "Dave");
         assertEquals(List.of("Dave"), ui.texts("contactHeading"));
+    }
+
+    /**
+     * Pastes texts into the form for adding a contact: an incomplete code, the access key
+     * of a profile, the own code and finally a message with the code of Carol. Verifies
+     * that the first three are refused with an explanation, and that Carol is added with
+     * her name.
+     */
+    @Test
+    void contactIsAddedByCode() {
+        var carol = DeviceProfileConfigs.generate("Carol");
+        String code = ContactCode.of(carol).text();
+        ui.click("addContact");
+        assertEquals(List.of("Alice"), ui.texts("ownContactName"));
+        assertEquals(1, ui.query("ownContactCode").size());
+        String own = ContactCode.of(device.profileConfigurations().getFirst()).text();
+        for (var refused : Map.of(code.substring(0, code.length() - 3), "complete contact code",
+                "p2psync-access-key:abc", "This is an access key", own, "your own").entrySet()) {
+            ui.type("contactCode", refused.getKey());
+            ui.click("addContactCode");
+            ui.waitForDialog(refused.getValue());
+            ui.clickText("OK");
+        }
+        ui.type("contactCode", "Hi Alice, this is me: " + code + "\nCarol");
+        ui.click("addContactCode");
+        ui.waitForText("contactHeading", "Carol");
+        var contact = device.read(() -> device.profileSyncUnit(alice).contacts
+                .find(DeviceProfileConfigs.profileId(carol)));
+        assertEquals("Carol", contact.displayName());
     }
 }

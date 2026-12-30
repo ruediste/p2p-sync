@@ -32,8 +32,7 @@ public record SignedMessage(MessageProto object, List<byte[]> parts) {
         }
         var object = new Message(
                 new MessageKey(ProfileId.fromPublicKey(sender.publicKey()), new FullGuid(participantId, counter)),
-                recipient,
-                sentAt, DataPart.of(parts.get(0)), "", attachments).toProto();
+                "Sender", recipient, sentAt, DataPart.of(parts.get(0)), "", attachments).toProto();
         return new SignedMessage(MessageSignatures.sign(object, sender), parts);
     }
 

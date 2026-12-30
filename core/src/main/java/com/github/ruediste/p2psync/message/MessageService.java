@@ -17,6 +17,7 @@ import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.SendResult.Reason;
 import com.github.ruediste.p2psync.message.SendResult.Rejected;
+import com.github.ruediste.p2psync.profile.ProfileNames;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
@@ -107,7 +108,7 @@ public final class MessageService {
             return new Rejected(Reason.NO_RECIPIENT);
         if (draft.attachments().size() > Message.MAX_ATTACHMENTS)
             return new Rejected(Reason.TOO_MANY_ATTACHMENTS);
-        MessageProto object = new Message(new MessageKey(sender, draftId), draft.recipient(),
+        MessageProto object = new Message(new MessageKey(sender, draftId), senderName(sender), draft.recipient(),
                 System.currentTimeMillis(), draft.text(), "",
                 draft.attachments().stream().map(DraftAttachment::content).toList()).toProto();
         if (Message.isTooLarge(object))
@@ -122,6 +123,12 @@ public final class MessageService {
                 draft.attachments().stream().filter(attachment -> attachment.content() instanceof FileAttachment)
                         .map(DraftAttachment::id).toList());
         return device.modify(() -> device.profileSyncUnit(sender).messages.send(draftId, partial, operation));
+    }
+
+    /** The name of the profile, which the recipient sees. */
+    private String senderName(ProfileId sender) {
+        return device.localProfiles().stream().filter(profile -> profile.id().equals(sender)).findFirst()
+                .map(profile -> ProfileNames.clean(profile.config().getProfileName())).orElse("");
     }
 
     private boolean isTextBlank(ProfileId sender, MessageKey partial, long length) {

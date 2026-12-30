@@ -1,6 +1,5 @@
 package io.github.ruediste.p2psync.ui
 
-import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -38,7 +37,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.github.ruediste.p2psync.folder.ProfileRemoval
 import com.github.ruediste.p2psync.identity.FullGuid
+import com.github.ruediste.p2psync.contact.ContactCode
 import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.profile.AccessKeyQrCode
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto
@@ -80,9 +81,15 @@ private fun AddProfile(first: Boolean) {
                 ui.app.settings.currentProfile = profile
             }
     }
-    var scanning by rememberSaveable { mutableStateOf(false) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) scanning = true else ui.message(ui.text(R.string.scan_not_permitted))
+    val scan = qrCodeScanner(R.string.scan_help) { content ->
+        val exported = AccessKeyQrCode.parse(content)
+        if (exported.isPresent)
+            ui.run(R.string.import_failed, { ui.message(ui.text(R.string.profile_imported)); added() }) {
+                ui.app.settings.currentProfile = ui.device.importAccessKey(exported.get())
+            }
+        if (exported.isPresent) null
+        else if (ContactCode.find(content).isPresent) R.string.scan_is_contact_code
+        else R.string.scan_other_code
     }
     Section(stringResource(R.string.create_profile)) {
         Muted(stringResource(R.string.create_profile_text))
@@ -99,17 +106,10 @@ private fun AddProfile(first: Boolean) {
         Muted(stringResource(R.string.import_profile_text))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (ui.app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
-                Button(onClick = { camera.launch(Manifest.permission.CAMERA) }) { Text(stringResource(R.string.scan_code)) }
+                Button(onClick = scan) { Text(stringResource(R.string.scan_code)) }
             OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.import_key)) }
         }
     }
-    if (scanning)
-        ScanProfileDialog({ scanning = false }) { exported ->
-            scanning = false
-            ui.run(R.string.import_failed, { ui.message(ui.text(R.string.profile_imported)); added() }) {
-                ui.app.settings.currentProfile = ui.device.importAccessKey(exported)
-            }
-        }
 }
 
 private const val MAX_KEY_FILE_BYTES = 1024 * 1024

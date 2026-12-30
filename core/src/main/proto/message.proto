@@ -16,16 +16,17 @@ message MessageProto {
   int64                           sentAtMillis = 4; // informational, wall clock of the sender
   repeated MessageAttachmentProto attachments  = 5;
   DataPartProto                   text         = 6;
+  string                          senderName   = 7; // chosen by the sender, can be empty
 
   // The following fields are not signed
 
-  ProfilePublicKeyProto senderPublicKey = 7;
+  ProfilePublicKeyProto senderPublicKey = 8;
   // over "p2p-sync:message:v1:" || SHA-256(object without the fields below)
-  SignatureProto signature = 8;
+  SignatureProto signature = 9;
   // only for sent messages, absent for messages to oneself
-  optional SignedMessageReceiptProto receipt = 9;
+  optional SignedMessageReceiptProto receipt = 10;
   // only in the inbox
-  optional int64 receivedAtMillis = 10;
+  optional int64 receivedAtMillis = 11;
 }
 
 message MessageAttachmentProto {

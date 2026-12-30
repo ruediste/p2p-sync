@@ -9,6 +9,8 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
+import com.github.ruediste.p2psync.util.QrCodes;
+
 /**
  * Tests transferring an exported profile by a QR code, using a simulated camera.
  */
@@ -30,7 +32,7 @@ class AccessKeyQrCodeTest {
                 image[row * stride + column] = (byte) (code[y / scale][x / scale] ? 30 : 230);
             }
         }
-        return AccessKeyQrCode.scan(image, stride, size, size);
+        return QrCodes.scan(image, stride, size, size);
     }
 
     /**
@@ -57,7 +59,7 @@ class AccessKeyQrCodeTest {
      */
     @Test
     void otherContentIsRefused() {
-        assertEquals(Optional.empty(), AccessKeyQrCode.scan(new byte[200 * 200], 200, 200, 200));
+        assertEquals(Optional.empty(), QrCodes.scan(new byte[200 * 200], 200, 200, 200));
         assertEquals(Optional.empty(), AccessKeyQrCode.parse("https://example.com"));
         assertEquals(Optional.empty(), AccessKeyQrCode.parse("p2psync-access-key:%%%"));
         byte[] tooLong = DeviceProfileConfigs.serialize(DeviceProfileConfigs.generate("x".repeat(1000)));

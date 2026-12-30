@@ -33,6 +33,7 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.AccessKeyQrCode;
+import com.github.ruediste.p2psync.util.QrCodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
@@ -162,7 +163,7 @@ public class ProfileDevicesUiIT {
             graphics.dispose();
             luminance.set(((DataBufferByte) image.getRaster().getDataBuffer()).getData());
         });
-        String content = AccessKeyQrCode.scan(luminance.get(), size.width, size.width, size.height).orElseThrow();
+        String content = QrCodes.scan(luminance.get(), size.width, size.width, size.height).orElseThrow();
         assertArrayEquals(device.exportAccessKey(alice), AccessKeyQrCode.parse(content).orElseThrow());
         ui.clickText("OK");
     }

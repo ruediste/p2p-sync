@@ -28,6 +28,7 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.Participant;
+import com.github.ruediste.p2psync.ui.QrCodeComponent;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
@@ -296,7 +297,7 @@ public final class ProfileActions {
                 "Show QR code", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION)
             return;
         try {
-            var code = new QrCodeComponent(AccessKeyQrCode.create(device.exportAccessKey(profileId)));
+            var code = new QrCodeComponent(AccessKeyQrCode.create(device.exportAccessKey(profileId)), 360);
             code.setName("accessKeyQrCode");
             JOptionPane.showMessageDialog(frame.get(),
                     new Object[] { "In the P2P Sync app on the phone, select \"Scan QR code\".", code },

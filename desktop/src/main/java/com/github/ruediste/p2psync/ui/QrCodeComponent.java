@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.profile;
+package com.github.ruediste.p2psync.ui;
 
 import java.awt.Color;
 import java.awt.Dimension;
@@ -7,17 +7,18 @@ import java.awt.Graphics;
 import javax.swing.JComponent;
 
 /** Paints a QR code as large as possible, in black on white. */
-final class QrCodeComponent extends JComponent {
+public final class QrCodeComponent extends JComponent {
     private static final long serialVersionUID = 1L;
-    private static final int PREFERRED_SIZE = 360;
 
     private final boolean[][] code;
 
-    QrCodeComponent(boolean[][] code) {
+    /** @param preferredSize the approximate width and height */
+    public QrCodeComponent(boolean[][] code, int preferredSize) {
         this.code = code;
         // whole pixels, so all modules have the same size
-        int size = Math.max(3, PREFERRED_SIZE / code.length) * code.length;
+        int size = Math.max(3, preferredSize / code.length) * code.length;
         setPreferredSize(new Dimension(size, size));
+        setMaximumSize(getPreferredSize());
     }
 
     @Override
