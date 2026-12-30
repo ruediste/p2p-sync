@@ -68,6 +68,11 @@ Many components have a name for convenient selectors, for example:
 | `newMessage`, `recipients`                       | choosing a person for a new message |
 | `messageText`, `messageStatus`                   | each message of the conversation    |
 | `composeText`, `sendMessage`                     | form for writing a message          |
+| `statusHint`, `statusAction`                     | what the user should know or do     |
+| `devicesSummary`, `myDevice-0`                   | "My devices"                        |
+| `devicesDetails`                                 | opens the details of the profiles   |
+| `addDevice`, `waitingDevice-0`, `shownPin`       | adding another device               |
+| `setup-useExisting`, `pin`, `enterPin`           | using the profile of another device |
 
 `GET /state` is a compact summary: title and size of the application window, the
 text of the status bar, and the open dialogs.

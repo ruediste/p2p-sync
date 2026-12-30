@@ -226,9 +226,9 @@ For the page _App content_ of the Play Console. Check that they are still correc
 - **Deleting data:** the app does not let users create an account. Accounts which are [created and used offline](https://support.google.com/googleplay/android-developer/answer/13327111) do not count. If an address is asked for nevertheless, use `https://ruediste.github.io/p2p-sync/delete`.
 - **Child safety:** the [standards](https://support.google.com/googleplay/android-developer/answer/14747720) apply to the categories _Social_ and _Dating_, and to anonymous and random chats. Choose the category _Communication_.
 - **Foreground service** (see the [open question](#before-the-first-release) about its type):
-  - _What it does:_ synchronizes messages, contacts and files with the other devices of the user in the local network, at times chosen by the user on the page _Sync_. It takes about 90 seconds and shows a notification.
+  - _What it does:_ synchronizes messages, contacts and files with the other devices of the user in the local network, at times chosen by the user on the page _Access and permissions_. It takes about 90 seconds and shows a notification.
   - _If it is deferred or interrupted:_ there is no server storing the data. Devices only receive it if they are connected at the same time, so messages would arrive much later or not at all.
-  - _Video:_ required. Show how the interval is chosen on the page _Sync_, and the notification and the received message on a second phone.
+  - _Video:_ required. Show how the interval is chosen on the page _Access and permissions_, and the notification and the received message on a second phone.
 - **Exact alarms:** the app uses `SCHEDULE_EXACT_ALARM`, which the user has to allow, and not the restricted `USE_EXACT_ALARM`. If asked: the devices only find each other if they connect at the same time.
 - **Camera:** scans the QR code of the profile shown on another device. Images are neither stored nor sent.
 

@@ -17,7 +17,7 @@ The steps are repeated until the key tasks can be completed without help.
 | 1. Define users and tasks | [Users and Key Tasks](users-and-tasks.md)                            | done               |
 | 2. Expert review          | [Review](review-2026-12.md) of the running apps, following the tasks | done, with limits  |
 | 3. Concept                | [Terms, navigation and sketches](concept.md)                         | main points decided |
-| 4. Fix                    | the critical problems, then the main flows                           | open               |
+| 4. Fix                    | the critical problems, then the main flows                           | done               |
 | 5. Usability test         | observations of about five people outside of the project             | open               |
 | 6. Fix and test again     | the severe problems are fixed, and tested with other people          | open               |
 | 7. Small beta             | feedback from everyday use, on real phones                           | open               |

@@ -75,8 +75,8 @@ public final class ContactsPage extends Page {
     private final JLabel emptyList = Theme.muted("No contacts yet.");
     private final JButton newContact = Theme.primaryButton("Add contact");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
-    private final JLabel unavailable = Theme.muted("<html><div>The contacts of this profile are not available on "
-            + "this device yet. They are downloaded once another device hosting the profile is running and can be "
+    private final JLabel unavailable = Theme.muted("<html><div>Your contacts are not available on "
+            + "this device yet. They are downloaded once another one of your devices is running and can be "
             + "reached, and appear when this has been completed.</div></html>");
 
     private final CardLayout detailLayout = new CardLayout();

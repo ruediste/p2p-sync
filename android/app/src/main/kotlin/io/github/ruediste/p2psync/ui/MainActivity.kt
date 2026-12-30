@@ -144,8 +144,7 @@ private val TABS = listOf(
     Tab("messages", R.string.messages, R.drawable.ic_mail),
     Tab("contacts", R.string.contacts, R.drawable.ic_contacts),
     Tab("folders", R.string.folders, R.drawable.ic_folder),
-    Tab("profiles", R.string.profiles, R.drawable.ic_person),
-    Tab("sync", R.string.sync, R.drawable.ic_sync),
+    Tab("devices", R.string.my_devices, R.drawable.ic_devices),
 )
 
 @Composable
@@ -186,8 +185,17 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         composable("messages") { TabScreen(navigation) { MessagesScreen(it, navigation) } }
         composable("contacts") { TabScreen(navigation) { ContactsScreen(it, navigation) } }
         composable("folders") { TabScreen(navigation) { SharedFoldersScreen(it, navigation) } }
-        composable("profiles") { TabScreen(navigation) { ProfilesScreen(it) } }
-        composable("sync") { TabScreen(navigation) { SyncScreen(it) } }
+        composable("devices") { TabScreen(navigation) { DevicesScreen(it, navigation) } }
+        composable("addDevice") { AddDeviceScreen(back) }
+        composable("useExisting") {
+            UseExistingScreen(back) { navigation.popBackStack("messages", inclusive = false) }
+        }
+        composable("settings") {
+            DetailScreen(stringResource(R.string.settings), back) { padding -> SettingsScreen(padding) }
+        }
+        composable("profiles") {
+            DetailScreen(stringResource(R.string.details), back) { ProfilesScreen(it) { navigation.navigate("useExisting") } }
+        }
         composable("conversation/{person}") {
             ConversationScreen(ProfileId.fromBytes(HexFormat.of().parseHex(it.arguments!!.getString("person"))), navigation)
         }
@@ -217,22 +225,28 @@ private fun TabScreen(navigation: NavHostController, content: @Composable (andro
         val unit = currentProfile()?.let { device.findProfileSyncUnit(it) }
         if (unit == null) 0 else read(unit.owner) { it.messages.unreadCount() }
     }
-    // there is not enough space for five labels with a large font
+    val open: (String) -> Unit = { route ->
+        navigation.navigate(route) {
+            popUpTo("messages") { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+    // there is not enough space for the labels with a large font
     val labelSize = (12 / LocalDensity.current.fontScale.coerceAtLeast(1f)).sp
+    val route = entry?.destination?.route
     Scaffold(
+        topBar = {
+            if (route != "devices")
+                StatusLine(route) { if (it == "devices") open(it) else navigation.navigate(it) }
+        },
         snackbarHost = { SnackbarHost(LocalUi.current.snackbars) },
         bottomBar = {
             NavigationBar {
                 for (tab in TABS)
                     NavigationBarItem(
-                        selected = entry?.destination?.route == tab.route,
-                        onClick = {
-                            navigation.navigate(tab.route) {
-                                popUpTo("messages") { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        selected = route == tab.route,
+                        onClick = { open(tab.route) },
                         icon = {
                             BadgedBox(badge = {
                                 if (tab.route == "messages" && unread > 0) Badge { Text("$unread") }

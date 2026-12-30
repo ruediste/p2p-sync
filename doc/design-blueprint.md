@@ -16,6 +16,9 @@ them. Each slice has its own package:
 - `folder`: shared folders with their files and members, and the file system providing access to
   them. `SharedFolderSyncUnit` contains the data of a folder
 - `device`: the device itself and its network connections
+- `adddevice`: transferring the access key of a profile to another device, see
+  [Adding a Device](add-device.md)
+- `status`: whether the data of a profile is safe and up to date on the devices of the user
 
 The package `sync` is the common basis of the sync units, `fuse` connects a file system written in
 Java to the operating system, and `ui` contains the frame of the

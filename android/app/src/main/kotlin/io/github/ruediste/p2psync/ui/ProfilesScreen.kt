@@ -3,8 +3,8 @@ package io.github.ruediste.p2psync.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -37,9 +37,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.github.ruediste.p2psync.folder.ProfileRemoval
 import com.github.ruediste.p2psync.identity.FullGuid
-import com.github.ruediste.p2psync.contact.ContactCode
 import com.github.ruediste.p2psync.identity.ProfileId
-import com.github.ruediste.p2psync.profile.AccessKeyQrCode
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto
@@ -55,69 +53,51 @@ import java.io.IOException
 @Composable
 fun SetupScreen() {
     val ui = LocalUi.current
+    // explained by the welcome text
+    val requestPermissions = permissionRequest()
+    var useExisting by rememberSaveable { mutableStateOf(false) }
+    if (useExisting) {
+        BackHandler { useExisting = false }
+        UseExistingScreen({ useExisting = false }, {})
+        return
+    }
     Scaffold(snackbarHost = { SnackbarHost(ui.snackbars) }) { padding ->
         ScrollColumn(padding) {
-            Text(stringResource(R.string.welcome), style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.welcome), style = MaterialTheme.typography.headlineMedium)
             Text(stringResource(R.string.welcome_text))
-            AddProfile(first = true)
+            AddProfile(requestPermissions) {
+                // the other device cannot be found otherwise
+                requestPermissions()
+                useExisting = true
+            }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddProfile(first: Boolean) {
+private fun AddProfile(onCreated: () -> Unit, onUseExisting: () -> Unit) {
     val ui = LocalUi.current
-    // explained by the welcome text
-    val requestPermissions = permissionRequest()
-    val added = { if (first) requestPermissions() }
     var name by rememberSaveable { mutableStateOf("") }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null)
-            ui.run(R.string.import_failed, added) {
-                val data = ui.app.contentResolver.openInputStream(uri)?.use { it.readNBytes(MAX_KEY_FILE_BYTES) }
-                    ?: throw IOException(ui.text(R.string.file_unavailable))
-                val profile = ui.device.importAccessKey(data)
-                ui.app.settings.currentProfile = profile
-            }
-    }
-    val scan = qrCodeScanner(R.string.scan_help) { content ->
-        val exported = AccessKeyQrCode.parse(content)
-        if (exported.isPresent)
-            ui.run(R.string.import_failed, { ui.message(ui.text(R.string.profile_imported)); added() }) {
-                ui.app.settings.currentProfile = ui.device.importAccessKey(exported.get())
-            }
-        if (exported.isPresent) null
-        else if (ContactCode.find(content).isPresent) R.string.scan_is_contact_code
-        else R.string.scan_other_code
-    }
-    Section(stringResource(R.string.create_profile)) {
+    Section(stringResource(R.string.new_profile)) {
         Muted(stringResource(R.string.create_profile_text))
         OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().testTag("profileName"),
-            label = { Text(stringResource(R.string.name)) }, singleLine = true)
+            label = { Text(stringResource(R.string.your_name)) }, singleLine = true)
         Button(enabled = name.isNotBlank(), onClick = {
             val trimmed = name.trim()
-            ui.run(R.string.create_profile_failed, { name = ""; added() }) {
+            ui.run(R.string.create_profile_failed, { name = ""; onCreated() }) {
                 ui.app.settings.currentProfile = ui.device.createProfile(trimmed)
             }
         }) { Text(stringResource(R.string.create_profile)) }
     }
     Section(stringResource(R.string.import_profile)) {
-        Muted(stringResource(R.string.import_profile_text))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (ui.app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
-                Button(onClick = scan) { Text(stringResource(R.string.scan_code)) }
-            OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.import_key)) }
-        }
+        Muted(stringResource(R.string.use_existing_text))
+        OutlinedButton(onClick = onUseExisting) { Text(stringResource(R.string.import_profile)) }
     }
 }
 
-private const val MAX_KEY_FILE_BYTES = 1024 * 1024
-
-@OptIn(ExperimentalLayoutApi::class)
+/** The technical details of the profiles, and further profiles. */
 @Composable
-fun ProfilesScreen(padding: PaddingValues) {
-    val ui = LocalUi.current
+fun ProfilesScreen(padding: PaddingValues, onUseExisting: () -> Unit) {
     val profiles by deviceValue(initial = emptyList<DeviceProfileConfigurationProto>()) { device.profileConfigurations() }
     val current by deviceValue<ProfileId?>(initial = null) { currentProfile() }
     ScrollColumn(padding) {
@@ -125,7 +105,9 @@ fun ProfilesScreen(padding: PaddingValues) {
             val id = remember(config) { DeviceProfileConfigs.profileId(config) }
             Profile(id, config, id == current)
         }
-        AddProfile(first = false)
+        Text(stringResource(R.string.other_profiles), style = MaterialTheme.typography.titleMedium)
+        Muted(stringResource(R.string.other_profiles_text))
+        AddProfile({}, onUseExisting)
     }
 }
 
@@ -135,13 +117,7 @@ private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, curr
     val ui = LocalUi.current
     val name = displayName(ui, config)
     var dialog by rememberSaveable { mutableStateOf("") }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
-        if (uri != null)
-            ui.run(R.string.export_failed, { ui.message(ui.text(R.string.exported)) }) {
-                (ui.app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(ui.text(R.string.file_unavailable)))
-                    .use { it.write(ui.device.exportAccessKey(id)) }
-            }
-    }
+    val export = accessKeyExport(id, name)
     Section(name) {
         if (current)
             Text(stringResource(R.string.current_profile), color = MaterialTheme.colorScheme.primary)
@@ -157,7 +133,7 @@ private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, curr
                     .setPrimaryClip(ClipData.newPlainText(ui.text(R.string.profile_id), id.hex()))
             }) { Text(stringResource(R.string.copy_id)) }
             OutlinedButton(onClick = { dialog = "rename" }) { Text(stringResource(R.string.rename)) }
-            OutlinedButton(onClick = { dialog = "export" }) { Text(stringResource(R.string.export_key)) }
+            OutlinedButton(onClick = export) { Text(stringResource(R.string.export_key)) }
             OutlinedButton(onClick = { dialog = "remove" }) { Text(stringResource(R.string.remove)) }
         }
     }
@@ -166,19 +142,37 @@ private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, curr
         "rename" -> NameDialog(stringResource(R.string.rename), config.profileName, close) {
             ui.run(R.string.rename_failed) { ui.device.setProfileName(id, it) }
         }
+        "remove" -> RemoveProfileDialog(id, name, close)
+    }
+}
+
+/** Shows or saves the access key after a warning. Returns the function to start. */
+@Composable
+fun accessKeyExport(id: ProfileId, name: String): () -> Unit {
+    val ui = LocalUi.current
+    var dialog by rememberSaveable { mutableStateOf("") }
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+        if (uri != null)
+            ui.run(R.string.export_failed, { ui.message(ui.text(R.string.exported)) }) {
+                (ui.app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(ui.text(R.string.file_unavailable)))
+                    .use { it.write(ui.device.exportAccessKey(id)) }
+            }
+    }
+    val close = { dialog = "" }
+    when (dialog) {
         "export" -> AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.export_key)) },
             text = { Text(stringResource(R.string.export_warning)) },
             confirmButton = {
                 TextButton(onClick = { dialog = "code" }) { Text(stringResource(R.string.show_code)) }
                 TextButton(onClick = {
                     close()
-                    export.launch(name.replace(Regex("[^\\p{L}\\p{N}._-]+"), "_") + ".p2pkey")
+                    file.launch(name.replace(Regex("[^\\p{L}\\p{N}._-]+"), "_") + ".p2pkey")
                 }) { Text(stringResource(R.string.save_file)) }
             },
             dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } })
         "code" -> AccessKeyDialog(id, name, close)
-        "remove" -> RemoveProfileDialog(id, name, close)
     }
+    return { dialog = "export" }
 }
 
 private class Removal(val profile: ProfileRemoval, val reachable: Boolean)

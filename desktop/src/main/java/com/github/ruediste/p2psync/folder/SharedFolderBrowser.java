@@ -108,7 +108,7 @@ final class SharedFolderBrowser extends JPanel {
                 button(Theme.secondaryButton("Save a copy\u2026"), "saveCopy", this::saveCopy))));
         top.add(Box.createVerticalStrut(8));
         top.add(left(ProfileActions.row(
-                changing(button(Theme.secondaryButton("New directory\u2026"), "newDirectory", this::createDirectory)),
+                changing(button(Theme.secondaryButton("New folder\u2026"), "newDirectory", this::createDirectory)),
                 changing(button(Theme.secondaryButton("Rename\u2026"), "renameFile", this::rename)),
                 changing(button(Theme.dangerButton("Delete\u2026"), "deleteFile", this::delete)))));
         add(top, BorderLayout.NORTH);
@@ -223,7 +223,7 @@ final class SharedFolderBrowser extends JPanel {
     /** The selected file or directory. Tells the user to select one if needed. */
     private Optional<SharedFolderEntry> selected() {
         if (list.getSelectedValue() == null)
-            actions.status("Select a file or directory first");
+            actions.status("Select a file or folder first");
         return Optional.ofNullable(list.getSelectedValue());
     }
 
@@ -251,9 +251,9 @@ final class SharedFolderBrowser extends JPanel {
     }
 
     private void createDirectory() {
-        String name = askName("New directory", "");
+        String name = askName("New folder", "");
         if (name != null)
-            change("Could not create the directory", files -> files.createDirectory(profile, directory, name));
+            change("Could not create the folder", files -> files.createDirectory(profile, directory, name));
     }
 
     private void rename() {

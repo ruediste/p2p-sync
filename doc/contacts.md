@@ -150,8 +150,8 @@ The operations are exchanged between the devices as described in
 ## Desktop UI
 
 The desktop application has the concept of a **current profile**. It is shown in
-the sidebar above the navigation and is selected on the Profiles page ("Make
-current"). It defaults to the first profile of the device and is not persisted.
+the sidebar above the navigation and is selected in the details of
+"My devices" ("Make current"). It defaults to the first profile of the device and is not persisted.
 
 The Contacts page shows the contact list of the current profile as a
 master-detail view. The list on the left shows the contacts ordered by display

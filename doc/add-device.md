@@ -118,5 +118,7 @@ The classes are in the package `adddevice`.
   and ends the attempt.
 - `NewDeviceAppCtrl` is the state of the new device: whether it is waiting, and the entries of the user.
 - `PinExchange` runs the key exchange for a single entry.
+- `AddDevicePage` and `UseExistingPage` are the pages of the desktop, `AddDeviceScreen.kt` contains the
+  screens of the app. The devices can be found and add others only while these are shown.
 - `AddDeviceProtocol` and `WaitingDeviceProtocol` are the network protocols, `AddDeviceChannel` the
   stream of an attempt.

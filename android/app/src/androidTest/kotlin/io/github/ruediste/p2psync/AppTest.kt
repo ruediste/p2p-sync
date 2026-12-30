@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.github.ruediste.p2psync.adddevice.AddDeviceAppCtrl
 import com.github.ruediste.p2psync.folder.SharedFolderStore
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.Message.FileAttachment
@@ -139,6 +140,24 @@ class AppTest {
         assertEquals("photo.jpg", attachment.name())
         assertEquals("image/jpeg", attachment.mediaType())
         assertEquals(300_000, attachment.size())
+    }
+
+    /**
+     * Opens the form for adding a device from "My devices". Verifies that it is told that the data is
+     * only on this phone, that the search is running while the form is open, and that it ends
+     * afterwards.
+     */
+    @Test
+    fun deviceIsSearchedWhileAdding() {
+        launch()
+        waitForText("My devices")
+        compose.onNodeWithText("My devices").press()
+        waitForText("Your data is only on this phone. It is lost if the phone breaks. Add another device to prevent this.")
+        compose.onNodeWithText("Add a device").press()
+        compose.waitUntil(10_000) { device.addDevice.state() is AddDeviceAppCtrl.Searching }
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Back"), 10_000)
+        compose.onNodeWithContentDescription("Back").press()
+        compose.waitUntil(10_000) { device.addDevice.state() is AddDeviceAppCtrl.Idle }
     }
 
     /** Verifies that the next window is on the common grid, and that it can be switched off. */

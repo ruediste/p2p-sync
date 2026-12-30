@@ -58,11 +58,11 @@ Phones do not have their network running all the time. For two phones to meet, a
 
 At the end, received changes are acknowledged immediately, so the other devices do not have to wait for the next window.
 
-An exact alarm starts the window. The user has to allow exact alarms, and exempt the app from the battery optimization, as Android otherwise blocks the network while the phone is not used. The page _Sync_ shows what is missing, and the last windows. If exact alarms are not allowed, a periodic job is used instead. Another job opens a window while the phone is charging.
+An exact alarm starts the window. The user has to allow exact alarms, and exempt the app from the battery optimization, as Android otherwise blocks the network while the phone is not used. The page _Access and permissions_ shows what is missing, and the last windows. If exact alarms are not allowed, a periodic job is used instead. Another job opens a window while the phone is charging.
 
 ## Using a Profile on Several Devices
 
-A profile is transferred to another device by its access key, as a file or as a QR code. `AccessKeyQrCode` in `core` defines the format of the code: the exported file, encoded as text with the prefix `p2psync-access-key:`.
+A profile is transferred to another device by its access key: over the network after entering a PIN, see [Adding a Device](add-device.md), as a file or as a QR code. `AccessKeyQrCode` in `core` defines the format of the code: the exported file, encoded as text with the prefix `p2psync-access-key:`.
 
 - The desktop and the app show the code. The app hides it from screenshots, and closes it when the app is not visible anymore.
 - Only the app can scan it. The images of the camera are processed on the phone by ZXing, without Google libraries.

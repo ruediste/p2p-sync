@@ -1,6 +1,6 @@
 # Concept
 
-Based on the [review](review-2026-12.md). **Status:** the terms, the navigation, conversations, sending the name and adding a device by PIN are [decided](README.md#decisions). The sketches and texts are drafts. Nothing is implemented yet.
+Based on the [review](review-2026-12.md). **Status:** the terms, the navigation, conversations, sending the name and adding a device by PIN are [decided](README.md#decisions). The sketches and texts are drafts. All of it is implemented, except for the photos. Adding a device is described in [Adding a Device](../add-device.md).
 
 ## Terms
 

@@ -29,7 +29,7 @@
     <string name="unknown_profile">Profile %1$s</string>
     <string name="unnamed_profile">Unnamed profile</string>
     <string name="myself">Myself</string>
-    <string name="data_unavailable">The data of this profile is not available on this phone yet. It appears once another device of the profile has been found and everything is downloaded.</string>
+    <string name="data_unavailable">Your data is not available on this phone yet. It appears once another one of your devices has been found and everything is downloaded.</string>
     <string name="unit_unavailable">The data is not available on this phone anymore</string>
 
     <!-- device -->
@@ -39,15 +39,66 @@
     <string name="restart_explanation">What you did last could not be saved. Everything saved before is still there. Restart the app to continue.</string>
     <string name="restart">Restart</string>
 
+    <!-- my devices -->
+    <string name="my_devices">My devices</string>
+    <string name="settings">Access and permissions</string>
+    <string name="details">Details and other profiles</string>
+    <string name="devices_unavailable">Your data is not available on this phone yet. It is downloaded once another one of your devices is running and can be reached. If there is no other device with your profile anymore, it is lost.</string>
+    <plurals name="devices_safe">
+        <item quantity="one">✓ Your data is on %1$d device</item>
+        <item quantity="other">✓ Your data is on %1$d devices</item>
+    </plurals>
+    <string name="devices_single">Your data is only on this phone. It is lost if the phone breaks. Add another device to prevent this.</string>
+    <string name="devices_receiving">Your data is only on this phone. Keep your other device on, so it can receive the data.</string>
+    <string name="device_local">This phone</string>
+    <string name="device_receiving">Is still receiving your data</string>
+    <string name="device_up_to_date">Up to date</string>
+    <string name="device_behind">Was last up to date %1$s</string>
+    <string name="on_date">on %1$s</string>
+    <string name="hint_no_wifi">No Wi-Fi. New messages arrive as soon as you are connected.</string>
+    <string name="hint_metered">This Wi-Fi has limited data and is not used, so no messages arrive.</string>
+    <string name="hint_not_permitted">The app may not use the local network, so no messages arrive.</string>
+    <string name="hint_background">Messages only arrive while the app is open.</string>
+    <string name="hint_single">Your data is only on this phone.</string>
+    <string name="hint_outdated">“%1$s” was last up to date %2$s.</string>
+    <string name="change_this">Change this</string>
+    <string name="show_devices">Show devices</string>
+
+    <!-- adding a device -->
+    <string name="add_device">Add a device</string>
+    <string name="add_device_help">Start P2P Sync on the other device in the same Wi-Fi, and select “Use my existing profile” there.</string>
+    <string name="add_device_searching">It then appears here.</string>
+    <string name="add_device_select">Then select it here:</string>
+    <string name="enter_pin_there">Enter this PIN on “%1$s”:</string>
+    <string name="only_own_devices">Only do this with your own devices. The PIN is valid for a few minutes.</string>
+    <string name="device_added">✓ “%1$s” now uses your profile. It is receiving your data. Keep both devices on until this has been completed.</string>
+    <string name="device_not_added">“%1$s” was not added.</string>
+    <string name="try_again">Try again</string>
+    <string name="other_ways">Other ways</string>
+    <string name="add_device_other_ways">Scan the QR code with another phone, or transfer the access key as a file. Whoever has one of them has full access to your profile.</string>
+    <plurals name="wrong_pin">
+        <item quantity="one">The PIN is wrong. %1$d entry remaining.</item>
+        <item quantity="other">The PIN is wrong. %1$d entries remaining.</item>
+    </plurals>
+    <string name="use_existing_text">You already use P2P Sync on another device, and want to have your messages, contacts and folders here as well.</string>
+    <string name="use_existing_help">On your other device in the same Wi-Fi, open “My devices”, select “Add a device”, and then the name of this phone.</string>
+    <string name="enter_pin">Enter the PIN shown on your other device.</string>
+    <string name="pin">PIN</string>
+    <string name="continue_">Continue</string>
+    <string name="checking_pin">The PIN is being checked…</string>
+
     <!-- setup and profiles -->
-    <string name="profiles">Profiles</string>
+    <string name="new_profile">Start with a new profile</string>
+    <string name="your_name">Your name</string>
+    <string name="other_profiles">Other profiles</string>
+    <string name="other_profiles_text">With a further profile, you appear as a different person, with separate messages, contacts and folders.</string>
     <string name="welcome">Welcome to P2P Sync</string>
-    <string name="welcome_text">Messages, contacts and folders are exchanged directly between your devices and those of your contacts, without a server. For this, the app needs access to the devices in your local network, and it notifies you of new messages. You are asked for both permissions after creating a profile.</string>
+    <string name="welcome_text">Messages, contacts and folders are exchanged directly between your devices and those of your contacts, without a server. For this, the app needs access to the devices in your local network, and it notifies you of new messages. You are asked for both permissions in the next step.</string>
     <string name="create_profile">Create profile</string>
-    <string name="create_profile_text">Start here if you are new. People you write to, or give your contact code to, see this name.</string>
+    <string name="create_profile_text">People you write to, or give your contact code to, see your name.</string>
     <string name="create_profile_failed">Could not create the profile</string>
-    <string name="import_profile">Use an existing profile</string>
-    <string name="import_profile_text">If you use P2P Sync on another device, show the QR code of the profile there and scan it, or export the access key and import the file. This phone then has the same messages, contacts and folders.</string>
+    <string name="import_profile">Use my existing profile</string>
+    <string name="import_profile_text">Scan the QR code shown on your other device when adding a device, or use the file with the access key exported there.</string>
     <string name="import_key">Import file</string>
     <string name="scan_code">Scan QR code</string>
     <string name="scan_help">Point the camera at the QR code shown on your other device</string>
@@ -55,9 +106,9 @@
     <string name="scan_is_contact_code">This is the contact code of a person. Show the QR code of your profile on your other device instead.</string>
     <string name="scan_failed">The camera could not be used</string>
     <string name="scan_not_permitted">The access to the camera is not allowed. You can change this in the app settings.</string>
-    <string name="profile_imported">The profile has been imported</string>
+    <string name="profile_imported">This phone now uses your profile. Your data is being downloaded.</string>
     <string name="show_code">QR code</string>
-    <string name="show_code_help">On your other phone, select “Scan QR code”. Make sure that nobody else sees this code.</string>
+    <string name="show_code_help">On your other phone, select “Use my existing profile”, then “Scan QR code”. Make sure that nobody else sees this code.</string>
     <string name="show_code_failed">Could not show the QR code</string>
     <string name="save_file">Save file</string>
     <string name="import_failed">Could not import the access key</string>
@@ -98,7 +149,7 @@
         <item quantity="other">%1$d devices</item>
     </plurals>
     <string name="this_device">%1$s (this phone)</string>
-    <string name="last_confirmed">Last confirmed changes: %1$s</string>
+    <string name="last_confirmed">Last up to date: %1$s</string>
     <string name="device_removing">Is being removed. Waiting until the other devices have confirmed it.</string>
     <string name="remove_device_title">Remove the device %1$s?</string>
     <string name="remove_device_text">Only do this if the device is lost or not used anymore. Changes it has not passed on are lost, even if it returns. If it is still available, remove the %1$s there instead.</string>
@@ -146,7 +197,6 @@
     <string name="next_steps">Next steps</string>
     <string name="next_steps_contact">Exchange the contact code with somebody to write messages and share folders.</string>
     <string name="next_steps_device">Add another device, so nothing is lost if this phone breaks.</string>
-    <string name="add_device">Add a device</string>
     <string name="snippet_draft">Draft: %1$s</string>
     <string name="snippet_sent">You: %1$s</string>
     <string name="snippet_waiting">You (waiting): %1$s</string>
@@ -209,9 +259,9 @@
     <string name="remove_files_text">No other device has this folder. The files are lost.</string>
     <string name="files">Files</string>
     <string name="members">Members</string>
-    <string name="directory">Directory</string>
+    <string name="directory">Folder</string>
     <string name="directory_empty">No files</string>
-    <string name="new_directory">New directory</string>
+    <string name="new_directory">New folder</string>
     <string name="add_files">Add files</string>
     <string name="add_files_failed">Could not add the files</string>
     <string name="files_added">The files have been added</string>
@@ -230,7 +280,7 @@
     <string name="invite">Invite</string>
     <string name="invited">Invited %1$s</string>
     <string name="invite_text">I would like to share the folder “%1$s” with you.</string>
-    <string name="no_candidates">To invite somebody, add a contact with a profile ID first.</string>
+    <string name="no_candidates">To invite somebody, add their contact code to your contacts first.</string>
     <string name="invitation">Invitation</string>
     <string name="invitation_to">Invitation to the folder %1$s</string>
     <string name="invitation_received">%1$s invites you to the folder %2$s. You %3$s.</string>
@@ -242,7 +292,6 @@
     <string name="joining_folder">Downloading the folder %1$s</string>
 
     <!-- synchronization -->
-    <string name="sync">Sync</string>
     <string name="now">Now</string>
     <string name="connecting">Connecting…</string>
     <string name="no_device_found">Connected. No other device found yet.</string>

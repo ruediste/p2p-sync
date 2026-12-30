@@ -17,7 +17,7 @@ Your profiles with their access keys, your messages, contacts and folders. On An
 
 ## Sent to other devices
 
-- Your messages are sent to the devices of the recipients.
+- Your messages are sent to the devices of the recipients, together with your name.
 - The files of a shared folder are sent to the devices of its members. They also see the members and the names of the devices which have the folder.
 - Everything else is only sent to devices on which you have set up the same profile.
 
@@ -31,9 +31,11 @@ Other apps only receive files if you open them, save a copy or select them there
 
 While the app is connected, it announces a random identifier of the device, so others can find it. Everybody in the same network can see this identifier. Somebody who knows your profile ID can also find out that you use this device.
 
+While you are using your existing profile on a new device, everybody in the same network can see the name of the new device. This ends as soon as you leave the page.
+
 ## Camera
 
-The Android app only uses the camera to scan the QR code of a profile when you select this. The images are processed on the phone and not stored.
+The Android app only uses the camera to scan the QR code of a profile or a contact when you select this. The images are processed on the phone and not stored.
 
 ## How long data is kept
 

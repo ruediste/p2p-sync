@@ -142,7 +142,7 @@ private fun NextSteps(navigation: NavController) = Box(Modifier.padding(16.dp)) 
         Text(stringResource(R.string.next_steps_contact))
         Button(onClick = { navigation.navigate("addContact") }) { Text(stringResource(R.string.add_contact)) }
         Text(stringResource(R.string.next_steps_device))
-        OutlinedButton(onClick = { navigation.navigate("profiles") }) { Text(stringResource(R.string.add_device)) }
+        OutlinedButton(onClick = { navigation.navigate("addDevice") }) { Text(stringResource(R.string.add_device)) }
     }
 }
 

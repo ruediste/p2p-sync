@@ -167,13 +167,13 @@ public final class UnitStatusPanel extends JPanel {
         var lines = new StringBuilder("<html><div>").append(additionalText.get());
         if (joining)
             lines.append("The data of this ").append(type).append(" is not available on this device yet. It is "
-                    + "downloaded from another device hosting the ").append(type).append(".<br>");
+                    + "downloaded from another device with the ").append(type).append(".<br>");
         if (status == null)
             return lines.append("Not connected to the network.</div></html>").toString();
         lines.append(switch (status.devices()) {
-            case 0 -> "No other device hosting this " + type + " has been found.";
-            case 1 -> "1 other device hosting this " + type + " has been found.";
-            default -> status.devices() + " other devices hosting this " + type + " have been found.";
+            case 0 -> "No other device with this " + type + " has been found.";
+            case 1 -> "1 other device with this " + type + " has been found.";
+            default -> status.devices() + " other devices with this " + type + " have been found.";
         });
         if (status.transfer() != null)
             lines.append("<br>Receiving changes: ").append(status.transfer().operations())

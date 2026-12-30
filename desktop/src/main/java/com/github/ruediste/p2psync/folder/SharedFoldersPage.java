@@ -88,7 +88,7 @@ public final class SharedFoldersPage extends Page {
                 .orElse(Path.of(System.getProperty("user.home"), "p2p-sync")).toString());
         mount.setName("mountFolders");
         mount.addActionListener(event -> changeMount());
-        content.add(left(Theme.formField("Empty directory in which the folders of all profiles of this device appear",
+        content.add(left(Theme.formField("Show the folders as files of this computer, in this empty folder",
                 ProfileActions.row(mountPath, mount))));
         content.add(Box.createVerticalStrut(6));
         mountStatus.setName("mountStatus");
@@ -96,7 +96,7 @@ public final class SharedFoldersPage extends Page {
     }
 
     private void changeMount() {
-        run("Could not change the directory", () -> folderMount
+        run("Could not change the folder", () -> folderMount
                 .configure(folderMount.mountedPath().isPresent() ? null : Path.of(mountPath.getText().strip())));
     }
 

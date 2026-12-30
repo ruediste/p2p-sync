@@ -33,11 +33,11 @@ private class SyncState(val network: NetworkAppCtrl.State, val problem: String?,
     val wifi: WifiMonitor.Status, val interval: Duration?, val next: Instant?, val exactAlarms: Boolean,
     val batteryExempt: Boolean, val notifications: Boolean, val localNetwork: Boolean, val windows: List<Settings.Window>)
 
-/** Shows whether this phone can synchronize, now and in the background. */
+/** The access and permissions: whether this phone can synchronize, now and in the background. */
 @SuppressLint("BatteryLife")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SyncScreen(padding: PaddingValues) {
+fun SettingsScreen(padding: PaddingValues) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val requestPermissions = permissionRequest()

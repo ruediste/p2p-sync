@@ -143,7 +143,7 @@ As long as it is clear which unit is meant, this document also refers to the dev
 
 The participants are part of the replicated state and are changed by operations, see [Participants of a Unit](#participants-of-a-unit). As operations are applied in the same order everywhere, all devices arrive at the same set.
 
-The other devices wait for the acknowledgments of an active participant before they [remove operations](#log-truncation). A device which is not used anymore therefore has to leave, or has to be removed by another one. The profiles page lists the devices of each profile, tells which ones have not acknowledged the latest changes, and allows renaming and removing them. Devices are only removed if the user decides it, so a device which was just not used for a long time is never removed by mistake.
+The other devices wait for the acknowledgments of an active participant before they [remove operations](#log-truncation). A device which is not used anymore therefore has to leave, or has to be removed by another one. The page with the details of "My devices" lists the devices of each profile, tells which ones have not acknowledged the latest changes, and allows renaming and removing them. Devices are only removed if the user decides it, so a device which was just not used for a long time is never removed by mistake.
 
 ### Joining
 
@@ -180,7 +180,7 @@ The base snapshot is used instead of the current state, as operations which are 
 - The supplier had all of these operations when it added the new device, so the new device has received them, or their effect as part of the snapshot.
 - The supplier itself waits for the acknowledgments of the new device, as it has added it before sending anything.
 
-**Supplier lost.** The new device stores the peer id and the name of the supplier. If the supplier cannot be used, for example because it is offline, the new device waits for it. The profiles page shows this, and if another device hosting the profile is known, asks whether to use that one instead. Then the first device which sends a snapshot becomes the new supplier, and everything received before is discarded. If the previous supplier returns first, joining continues where it was interrupted.
+**Supplier lost.** The new device stores the peer id and the name of the supplier. If the supplier cannot be used, for example because it is offline, the new device waits for it. The details of "My devices" show this, and if another device hosting the profile is known, ask whether to use that one instead. Then the first device which sends a snapshot becomes the new supplier, and everything received before is discarded. If the previous supplier returns first, joining continues where it was interrupted.
 
 **Validation.** The format of each entry is checked before storing it. In the end, `StateCheck`s verify that the entries are consistent, for example that each message in the inbox has an entry in the index. An invalid snapshot is discarded, and the peer is not used for some time. Changes which do not affect the consistency cannot be recognized, such as a missing contact. This is not a restriction, as every device hosting the profile can author such changes anyway.
 

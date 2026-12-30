@@ -31,11 +31,11 @@ If protobuf code generation misbehaves, a `mvn clean` usually helps.
 
 `com.github.ruediste.p2psync.ui.DesktopMain` starts the single-window desktop
 application with an optional system-tray icon. It opens the device database and
-shows a sidebar navigation with an overview and a profile management page. A new
-device has no profile: on first start the application asks to create a new profile or to
-import an existing one. On the Profiles page each profile's name can be set, and its
-access key can be exported to a `.p2pkey` file and imported as an additional profile
-on another device. Alternatively, a QR code can be shown and scanned by the
+shows the messages, contacts, folders and devices of the user. A new device has no
+profile: on first start the application asks to create a new profile or to use the one of
+another device. For this, the user selects "Add a device" there, and enters the PIN shown,
+see [Adding a Device](doc/add-device.md). Alternatively, the access key can be exported to
+a `.p2pkey` file and imported on the other device, or a QR code can be scanned by the
 Android app. The exported file and the QR code contain the unencrypted private key.
 
 ```bash

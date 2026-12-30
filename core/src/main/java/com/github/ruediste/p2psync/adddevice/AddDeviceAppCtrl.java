@@ -37,7 +37,7 @@ import com.google.protobuf.ByteString;
 public final class AddDeviceAppCtrl {
     private static final Logger LOG = LoggerFactory.getLogger(AddDeviceAppCtrl.class);
     /** Of the same PIN. */
-    static final int MAX_ENTRIES = 3;
+    public static final int MAX_ENTRIES = 3;
     private static final long SEARCH_INTERVAL_MILLIS = 2000;
     private static final long START_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(20);
     /** Limits the effort if somebody creates lots of devices. */

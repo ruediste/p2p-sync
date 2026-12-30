@@ -9,8 +9,8 @@ There is no account on a server. A profile you create in P2P Sync only exists on
 
 ## Remove a profile from a device
 
-- **Android:** open _Profiles_ and select _Remove_.
-- **Desktop:** open _Profiles_ and select _Remove profile…_
+- **Android:** open _My devices_, then _Details and other profiles_, and select _Remove_.
+- **Desktop:** open _My devices_, then _Details and other profiles_, and select _Remove profile…_
 
 If you use the profile on several devices, repeat this on each of them. The app first passes the latest changes on to another of your devices. If none can be reached, you can wait or remove the profile immediately.
 

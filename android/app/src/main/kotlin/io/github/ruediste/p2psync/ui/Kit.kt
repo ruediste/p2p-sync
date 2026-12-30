@@ -261,6 +261,14 @@ fun shortName(ui: Ui, names: Map<ProfileId, String>, profile: ProfileId): String
 
 fun size(context: Context, bytes: Long): String = Formatter.formatShortFileSize(context, bytes)
 
+/** How long ago, for a time in a sentence. */
+fun ago(context: Context, millis: Long): String = DateUtils.getRelativeTimeSpanString(millis,
+    System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, 0).toString().let {
+        // a date is not a relative time
+        if (System.currentTimeMillis() - millis < DateUtils.WEEK_IN_MILLIS) it
+        else context.getString(R.string.on_date, DateUtils.formatDateTime(context, millis, DateUtils.FORMAT_SHOW_DATE))
+    }
+
 /** The time for today, the date otherwise. */
 fun shortTime(context: Context, millis: Long): String =
     if (DateUtils.isToday(millis)) DateUtils.formatDateTime(context, millis, DateUtils.FORMAT_SHOW_TIME)
