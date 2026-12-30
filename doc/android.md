@@ -103,32 +103,6 @@ Emulators do not show how reliable the windows are on the phones of different ma
 
 ## Releasing
 
-1. Increase `versionCode` and `versionName` in `android/app/build.gradle.kts`, and add a changelog named after the version code in `fastlane/metadata/android/en-US/changelogs`.
-2. Run the tests on Android 14 and the latest version.
-3. Create a Git tag, such as `v0.1.0`. F-Droid builds the tag, see `doc/fdroid.yml`.
-4. Run `./gradlew :app:bundleRelease` and upload the bundle to Google Play.
-
-The release is signed if `android/keystore.properties` exists. It is not part of the repository, and neither is the key. **Keep a backup of both:** without the key, no updates can be published.
-
-```properties
-storeFile=/path/to/p2p-sync.jks
-storePassword=...
-keyAlias=p2p-sync
-keyPassword=...
-```
-
-Create the key with `keytool -genkeypair -keystore p2p-sync.jks -alias p2p-sync -keyalg RSA -keysize 4096 -validity 10000`.
+See [Publishing the Android App](android-release.md) for the initial setup and the steps of each release.
 
 Only free dependencies are allowed because of F-Droid. The task `checkFreeDependencies` fails if there are others.
-
-### Installing From Another Store
-
-F-Droid and Google Play can sign the app with different keys. Android then does not allow replacing one with the other. The app has to be uninstalled first, which deletes the node with all its data. Before doing so, users have to export their key pairs, and make sure that another node has all the data.
-
-### Declarations for Google Play
-
-- **Foreground service `dataSync`:** synchronizes messages, contacts and files with the other devices of the user in the local network. It runs for about 90 seconds at times chosen by the user, and cannot be delayed, as all devices have to be connected at the same time.
-- **Exact alarms:** the devices only find each other if they connect at the same time.
-- **Data safety:** no data is collected by the developers. Messages and files are sent to the people chosen by the user, encrypted in transit.
-- **Camera:** scans the QR code of a user of another device. Images are neither stored nor sent.
-- **Privacy policy:** see `android/app/src/main/assets/privacy.txt`. Google Play requires it to be available on a website.
