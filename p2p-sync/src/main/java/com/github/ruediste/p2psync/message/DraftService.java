@@ -11,11 +11,13 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.function.Function;
 
+import com.github.ruediste.p2psync.folder.FolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
+import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.sync.PartsHasher;
+import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
 
 /**
@@ -41,7 +43,7 @@ public final class DraftService {
      */
     public FullGuid create(UserId owner, UserId recipient, String text) {
         FullGuid id = modify(owner, store -> store.drafts.nextId());
-        record(owner, null, DraftOperations.create(id, recipient), text);
+        record(owner, null, content -> DraftOperations.create(id, recipient, content), text);
         return id;
     }
 
@@ -54,13 +56,13 @@ public final class DraftService {
     public void update(UserId owner, FullGuid id, UserId recipient, String text) {
         Draft draft = read(owner, store -> store.drafts.require(id));
         boolean recipientChanged = !Objects.equals(draft.recipient(), recipient);
-        ByteString operation = DraftOperations.update(id, recipientChanged, recipient);
-        if (!text.equals(text(owner, id)))
-            record(owner, id, operation, text);
+        if (!draft.text().equals(DataPart.of(text.getBytes(StandardCharsets.UTF_8))))
+            record(owner, id, content -> DraftOperations.update(id, recipientChanged, recipient, content), text);
         else if (recipientChanged)
             node.modify(() -> {
                 node.userSyncUnit(owner).messages.drafts.require(id);
-                node.userSyncUnit(owner).messages.drafts.record(operation, null, null);
+                node.userSyncUnit(owner).messages.drafts
+                        .record(DraftOperations.update(id, true, recipient, null), null);
             });
     }
 
@@ -86,34 +88,37 @@ public final class DraftService {
      *                                  too many attachments
      */
     public FullGuid addFile(UserId owner, FullGuid draftId, Path path) {
-        FileAttachment file = describe(path);
+        if (!Files.isRegularFile(path))
+            throw new IllegalArgumentException(path + " is not a file");
         FullGuid id = modify(owner, store -> {
             store.drafts.checkCanAttach(draftId);
             return store.drafts.nextId();
         });
         try (InputStream in = Files.newInputStream(path)) {
-            record(owner, draftId, DraftOperations.addAttachment(draftId, id, file), in, file.size(),
-                    path.toString());
+            String mediaType = Files.probeContentType(path);
+            record(owner, draftId, content -> DraftOperations.addAttachment(draftId, id,
+                    new FileAttachment(path.getFileName().toString(),
+                            mediaType == null ? "application/octet-stream" : mediaType, content,
+                            Message.TEXT_PART + 1)),
+                    in, Files.size(path), path.toString());
         } catch (IOException e) {
             throw new UncheckedIOException("Could not read " + path + ": " + e.getMessage(), e);
         }
         return id;
     }
 
-    private static FileAttachment describe(Path file) {
-        try {
-            if (!Files.isRegularFile(file))
-                throw new IllegalArgumentException(file + " is not a file");
-            String mediaType = Files.probeContentType(file);
-            return new FileAttachment(file.getFileName().toString(),
-                    mediaType == null ? "application/octet-stream" : mediaType, Files.size(file),
-                    Message.TEXT_PART + 1);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Could not read " + file + ": " + e.getMessage(), e);
-        }
+    /**
+     * Attaches an invitation to a shared folder to a draft.
+     *
+     * @throws NoSuchElementException   if the draft does not exist
+     * @throws IllegalArgumentException if the draft has too many attachments
+     */
+    public FullGuid addInvite(UserId owner, FullGuid draftId, FolderInvite invite) {
+        return node.modify(() -> node.userSyncUnit(owner).messages.drafts.addAttachment(draftId,
+                new InviteAttachment(invite)));
     }
 
-    private void record(UserId owner, FullGuid draftId, ByteString operation, String text) {
+    private void record(UserId owner, FullGuid draftId, Function<DataPart, ByteString> operation, String text) {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         try {
             record(owner, draftId, operation, new ByteArrayInputStream(bytes), bytes.length, "The text");
@@ -126,21 +131,20 @@ public final class DraftService {
      * Records an operation changing a draft, with a single data part. The data is
      * copied chunk by chunk.
      *
-     * @param draftId the draft which has to exist, {@code null} when creating one
-     * @param name    of the data, for error messages
+     * @param draftId   the draft which has to exist, {@code null} when creating one
+     * @param operation creates the operation, given the description of the data
+     * @param name      of the data, for error messages
      */
-    private void record(UserId owner, FullGuid draftId, ByteString operation, InputStream data, long length,
-            String name) throws IOException {
+    private void record(UserId owner, FullGuid draftId, Function<DataPart, ByteString> operation, InputStream data,
+            long length, String name) throws IOException {
         MessageKey partial = partialMessages.nextKey(owner);
         try {
-            var hasher = new PartsHasher().addPart(operation.toByteArray());
-            partialMessages.copy(owner, partial, 1, data, length, name, hasher);
-            byte[] contentHash = hasher.finish();
+            DataPart content = partialMessages.copy(owner, partial, 1, data, length, name);
             node.modify(() -> {
                 DraftStore drafts = node.userSyncUnit(owner).messages.drafts;
                 if (draftId != null)
                     drafts.require(draftId);
-                drafts.record(operation, partial, contentHash);
+                drafts.record(operation.apply(content), partial);
             });
         } catch (IOException e) {
             partialMessages.discard(owner, partial, new UncheckedIOException(e));

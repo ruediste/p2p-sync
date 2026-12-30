@@ -125,11 +125,10 @@ public final class PartialMessageStore {
     /**
      * Records an operation, using the data parts of a partial message.
      *
-     * @param key         {@code null} if there are no data parts
-     * @param contentHash the hash of the operation, {@code null} to calculate it
+     * @param key {@code null} if there are no data parts
      */
-    void record(ByteString operation, MessageKey key, byte[] contentHash) {
-        unit.recordWithParts(operation, messages, key, contentHash);
+    void record(ByteString operation, MessageKey key) {
+        unit.recordWithParts(operation, messages, key);
     }
 
     void remove(MessageKey key) {

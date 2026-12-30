@@ -1,0 +1,337 @@
+package com.github.ruediste.p2psync.folder;
+
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
+
+import javax.swing.Box;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.DefaultListModel;
+import javax.swing.JButton;
+import javax.swing.JFileChooser;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.SwingWorker;
+
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.ui.Theme;
+import com.github.ruediste.p2psync.user.UserActions;
+
+/**
+ * Shows the files of a shared folder, one directory at a time, and allows
+ * changing them. Not visible if no folder is shown. Must be used on the EDT.
+ */
+final class FolderBrowser extends JPanel {
+    private static final int PAGE_SIZE = 200;
+    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT);
+
+    private final UserActions actions;
+    private final JLabel path = Theme.subheading("");
+    private final DefaultListModel<FolderEntry> entries = new DefaultListModel<>();
+    private final JList<FolderEntry> list = new JList<>(entries);
+    private final JButton more = Theme.ghostButton("Show more");
+    private final JButton up = Theme.secondaryButton("Up");
+
+    /** Only enabled if the user can change the files. */
+    private final List<JButton> changing = new ArrayList<>();
+
+    private UserId user;
+    /** {@code null} if none is shown. */
+    private FullGuid folder;
+    private String label = "";
+    private FullGuid directory = FolderStore.ROOT;
+    /** The number of entries to be shown. */
+    private int limit = PAGE_SIZE;
+
+    FolderBrowser(UserActions actions) {
+        super(new BorderLayout(0, 8));
+        this.actions = actions;
+        setOpaque(false);
+        setName("folderBrowser");
+        setVisible(false);
+        // names can come from other users
+        path.putClientProperty("html.disable", true);
+        path.setName("folderPath");
+        list.setName("folderFiles");
+        list.setFont(Theme.BODY);
+        list.setVisibleRowCount(12);
+        list.setCellRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> component, Object value, int index,
+                    boolean selected, boolean focused) {
+                putClientProperty("html.disable", true);
+                return super.getListCellRendererComponent(component, describe((FolderEntry) value), index, selected,
+                        focused);
+            }
+        });
+        list.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent event) {
+                if (event.getClickCount() == 2)
+                    open();
+            }
+        });
+        more.setName("moreFiles");
+        more.addActionListener(event -> {
+            limit += PAGE_SIZE;
+            refreshEntries();
+        });
+
+        var top = Theme.column();
+        path.setAlignmentX(LEFT_ALIGNMENT);
+        top.add(path);
+        top.add(Box.createVerticalStrut(8));
+        // two rows, as there is not enough space in a small window
+        top.add(left(UserActions.row(button(up, "folderUp", this::up),
+                button(Theme.secondaryButton("Open"), "openDirectory", this::open),
+                changing(button(Theme.secondaryButton("Import\u2026"), "importFiles", this::importFiles)),
+                button(Theme.secondaryButton("Export\u2026"), "exportFile", this::exportFile))));
+        top.add(Box.createVerticalStrut(8));
+        top.add(left(UserActions.row(
+                changing(button(Theme.secondaryButton("New directory\u2026"), "newDirectory", this::createDirectory)),
+                changing(button(Theme.secondaryButton("Rename\u2026"), "renameFile", this::rename)),
+                changing(button(Theme.dangerButton("Delete\u2026"), "deleteFile", this::delete)))));
+        add(top, BorderLayout.NORTH);
+        add(Theme.scroll(list), BorderLayout.CENTER);
+        add(UserActions.row(more), BorderLayout.SOUTH);
+    }
+
+    private static JPanel left(JPanel panel) {
+        panel.setAlignmentX(LEFT_ALIGNMENT);
+        return panel;
+    }
+
+    private static JButton button(JButton button, String name, Runnable action) {
+        button.setName(name);
+        button.addActionListener(event -> action.run());
+        return button;
+    }
+
+    private JButton changing(JButton button) {
+        changing.add(button);
+        return button;
+    }
+
+    private static String describe(FolderEntry entry) {
+        if (entry.directory())
+            return entry.name() + "/";
+        return entry.name() + "    " + Theme.size(entry.size()) + "    "
+                + DATE_TIME.format(Instant.ofEpochSecond(0, entry.modificationNanos()).atZone(ZoneId.systemDefault()));
+    }
+
+    /** Shows the root directory of a folder. */
+    void show(FullGuid folder) {
+        this.folder = folder;
+        showDirectory(FolderStore.ROOT);
+    }
+
+    /** @param folders those of the user */
+    void refresh(UserId user, List<FolderInfo> folders) {
+        this.user = user;
+        var info = folders.stream().filter(existing -> existing.id().equals(folder)
+                && existing.readable()).findFirst();
+        if (info.isEmpty())
+            folder = null;
+        else
+            label = info.get().label();
+        setVisible(folder != null);
+        changing.forEach(button -> button.setEnabled(info.isPresent() && info.get().writable()));
+        if (folder != null)
+            refreshEntries();
+    }
+
+    private void showDirectory(FullGuid id) {
+        directory = id;
+        limit = PAGE_SIZE;
+        list.clearSelection();
+        refreshEntries();
+    }
+
+    private void refreshEntries() {
+        if (folder == null || actions.node.blockedBy() != null)
+            return;
+        var shown = actions.node.read(() -> {
+            var unit = actions.node.findFolder(folder);
+            if (unit == null)
+                return null;
+            // could have been deleted by another node
+            if (unit.files.get(directory) == null)
+                directory = FolderStore.ROOT;
+            var names = new ArrayDeque<String>();
+            for (var current = unit.files.get(directory); !current.id().equals(FolderStore.ROOT); current = unit.files
+                    .get(current.parent()))
+                names.addFirst(current.name());
+            path.setText(label + "/" + String.join("/", names));
+            return unit.files.list(directory, -1, limit + 1);
+        });
+        if (shown == null)
+            return;
+        up.setEnabled(!directory.equals(FolderStore.ROOT));
+        more.setVisible(shown.size() > limit);
+        var visible = shown.subList(0, Math.min(limit, shown.size()));
+        if (Collections.list(entries.elements()).equals(visible))
+            return;
+        var selected = list.getSelectedValue();
+        entries.clear();
+        visible.forEach(entries::addElement);
+        if (selected != null)
+            visible.stream().filter(entry -> entry.id().equals(selected.id())).findFirst()
+                    .ifPresent(entry -> list.setSelectedValue(entry, false));
+    }
+
+    // ------------------------------------------------------------------
+    // Actions
+    // ------------------------------------------------------------------
+
+    private void up() {
+        var parent = actions.node.read(() -> {
+            var unit = actions.node.findFolder(folder);
+            var entry = unit == null ? null : unit.files.get(directory);
+            return entry == null ? FolderStore.ROOT : entry.parent();
+        });
+        showDirectory(parent);
+    }
+
+    private void open() {
+        var selected = list.getSelectedValue();
+        if (selected != null && selected.directory())
+            showDirectory(selected.id());
+    }
+
+    /** The selected file or directory. Tells the user to select one if needed. */
+    private Optional<FolderEntry> selected() {
+        if (list.getSelectedValue() == null)
+            actions.status("Select a file or directory first");
+        return Optional.ofNullable(list.getSelectedValue());
+    }
+
+    private void change(String failure, Consumer<FolderStore> change) {
+        FullGuid changed = folder;
+        try {
+            actions.node.modify(() -> {
+                var unit = actions.node.findFolder(changed);
+                if (unit == null)
+                    throw new NoSuchElementException("The folder is not available anymore");
+                change.accept(unit.files);
+            });
+        } catch (IllegalArgumentException | NoSuchElementException error) {
+            actions.reportRejection(failure, error.getMessage());
+        } catch (RuntimeException error) {
+            actions.reportError(failure, error);
+        }
+        refreshEntries();
+    }
+
+    private String askName(String title, String initial) {
+        Object name = JOptionPane.showInputDialog(actions.frame(), "Name", title, JOptionPane.PLAIN_MESSAGE, null,
+                null, initial);
+        return name == null ? null : name.toString();
+    }
+
+    private void createDirectory() {
+        String name = askName("New directory", "");
+        if (name != null)
+            change("Could not create the directory", files -> files.createDirectory(user, directory, name));
+    }
+
+    private void rename() {
+        selected().ifPresent(entry -> {
+            String name = askName("Rename", entry.name());
+            if (name != null && !name.equals(entry.name()))
+                change("Could not rename \"" + entry.name() + "\"",
+                        files -> files.move(user, entry.id(), entry.parent(), name));
+        });
+    }
+
+    private void delete() {
+        selected().ifPresent(entry -> {
+            int answer = JOptionPane.showConfirmDialog(actions.frame(),
+                    "<html><b>Delete \"" + Theme.escape(entry.name()) + "\""
+                            + (entry.directory() ? " and everything in it" : "") + "?</b><br><br>"
+                            + "It is deleted on all nodes, and cannot be restored.</html>",
+                    "Delete", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (answer == JOptionPane.OK_OPTION)
+                change("Could not delete \"" + entry.name() + "\"", files -> files.delete(user, entry.id()));
+        });
+    }
+
+    private void importFiles() {
+        var chooser = new JFileChooser();
+        chooser.setDialogTitle("Import files");
+        chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
+        chooser.setMultiSelectionEnabled(true);
+        if (chooser.showOpenDialog(actions.frame()) != JFileChooser.APPROVE_OPTION)
+            return;
+        var files = List.of(chooser.getSelectedFiles());
+        UserId importingUser = user;
+        FullGuid target = folder;
+        FullGuid targetDirectory = directory;
+        runInBackground("Importing", "Could not import the files", () -> {
+            for (var file : files)
+                actions.node.folders.importFile(importingUser, target, targetDirectory, file.toPath());
+            return "Imported " + files.size() + (files.size() == 1 ? " file" : " files");
+        });
+    }
+
+    private void exportFile() {
+        selected().ifPresent(entry -> {
+            var chooser = new JFileChooser();
+            chooser.setDialogTitle("Export " + entry.name());
+            chooser.setSelectedFile(new File(chooser.getCurrentDirectory(), entry.name()));
+            if (chooser.showSaveDialog(actions.frame()) != JFileChooser.APPROVE_OPTION)
+                return;
+            Path target = chooser.getSelectedFile().toPath();
+            if (Files.exists(target) && JOptionPane.showConfirmDialog(actions.frame(), "Overwrite " + target + "?",
+                    "Export", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION)
+                return;
+            FullGuid source = folder;
+            runInBackground("Exporting", "Could not export \"" + entry.name() + "\"", () -> {
+                actions.node.folders.exportFile(source, entry.id(), target);
+                return "Exported " + target;
+            });
+        });
+    }
+
+    /** @param task returns the message shown afterwards */
+    private void runInBackground(String progress, String failure, Callable<String> task) {
+        actions.status(progress + "\u2026");
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return task.call();
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    actions.status(get());
+                } catch (ExecutionException e) {
+                    actions.reportError(failure, e.getCause() instanceof Exception cause ? cause : e);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                refreshEntries();
+            }
+        }.execute();
+    }
+}

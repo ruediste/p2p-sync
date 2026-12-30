@@ -34,6 +34,11 @@ public final class UserSignatures {
             throw new IllegalArgumentException("Invalid signature of user " + expectedSigner);
     }
 
+    /** @throws IllegalArgumentException if the key is malformed */
+    public static UserId user(UserPublicKeyProto publicKey) {
+        return UserId.fromPublicKey(PubKey.from(publicKey.getData().toByteArray()));
+    }
+
     public static UserPublicKeyProto toProto(PubKey key) {
         return UserPublicKeyProto.newBuilder().setData(ByteString.copyFrom(key.bytes())).build();
     }

@@ -1,4 +1,4 @@
-# STORAGE-02 — Concurrent FUSE and Sync Access
+# STORAGE-02 — Concurrent File Access and Synchronization
 
 | Field        | Value                        |
 | ------------ | ---------------------------- |
@@ -8,49 +8,38 @@
 
 ## Test Case Description
 
-Verify that filesystem requests and synchronization do not deadlock or expose
-partially updated state when they overlap, and that the node lock is released at
-network boundaries.
+Verify that using files while synchronizing neither blocks nor fails.
 
 ## Prerequisites
 
-- Common prerequisites from [README.md](README.md) are met.
-- Node A and Node B are synchronized for a user with a non-trivial file tree.
-- There is enough data to make a sync round run for several seconds, for example
-  a 20 MiB file or a few hundred small files.
-- The tester can run a bounded loop of filesystem requests against one node.
+- The [two-node setup](README.md#two-node-setup) including the folder has been performed.
 
 ## Steps
 
-1. On Node A, create or update enough data that a sync round takes several
-   seconds (for example a 20 MiB file).
-
-2. Start a synchronization round on Node B.
-
-3. While the round is running, repeatedly perform filesystem operations on
-   Node A or Node B, for example create, stat, read, move, and delete small
-   files. Bound each request so a hang is visible:
+1. Copy enough data into the folder on Node A that the transfer takes several seconds, both a
+   large file and many small ones:
 
    ```bash
-   timeout 30s curl -s -X POST \
-     'http://127.0.0.1:9222/fs/file?path=/alice/home/concurrent.txt'
-   timeout 30s curl -s -X DELETE \
-     'http://127.0.0.1:9222/fs?path=/alice/home/concurrent.txt'
+   head -c 300M /dev/urandom > $FA/large.bin
+   mkdir $FA/small; for i in $(seq 300); do echo $i > $FA/small/$i; done
    ```
 
-4. Continue the overlap for at least 10 seconds.
+2. Meanwhile, use files on Node B for at least 10 seconds:
 
-5. Let synchronization finish, then verify the file tree and run a read of the
-   synced large file.
+   ```bash
+   mkdir $FB/work
+   for i in $(seq 200); do
+     timeout 10 sh -c "echo $i > $FB/work/f && cat $FB/work/f && mv $FB/work/f $FB/work/g && rm $FB/work/g" \
+       || echo FAILED
+   done | grep -c -v FAILED
+   ```
+
+3. Wait for the synchronization to finish and compare the folders with `diff -r $FA $FB`.
+
+4. Stop both nodes and [check the storage](persist-02-storage-consistency-check.md).
 
 ## Expected Result
 
-- Every filesystem request completes within the 30-second bound; no request
-  hangs or deadlocks.
-- Requests may fail with a valid filesystem error, but do not return `EIO` for
-  ordinary operations and do not leave half-created entries.
-- The sync round completes and the final file tree is consistent on both nodes.
-- A subsequent `StorageCheckMain` run on a stopped node reports no structural
-  errors.
-- Application logs do not contain `Missing reverse GUID mapping` or similar
-  lock-related corruption errors.
+- The loop prints 200. No operation fails or takes longer than 10 seconds.
+- There are no differences between the folders.
+- The storage check reports no errors.

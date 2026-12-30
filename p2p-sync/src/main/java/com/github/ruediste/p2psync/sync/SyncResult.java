@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.sync;
 
+import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 
 /**
@@ -7,8 +8,28 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
  *
  * @param operations the number of operations received completely. They are kept
  *                   in any case. 0 when retrieving a snapshot.
+ * @param removal    only for {@link Status#NODE_REMOVED} and
+ *                   {@link Status#USER_REMOVED} when retrieving operations,
+ *                   {@code null} otherwise
  */
-public record SyncResult(Status status, int operations) {
+public record SyncResult(Status status, int operations, Removal removal) {
+
+    public SyncResult(Status status, int operations) {
+        this(status, operations, null);
+    }
+
+    /**
+     * The removal of this node as reported by another one.
+     *
+     * @param removedBy     the operation, {@code null} if the other node does not
+     *                      know this one
+     * @param receivedClock the clock value of the last operation of this node the
+     *                      other one has received, 0 if there is none
+     * @param completed     whether the other node cannot merge operations of this
+     *                      one anymore
+     */
+    public record Removal(TimestampP2P removedBy, long receivedClock, boolean completed) {
+    }
 
     public enum Status {
         /** All operations of the other node are available on this node. */
@@ -21,6 +42,8 @@ public record SyncResult(Status status, int operations) {
         NOT_PROVEN,
         /** This node has been removed from the unit, and has to join again. */
         NODE_REMOVED,
+        /** The users of this node may not access the unit anymore. */
+        USER_REMOVED,
         /** The other node has been removed from the unit. */
         PEER_REMOVED,
         /**
@@ -41,6 +64,7 @@ public record SyncResult(Status status, int operations) {
                 case SYNC_NOT_PROVEN -> NOT_PROVEN;
                 case SYNC_TRUNCATED -> TRUNCATED;
                 case SYNC_NODE_REMOVED -> NODE_REMOVED;
+                case SYNC_USER_REMOVED -> USER_REMOVED;
                 default -> throw new InvalidDataException("Unknown rejection");
             };
         }

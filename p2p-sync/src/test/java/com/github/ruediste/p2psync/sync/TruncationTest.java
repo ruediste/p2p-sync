@@ -137,8 +137,9 @@ public class TruncationTest {
     private List<SyncResponseProto> respond(Node node, Node requester) {
         var result = new ArrayList<SyncResponseProto>();
         new SyncResponseService(node).respond(
-                SyncService.request(alice, requester.read(() -> unit(requester).receivedClocks()), Map.of()),
-                owner -> true, result::add);
+                SyncService.request(UserSyncUnit.syncUnitId(alice),
+                        requester.read(() -> unit(requester).receivedClocks()), Map.of()),
+                users -> users, result::add);
         return result;
     }
 
@@ -244,7 +245,8 @@ public class TruncationTest {
         Node c = start("c", a);
         assertEquals(List.of(SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_TRUNCATED).build()),
                 respond(c, b));
-        assertEquals(new SyncResult(Status.TRUNCATED, 0), b.network().sync.retrieve(connect(b, c), alice));
+        assertEquals(new SyncResult(Status.TRUNCATED, 0),
+                b.network().sync.retrieve(connect(b, c), UserSyncUnit.syncUnitId(alice)));
         assertEquals(List.of("b0", "b1", "b2"), contacts(b));
 
         sync(b, a);

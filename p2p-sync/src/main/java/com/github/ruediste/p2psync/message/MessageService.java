@@ -6,9 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.NoSuchElementException;
 import java.util.function.Function;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
@@ -109,42 +107,31 @@ public final class MessageService {
         if (draft.attachments().size() > Message.MAX_ATTACHMENTS)
             return new Rejected(Reason.TOO_MANY_ATTACHMENTS);
         MessageProto object = new Message(new MessageKey(sender, draftId), draft.recipient(),
-                System.currentTimeMillis(), "",
+                System.currentTimeMillis(), draft.text(), "",
                 draft.attachments().stream().map(DraftAttachment::content).toList()).toProto();
         if (Message.isTooLarge(object))
             return new Rejected(Reason.ATTACHMENTS_TOO_LARGE);
-
-        var hasher = MessageSignatures.startContentHash(object);
-        boolean[] blank = { true };
-        long textLength = read(sender, store -> store.partialMessages.length(partial, Message.TEXT_PART));
-        hasher.addPart(textLength, offset -> {
-            byte[] text = read(sender, store -> store.partialMessages.read(partial, Message.TEXT_PART, offset,
-                    PartialMessageService.CHUNK_SIZE));
-            blank[0] &= new String(text, StandardCharsets.UTF_8).isBlank();
-            return text;
-        });
-        if (blank[0] && draft.attachments().isEmpty())
+        if (draft.attachments().isEmpty() && isTextBlank(sender, partial, draft.text().length()))
             return new Rejected(Reason.EMPTY);
-        var fileIds = new ArrayList<FullGuid>();
-        for (DraftAttachment attachment : draft.attachments()) {
-            if (attachment.content() instanceof FileAttachment file) {
-                fileIds.add(attachment.id());
-                try {
-                    hasher.addPart(file.size(), offset -> read(sender, store -> store.drafts
-                            .readFile(attachment.id(), offset, PartialMessageService.CHUNK_SIZE)));
-                } catch (NoSuchElementException e) {
-                    return new Rejected(Reason.ATTACHMENT_MISSING);
-                }
-            }
-        }
 
+        // the hashes of the text and the files are known from the draft
         var userKey = node.hostedUserKeys(List.of(sender)).stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("The sender has been removed"));
-        ByteString operation = MessageStore.sendOperation(MessageSignatures.sign(object, hasher.finish(), userKey),
-                fileIds);
-        byte[] operationHash = partialMessages.operationHash(operation, sender, partial, Message.TEXT_PART);
-        return node.modify(
-                () -> node.userSyncUnit(sender).messages.send(draftId, partial, operation, operationHash));
+        ByteString operation = MessageStore.sendOperation(MessageSignatures.sign(object, userKey),
+                draft.attachments().stream().filter(attachment -> attachment.content() instanceof FileAttachment)
+                        .map(DraftAttachment::id).toList());
+        return node.modify(() -> node.userSyncUnit(sender).messages.send(draftId, partial, operation));
+    }
+
+    private boolean isTextBlank(UserId sender, MessageKey partial, long length) {
+        for (long pos = 0; pos < length; pos += PartialMessageService.CHUNK_SIZE) {
+            long offset = pos;
+            byte[] text = read(sender, store -> store.partialMessages.read(partial, Message.TEXT_PART, offset,
+                    PartialMessageService.CHUNK_SIZE));
+            if (!new String(text, StandardCharsets.UTF_8).isBlank())
+                return false;
+        }
+        return true;
     }
 
     /**

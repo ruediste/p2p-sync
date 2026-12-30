@@ -175,6 +175,8 @@ A blob can be copied or moved to another key or `BlobMap` without copying its da
 
 This works because the external extent blocks are reference counted, while the data blocks are referenced exclusively by their external extent block. As a consequence, an external extent block with more than one reference cannot simply be copied when it is modified: both versions would reference the same data blocks. Instead, its data blocks (up to 2 MiB) are copied as well. The same applies if a node of the B-tree on the path to the block is shared, for example with a snapshot. But this usually is not a problem, as blobs are written once and then not modified or replaced completely.
 
+The files of shared folders can reference the blocks of a blob as well, see [File Representation](shared-folder-storage.md#file-representation). They never modify an external extent block, so overwriting a part of a file does not copy its data blocks.
+
 #### Blob Parts
 
 A `BlobPartMap` wraps a `BlobMap` and divides the blob of a key into numbered parts. The key of the underlying `BlobMap` is the key followed by the part number (16 bit, big endian). Thus the parts of a key are stored next to each other, in order, and each part is a separate blob.

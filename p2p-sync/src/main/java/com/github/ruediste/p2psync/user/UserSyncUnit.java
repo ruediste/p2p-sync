@@ -2,15 +2,16 @@ package com.github.ruediste.p2psync.user;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import com.github.ruediste.p2psync.contact.ContactStore;
+import com.github.ruediste.p2psync.folder.FolderListStore;
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
-import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.message.MessageStore;
 import com.github.ruediste.p2psync.message.PartialMessageStore;
 import com.github.ruediste.p2psync.node.Node;
@@ -20,6 +21,7 @@ import com.github.ruediste.p2psync.storage.BlockType;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
+import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.OperationList;
 import com.github.ruediste.p2psync.sync.StateCheck;
@@ -52,15 +54,22 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
 
     public final ContactStore contacts;
     public final MessageStore messages;
+    /** The shared folders the owner takes part in. */
+    public final FolderListStore folders;
 
     private final DataStorage storage;
 
+    /** The private key of the owner, signs all operations. */
+    public final PrivKey userKey;
+
     private UserSyncUnit(DataStorage storage, UserId owner, AuthorId authorId, PrivKey userKey) {
-        super(SyncUnitType.USER, storage, StateBlock.STATE_TYPE, authorId, userKey);
+        super(SyncUnitType.USER, storage, StateBlock.STATE_TYPE, syncUnitId(owner), authorId);
         this.storage = storage;
         this.owner = Objects.requireNonNull(owner, "owner");
+        this.userKey = Objects.requireNonNull(userKey, "userKey");
         contacts = new ContactStore(storage, this);
         messages = new MessageStore(storage, this);
+        folders = new FolderListStore(storage, this);
     }
 
     /**
@@ -109,6 +118,16 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     }
 
     @Override
+    public Set<UserId> accessUsers() {
+        return Set.of(owner);
+    }
+
+    @Override
+    public UserSyncUnit createSuccessor(String nodeName) {
+        return create(storage, owner, userKey, true, nodeName);
+    }
+
+    @Override
     protected long writeRootBlock(Consumer<Slots> fillCommonSlots) {
         var rootBlock = new RootBlock();
         fillCommonSlots.accept(rootBlock.common);
@@ -121,6 +140,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
         var state = new StateBlock();
         contacts.save(state.contacts);
         messages.save(state.messages);
+        folders.save(state.folders);
         return state;
     }
 
@@ -128,12 +148,14 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     protected void loadState(StateBlock state) {
         contacts.load(state.contacts);
         messages.load(state.messages);
+        folders.load(state.folders);
     }
 
     @Override
     protected void addChecks(List<StateCheck<?>> checks) {
         contacts.addChecks(checks);
         messages.addChecks(checks);
+        folders.addChecks(checks);
     }
 
     @Override
@@ -147,37 +169,51 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
 
     /**
      * Records a new local operation, see
-     * {@link OperationBasedSyncUnit#record(ByteString)}.
+     * {@link OperationBasedSyncUnit#record(ByteString, UserId)}.
      */
     public void record(UserSyncUnitOperationProto operation) {
-        record(operation.toByteString());
+        record(operation.toByteString(), owner);
     }
 
     /**
      * Records a new local operation with data parts. For the parameters see
-     * {@link OperationList#append(TimestampP2P, ByteString, PrivKey, BlobPartMap, Object, byte[])}.
+     * {@link OperationList#append(TimestampP2P, ByteString, PrivKey, BlobPartMap, Object, List)}.
      *
      * @param sourceKey {@code null} if there are no data parts
      */
-    public <K> void recordWithParts(ByteString data, BlobPartMap<K> source, K sourceKey, byte[] contentHash) {
+    public <K> void recordWithParts(ByteString data, BlobPartMap<K> source, K sourceKey) {
+        if (sourceKey == null)
+            record(data, owner);
+        else
+            record(data, owner, source, sourceKey);
+    }
+
+    @Override
+    protected List<DataPart> dataParts(ByteString data) {
         try {
-            UserSyncUnitOperationProto.parseFrom(data);
+            return MessageStore.dataParts(UserSyncUnitOperationProto.parseFrom(data));
         } catch (InvalidProtocolBufferException e) {
             throw new IllegalArgumentException("Malformed operation", e);
         }
-        if (sourceKey == null)
-            record(data);
-        else
-            record(data, source, sourceKey, contentHash);
     }
 
     @Override
-    protected PubKey signingKey(TimestampP2P timestamp) {
-        return userKey.publicKey();
+    protected boolean acceptsOperationsOf(UserId user) {
+        return user.equals(owner);
     }
 
     @Override
-    protected void applyOperation(TimestampP2P timestamp, ByteString data) {
+    protected UserId defaultUser() {
+        return owner;
+    }
+
+    @Override
+    protected PrivKey userKey(UserId user) {
+        return user.equals(owner) ? userKey : null;
+    }
+
+    @Override
+    protected void applyOperation(TimestampP2P timestamp, UserId user, ByteString data) {
         UserSyncUnitOperationProto operation;
         try {
             operation = UserSyncUnitOperationProto.parseFrom(data);
@@ -201,8 +237,8 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
      */
     private void apply(TimestampP2P timestamp, UserSyncUnitOperationProto operation) {
         try {
-            // an operation handled by neither store is unknown and ignored
-            if (!contacts.apply(operation))
+            // an operation handled by no store is unknown and ignored
+            if (!contacts.apply(operation) && !folders.apply(operation))
                 messages.apply(timestamp, operation);
         } catch (IllegalArgumentException e) {
             // malformed (e.g. ids of the wrong length): ignore. Thrown before changing the
@@ -238,6 +274,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
 
         final ContactStore.Slots contacts = new ContactStore.Slots(this);
         final MessageStore.Slots messages = new MessageStore.Slots(this);
+        final FolderListStore.Slots folders = new FolderListStore.Slots(this);
 
         @Override
         public BlockType<StateBlock> getBlockType() {

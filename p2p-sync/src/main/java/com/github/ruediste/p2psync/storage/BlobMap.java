@@ -214,6 +214,52 @@ public final class BlobMap<K> implements Iterable<K> {
         return result;
     }
 
+    /** See {@link #forEachRange}. */
+    interface RangeVisitor {
+        /**
+         * @param offset  of the range within the blob
+         * @param segment references the data of the range
+         * @param whole   whether the range contains all data of the referenced blocks
+         */
+        void visit(long offset, FileContent.Segment segment, boolean whole);
+    }
+
+    /**
+     * Visits the ranges of a blob which are contiguous in the storage, in order.
+     * The
+     * range requested has to be within the blob. This map must not be modified by
+     * the visitor.
+     */
+    void forEachRange(K key, long offset, long length, RangeVisitor visitor) {
+        Blob blob = existing(key);
+        long end = offset + length;
+        if (blob.type == EntryType.INLINE) {
+            if (length > 0)
+                visitor.visit(offset,
+                        FileContent.Segment.inline(Arrays.copyOfRange(blob.first.inline, (int) offset, (int) end)),
+                        length == blob.length);
+            return;
+        }
+        long entrySpan = entrySpan(blob.type);
+        // the range referenced by a single segment
+        int span = (int) (blob.type == EntryType.EXTENT ? entrySpan : entrySpan / REFS_PER_ENTRY);
+        while (offset < end) {
+            long spanStart = offset - offset % span;
+            long spanEnd = Math.min(spanStart + span, blob.length);
+            int count = (int) (Math.min(end, spanEnd) - offset);
+            long entryStart = offset - offset % entrySpan;
+            EntryValue entry = entry(key, blob, entryStart);
+            int start = (int) (offset - spanStart);
+            var segment = blob.type == EntryType.EXTENT
+                    ? new FileContent.Segment(FileContent.Kind.BLOCKS, null, 0, (int) (spanEnd - spanStart),
+                            entry.blocks).slice(start, start + count, blockSize())
+                    : FileContent.Segment.external(entry.blocks[(int) ((spanStart - entryStart) / span)], start,
+                            count);
+            visitor.visit(offset, segment, offset == spanStart && offset + count == spanEnd);
+            offset += count;
+        }
+    }
+
     // ------------------------------------------------------------------
     // Writing
     // ------------------------------------------------------------------

@@ -223,7 +223,7 @@ public class MergeTest {
                 return;
             for (int part = 0; part <= message.parts().size(); part++)
                 store.partialMessages.write(message.key(), part, 0, message.part(part), 0);
-            store.receive(message.key(), MessageStore.receiveOperation(message.object(), time), null);
+            store.receive(message.key(), MessageStore.receiveOperation(message.object(), time));
         });
     }
 
@@ -424,7 +424,7 @@ public class MergeTest {
             if (i == 200 || i == 400) {
                 Replica source = pick(random, replicas);
                 var joining = new Replica("joining" + i, true);
-                source.node.modify(() -> source.unit().addNode(joining.unit().authorId, "joining"));
+                source.node.modify(() -> source.unit().addNode(joining.unit().authorId, "joining", alice));
                 assertTrue(joining.node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joining.unit())));
                 assertFalse(source.unit().isTruncatedAfter(joining.unit().receivedClocks()));
                 joining.sync(source);
@@ -936,7 +936,7 @@ public class MergeTest {
         checkSnapshots(a, 5);
 
         var c = new Replica("c", true);
-        b.node.modify(() -> b.unit().addNode(c.unit().authorId, "c"));
+        b.node.modify(() -> b.unit().addNode(c.unit().authorId, "c", alice));
         c.sync(b);
         c.node.modify(() -> c.unit().completeJoining());
         for (int i = 0; i < 120; i++)
@@ -1051,7 +1051,7 @@ public class MergeTest {
         assertTrue(values.stream().allMatch(value -> value.matches(".*[^0].*")), "Not set: " + values);
 
         var b = new Replica("b", true);
-        a.node.modify(() -> a.unit().addNode(b.unit().authorId, "b"));
+        a.node.modify(() -> a.unit().addNode(b.unit().authorId, "b", alice));
         assertTrue(b.node.modify(() -> TestSyncUnits.transferSnapshot(a.unit(), b.unit())));
         assertEquals(values, TestSyncUnits.plainStateValues(b.unit()));
     }

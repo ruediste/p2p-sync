@@ -4,12 +4,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.storage.TestSlotBlocks;
+import com.google.protobuf.ByteString;
 import com.google.protobuf.MessageLite;
 
 /**
@@ -61,12 +63,36 @@ public final class TestSyncUnits {
      * @return whether the operation is valid
      */
     public static boolean completeReceive(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp) {
-        boolean valid = unit.operations.verify(timestamp, unit.signingKey(timestamp));
+        boolean valid = isValid(unit, timestamp);
         if (valid)
             unit.completeReceive(timestamp);
         else
             unit.discardReceive(timestamp);
         return valid;
+    }
+
+    /** Whether the signature and the stored data parts are valid. */
+    public static boolean isValid(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp) {
+        return isValid(unit.operations, timestamp, unit::expectedParts)
+                && unit.acceptsOperationsOf(SignedOperations.user(unit.operations.get(timestamp)));
+    }
+
+    /** @param expectedParts determines the data parts from the operation */
+    static boolean isValid(OperationList list, TimestampP2P timestamp,
+            Function<ByteString, List<DataPart>> expectedParts) {
+        try {
+            var operation = list.get(timestamp);
+            if (operation == null || !SignedOperations.verify(timestamp, operation))
+                return false;
+            var verifier = new DataPartsVerifier(expectedParts.apply(operation.getData()));
+            for (int part : list.log.parts(timestamp)) {
+                if (part != 0)
+                    verifier.add(part, list.log.read(timestamp, part, 0, Integer.MAX_VALUE));
+            }
+            return verifier.isComplete();
+        } catch (IllegalArgumentException | IllegalStateException e) { // malformed object
+            return false;
+        }
     }
 
     /** Transfers the data of a single operation in chunks. */
@@ -128,7 +154,7 @@ public final class TestSyncUnits {
 
     /** Adds another node, without any operations of it. */
     public static void addNode(OperationBasedSyncUnit<?> unit, AuthorId author) {
-        unit.addNode(author, "test");
+        unit.addNode(author, "test", unit.defaultUser());
     }
 
     /** Describes the active nodes and their acknowledgments. */
@@ -180,6 +206,6 @@ public final class TestSyncUnits {
      */
     public static void apply(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp, MessageLite operation) {
         unit.markChanged();
-        unit.applyOperation(timestamp, operation.toByteString());
+        unit.applyOperation(timestamp, unit.defaultUser(), operation.toByteString());
     }
 }

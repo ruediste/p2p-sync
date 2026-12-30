@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.ReceiveResult.Received;
 import com.github.ruediste.p2psync.message.ReceiveResult.Rejected;
 import com.github.ruediste.p2psync.node.Node;
@@ -22,7 +21,7 @@ import com.github.ruediste.p2psync.proto.Message.MessageChunkProto;
 import com.github.ruediste.p2psync.proto.Message.MessageOfferProto;
 import com.github.ruediste.p2psync.proto.Message.MessagePositionProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
-import com.github.ruediste.p2psync.sync.PartsHasher;
+import com.github.ruediste.p2psync.sync.DataPartsVerifier;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -45,19 +44,23 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * </ul>
  * Uses:
  * <ul>
- * <li>{@link PartialMessageService} to hash the data and to discard it after a
- * failure</li>
+ * <li>{@link PartialMessageService} to discard the data after a failure</li>
  * <li>{@link MessageStore} of the recipient to store the partial message and to
  * add the message to the inbox, and that of a sender on this node to read the
  * message and mark it as delivered</li>
- * <li>{@link MessageSignatures} to verify messages of other nodes</li>
+ * <li>{@link MessageSignatures} and {@link DataPartsVerifier} to verify
+ * messages
+ * of other nodes</li>
  * <li>{@link Node} for the node lock and to find the users</li>
  * </ul>
  */
 public final class MessageReceptionService {
     private static final Logger LOG = LoggerFactory.getLogger(MessageReceptionService.class);
-    /** How often the sender is told that its message is still being verified. */
-    private static final long VERIFYING_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(5);
+    /**
+     * How often the sender is told that the data received before is still being
+     * read.
+     */
+    private static final long PREPARING_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(5);
 
     /** Identifies a message being received. */
     private record Reception(UserId recipient, MessageKey key) {
@@ -109,10 +112,8 @@ public final class MessageReceptionService {
             if (object == null)
                 return;
             ByteString operation = MessageStore.receiveOperation(object, System.currentTimeMillis());
-            byte[] operationHash = partialMessages.operationHash(operation, recipient, key, message.lastPart());
             ReceiveResult result = node.modify(() -> {
-                ReceiveResult received = node.userSyncUnit(recipient).messages.receive(key, operation,
-                        operationHash);
+                ReceiveResult received = node.userSyncUnit(recipient).messages.receive(key, operation);
                 if (received instanceof Received(MessageReceipt receipt))
                     markDelivered(receipt);
                 return received;
@@ -181,7 +182,7 @@ public final class MessageReceptionService {
             if (known != null)
                 return new Received(known);
             DeliveryRejectionProto rejection = new PartReceiver(reception).receive(chunks, responses);
-            ReceiveResult result = rejection == null ? complete(reception, responses) : new Rejected(rejection);
+            ReceiveResult result = rejection == null ? complete(reception) : new Rejected(rejection);
             if (result instanceof Rejected)
                 // the data is of no use, start from the beginning the next time
                 partialMessages.discard(recipient, key);
@@ -210,6 +211,7 @@ public final class MessageReceptionService {
         private final MessageKey key;
         /** {@code null} until the message object has been received. */
         private Message message;
+        private DataPartsVerifier verifier;
         /** The position up to which the message has been saved. */
         private int part;
         private long offset;
@@ -227,7 +229,7 @@ public final class MessageReceptionService {
         }
 
         DeliveryRejectionProto receive(Supplier<MessageChunkProto> chunks, Consumer<DeliveryResponseProto> responses) {
-            if (part > 0 && !readObject())
+            if (part > 0 && !(readObject() && resume(responses)))
                 return DeliveryRejectionProto.INVALID;
             responses.accept(DeliveryResponseProto.newBuilder()
                     .setPosition(MessagePositionProto.newBuilder().setPart(part).setOffset(offset)).build());
@@ -253,15 +255,19 @@ public final class MessageReceptionService {
         private DeliveryRejectionProto add(MessageChunkProto chunk) {
             if (chunk.getPart() != part || chunk.getData().isEmpty() && !chunk.getLastOfPart())
                 return DeliveryRejectionProto.INVALID;
-            long length = offset + buffer.size() + chunk.getData().size();
-            FileAttachment file = part <= Message.TEXT_PART ? null
-                    : message.files().get(part - Message.TEXT_PART - 1);
-            if (part == 0 && length > Message.MAX_OBJECT_BYTES)
+            byte[] data = chunk.getData().toByteArray();
+            if (part > 0) {
+                try {
+                    verifier.add(part, data);
+                } catch (IllegalArgumentException e) {
+                    return DeliveryRejectionProto.INVALID;
+                }
+                if (chunk.getLastOfPart() && !verifier.isPartComplete())
+                    return DeliveryRejectionProto.INVALID;
+            } else if (offset + buffer.size() + data.length > Message.MAX_OBJECT_BYTES)
                 return DeliveryRejectionProto.TOO_LARGE;
-            if (file != null && (length > file.size() || chunk.getLastOfPart() && length != file.size()))
-                return DeliveryRejectionProto.INVALID;
 
-            buffer.writeBytes(chunk.getData().toByteArray());
+            buffer.writeBytes(data);
             if (chunk.getLastOfPart() || buffer.size() >= PartialMessageService.CHUNK_SIZE)
                 flush(chunk.getLastOfPart());
             return part > 0 && message == null && !readObject() ? DeliveryRejectionProto.INVALID : null;
@@ -271,9 +277,7 @@ public final class MessageReceptionService {
             if (buffer.size() == 0 && !endOfPart)
                 return;
             byte[] data = buffer.toByteArray();
-            long expectedLength = part > Message.TEXT_PART
-                    ? message.files().get(part - Message.TEXT_PART - 1).size()
-                    : 0;
+            long expectedLength = part > 0 ? message.dataParts().get(part - 1).length() : 0;
             int nextPart = endOfPart ? part + 1 : part;
             long nextOffset = endOfPart ? 0 : offset + data.length;
             modify(recipient, store -> {
@@ -287,7 +291,8 @@ public final class MessageReceptionService {
         }
 
         /**
-         * Returns false if the message object is malformed or does not match the offer.
+         * Returns false if the message object is malformed, does not match the offer or
+         * is not signed by the sender.
          */
         private boolean readObject() {
             byte[] data = read(recipient, store -> store.partialMessages.read(key, 0, 0, Message.MAX_OBJECT_BYTES));
@@ -299,28 +304,46 @@ public final class MessageReceptionService {
             }
             message = Message.parse(object)
                     .filter(parsed -> parsed.recipient().equals(recipient) && parsed.key().equals(key)).orElse(null);
-            return message != null;
+            if (message == null)
+                return false;
+            try {
+                MessageSignatures.verify(object);
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
+            verifier = new DataPartsVerifier(message.dataParts());
+            return true;
+        }
+
+        /**
+         * Reads the data of the current part back, to continue the calculation of its
+         * hash. Returns false if it is not valid.
+         */
+        private boolean resume(Consumer<DeliveryResponseProto> responses) {
+            long[] lastResponse = { System.nanoTime() };
+            try {
+                verifier.resume(part, offset, (position, length) -> {
+                    if (System.nanoTime() - lastResponse[0] > PREPARING_INTERVAL_NANOS) {
+                        responses.accept(DeliveryResponseProto.newBuilder().setPreparing(true).build());
+                        lastResponse[0] = System.nanoTime();
+                    }
+                    return read(recipient, store -> store.partialMessages.read(key, part, position, length));
+                });
+                return true;
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
         }
     }
 
-    /** Verifies the signature of a partial message and moves it to the inbox. */
-    private ReceiveResult complete(Reception reception, Consumer<DeliveryResponseProto> responses) {
+    /** Moves a partial message, which has been verified, to the inbox. */
+    private ReceiveResult complete(Reception reception) {
         MessageKey key = reception.key;
-        MessageProto object = read(reception.recipient, store -> store.partialMessages.object(key));
-        ByteString operation = MessageStore.receiveOperation(object, System.currentTimeMillis());
-        var messageHasher = MessageSignatures.startContentHash(object);
-        var operationHasher = new PartsHasher().addPart(operation.toByteArray());
-        long[] lastResponse = { System.nanoTime() };
-        partialMessages.hashParts(reception.recipient, key, Message.fromProto(object, "").lastPart(), () -> {
-            if (System.nanoTime() - lastResponse[0] > VERIFYING_INTERVAL_NANOS) {
-                responses.accept(DeliveryResponseProto.newBuilder().setVerifying(true).build());
-                lastResponse[0] = System.nanoTime();
-            }
-        }, messageHasher, operationHasher);
-        if (!MessageSignatures.isValid(object, messageHasher.finish()))
-            return new Rejected(DeliveryRejectionProto.INVALID);
-        return node.modify(() -> node.userSyncUnit(reception.recipient).messages.receive(key, operation,
-                operationHasher.finish()));
+        return node.modify(() -> {
+            MessageStore store = node.userSyncUnit(reception.recipient).messages;
+            return store.receive(key,
+                    MessageStore.receiveOperation(store.partialMessages.object(key), System.currentTimeMillis()));
+        });
     }
 
     private <T> T read(UserId owner, Function<MessageStore, T> reader) {

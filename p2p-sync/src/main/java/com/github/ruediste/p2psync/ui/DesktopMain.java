@@ -94,6 +94,16 @@ public final class DesktopMain {
 
         app.showWindow();
 
+        // the folders page shows if this fails
+        Thread.ofPlatform().daemon().name("p2p-sync-mount").start(() -> {
+            try {
+                node.folderMount.start();
+            } catch (RuntimeException error) {
+                if (!stopping.get())
+                    System.err.println("Could not mount the folders: " + error);
+            }
+        });
+
         if (options.network()) {
             // starting the discovery takes a moment
             Thread.ofPlatform().daemon().name("p2p-sync-network-start").start(() -> {

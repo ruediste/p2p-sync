@@ -9,7 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.node.Node;
@@ -17,7 +17,7 @@ import com.github.ruediste.p2psync.node.NodeNetwork;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
 
 /**
- * Notifies the other nodes hosting a user when its sync unit has changed, so
+ * Notifies the other nodes hosting a sync unit when it has changed, so
  * they retrieve the changes at once instead of in their next cycle. Applies to
  * local changes and to those merged from other nodes. Independent of
  * {@link SyncAppCtrl}, so a running transfer does not delay the notifications.
@@ -38,16 +38,16 @@ public final class SyncNotificationAppCtrl {
      * The clocks of all sync units when the other nodes were notified. Only used by
      * the thread.
      */
-    private Map<UserId, Map<AuthorId, Long>> notified;
+    private Map<FullGuid, Map<AuthorId, Long>> notified;
 
     // guarded by this
     private boolean changed;
     private boolean stopped;
     /**
-     * The users for which a peer has to be notified, with the connection to be
+     * The units for which a peer has to be notified, with the connection to be
      * used. Contains a peer as long as a thread is sending notifications to it.
      */
-    private final Map<PeerId, Map<UserId, Connection>> pending = new HashMap<>();
+    private final Map<PeerId, Map<FullGuid, Connection>> pending = new HashMap<>();
 
     public SyncNotificationAppCtrl(Node node, NodeNetwork network, SyncService service, UserProofProtocol userProofs,
             UnitChangedProtocol protocol) {
@@ -125,26 +125,24 @@ public final class SyncNotificationAppCtrl {
     private void notifyPeers() {
         var current = service.receivedClocks();
         // not every change of the node adds an operation
-        var changedUsers = current.keySet().stream()
-                .filter(user -> !current.get(user).equals(notified.get(user))).toList();
+        var changedUnits = current.keySet().stream()
+                .filter(unit -> !current.get(unit).equals(notified.get(unit))).toList();
         notified = current;
         for (Connection connection : network.connections()) {
-            for (UserId user : changedUsers) {
-                if (userProofs.isProven(connection, user))
-                    notify(connection, user);
-            }
+            for (FullGuid unit : changedUnits)
+                notify(connection, unit);
         }
     }
 
-    private synchronized void notify(Connection connection, UserId user) {
+    private synchronized void notify(Connection connection, FullGuid unit) {
         PeerId peer = connection.secureSession().getRemoteId();
-        var users = pending.get(peer);
-        if (users == null) {
-            users = new HashMap<>();
-            pending.put(peer, users);
+        var units = pending.get(peer);
+        if (units == null) {
+            units = new HashMap<>();
+            pending.put(peer, units);
             Thread.ofVirtual().name("sync-notification-peer").start(() -> sendPending(peer));
         }
-        users.put(user, connection);
+        units.put(unit, connection);
     }
 
     /**
@@ -153,21 +151,23 @@ public final class SyncNotificationAppCtrl {
      */
     private void sendPending(PeerId peer) {
         while (true) {
-            Map.Entry<UserId, Connection> next;
+            Map.Entry<FullGuid, Connection> next;
             synchronized (this) {
-                var users = pending.get(peer).entrySet().iterator();
-                if (stopped || !users.hasNext()) {
+                var units = pending.get(peer).entrySet().iterator();
+                if (stopped || !units.hasNext()) {
                     pending.remove(peer);
                     return;
                 }
-                var entry = users.next();
+                var entry = units.next();
                 next = Map.entry(entry.getKey(), entry.getValue());
-                users.remove();
+                units.remove();
             }
             try {
                 var clocks = service.receivedClocks().get(next.getKey());
-                // the user might have been removed
-                if (clocks != null)
+                // The unit might have been removed. The users can have changed, so the proofs
+                // made when connecting are not sufficient
+                if (clocks != null && !userProofs.hostedUsers(next.getValue(), service.notifiedUsers(next.getKey()))
+                        .isEmpty())
                     protocol.send(next.getValue(), next.getKey(), clocks);
             } catch (RuntimeException e) {
                 // the peer retrieves the changes in its next cycle

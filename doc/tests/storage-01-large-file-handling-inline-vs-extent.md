@@ -1,62 +1,53 @@
-# STORAGE-01 — Large File Handling (Inline vs. Extent)
+# STORAGE-01 — Large Files
 
-| Field        | Value                       |
-| ------------ | --------------------------- |
-| **Test ID**  | STORAGE-01                  |
-| **Feature**  | Storage engine / `FileTree` |
-| **Priority** | Medium                      |
+| Field        | Value                           |
+| ------------ | ------------------------------- |
+| **Test ID**  | STORAGE-01                      |
+| **Feature**  | Storage engine / shared folders |
+| **Priority** | Medium                          |
 
 ## Test Case Description
 
-Verify that a file larger than the inline threshold (16 KiB) is stored using
-extent blocks and is read back without corruption, including after a restart.
+Verify that a large file is stored without corruption, transferred to the other node, and
+available after a restart.
 
 ## Prerequisites
 
-- Common prerequisites from [README.md](README.md) are met.
-- Node A is running.
-- A local temporary directory exists, for example `/tmp/kilo`.
+- The [two-node setup](README.md#two-node-setup) including the folder has been performed.
+- There are 3 GB of free disk space.
 
 ## Steps
 
-1. Generate a 1 MiB random test file and record its checksum:
+1. Copy a large file into the folder on Node A:
 
    ```bash
-   dd if=/dev/urandom of=/tmp/kilo/large.bin bs=1M count=1 status=none
-   sha256sum /tmp/kilo/large.bin
+   head -c 500M /dev/urandom > $T/large.bin
+   time cp $T/large.bin $FA/; cmp $T/large.bin $FA/large.bin
+   ls -l $T/*.db
    ```
 
-2. Upload the file through the file view:
+2. While the file is being transferred, send a message to **Myself** on Node A, and check when it
+   arrives on Node B.
+
+3. Wait until the file has arrived on Node B, and compare it:
 
    ```bash
-   curl -s -X PUT \
-     'http://127.0.0.1:9222/fs/content?path=/alice/home/large.bin' \
-     --data-binary @/tmp/kilo/large.bin
+   timeout 120 sh -c "until [ -e $FB/large.bin ]; do sleep 1; done"; cmp $T/large.bin $FB/large.bin
    ```
 
-3. Read the file back and compare checksums:
+4. Overwrite a part of the file on Node B, and compare the files after a moment:
 
    ```bash
-   curl -s \
-     'http://127.0.0.1:9222/fs/content?path=/alice/home/large.bin' \
-     -o /tmp/kilo/large-read.bin
-   sha256sum /tmp/kilo/large-read.bin
+   dd if=/dev/zero of=$FB/large.bin bs=1M seek=100 count=5 conv=notrunc,fsync
+   sleep 5; cmp $FA/large.bin $FB/large.bin
    ```
 
-4. Confirm the reported size:
-
-   ```bash
-   curl -s 'http://127.0.0.1:9222/fs/stat?path=/alice/home/large.bin'
-   ```
-
-5. Stop Node A, restart it with the same `node.db`, and read the file again.
+5. Restart Node A with the same database, and compare the files again.
 
 ## Expected Result
 
-- The SHA-256 checksum of the read-back file matches the original.
-- `GET /fs/stat` reports a regular file of 1048576 bytes.
-- No `ENOSPC`, `EIO`, or truncation error occurs.
-- The file is still correct after the restart, proving the extent data and
-  `FileTree` root were persisted.
-- The request body remains below the 64 MiB `/fs/content` limit; larger files
-  must use the FUSE mount or a different test.
+- The files are the same after each step.
+- The file appears on Node B once it is complete, never with a part of the content only.
+- `node-a.db` is only slightly larger than the file, so the content is only stored once.
+- The message does not have to wait until the file has been transferred.
+- The folders are mounted again after the restart.

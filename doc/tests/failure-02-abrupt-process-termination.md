@@ -15,22 +15,22 @@ killed abruptly, and that previously committed operations are preserved.
 
 - Common prerequisites from [README.md](README.md) are met.
 - Node A is running with a user `alice`.
-- The node has performed at least one committed local file operation.
+- A folder `Documents` has been created and mounted, see the
+  [two-node setup](README.md#two-node-setup).
 - The tester can kill the Java process abruptly (for example `kill -9`).
 
 ## Steps
 
-1. On Node A, write a file through the combined file view:
+1. On Node A, write a file, and start writing another one:
 
    ```bash
-   curl -s -X PUT \
-     'http://127.0.0.1:9222/fs/content?path=/alice/home/crash.txt' \
-     --data-binary 'Committed before crash'
+   echo 'Committed before crash' > $FA/crash.txt
+   head -c 2G /dev/urandom > $FA/interrupted.bin &
    ```
 
-2. Confirm that the write succeeded and the content is readable.
+2. Confirm that the content of `crash.txt` is readable.
 
-3. Kill the Node A process abruptly with `kill -9` (or the platform
+3. While the second file is being written, kill the Node A process abruptly with `kill -9` (or the platform
    equivalent), without closing the window and without a graceful shutdown.
 
 4. Restart Node A with the same `node.db` path.
@@ -50,10 +50,10 @@ killed abruptly, and that previously committed operations are preserved.
 
 - Node A opens without a storage-format, root-block, or reference-count error.
 - User `alice` is still configured and the node peer ID is unchanged.
-- `/alice/home/crash.txt` is present with `Committed before crash`, because
-  local user operations are committed as part of the operation.
+- The folders are mounted again. The remains of the previous mount do not have to be removed
+  manually.
+- `crash.txt` contains `Committed before crash`, because the change is recorded when the file
+  is closed. `interrupted.bin` is empty.
 - If the kill interrupted an operation before its commit point, that operation
   may be absent, but no partially written or corrupted tree is exposed.
 - The storage check exits with status `0` and reports no structural errors.
-- This test applies to the node database. The standalone `SimpleFuseFS`
-  prototype has a separate dirty-tree commit window and is not covered here.

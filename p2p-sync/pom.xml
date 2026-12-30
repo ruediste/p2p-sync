@@ -23,11 +23,6 @@
 
   <dependencies>
     <dependency>
-      <groupId>com.github.serceman</groupId>
-      <artifactId>jnr-fuse</artifactId>
-      <version>0.5.8</version>
-    </dependency>
-    <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
       <version>${junit.version}</version>
@@ -70,6 +65,8 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.6.0</version>
         <configuration>
+          <!-- libfuse is called by the foreign function API -->
+          <argLine>--enable-native-access=ALL-UNNAMED</argLine>
           <!-- Integration tests (*IT.java and tests tagged 'integration') run in
             the 'it' profile: mvn test -Pit -->
           <excludes>

@@ -11,6 +11,7 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
+import com.github.ruediste.p2psync.sync.DataPart;
 
 /**
  * A complete message of a user who is not hosted by the tested node.
@@ -27,18 +28,12 @@ public record SignedMessage(MessageProto object, List<byte[]> parts) {
         parts.add(text.getBytes(StandardCharsets.UTF_8));
         for (byte[] file : files) {
             parts.add(file);
-            attachments.add(new FileAttachment("file", "", file.length, parts.size()));
+            attachments.add(new FileAttachment("file", "", DataPart.of(file), parts.size()));
         }
         var object = new Message(
                 new MessageKey(UserId.fromPublicKey(sender.publicKey()), new FullGuid(authorId, counter)), recipient,
-                sentAt, "", attachments).toProto();
-        return new SignedMessage(MessageSignatures.sign(object, contentHash(object, parts), sender), parts);
-    }
-
-    private static byte[] contentHash(MessageProto object, List<byte[]> parts) {
-        var hasher = MessageSignatures.startContentHash(object);
-        parts.forEach(hasher::addPart);
-        return hasher.finish();
+                sentAt, DataPart.of(parts.get(0)), "", attachments).toProto();
+        return new SignedMessage(MessageSignatures.sign(object, sender), parts);
     }
 
     /**
@@ -49,8 +44,11 @@ public record SignedMessage(MessageProto object, List<byte[]> parts) {
         return new SignedMessage(other, parts);
     }
 
+    /** @throws IllegalArgumentException if the signature or a part is not valid */
     public void verify() {
-        MessageSignatures.verify(object, contentHash(object, parts));
+        MessageSignatures.verify(object);
+        if (!message().dataParts().equals(parts.stream().map(DataPart::of).toList()))
+            throw new IllegalArgumentException("The parts do not match the message object");
     }
 
     public Message message() {

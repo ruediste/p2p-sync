@@ -38,6 +38,7 @@ the transfer:
 | message id, sender, recipient | everywhere | yes    |
 | send time                     | everywhere | yes    |
 | attachment list               | everywhere | yes    |
+| length and hash of the text   | everywhere | yes    |
 | sender public key, signature  | everywhere | no     |
 | receipt                       | sent       | no     |
 | receive time                  | inbox      | no     |
@@ -48,12 +49,13 @@ The fields which are not signed are optional.
 
 The attachment list describes all attachments in order. There are two kinds:
 
-- **File**: the entry contains the file name, the media type and the size in bytes. The
-  content is stored in a separate part: the first file is part 2, the second one part 3,
+- **File**: the entry contains the file name, the media type, and the length and SHA-256
+  hash of the content. The content is stored in a separate part: the first file is part 2, the second one part 3,
   and so on.
 - **Structured attachment**: small data interpreted by the application, stored directly
-  in the entry. This will be used for invites to join a sync unit, for example a shared
-  folder. For now, there is only a `SampleInvite` containing a short text.
+  in the entry. The only one is the `FolderInvite`, an invitation to a
+  [shared folder](shared-folder-storage.md#inviting). It contains the id of the folder,
+  its label, the role, and some of the members, whose nodes can supply the folder.
 
 The file name is chosen by the sender and must not be trusted. When saving an
 attachment, it is only used as a suggestion, after removing any path.
@@ -62,13 +64,13 @@ attachment, it is only used as a suggestion, after removing any path.
 
 | Structure                   | Signed by | Signed bytes                                |
 | --------------------------- | --------- | ------------------------------------------- |
-| `MessageProto`              | sender    | `p2p-sync:message:v1:` \|\| content hash    |
+| `MessageProto`              | sender    | `p2p-sync:message:v1:` \|\| object hash     |
 | `SignedMessageReceiptProto` | recipient | `p2p-sync:message-receipt:v1:` \|\| receipt |
 
-The content hash is the SHA-256 hash of the serialized message object, followed by all
-other parts. Each of them is preceded by its length, as for
-[operations](core-concepts.md#signed-operations). For the hash, the message object is
-serialized with all fields removed which are not signed.
+The object hash is the SHA-256 hash of the message object, serialized with all fields
+removed which are not signed. The object contains the hashes of the text and the files, so
+the signature covers them too, as for
+[operations](core-concepts.md#signed-operations).
 
 A `UserId` is a hash of the public key, so each structure carries the public key of
 the signer. The verifier checks that the key belongs to the expected user, then the
@@ -170,20 +172,22 @@ Despite the name, this can also be just the text or a file of a draft:
 | Sending a draft     | owner, new guid    |                | the text                                 |                    |
 | Receiving a message | sender, message id | `MessageProto` | text                                     | one file each      |
 
-- **Changing a draft**: the text or the file is copied chunk by chunk, while calculating the
-  content hash. Then the operation is created.
+- **Changing a draft**: the text or the file is copied chunk by chunk, while calculating its
+  hash. Then the operation containing the hash is created.
 - **Sending a draft**: the entry gets a copy of the text by reference, so changing the draft
-  in the meantime has no effect. Then the `MESSAGE_SEND` operation is created.
+  in the meantime has no effect. Then the `MESSAGE_SEND` operation is created. The
+  hashes of the text and the files are those of the draft, so the files are not read.
 - **Receiving**: the received data is appended. The tree `partialMessageStates` contains the
   position reached (part number, offset) and the time of the last change, with the same key.
-  After an interruption, the transfer continues there. Once the message is complete and its
-  signature has been verified, the `MESSAGE_RECEIVE` operation is created. A message of
+  After an interruption, the transfer continues there. Once the message is complete, the
+  `MESSAGE_RECEIVE` operation is created. The signature and the hashes have been verified
+  while receiving. A message of
   another user of the same node is copied by reference from the `outbox` of the sender
   instead, and has no position.
 
 The partial message is removed after the operation has taken over the data. If this does not
 happen, those of the owner are removed when the node starts. Others are removed if no data
-has been received for 7 days, or if the signature is not valid.
+has been received for 7 days, or if the message is not valid.
 
 ### The Path of the Content
 
@@ -330,8 +334,8 @@ with an invalid signature, do not involve the owner in the expected role, or ref
 missing message are ignored.
 
 The signature of a message is verified before the operation is created. It is not
-verified again on replay, as this would require reading all parts. The other nodes
-of the user rely on the signature of the operation, which covers the data parts too.
+verified again on replay. The other nodes of the user rely on the signature of the
+operation, which covers the data parts too.
 
 ## Protocol
 
@@ -358,14 +362,17 @@ responses are protobuf messages, each preceded by its length (4 bytes, big endia
    other. All parts, including the message object, are divided into chunks of up to 64 KiB.
    The receiving node ends the transfer if a chunk is larger.
    Each chunk is a protobuf message containing the part number, the data, and whether it
-   is the last chunk of the part. The receiving node checks the message object once part 0
-   is complete. If it is malformed or does not match the offer, the node rejects the
-   message without waiting for the other parts. It also rejects the message as soon as
-   the message object exceeds the limit below, or a file attachment exceeds the size given
-   in the attachment list.
-3. **Receipt.** The receiving node verifies the signature, saves the message and returns
-   the receipt, or a reason for rejection. Verifying a large message takes a while. The
-   receiving node regularly tells the sending node that it is still working on it.
+   is the last chunk of the part. The receiving node checks the message object and its
+   signature once part 0 is complete. If it is malformed, does not match the offer or is not
+   signed by the sender, the node rejects the message without waiting for the other parts.
+   The hashes of the other parts are calculated while they arrive. The message is also
+   rejected as soon as the message object exceeds the limit below, or the length or hash of
+   a part does not match the message object.
+3. **Receipt.** The receiving node saves the message and returns the receipt.
+
+To continue an interrupted transfer, the receiving node first reads the data of the current
+part which it has received already, to continue its hash. This can take a while for a large
+file, so it regularly tells the sending node that it is still preparing.
 
 If a message is rejected during the transfer, the sending node stops sending.
 
@@ -395,7 +402,6 @@ message remains in the outbox until a valid receipt has been received.
   limited, anybody can fill the storage of a reachable node hosting a known user.
 - An offer is not signed. Everybody who knows the sender, the recipient and the id of a
   message can thus find out whether it was received, and obtain the receipt.
-- The signature of a message can only be verified after all parts have been received.
 - A node delivers one message after the other. A large message, or a slow recipient,
   delays the messages to other recipients.
 - Messages are encrypted in transit, but stored unencrypted on the nodes.
@@ -479,27 +485,25 @@ classDiagram
         ~receiveLocally(message)
     }
     class PartialMessageService {
-        Copies and hashes data chunk by chunk
+        Copies data chunk by chunk, calculating its hash
         Takes the node lock per chunk only
-        ~copy(owner, key, part, data, length, name, hasher)
-        ~operationHash(operation, owner, key, lastPart) byte[]
+        ~copy(owner, key, part, data, length, name) DataPart
         ~discard(owner, key, reason)
         +removeAbandoned(starting)
     }
     class MessageSignatures {
         Signatures of messages
-        +startContentHash(object)$ PartsHasher
-        +sign(object, contentHash, senderKey)$ MessageProto
-        +verify(object, contentHash)$
+        +sign(object, senderKey)$ MessageProto
+        +verify(object)$
     }
     class MessageStore {
         Stores outbox, sent and inbox
         Applies the message operations
         Caller holds the node lock
-        ~send(id, text, operation, contentHash) SendResult
+        ~send(id, text, operation) SendResult
         +oldestOutbox(after, limit) List~Message~
         +markDelivered(receipt)
-        ~receive(key, operation, contentHash) ReceiveResult
+        ~receive(key, operation) ReceiveResult
         +receipt(key) MessageReceipt
         +readContent(box, key, part, offset, length) byte[]
     }
@@ -509,7 +513,8 @@ classDiagram
         Records the operations
         +MessageStore messages
         +ContactStore contacts
-        +record(data, source, sourceKey, contentHash)
+        +recordWithParts(data, source, sourceKey)
+        ~dataParts(data) List~DataPart~
         +apply(timestamp, operation)
     }
     class PartialMessageStore {
@@ -517,7 +522,7 @@ classDiagram
         Local to the node
         ~write(key, part, offset, data, expectedLength)
         ~read(key, part, offset, length) byte[]
-        ~record(operation, key, contentHash)
+        ~record(operation, key)
         ~remove(key)
         ~removeAbandoned(lastReceivedBefore, includeLocal)
     }
@@ -525,7 +530,7 @@ classDiagram
         Stores drafts and their attachments
         Changes drafts, applies the draft operations
         ~get(id) Draft
-        ~record(operation, content, contentHash)
+        ~record(operation, content)
         ~readFile(attachmentId, offset, length) byte[]
         ~findFiles(message, attachmentIds) List~ShortGuid~
         ~copyFile(attachmentId, target, key, part)
@@ -534,8 +539,13 @@ classDiagram
     class OperationList {
         Package sync
         Stores the signed operations
-        +append(timestamp, data, authorKey, source, sourceKey, contentHash)
-        +verify(timestamp, authorKey) boolean
+        +append(timestamp, data, authorKey, source, sourceKey, parts)
+    }
+    class DataPartsVerifier {
+        Package sync
+        Compares received data with its description
+        +resume(part, offset, reader)
+        +add(part, data)
     }
 
     MessageService ..> MessageDeliveryAppCtrl : event messageSent
@@ -549,10 +559,11 @@ classDiagram
     MessageProtocol --> MessageStore : readContent
     MessageService --> MessageSignatures : sign
     MessageService --> MessageReceptionService : receiveLocally
-    MessageService --> PartialMessageService : operationHash
+    MessageService --> PartialMessageService : nextKey
     MessageService --> MessageStore : send
     MessageReceptionService --> MessageSignatures : verify
-    MessageReceptionService --> PartialMessageService : operationHash
+    MessageReceptionService --> DataPartsVerifier : add
+    MessageReceptionService --> PartialMessageService : discard
     MessageReceptionService --> MessageStore : receive
     DraftService --> PartialMessageService : copy
     DraftService --> DraftStore : record
@@ -574,7 +585,7 @@ classDiagram
   `MessageProtocol.deliver` transfers it → `MessageStore.markDelivered` moves it to the
   sent messages.
 - **Receiving:** `MessageProtocol.initResponder` → `MessageReceptionService.receive` stores
-  the chunks in a partial message and verifies the signature → `MessageStore.receive`
+  the chunks in a partial message and verifies the signature and the hashes → `MessageStore.receive`
   puts it into the inbox and returns the receipt, which is sent back.
 - **Recipient on the same node:** `MessageService.sendDraft` calls
   `MessageReceptionService.receiveLocally`, which receives the message and marks it as
@@ -603,10 +614,12 @@ classDiagram
         +MessageKey key
         +UserId recipient
         +long sentAtMillis
+        +DataPart text
         +String textPreview
         +List~Attachment~ attachments
         +files() List~FileAttachment~
         +lastPart() int
+        +dataParts() List~DataPart~
         +toOneself() boolean
         +fromProto(object, textPreview)$ Message
         +toProto() MessageProto
@@ -626,13 +639,13 @@ classDiagram
         Describes a file, without its data
         +String name
         +String mediaType
-        +long size
+        +DataPart content
         +int part
         +safeName() String
     }
-    class SampleInvite {
-        Placeholder for invites to join a sync unit
-        +String text
+    class InviteAttachment {
+        Invitation to a shared folder
+        +FolderInvite invite
     }
     class MessageReceipt {
         Proof of the delivery, signed by the recipient
@@ -649,6 +662,7 @@ classDiagram
         +FullGuid id
         +UserId recipient
         +long changedAtMillis
+        +DataPart text
         +String textPreview
         +List~DraftAttachment~ attachments
     }
@@ -683,7 +697,7 @@ classDiagram
     Draft --> "*" DraftAttachment
     DraftAttachment --> Attachment
     Attachment <|.. FileAttachment
-    Attachment <|.. SampleInvite
+    Attachment <|.. InviteAttachment
 ```
 
 | Class             | Used for                                                                                                                                     | Protobuf message                                                                                |
@@ -692,7 +706,7 @@ classDiagram
 | `MessageKey`      | Referring to a message everywhere, as the message id is only unique per sender. Key of `inboxIndex` and `partialMessages`                    | none; the fields `sender` and `id` or `messageId` of several messages                           |
 | `Attachment`      | Handling all kinds of attachments the same way, in messages and drafts                                                                       | `MessageAttachmentProto`                                                                        |
 | `FileAttachment`  | Showing and saving a file. `part` tells where its data is stored, `safeName` suggests a file name                                            | `FileAttachmentProto`; `part` is not stored, but derived from the position in the list          |
-| `SampleInvite`    | Showing the invite                                                                                                                           | `SampleInviteProto`                                                                             |
+| `InviteAttachment`| Showing the invitation and accepting it, see `FolderInvite`                                                                                  | `FolderInviteProto`                                                                             |
 | `Draft`           | Listing and editing drafts. `MessageService.sendDraft` turns it into a `Message` with the same id                                            | `DraftProto`; the text preview is read from part 1                                              |
 | `DraftAttachment` | Removing a single attachment, and referring to its file when the draft is sent                                                               | `DraftAttachmentProto`                                                                          |
 | `InboxMessage`    | Showing the inbox, ordered by receive time, with unread messages highlighted                                                                 | `MessageProto`, and the state in `InboxIndexEntryProto`                                         |
@@ -718,6 +732,7 @@ classDiagram
         +UserIdProto recipient
         +int64 sentAtMillis
         +repeated MessageAttachmentProto attachments
+        +DataPartProto text
         +UserPublicKeyProto senderPublicKey
         +SignatureProto signature
         +optional SignedMessageReceiptProto receipt
@@ -726,17 +741,20 @@ classDiagram
     class MessageAttachmentProto {
         Entry of an attachment list, one of the following
         +FileAttachmentProto file
-        +SampleInviteProto sampleInvite
+        +FolderInviteProto folderInvite
     }
     class FileAttachmentProto {
         Describes a file, the data is in its own part
         +string name
         +string mediaType
-        +int64 size
+        +DataPartProto content
     }
-    class SampleInviteProto {
-        Complete content of an invite
-        +string text
+    class FolderInviteProto {
+        Complete content of an invitation
+        +GuidProto folderId
+        +string label
+        +FolderRoleProto role
+        +repeated UserIdProto members
     }
     class SignedMessageReceiptProto {
         Receipt with the signature of the recipient
@@ -756,6 +774,7 @@ classDiagram
         +optional UserIdProto recipient
         +int64 changedAtMillis
         +repeated GuidProto attachmentIds
+        +DataPartProto text
     }
     class DraftAttachmentProto {
         Part 0 of an attachment of a draft
@@ -772,7 +791,7 @@ classDiagram
     MessageProto --> "*" MessageAttachmentProto
     MessageProto --> "0..1" SignedMessageReceiptProto
     MessageAttachmentProto --> FileAttachmentProto
-    MessageAttachmentProto --> SampleInviteProto
+    MessageAttachmentProto --> FolderInviteProto
     SignedMessageReceiptProto --> MessageReceiptProto : serialized in receipt
     DraftProto --> "*" DraftAttachmentProto : by id
     DraftAttachmentProto --> MessageAttachmentProto

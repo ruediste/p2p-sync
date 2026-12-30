@@ -87,8 +87,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
                     .setSender(message.sender().toProto())
                     .setMessageId(message.key().messageId().toProto())
                     .setRecipient(message.recipient().toProto()).build());
-            var response = MessageFraming.read(stream.getIn(), DeliveryResponseProto.parser());
-            watchdog.progress();
+            var response = readResponse(stream, watchdog);
             if (response.hasPosition())
                 response = transfer(stream, message, response.getPosition(), watchdog);
             return outcome(connection, message, response);
@@ -98,7 +97,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
     private DeliveryResponseProto transfer(P2PStream stream, Message message, MessagePositionProto start,
             TransferWatchdog watchdog) {
         // The message can be rejected at any time. Closing the stream ends the sending.
-        var response = CompletableFuture.supplyAsync(() -> readFinalResponse(stream, watchdog), executor);
+        var response = CompletableFuture.supplyAsync(() -> readResponse(stream, watchdog), executor);
         response.whenComplete((result, error) -> stream.close());
         try {
             sendParts(stream, message, start, watchdog);
@@ -114,11 +113,11 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
         }
     }
 
-    private static DeliveryResponseProto readFinalResponse(P2PStream stream, TransferWatchdog watchdog) {
+    private static DeliveryResponseProto readResponse(P2PStream stream, TransferWatchdog watchdog) {
         while (true) {
             var response = MessageFraming.read(stream.getIn(), DeliveryResponseProto.parser());
             watchdog.progress();
-            if (!response.getVerifying())
+            if (!response.getPreparing())
                 return response;
         }
     }

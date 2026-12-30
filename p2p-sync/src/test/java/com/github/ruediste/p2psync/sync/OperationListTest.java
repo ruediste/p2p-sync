@@ -20,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
@@ -27,6 +28,7 @@ import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.user.UserSignatures;
 import com.google.protobuf.ByteString;
 
 /**
@@ -45,6 +47,7 @@ public class OperationListTest {
     private OperationList list;
     private BlobPartMap<Long> source;
     private byte[] large;
+    private List<DataPart> parts;
 
     @BeforeEach
     void setUp() {
@@ -54,6 +57,7 @@ public class OperationListTest {
         source = new BlobPartMap<>(storage, new BlobPartMap.Config<>(Area.META, BTreeConfig.KeyType.longs()));
         large = new byte[1024 * 1024 + 5000]; // more than one chunk of the hash
         new Random(1).nextBytes(large);
+        parts = List.of(DataPart.of(large), DataPart.of(new byte[0]), DataPart.of(new byte[] { 1, 2, 3 }));
         source.write(1L, 0, 0, new byte[] { 42 });
         source.write(1L, 1, 0, large);
         source.write(1L, 2, 0, new byte[0]);
@@ -69,6 +73,10 @@ public class OperationListTest {
         return new TimestampP2P(counter, authorId);
     }
 
+    private boolean isValid(OperationList list, TimestampP2P timestamp) {
+        return TestSyncUnits.isValid(list, timestamp, data -> parts);
+    }
+
     private List<Long> applied(OperationList list) {
         var result = new ArrayList<Long>();
         list.forEach(entry -> result.add(entry.timestamp().counter()));
@@ -77,33 +85,43 @@ public class OperationListTest {
 
     /**
      * Appends an operation with data parts. Verifies that part 0 of the source is
-     * not used, and that changing data, moving data between parts, and removing a
-     * part each invalidate the signature.
+     * not used, that changing data, moving data between parts, and removing a
+     * part each invalidate the operation, and that it is not added if the parts do
+     * not match.
      */
     @Test
     void signatureCoversDataParts() {
         var timestamp = timestamp(1);
-        list.append(timestamp, DATA, key, source, 1L, null);
+        list.append(timestamp, DATA, key, source, 1L, parts);
         assertEquals(DATA, list.get(timestamp).getData());
         assertEquals(List.of(0, 1, 2, 3), list.log.parts(timestamp));
         assertArrayEquals(large, list.log.read(timestamp, 1, 0, large.length));
-        assertTrue(list.verify(timestamp, key.publicKey()));
-        assertFalse(list.verify(timestamp, PrivKey.generate(KeyType.ED25519).publicKey()));
+        assertTrue(isValid(list, timestamp));
+        assertEquals(UserId.fromPublicKey(key.publicKey()), SignedOperations.user(list.get(timestamp)));
+        list.log.writeObject(timestamp, list.get(timestamp).toBuilder()
+                .setUserPublicKey(UserSignatures.toProto(PrivKey.generate(KeyType.ED25519).publicKey())).build());
+        assertFalse(isValid(list, timestamp)); // signed by another user
+        list.log.writeObject(timestamp, list.get(timestamp).toBuilder()
+                .setUserPublicKey(UserSignatures.toProto(key.publicKey())).build());
         assertThrows(IllegalArgumentException.class, () -> list.append(timestamp, DATA, key));
 
         list.log.write(timestamp, 1, large.length - 1, new byte[] { (byte) ~large[large.length - 1] });
-        assertFalse(list.verify(timestamp, key.publicKey()));
+        assertFalse(isValid(list, timestamp));
         list.log.write(timestamp, 1, 0, large);
-        assertTrue(list.verify(timestamp, key.publicKey()));
+        assertTrue(isValid(list, timestamp));
 
         // move the content of part 3 to part 2
         list.log.write(timestamp, 2, 0, new byte[] { 1, 2, 3 });
         list.log.remove(timestamp, 3);
         list.log.write(timestamp, 3, 0, new byte[0]);
-        assertFalse(list.verify(timestamp, key.publicKey()));
+        assertFalse(isValid(list, timestamp));
 
         list.log.remove(timestamp, 2);
-        assertFalse(list.verify(timestamp, key.publicKey()));
+        assertFalse(isValid(list, timestamp));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> list.append(timestamp(2), DATA, key, source, 1L, parts.subList(0, 2)));
+        assertNull(list.get(timestamp(2)));
     }
 
     /**
@@ -114,7 +132,7 @@ public class OperationListTest {
     @Test
     void receivesOperationsInChunks() {
         list.append(timestamp(1), DATA, key);
-        list.append(timestamp(2), DATA, key, source, 1L, null);
+        list.append(timestamp(2), DATA, key, source, 1L, parts);
         var target = new OperationList(storage);
         target.append(timestamp(1), DATA, key);
         target.append(timestamp(3), DATA, key);
@@ -141,7 +159,7 @@ public class OperationListTest {
                         () -> target.receive(received, part + 2, 0, new byte[1]));
             }
             assertEquals(List.of(1L, 3L), applied(target));
-            assertEquals(!modify, target.verify(received, key.publicKey()));
+            assertEquals(!modify, isValid(target, received));
             if (modify)
                 target.discardReceive(received);
             else
@@ -170,7 +188,7 @@ public class OperationListTest {
         list = new OperationList(storage);
         source = new BlobPartMap<>(storage, new BlobPartMap.Config<>(Area.META, BTreeConfig.KeyType.longs()));
         source.write(1L, 1, 0, large);
-        list.append(timestamp(1), DATA, key, source, 1L, null);
+        list.append(timestamp(1), DATA, key, source, 1L, List.of(DataPart.of(large)));
         source.remove(1L);
         root.blockOffset = list.log.rootOffset();
         storage.commit();
@@ -183,6 +201,7 @@ public class OperationListTest {
         list = new OperationList(storage);
         list.log.setRootOffset(root.blockOffset);
         assertEquals(List.of(1L), applied(list));
-        assertTrue(list.verify(timestamp(1), key.publicKey()));
+        assertTrue(TestSyncUnits.isValid(list, timestamp(1),
+                data -> List.of(DataPart.of(large))));
     }
 }

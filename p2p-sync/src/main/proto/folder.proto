@@ -1,0 +1,125 @@
+// Shared folders, see doc/shared-folder-storage.md
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "common.proto";
+import "unit.proto";
+
+// The operations of a SHARED_FOLDER sync unit. All times are in nanoseconds since
+// 1970-01-01, by the wall clock of the author.
+message FolderOperationProto {
+  oneof operation {
+    // same field as in UnitOperationProto
+    CommonOperationProto     common = 1;
+    FileCreateOperationProto create = 2;
+    FileWriteOperationProto  write  = 3;
+    FileModifyOperationProto modify = 4;
+    FileMoveOperationProto   move   = 5;
+    FileDeleteOperationProto delete = 6;
+    FolderMemberSetOperationProto    memberSet    = 7;
+    FolderMemberRemoveOperationProto memberRemove = 8;
+  }
+}
+
+// Creates a file or directory
+message FileCreateOperationProto {
+  GuidProto id = 1;
+  // absent for the root directory
+  optional GuidProto parentId   = 2;
+  string             name       = 3;
+  bool               directory  = 4;
+  bool               executable = 5;
+  int64              timeNanos  = 6; // of the change
+  // if different from the time of the change
+  optional int64 modificationNanos = 7;
+  // only for a file which is not empty: the content, data part 1 of the operation
+  optional DataPartProto content = 8;
+}
+
+message FileWriteOperationProto {
+  GuidProto id = 1;
+  // the size the file is shortened or extended to before writing the ranges
+  optional int64 truncateTo = 2;
+  // applied in order, so a later one replaces overlapping data
+  repeated FileRangeProto ranges = 3;
+  // the data of all ranges one after the other, data part 1 of the operation. Absent if
+  // there are no ranges
+  optional DataPartProto data      = 4;
+  int64                  timeNanos = 5;
+}
+
+message FileRangeProto {
+  int64 offset = 1; // within the file
+  int64 length = 2;
+}
+
+// Changes the attributes of a file or directory which are present
+message FileModifyOperationProto {
+  GuidProto      id                = 1;
+  optional int64 modificationNanos = 2;
+  optional bool  executable        = 3;
+}
+
+// Moves a file or directory, renames it, or both
+message FileMoveOperationProto {
+  GuidProto id = 1;
+  // absent for the root directory
+  optional GuidProto parentId  = 2;
+  string             name      = 3;
+  int64              timeNanos = 4;
+  // The file which had this name. If it still exists, it takes over the content of the
+  // moved file, which is deleted
+  optional GuidProto replacedId = 5;
+}
+
+// Deletes a file, or a directory with everything in it
+message FileDeleteOperationProto {
+  GuidProto id        = 1;
+  int64     timeNanos = 2;
+}
+
+enum FolderRoleProto {
+  FOLDER_ROLE_UNSPECIFIED = 0;
+  READER                  = 1; // can read the files
+  WRITER                  = 2; // can also change files
+  MANAGER                 = 3; // can also change the members
+}
+
+// Adds a member or changes the role. Only for managers. Has no effect if there would not
+// be a manager afterwards
+message FolderMemberSetOperationProto {
+  UserIdProto     userId = 1;
+  FolderRoleProto role   = 2;
+}
+
+// Removes a member. Only for managers, but everybody can leave. Has no effect if there
+// would not be a manager, or a node of another member, afterwards
+message FolderMemberRemoveOperationProto {
+  UserIdProto userId = 1;
+}
+
+// state entry: a member of a folder, by user id
+message FolderMemberProto {
+  FolderRoleProto role = 1;
+}
+
+// The folders of a user, part of the USER sync unit
+
+// state entry: a folder the user takes part in, by the id of its sync unit
+message FolderListEntryProto {
+  string label = 1;
+  // The members at the time of the invitation, from whose nodes the folder can be joined
+  repeated UserIdProto members = 2;
+}
+
+message FolderListSetOperationProto {
+  GuidProto folderId = 1;
+  string    label    = 2;
+  // see FolderListEntryProto, only when accepting an invitation
+  repeated UserIdProto members = 3;
+}
+
+message FolderListRemoveOperationProto {
+  GuidProto folderId = 1;
+}

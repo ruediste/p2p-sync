@@ -29,14 +29,15 @@ import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
-import com.github.ruediste.p2psync.message.Message.SampleInvite;
 import com.github.ruediste.p2psync.message.SendResult.Reason;
 import com.github.ruediste.p2psync.message.SendResult.Rejected;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeState;
+import com.github.ruediste.p2psync.proto.Draft.DraftCreateOperationProto;
 import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
@@ -146,8 +147,12 @@ public class DraftsTest {
 
     private void applySend(FullGuid id, UserId recipient, String text, List<Message.Attachment> attachments,
             List<FullGuid> attachmentIds) {
-        var message = new Message(new MessageKey(alice, id), recipient, 5, "", attachments);
+        var message = new Message(new MessageKey(alice, id), recipient, 5, describe(text), "", attachments);
         apply(MessageStore.sendOperation(message.toProto(), attachmentIds), text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static DataPart describe(String text) {
+        return DataPart.of(text.getBytes(StandardCharsets.UTF_8));
     }
 
     private Path file(String name, byte[] content) throws Exception {
@@ -179,12 +184,12 @@ public class DraftsTest {
         Path original = file("large.bin", content);
         FullGuid kept = node.drafts.addFile(alice, id, original);
         Files.delete(original);
-        FullGuid invite = node.modify(() -> unit().messages.drafts.addAttachment(id, new SampleInvite("join")));
+        FullGuid invite = node.modify(() -> unit().messages.drafts.addAttachment(id, TestMessages.invite("join")));
         node.modify(() -> unit().messages.drafts.removeAttachment(id, removed));
         restartNode();
         assertEquals(List.of(new DraftAttachment(kept, new FileAttachment("large.bin",
-                draftFile(id).mediaType(), content.length, 2)),
-                new DraftAttachment(invite, new SampleInvite("join"))), draft(id).attachments());
+                draftFile(id).mediaType(), DataPart.of(content), 2)),
+                new DraftAttachment(invite, TestMessages.invite("join"))), draft(id).attachments());
 
         Message message = TestMessages.send(node, alice, id);
         restartNode();
@@ -210,7 +215,8 @@ public class DraftsTest {
 
     /**
      * Verifies that the signature of a message sent from a draft with files is
-     * valid, by calculating the content hash from the stored message.
+     * valid, and that the signed object contains the hashes of the stored text and
+     * files.
      */
     @Test
     void sentDraftIsSigned() throws Exception {
@@ -221,8 +227,11 @@ public class DraftsTest {
         node.read(() -> {
             unit().messages.copyFromOutbox(message.key(), unit().messages.partialMessages);
             var object = unit().messages.partialMessages.object(message.key());
-            MessageSignatures.verify(object, MessageSignatures.startContentHash(object)
-                    .addDataParts(unit().messages.partialMessages.messages, message.key()).finish());
+            MessageSignatures.verify(object);
+            var parts = new ArrayList<DataPart>();
+            for (int part = 1; part <= message.lastPart(); part++)
+                parts.add(DataPart.of(unit().messages.partialMessages.read(message.key(), part, 0, 10)));
+            assertEquals(parts, Message.fromProto(object, "").dataParts());
             return null;
         });
     }
@@ -268,7 +277,7 @@ public class DraftsTest {
     @Test
     void numberOfAttachmentsIsLimited() throws Exception {
         FullGuid id = node.drafts.create(alice, bob, "text");
-        var invite = new SampleInvite("join");
+        var invite = TestMessages.invite("join");
         node.modify(() -> {
             for (int i = 0; i < Message.MAX_ATTACHMENTS; i++)
                 unit().messages.drafts.addAttachment(id, invite);
@@ -318,15 +327,17 @@ public class DraftsTest {
     void concurrentChangesAreMerged() throws Exception {
         FullGuid id = node.drafts.create(alice, bob, "text");
         FullGuid local = node.drafts.addFile(alice, id, file("local", new byte[3]));
-        apply(DraftOperations.update(id, true, carol), null);
+        apply(DraftOperations.update(id, true, carol, null), null);
         assertEquals("text", text(id));
-        apply(DraftOperations.update(id, false, null), "other text".getBytes(StandardCharsets.UTF_8));
+        apply(DraftOperations.update(id, false, null, describe("other text")),
+                "other text".getBytes(StandardCharsets.UTF_8));
         var remote = new FullGuid(otherNode, 1);
-        apply(DraftOperations.addAttachment(id, remote, new FileAttachment("remote", "", 2, 2)), new byte[2]);
+        apply(DraftOperations.addAttachment(id, remote, new FileAttachment("remote", "", DataPart.of(new byte[2]), 2)),
+                new byte[2]);
         assertEquals("other text", text(id));
         assertEquals(carol, draft(id).recipient());
         assertEquals(List.of(local, remote), draft(id).attachments().stream().map(DraftAttachment::id).toList());
-        apply(DraftOperations.update(id, true, null), null);
+        apply(DraftOperations.update(id, true, null, null), null);
         assertNull(draft(id).recipient());
     }
 
@@ -344,7 +355,7 @@ public class DraftsTest {
         node.modify(() -> unit().messages.drafts.removeAttachment(id, first));
         node.modify(() -> unit().messages.drafts.delete(id));
         var second = new FullGuid(otherNode, 1);
-        var secondFile = new FileAttachment("second", "", 2, 3);
+        var secondFile = new FileAttachment("second", "", DataPart.of(new byte[] { 2, 3 }), 3);
         apply(DraftOperations.addAttachment(id, second, secondFile), new byte[] { 2, 3 });
         assertEquals(List.of(), drafts());
         assertEquals(2, storedAttachments());
@@ -369,8 +380,9 @@ public class DraftsTest {
     void sentDraftCannotBeChanged() {
         FullGuid id = node.drafts.create(alice, bob, "text");
         node.messages.sendDraft(alice, id);
-        apply(DraftOperations.update(id, true, carol), "changed".getBytes(StandardCharsets.UTF_8));
-        apply(DraftOperations.addAttachment(id, new FullGuid(otherNode, 1), new FileAttachment("a", "", 1, 2)),
+        apply(DraftOperations.update(id, true, carol, describe("changed")), "changed".getBytes(StandardCharsets.UTF_8));
+        apply(DraftOperations.addAttachment(id, new FullGuid(otherNode, 1),
+                new FileAttachment("a", "", DataPart.of(new byte[1]), 2)),
                 new byte[1]);
         applySend(id, carol, "changed", List.of(), List.of());
         assertEquals(List.of("text"), outbox().stream().map(Message::textPreview).toList());
@@ -381,12 +393,13 @@ public class DraftsTest {
     }
 
     /**
-     * Applies malformed operations: missing or unexpected content, a wrong file
-     * size, and messages whose files are missing, belong to another draft or do not
-     * match the attachment. Verifies that none of them has an effect.
+     * Applies operations which are not possible: creating an existing draft,
+     * changing missing ones, and messages whose files are missing, belong to
+     * another draft or do not match the attachment. Verifies that none of them has
+     * an effect.
      */
     @Test
-    void malformedOperationsAreIgnored() throws Exception {
+    void impossibleOperationsAreIgnored() throws Exception {
         FullGuid id = node.drafts.create(alice, bob, "text");
         FullGuid other = node.drafts.create(alice, bob, "other");
         FullGuid attachment = node.drafts.addFile(alice, id, file("a", new byte[1]));
@@ -394,16 +407,16 @@ public class DraftsTest {
         var file = draftFile(id);
         var before = drafts();
 
-        apply(DraftOperations.create(new FullGuid(otherNode, 1), null), null);
-        apply(DraftOperations.create(id, null), new byte[0]); // exists already
-        apply(DraftOperations.addAttachment(id, new FullGuid(otherNode, 2), file), new byte[2]);
-        apply(DraftOperations.addAttachment(id, new FullGuid(otherNode, 2), new SampleInvite("a")), new byte[1]);
+        apply(DraftOperations.create(id, null, describe("")), new byte[0]); // exists already
         apply(DraftOperations.removeAttachment(new FullGuid(otherNode, 2)), null);
         apply(DraftOperations.delete(new FullGuid(otherNode, 1)), null);
         applySend(id, bob, "text", List.of(file), List.of());
         applySend(id, bob, "text", List.of(file), List.of(new FullGuid(otherNode, 2)));
         applySend(id, bob, "text", List.of(file), List.of(otherAttachment));
-        applySend(id, bob, "text", List.of(new FileAttachment("b", file.mediaType(), 1, 2)), List.of(attachment));
+        applySend(id, bob, "text", List.of(new FileAttachment("b", file.mediaType(), file.content(), 2)),
+                List.of(attachment));
+        var changed = new FileAttachment("a", file.mediaType(), DataPart.of(new byte[] { 1 }), 2);
+        applySend(id, bob, "text", List.of(changed), List.of(attachment)); // other content
         applySend(id, bob, "text", List.of(), List.of(attachment));
         assertEquals(before, drafts());
         assertEquals(List.of(), outbox());
@@ -411,6 +424,45 @@ public class DraftsTest {
         applySend(id, bob, "text", List.of(file), List.of(attachment));
         assertEquals(1, outbox().size());
         checkStorage();
+    }
+
+    /**
+     * Records operations without the text or file they describe, with one of the
+     * wrong length, with data they do not describe, and with a description without
+     * hash. Verifies that each is rejected and nothing is changed.
+     */
+    @Test
+    void operationsWithWrongDataPartsAreRejected() {
+        FullGuid id = node.drafts.create(alice, bob, "text");
+        int operations = operationCount();
+        var before = drafts();
+        var newId = new FullGuid(otherNode, 1);
+        var text = describe("other");
+        var file = new FileAttachment("a", "", DataPart.of(new byte[2]), 2);
+        var key = node.modify(() -> unit().messages.partialMessages.nextKey());
+        node.modify(() -> unit().messages.partialMessages.write(key, 1, 0, new byte[1], 0));
+        var create = DraftOperations.create(newId, null, text);
+        var update = DraftOperations.update(id, false, null, text);
+        var attach = DraftOperations.addAttachment(id, newId, file);
+        for (var operation : List.of(create, update, attach)) {
+            assertRejected(operation, null);
+            assertRejected(operation, key);
+        }
+        assertRejected(DraftOperations.update(id, true, carol, null), key);
+        assertRejected(DraftOperations.addAttachment(id, newId, TestMessages.invite("a")), key);
+        assertRejected(DraftOperations.delete(id), key);
+        assertRejected(UserSyncUnitOperationProto.newBuilder()
+                .setDraftCreate(DraftCreateOperationProto.newBuilder().setId(newId.toProto())).build().toByteString(),
+                key);
+        assertEquals(operations, operationCount());
+        assertEquals(before, drafts());
+    }
+
+    private void assertRejected(ByteString operation, MessageKey content) {
+        // caught inside of the modification, as an exception would block the node
+        node.modify(() -> {
+            assertThrows(IllegalArgumentException.class, () -> unit().messages.drafts.record(operation, content));
+        });
     }
 
     /**

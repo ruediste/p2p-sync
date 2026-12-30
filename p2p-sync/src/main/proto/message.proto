@@ -4,6 +4,7 @@ syntax = "proto3";
 package com.github.ruediste.p2psync.proto;
 
 import "common.proto";
+import "folder.proto";
 import "libp2p.proto";
 
 // The message object, part 0 of a message. Part 1 is the text, followed by a
@@ -14,35 +15,41 @@ message MessageProto {
   UserIdProto                     recipient    = 3;
   int64                           sentAtMillis = 4; // informational, wall clock of the sender
   repeated MessageAttachmentProto attachments  = 5;
+  DataPartProto                   text         = 6;
 
   // The following fields are not signed
 
-  UserPublicKeyProto senderPublicKey = 6;
-  // over "p2p-sync:message:v1:" || content hash
-  SignatureProto signature = 7;
+  UserPublicKeyProto senderPublicKey = 7;
+  // over "p2p-sync:message:v1:" || SHA-256(object without the fields below)
+  SignatureProto signature = 8;
   // only for sent messages, absent for messages to oneself
-  optional SignedMessageReceiptProto receipt = 8;
+  optional SignedMessageReceiptProto receipt = 9;
   // only in the inbox
-  optional int64 receivedAtMillis = 9;
+  optional int64 receivedAtMillis = 10;
 }
 
 message MessageAttachmentProto {
   oneof content {
     FileAttachmentProto file         = 1;
-    SampleInviteProto   sampleInvite = 2;
+    FolderInviteProto   folderInvite = 2;
   }
 }
 
 // The n-th file attachment of a message is stored in part n + 1
 message FileAttachmentProto {
-  string name      = 1;
-  string mediaType = 2;
-  int64  size      = 3; // in bytes
+  string        name      = 1;
+  string        mediaType = 2;
+  DataPartProto content   = 3;
 }
 
-// Placeholder for the invites to join a sync unit
-message SampleInviteProto {
-  string text = 1;
+// Invites the recipient to a shared folder. The sender has added the recipient to the
+// members already
+message FolderInviteProto {
+  GuidProto       folderId = 1;
+  string          label    = 2; // the name the sender uses
+  FolderRoleProto role     = 3; // informational
+  // some of the members, from whose nodes the folder can be joined
+  repeated UserIdProto members = 4;
 }
 
 message MessageReceiptProto {
@@ -146,8 +153,9 @@ message DeliveryResponseProto {
     DeliveryRejectionProto    rejected = 2;
     // only in response to the offer: where the transfer has to start
     MessagePositionProto position = 3;
-    // the message is still being verified, another response follows
-    bool verifying = 4;
+    // only in response to the offer: the data received before the transfer was interrupted
+    // is still being read, another response follows
+    bool preparing = 4;
   }
 }
 

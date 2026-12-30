@@ -23,7 +23,6 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
-import com.github.ruediste.p2psync.message.Message.SampleInvite;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.TestNodes;
 import com.github.ruediste.p2psync.ui.DesktopApp;
@@ -179,10 +178,10 @@ public class DraftsUiIT {
         ui.chooseFile(tempDir.resolve("missing"));
         ui.waitForDialog("is not a file");
         ui.clickText("OK");
+        ui.waitForEnabled("attachFiles");
 
-        ui.click("addSampleInvite");
-        ui.send("POST", "/ui/type", Map.of("role", "textbox", "value", "join us"));
-        ui.clickText("OK");
+        var draft = node.read(() -> node.userSyncUnit(alice()).messages.drafts.list(null, 10)).getFirst().id();
+        node.drafts.addInvite(alice(), draft, TestMessages.invite("join us").invite());
         ui.waitForText("attachment", "join us");
         ui.send("POST", "/ui/click", Map.of("name", "removeAttachment", "matchIndex", 0));
         ui.waitForNoText("attachment", "a.txt");
@@ -193,8 +192,8 @@ public class DraftsUiIT {
         ui.waitForText("status", "The message has been delivered");
         ui.waitForText("messageList", "with attachments");
         ui.select("messageList", "with attachments");
-        assertEquals(List.of("b.txt (2.9 KiB)"), ui.texts("attachment"));
-        assertEquals(List.of("Sample invite: join us"), ui.texts("sampleInvite"));
+        assertEquals(List.of("b.txt (2.9 KiB)", "Invitation to the folder \"join us\" as writer"),
+                ui.texts("attachment"));
         ui.click("messages-drafts");
         assertEquals(List.of(), ui.items("messageList"));
     }
@@ -349,7 +348,7 @@ public class DraftsUiIT {
     @Test
     void draftIsRemovedByAnotherNode() throws Exception {
         FullGuid id = openDraft("first");
-        node.modify(() -> node.userSyncUnit(alice()).messages.drafts.addAttachment(id, new SampleInvite("join us")));
+        node.modify(() -> node.userSyncUnit(alice()).messages.drafts.addAttachment(id, TestMessages.invite("join us")));
         ui.waitForText("attachment", "join us");
         ui.type("composeText", "mine");
         node.messages.sendDraft(alice(), id);

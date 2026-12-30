@@ -84,21 +84,25 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
     }
 
     /**
-     * Challenges the node which opened a stream to prove that it hosts a user,
-     * unless this has been proven on the same connection before. The node is asked
-     * again even if it did not host the user a short time ago: it could have been
-     * imported since.
+     * Challenges the node which opened a stream to prove which of the users it
+     * hosts. If some have been proven on the same connection before, only returns
+     * those. The node is asked again even if it did not host a user a short time
+     * ago: it could have been imported since.
      */
-    public boolean proveInitiator(P2PStream stream, UserId userId) {
+    public Set<UserId> proveInitiator(P2PStream stream, Collection<UserId> userIds) {
         var peer = stream.getRemotePeer()
                 .orElseThrow(() -> new IllegalStateException("The connection is not secured"));
         var session = stream.getSession()
                 .orElseThrow(() -> new IllegalStateException("The stream is not multiplexed"));
         HostedUsers hosted = knownUsers(session, peer);
         synchronized (hosted) {
-            hosted.notHosted.remove(userId);
+            var proven = new HashSet<>(userIds);
+            proven.retainAll(hosted.proven);
+            if (!proven.isEmpty())
+                return proven;
+            hosted.notHosted.keySet().removeAll(userIds);
         }
-        return hostedUsers(session, peer, List.of(userId)).contains(userId);
+        return hostedUsers(session, peer, userIds);
     }
 
     private Set<UserId> hostedUsers(MuxerSession session, RemotePeer peer, Collection<UserId> userIds) {
@@ -163,6 +167,11 @@ public final class UserProofProtocol extends RequestProtocol<UserProofRequestPro
         synchronized (hosted) {
             return hosted.proven.contains(userId);
         }
+    }
+
+    /** Whether at least one of the users has been proven, see {@link #isProven}. */
+    public boolean isAnyProven(Connection connection, Collection<UserId> userIds) {
+        return userIds.stream().anyMatch(userId -> isProven(connection, userId));
     }
 
     /** Forgets the proof of a user the peer does not host anymore. */

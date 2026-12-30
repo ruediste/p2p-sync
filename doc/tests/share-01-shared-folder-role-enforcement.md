@@ -1,59 +1,68 @@
-# SHARE-01 — Shared Folder Role Enforcement
+# SHARE-01 — Shared Folder Members and Roles
 
-| Field        | Value                          |
-| ------------ | ------------------------------ |
-| **Test ID**  | SHARE-01                       |
-| **Feature**  | SyncUnit authorization / roles |
-| **Priority** | High                           |
+| Field        | Value                  |
+| ------------ | ---------------------- |
+| **Test ID**  | SHARE-01               |
+| **Feature**  | Shared folders / roles |
+| **Priority** | High                   |
 
 ## Test Case Description
 
-Verify that a shared-folder member with the **Editor** role can modify content,
-while a member with the **Viewer** role cannot modify or delete it.
+Verify that another user can be invited to a folder, that the role determines whether files can
+be changed, and that a removed member does not receive any further changes.
 
 ## Prerequisites
 
-- Common prerequisites from [README.md](README.md) are met.
-- One node is running with three local users: `alice` (owner), `bob`, and
-  `charlie`. The same test can be repeated with the users on separate nodes.
-- Alice can create a shared folder and invite the other local users through the
-  contact picker.
-- Bob and Charlie can accept their invitations and set the shared folder's local
-  label to `Team` so it appears below their combined root view.
-- The labels result in paths `/alice/Team`, `/bob/Team`, and `/charlie/Team`.
+- The [common prerequisites](README.md#common-prerequisites) are met.
+- Node A with the user `alice` and Node B with the user `bob` are running and connected. Both
+  users have each other in the contacts, linked by the user id.
+- Alice has created the folder `Team`. The folders are mounted on both nodes, see step 6 of the
+  [two-node setup](README.md#two-node-setup).
 
 ## Steps
 
-1. As `alice`, open the units panel and create a shared folder (**New folder**).
-2. Invite `bob` with the **Editor** role and `charlie` with the **Viewer** role.
-3. Accept both invitations from the respective user's mail/invitation view.
-4. As each user, set the shared folder label to `Team`.
-5. As `bob`, write a file:
+1. Create a file on Node A:
 
    ```bash
-   curl -s -X PUT \
-     'http://127.0.0.1:9222/fs/content?path=/bob/Team/notes.txt' \
-     --data-binary 'Bob was here'
+   echo Alice > $T/mount-a/alice/Team/notes.txt
    ```
 
-6. Confirm that `alice` and `charlie` can read `/Team/notes.txt`.
-7. As `charlie`, attempt to overwrite the file:
+2. On Node A, click **Members** of the folder on the **Folders** page. Invite `bob` as **reader**.
+
+3. On Node B, open the message on the **Messages** page and click **Accept**.
+
+4. When the folder is available, read the file on Node B, and try to change and to delete it:
 
    ```bash
-   curl -s -i -X PUT \
-     'http://127.0.0.1:9222/fs/content?path=/charlie/Team/notes.txt' \
-     --data-binary 'Charlie was here'
+   F=$T/mount-b/bob/Team; cat $F/notes.txt
+   echo Bob > $F/notes.txt; rm $F/notes.txt; touch $F/new.txt
    ```
 
-8. As `charlie`, attempt to delete the file.
+5. On Node A, change the role of `bob` to **writer**. Repeat the first command on Node B:
+
+   ```bash
+   echo Bob > $F/notes.txt
+   ```
+
+6. On Node A, remove `bob` from the folder. Change the file on Node A afterwards, and read it on
+   Node B.
+
+7. Invite `bob` again as writer, and accept the invitation.
+
+8. Stop Node A. Create a file on Node B, and stop Node B. Start Node A, remove `bob`, and start
+   Node B. When Node B shows that the user has been removed, invite `bob` again as writer.
+
+9. On Node B, click **Replace copy…** of the folder on the **Folders** page, and confirm.
 
 ## Expected Result
 
-- Bob's write succeeds and the content is visible to all members.
-- Charlie's write and delete are rejected; the content remains `Bob was here`
-  and the file still exists.
-- The rejection is a client error. When using `/fs`, the bridge may return
-  HTTP `400` because `NodeFuseFS` maps authorization `IllegalArgumentException`
-  to `EINVAL`; HTTP `403` is expected only when a FUSE permission error is
-  propagated. In either case the operation must not succeed.
-- No partial write or deletion is visible to the other members.
+- Step 2: the member is shown with "Has not accepted the invitation yet".
+- Step 4: the content is `Alice`. All changes are rejected with "Permission denied".
+- Step 5: the change succeeds, and arrives on Node A.
+- Step 6: Node B shows that the user has been removed from the folder. The files can still be read,
+  with the previous content, but not changed.
+- Step 7: the folder contains the current files of Node A again, and can be changed. There is no
+  question, since all changes of Node B had been received.
+- Step 8: Node B still has the file, and shows that its copy contains changes no other node has
+  received.
+- Step 9: the folder contains the files of Node A, without the file created on Node B.

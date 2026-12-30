@@ -482,7 +482,8 @@ public class SyncAppCtrlTest {
         Node c = startEmpty("c", b);
         c.importUserKeyPair(aliceKeyPair);
         assertEquals(SyncResult.Status.UNIT_UNAVAILABLE, c.network().sync
-                .retrieve(c.network().connect(b.network().self().getPeerId()), alice).status());
+                .retrieve(c.network().connect(b.network().self().getPeerId()), UserSyncUnit.syncUnitId(alice))
+                .status());
         assertFalse(c.hasUserSyncUnit(alice));
 
         // bob is hosted by c only, and a does not know c
@@ -512,7 +513,7 @@ public class SyncAppCtrlTest {
         Node c = startOffline("c", false);
         var supplier = JoinSupplierProto.newBuilder().setNodeName("laptop")
                 .setPeerId(ByteString.copyFrom(a.network().self().getPeerId().getBytes())).build();
-        a.modify(() -> a.userSyncUnit(alice).addNode(c.findAnyUserSyncUnit(alice).authorId, "c"));
+        a.modify(() -> a.userSyncUnit(alice).addNode(c.findAnyUserSyncUnit(alice).authorId, "c", alice));
         assertTrue(c.modify(() -> a.read(() -> TestSyncUnits.transferSnapshot(a.userSyncUnit(alice),
                 c.findAnyUserSyncUnit(alice), supplier))));
         c.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));

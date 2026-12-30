@@ -9,7 +9,10 @@ A **node** is one process with its own node key pair and one `node.db` file. Its
 A **sync unit** is an independently replicated, identified collection of data
 shared by a set of users. Data is typically synchronized between nodes using an operation log, but other forms of data synchronization are possible as well. Each unit defines it's own content and authorization rules.
 
-Each user has a participation list of SyncUnits, and the node synchronizes the units in those lists.
+A node has the `USER` SyncUnit of each of its users, and the units these users take part in. There are two types:
+
+- `USER`: the data of a single user, see below.
+- `SHARED_FOLDER`: files shared by several users with different roles, see [Shared Folders](shared-folder-storage.md).
 
 ### User SyncUnits
 
@@ -31,7 +34,7 @@ How a node obtains the SyncUnit depends on how the user got onto the node:
 
 When a user is removed from a node, its SyncUnit is removed from that node as well.
 
-The SyncUnit currently contains the user's contact list (see [Contacts](contacts.md)) and the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)). Its operations are signed with the user key; see [Signed Operations](#signed-operations).
+The SyncUnit contains the user's contact list (see [Contacts](contacts.md)), the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)), and the list of [shared folders](shared-folder-storage.md#folders-of-a-user). Its operations are signed with the user key; see [Signed Operations](#signed-operations).
 
 ## Node State Locking
 
@@ -108,20 +111,23 @@ The `Timestamp`s are unique and used to order operations within a sync unit, or 
 
 An operation consists of a list of parts. Part 0 is the operation object, a protobuf message. It is limited to 4 MiB, as it has to be loaded into memory. The limit applies when authoring an operation and when receiving one, so it has to be the same on all nodes. It can be followed by data parts of any size, such as the attachments of a message or the content of a file. Their meaning depends on the operation.
 
+The operation object contains a `DataPartProto` for each data part, with the length and the SHA-256 hash of the data. For example, the one of a file is in the attachment list. Each type of sync unit determines the expected data parts from the operation object (`OperationBasedSyncUnit.dataParts`). An operation with a missing or additional part, or without a hash, is not valid.
+
 Applying an operation does not read the data parts. If they become part of the state, they are copied by reference (see [Copying Blobs](data-storage.md#copying-blobs)).
 
 ### Signed Operations
 
-Operations authored by a user are identified by their `Timestamp`. Part 0 is a `SignedOperationProto`: its `data` field contains the serialized operation (for a `USER` SyncUnit a `UserSyncUnitOperationProto`), its `signature` field the signature. The signature is created with the user's private key over the following bytes:
+Operations authored by a user are identified by their `Timestamp`. Part 0 is a `SignedOperationProto`: its `data` field contains the serialized operation (for a `USER` SyncUnit a `UserSyncUnitOperationProto`), its `signature` field the signature, and its `userPublicKey` field the public key of the user who made the change. The `UserId` is derived from this key. The signature is created with the user's private key over the following bytes:
 
 ```
-"p2p-sync:operation:v1:" || timestamp || contentHash
-contentHash = SHA-256(length(data) || data || length(part 1) || part 1 || ...)
+"p2p-sync:operation:v1:" || timestamp || SHA-256(data)
 ```
 
-The lengths are 8 bytes, big endian. Using a hash allows signing and verifying large parts without loading them into memory.
+The data parts are covered by the hashes in the operation. As the operation is only created after the data has been collected, the hashes can be calculated at the same time, so large parts do not have to be read again for signing. An operation taking over data from elsewhere takes over its hash too.
 
 Binding the timestamp into the signature prevents moving an operation to another position in the history. The prefix prevents using a signature created for another purpose as an operation: everything signed with a user key starts with a different prefix.
+
+The signature only proves which user has made the change. The unit decides whether this user may do so. Operations of a `USER` SyncUnit are only accepted from its owner. In a shared folder, this depends on the members at the position of the operation in the order. It is therefore only checked when applying the operation, see [Users of a Node](#users-of-a-node).
 
 When authoring an operation locally, the node increments the SyncUnit clock, builds the timestamp from the new clock value and its own `AuthorId`, signs the operation, appends it to the operation list and applies it to the current state.
 
@@ -176,7 +182,7 @@ The classes involved are `JoinProtocol`, `JoinService` for the new node, and `Jo
 
 ### Leaving
 
-When a user is removed from a node, the node records `NODE_LEAVE` as its last operation. Whoever has applied it has all operations of the node, and does not wait for it anymore. Nothing else has to be agreed upon, so several nodes can leave concurrently.
+When a user is removed from a node, the node records `NODE_LEAVE` as its last operation. Whoever has applied it has all operations of the node, and does not wait for it anymore. Nothing else has to be agreed upon, so several nodes can leave concurrently. If no other active node remains, `NODE_LEAVE` has no effect: the last node stays active and keeps the data, and the user is not removed from it. Therefore, a node which has left still retrieves the operations of nodes which do not know this yet.
 
 Afterwards, the user is not available on the node anymore, but the data is kept until another node has received the operation. The [change notifications](#change-notifications) of the other nodes show this. This also works after a restart. If no other node can be reached, the user is asked whether to wait, or to remove the data immediately. In the latter case, the node has to be removed by another one.
 
@@ -195,7 +201,9 @@ A `NODE_REMOVE` authored by a node which is being removed itself, according to t
 
 #### Returning Nodes
 
-If a removed node returns, the others reject its requests with `SYNC_NODE_REMOVED`. It [joins](#joining) again with a new `AuthorId`, using the node which has rejected it as supplier. Its own operations are kept. After joining, and once no removal is in progress, it authors those again which no other node has received. Thus no changes are lost. See `OperationBasedSyncUnit.rejoin` and `publishNext`.
+If a removed node returns, the others reject its requests with `SYNC_NODE_REMOVED`. It [joins](#joining) again with a new `AuthorId`, using the node which has rejected it as supplier. It replaces its data with the current state. The operations others have received before the removal remain part of it. Changes no other node has received are lost. The dialog for removing a node warns about this. See `OperationBasedSyncUnit.rejoin`.
+
+Before a node joins a shared folder again, it is [excluded](#excluded-nodes). If there are changes nobody has received, it remains so until the user agrees to lose them, and the files can be exported before. Otherwise, it joins again at once. The data of a user is replaced without asking.
 
 A node can also have been added by a removed one, without the others knowing about it. It is recognized because it has operations of the removed node which the others are missing, and has to join again as well.
 
@@ -204,8 +212,30 @@ A node can also have been added by a removed one, without the others knowing abo
 Nodes which cannot reach each other can remove one another. Therefore, they exchange the removals they know with each request. If the nodes A and B have removed each other:
 
 - If B removed A after having been removed itself, the removal of A has no effect. A still accepts the operations of B as long as its own removal is not completed.
-- Otherwise, a rejected node only joins again if it has not completed the removal of the other one. Until then it was waiting for the acknowledgments of the other node, so it has not removed any operations the other one is missing, and nothing is lost.
+- Otherwise, a rejected node only joins again if it has not completed the removal of the other one. Until then it was waiting for the acknowledgments of the other node, so it has not removed any operations the other one is missing. Only the changes of the node joining again which nobody has received are lost.
 - If both removals are completed, each side continued without the other. The side with the earliest removal the other one does not know remains, and the nodes of the other side join again one after the other.
+
+#### Excluded Nodes
+
+If a node has been removed because none of its users may access the unit anymore, it does not join again. The others reject its requests with `SYNC_USER_REMOVED`, provided that it proves to host the former user. The node then marks the unit as _excluded_. It keeps the data, but no changes can be made, and nothing is supplied to other nodes. It still asks the others in each cycle. If a user has got access again, the request is rejected with `SYNC_NODE_REMOVED` instead, and the node joins again like a [returning node](#returning-nodes).
+
+The rejection contains the clock of the last operation the other node has received from the excluded one, and whether the removal is completed. This is used as follows:
+
+- **Unpublished changes.** The excluded node remembers whether it has made changes the other node has not received, or which it made after the removal. If so, it only joins again after the user has agreed, as these changes are lost.
+- **Removing the history.** Until the removal is completed, the node keeps its operations, since an earlier removal can still cancel this one (see below). Afterwards, it removes all operations and snapshots, and keeps only the current state.
+- **Canceled removal.** If the node receives an earlier removal of the author of its own removal, it is not excluded anymore and continues normally.
+
+The excluded node cannot verify the rejection. A malicious member could wrongly claim that the removal is completed. The files remain, but the unpublished changes could then not be sent anymore. See `OperationBasedSyncUnit.exclusionAfter` and `removeObsoleteHistory`.
+
+Two users can remove each other concurrently, each on nodes the other side cannot reach. As the earlier removal wins, the following rules apply until a removal is completed:
+
+- A node does not supply operations to the nodes of a removed user. The user could claim to have removed the other one before, to get access to further changes.
+- But it still retrieves operations from them, as only they might have the earlier removal. Their operations made after the removal have no effect.
+- The rejection contains the removals known to the rejecting node. The rejected node ignores it if it has removed the author of its removal before, or if the rejection comes from the node of a user it considers to be removed.
+
+If only the nodes of these two users exist, none of them can decide this for the other one. Each user then continues with a separate copy.
+
+#### Previous Author Ids
 
 After joining again, the previous `AuthorId` of a node can still be active in the unit it has joined. Nobody would ever acknowledge anything with it, so the node removes it.
 
@@ -249,17 +279,27 @@ Applying an operation has to be deterministic. Malformed operations are ignored 
 
 The nodes are part of the state of each unit, together with the state defined by the subclass. They are identified by their `AuthorId`, and changed by the following operations, which are common to all units. The operation message of each unit reserves field 1 for them, see `UnitOperationProto`.
 
-- `NODE_ADD`: adds an active node with its name, which is the host name. The first operation of a unit adds the node creating it. All others are added by an active node when they join, see [Joining](#joining).
+- `NODE_ADD`: adds an active node with its name, which is the host name, and its first user. The first operation of a unit adds the node creating it. All others are added by an active node when they join, see [Joining](#joining).
 - `NODE_LEAVE`: the last operation of a node, see [Leaving](#leaving).
 - `NODE_REMOVE`: removes another node, see [Removing Lost Nodes](#removing-lost-nodes).
+- `NODE_USER_ADD`, `NODE_USER_REMOVE`: change the users of a node, see [Users of a Node](#users-of-a-node).
 - `NODE_RENAME`: changes the name of any node, also of a lost one. The latest change wins. Initially, two nodes on the same computer have the same name.
 - `ACKNOWLEDGE`: contains the clocks up to which the author has received the operations of the other nodes, and when it was authored. Only the clocks which changed since the last acknowledgment are included.
 
 Operations of authors which are neither active nor being removed are ignored when they are applied. This is the same on all nodes, as the `NODE_ADD` always has an earlier timestamp than the other operations of the node.
 
-For each node, the state contains its status (active, removing, removed or left), its name, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a node by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of nodes. This is implemented by `ActiveNodeStore`.
+For each node, the state contains its status (active, removing, removed or left), its name, its users, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a node by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of nodes. This is implemented by `ActiveNodeStore`.
 
 Operations are acknowledged one minute after they have been merged, so many changes cause a single acknowledgment. `LogMaintenanceAppCtrl` decides when this happens. It also starts the [Log Truncation](#log-truncation).
+
+#### Users of a Node
+
+A node takes part in a unit on behalf of one or more of its users. In the unit of a user, this is always the owner. In a shared folder, there can be several, for example if two members use the same computer. A node still has a single `AuthorId` per unit. The users of each node are part of the state:
+
+- An operation only has an effect if its user is one of the users of the authoring node, and may still access the unit. There is one exception: `NODE_USER_ADD` is signed by the user to be added.
+- A node which joins proves which users it hosts. The responding node chooses one of them who may access the unit as the first user.
+- Nodes can be renamed and removed by their own users, and by the managers of a folder.
+- If a user loses the access to the unit, the user is removed from all nodes. Those without any other user are removed as well, by the operation of the user removal instead of a `NODE_REMOVE`.
 
 #### Snapshots
 
@@ -310,7 +350,7 @@ sequenceDiagram
     B->>A: SyncEndProto
 ```
 
-1. **Proofs.** Both nodes prove that they host the user, see [User Proofs](#user-proofs). The operations contain private messages and contacts, so nothing is sent to a node which did not prove it. A proof made earlier on the same connection is sufficient. If the requesting node did not host the user when it was challenged before, it is always challenged again, as the user could have been imported since.
+1. **Proofs.** Both nodes prove that they host a user who may access the unit, see [User Proofs](#user-proofs). The operations contain private messages and contacts, so nothing is sent to a node which did not prove it. A proof made earlier on the same connection is sufficient. If the requesting node did not host the user when it was challenged before, it is always challenged again, as the user could have been imported since.
 2. **Request.** It contains the id of the unit, and the progress for each author: the value from the `ReceivedClocks`, and the position within the following operation if it is incomplete. There is at most one per author, as the operations of an author are retrieved in order.
 3. **Start.** The responding node answers with its own `ReceivedClocks`, or with a reason for rejection. Both nodes also send their `AuthorId` and the removals they know, see [Removing Lost Nodes](#removing-lost-nodes).
 4. **Operations.** They are sent in the order of their timestamps, all parts in chunks of up to 64 KiB. Only complete, verified operations are sent, whether they are merged or not. Thus a node also forwards the operations of others.
@@ -343,7 +383,9 @@ Sending the operations of one author after the other would avoid the problem as 
 
 If the position of an incomplete operation does not exist on the responding node, the data received so far cannot be valid. The operation is sent from the beginning.
 
-The requesting node verifies the content hash and the signature without holding the node lock. Up to 1 MiB is written per transaction. A larger operation is written in several steps, and read again to verify it. During this time, the requesting node sends a `SyncKeepAliveProto` every five seconds, as either node aborts a transfer after 30 seconds without progress.
+The requesting node verifies the signature as soon as the operation object is complete. Data parts are only accepted afterwards. Their hashes are calculated while the data arrives, and compared at the end of each part (`DataPartsVerifier`). After an interruption, the data of the current part which has been received before is read once to continue. The node lock is not held while hashing.
+
+Up to 1 MiB is written per transaction, so a larger operation is written in several steps. While it is busy, the requesting node sends a `SyncKeepAliveProto` every five seconds, as either node aborts a transfer after 30 seconds without progress.
 
 If an operation is not valid, or the response does not conform to the protocol, the transfer ends. The valid operations received before are kept. A unit only receives operations from one node at a time.
 
@@ -351,7 +393,7 @@ The classes involved are `SyncProtocol`, `SyncService` for the requesting node, 
 
 ### Scheduling
 
-A node retrieves operations from one peer at a time, and cycles through all known peers. For each peer, it retrieves and merges the operations of all users hosted by both nodes. As all operations come from a single peer in the order of their timestamps, an operation always arrives after those it builds upon. Changes also spread through third nodes.
+A node retrieves operations from one peer at a time, and cycles through all known peers. For each peer, it retrieves and merges the operations of all units which can be accessed by a user the peer hosts, see `OperationBasedSyncUnit.supplyingUsers`. The units of users come first. As all operations come from a single peer in the order of their timestamps, an operation always arrives after those it builds upon. Changes also spread through third nodes.
 
 There is a pause of one minute between two cycles. The cycle ensures that nothing is missed. To achieve quick updates, a peer is used next, without waiting for the cycle to continue, if
 
@@ -360,9 +402,11 @@ There is a pause of one minute between two cycles. The cycle ensures that nothin
 
 These peers and those of the cycle take turns, so a peer with many changes does not prevent using the others.
 
+The transfer of a unit other than that of a user can take long, as it can contain large files. It is interrupted if a peer notifies the node about changes of a user, and after a minute, so the other peers are used too. The data received so far is kept, and the peer is used again afterwards.
+
 #### Change Notifications
 
-After a local change, and after merging operations of another node, a node notifies all connected peers which have proven that they host the user. It uses the protocol `/p2p-sync/unit-changed/1.0.0`: the `UnitChangedProto` contains the id of the unit and the `ReceivedClocks`, the response is empty.
+After a local change, and after merging operations of another node, a node notifies all connected peers which prove that they host a user who may access the unit. Nodes which are just being removed are notified too, so they find out soon. It uses the protocol `/p2p-sync/unit-changed/1.0.0`: the `UnitChangedProto` contains the id of the unit and the `ReceivedClocks`, the response is empty.
 
 - Changes are combined for half a second. There is at most one notification per peer in progress.
 - Notifications are independent of the cycle, so neither a running transfer nor a slow peer delays them.
@@ -375,7 +419,7 @@ A peer is skipped for some time if it cannot be reached, a transfer fails, or it
 
 #### Merging
 
-The operations are merged after each transfer, also if it was interrupted, and every ten seconds during long ones. At most about 200 operations are applied per transaction, so the application can be used in between. If the unit has to be reverted, the state before remains visible until all operations have been applied again. The progress is kept in a snapshot, see `OperationMerger`. If the application is closed meanwhile, the operations are still marked as ready, and merging starts again. Merged messages which have not been delivered yet are delivered by any node hosting the sender.
+The operations are merged after each transfer, also if it was interrupted, and regularly during long ones: after ten seconds, or five times the duration of the last merge if this is longer, as each merge can apply many later operations again. At most about 200 operations are applied per transaction, so the application can be used in between. If the unit has to be reverted, the state before remains visible until all operations have been applied again. The progress is kept in a snapshot, see `OperationMerger`. If the application is closed meanwhile, the operations are still marked as ready, and merging starts again. Merged messages which have not been delivered yet are delivered by any node hosting the sender.
 
 `SyncAppCtrl` decides which peer is used next, `SyncNotificationAppCtrl` sends the notifications using the `UnitChangedProtocol`, and `SyncService` retrieves and merges.
 
@@ -419,14 +463,16 @@ The space is not freed at the same time on all nodes. The base snapshot of a nod
 
 ## Known Limitations
 
+- If a manager removes a user before knowing all nodes of the shared folder, the removal can be completed without the missing ones. If one of these has removed the manager before, the excluded node has already dropped its history and remains excluded. It joins again after the user has been removed and invited again.
 - If two nodes of a user receive the same message before synchronizing, each issues a receipt with its own receive time. The earlier operation determines the time shown.
 - Everybody who has the user key can author any operation, also in the name of another node. This cannot be prevented by synchronization.
+- A user who has been removed from a shared folder can author operations with an earlier timestamp than the removal, using a modified application. They are accepted until all nodes have confirmed the removal.
 - A slow peer delays retrieving from the others: a peer which cannot be reached for up to 10 seconds, one which stopped responding for up to 30 seconds, and a large transfer until it is complete.
 - If an author is new to a node, or authors an operation after a long time, the responding node examines a large part of the log to find the operations. Only the timestamps are read.
 - If all other nodes hosting a user are lost, joining never completes.
 - A node which has been added but never completes joining blocks truncation until it is removed.
-- If two groups of nodes have completely removed each other, one of them has to join the other. It has not kept the operations removed from its logs since, so these changes are lost. The same applies to a node which has removed all others by mistake.
-- If a removed node returns and has sent a draft with a file which the others have removed meanwhile, the message is lost.
+- If two groups of nodes have completely removed each other, one of them has to join the other. The changes made on its side since then are lost. The same applies to a node which has removed all others by mistake.
+- If a removed node returns, the changes to the data of a user no other node has received are lost without asking. This includes messages it has received: the sender already has the receipt, and does not send them again.
 - A node which joins again after it was removed gets the host name as its name again.
 - Changes of a lost node which only another lost node has received are lost.
 - Restoring an old copy of `node.db` can lead to duplicate timestamps, as the node has forgotten its latest operations. After truncation, it can also be missing operations which no other node has anymore.

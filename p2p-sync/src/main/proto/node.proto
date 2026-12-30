@@ -3,11 +3,16 @@ syntax = "proto3";
 
 package com.github.ruediste.p2psync.proto;
 
+import "common.proto";
 import "libp2p.proto";
 
 message NodeUserConfigurationProto {
   KeyPairProto keyPair   = 1;
   string       userLabel = 2;
+  // The user is removed once the data has been passed on to another node
+  bool removing = 3;
+  // No other node had the data when the removal was started
+  bool onlyCopy = 4;
 }
 
 // node-local configuration, stored in the node database
@@ -18,4 +23,14 @@ message NodeConfigurationProto {
 
 message NodeUserConfigurationsProto {
   repeated NodeUserConfigurationProto configs = 1;
+  FolderSettingsProto                 folders = 2;
+}
+
+// Which shared folders are downloaded to this node
+message FolderSettingsProto {
+  // Otherwise, all folders of the users are
+  bool               onlySelected = 1;
+  repeated GuidProto selected     = 2;
+  // The directory at which the folders are mounted, empty if they are not
+  string mountPath = 3;
 }

@@ -2,7 +2,7 @@ package com.github.ruediste.p2psync.sync;
 
 import java.util.Set;
 
-import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.identity.FullGuid;
 
 /**
  * Is told by the {@link SyncService} how retrieving the operations from a node
@@ -14,26 +14,35 @@ interface RetrievalObserver {
     boolean isStopped();
 
     /**
-     * @param users the users of this node which are hosted by the other node as
-     *              well
+     * Whether to interrupt the transfer of a unit which is not urgent, as something
+     * else has to be transferred first. The data received so far is kept.
      */
-    default void hosted(Set<UserId> users) {
+    default boolean hasToYield() {
+        return false;
     }
 
     /**
-     * Called whenever some of the operations of a user have been stored.
+     * @param units the units of this node with a user hosted by the other node,
+     *              which
+     *              is therefore asked for them
+     */
+    default void hosted(Set<FullGuid> units) {
+    }
+
+    /**
+     * Called whenever some of the operations of a unit have been stored.
      *
      * @param operations the number of operations received completely in this
      *                   transfer
      * @param bytes      the amount of data received in this transfer
      */
-    default void received(UserId user, int operations, long bytes) {
+    default void received(FullGuid unit, int operations, long bytes) {
     }
 
     /**
      * Called after merging the operations received. Not called if the transfer was
      * interrupted.
      */
-    default void finished(UserId user, SyncResult result) {
+    default void finished(FullGuid unit, SyncResult result) {
     }
 }

@@ -6,17 +6,10 @@ separate Markdown file and uses the same fields: **Test ID**, **Feature**,
 Notes are added only where the implementation detail matters for
 interpreting a result.
 
-## Current State
-
-Files and shared folders are not implemented yet. The tests SYNC, SHARE, STORAGE and CONFLICT-01
-describe their intended behavior, as do parts of PERSIST-01 and FAILURE-02. They refer to a
-file API (`/fs/...`) and a FUSE mount which do not exist at the moment, and cannot be
-executed. CONFLICT-02 and FAILURE-01 can be executed.
-
 ## Common Prerequisites
 
 - Run Maven commands in these test cases from the `p2p-sync` module directory.
-- The project builds with `mvn compile` and runs with Java 21.
+- The project builds with `mvn compile` and runs with Java 25.
 - Two application instances are available, referred to below as **Node A** and
   **Node B**. Each instance must own its own `node.db` file; never open the same
   database file from two processes.
@@ -82,12 +75,32 @@ UI, or scripted using SwingDrive as shown here.
    curl -s $B/ui/wait -d '{"selector":{"name":"userSyncStatus-0"},"containsText":"Last synchronized","timeoutMillis":30000}'
    ```
 
+6. For tests with files, create a folder on Node A and mount the folders on both nodes. This
+   requires Linux with `libfuse3`:
+
+   ```bash
+   curl -s $A/ui/click -d '{"selector":{"name":"nav-folders"}}'
+   curl -s $A/ui/type -d '{"selector":{"name":"newFolderName"},"value":"Documents"}'
+   curl -s $A/ui/click -d '{"selector":{"name":"createFolder"}}'
+   curl -s $B/ui/click -d '{"selector":{"name":"nav-folders"}}'
+   for n in a b; do
+     [ $n = a ] && U=$A || U=$B
+     curl -s $U/ui/type -d "{\"selector\":{\"name\":\"mountPath\"},\"value\":\"$T/mount-$n\"}"
+     curl -s $U/ui/click -d '{"selector":{"name":"mountFolders"}}'
+     curl -s $U/ui/wait -d '{"selector":{"name":"mountStatus"},"containsText":"Available at"}'
+   done
+   FA=$T/mount-a/alice/Documents; FB=$T/mount-b/alice/Documents
+   ```
+
+   The folder appears on Node B after a moment. `$FA` and `$FB` are the directories used by the
+   test cases.
+
 Changes normally arrive at the other node within a second. After a connection problem, it can take
 longer until the node is used again. "Sync now" on the **Users** page does this immediately,
 and the page shows the last problem.
 
 Use new database files for each scenario, and stop both processes before removing the test
-directory.
+directory. The folders are unmounted when a node stops.
 
 ### Interrupting the Connection
 
@@ -116,6 +129,9 @@ Start each node using `ip netns exec a sh -c '...'`. Execute the following first
 ```bash
 mount -t tmpfs tmpfs /sys/class/net; mkdir -p /sys/class/net/eth0/device
 ```
+
+Each node also has its own mounts. To access the files, put `/proc/PID/root` in front of the
+directories, with the process id of the node.
 
 The SwingDrive of a node can only be reached using `ip netns exec a curl ...`. Both nodes can
 use the same port. To interrupt and restore the connection:

@@ -1,0 +1,368 @@
+package com.github.ruediste.p2psync.folder;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.NoSuchElementException;
+
+import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ShortGuid;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.proto.Folder.FileCreateOperationProto;
+import com.github.ruediste.p2psync.proto.Folder.FileModifyOperationProto;
+import com.github.ruediste.p2psync.proto.Folder.FileMoveOperationProto;
+import com.github.ruediste.p2psync.proto.Folder.FileWriteOperationProto;
+import com.github.ruediste.p2psync.proto.Folder.FolderOperationProto;
+import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.FileTree;
+import com.github.ruediste.p2psync.storage.SlotBlock;
+import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
+import com.github.ruediste.p2psync.sync.DataPart;
+import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
+import com.github.ruediste.p2psync.sync.StateCheck;
+
+/**
+ * The files in the current state of a {@link SharedFolderSyncUnit}, see
+ * {@code doc/shared-folder-storage.md}. The methods changing something record
+ * an
+ * operation on behalf of a user, who has to be allowed to write.
+ *
+ * <p>
+ * The changes of other nodes can remove or move a file at any time. The methods
+ * throw a {@link NoSuchElementException} in this case, before changing
+ * anything.
+ */
+public final class FolderStore {
+    /** The root directory. Not used as id by any node. */
+    public static final FullGuid ROOT = new FullGuid(AuthorId.fromBytes(new byte[AuthorId.LENGTH]), 0);
+    private static final int CONTENT_PART = 1;
+
+    /** The slots of a block referencing the files. */
+    static final class Slots {
+        private final RefSlot files;
+
+        Slots(SlotBlock<?> block) {
+            files = block.refSlot(FileTree.CONFIG);
+        }
+    }
+
+    private final SharedFolderSyncUnit unit;
+    private final ShortAuthorIdMap shortAuthorIds;
+    private final FileTree files;
+
+    FolderStore(DataStorage storage, SharedFolderSyncUnit unit) {
+        this.unit = unit;
+        shortAuthorIds = unit.shortAuthorIds;
+        files = new FileTree(storage);
+    }
+
+    void load(Slots slots) {
+        files.setRootOffset(slots.files.blockOffset);
+    }
+
+    void save(Slots slots) {
+        slots.files.blockOffset = files.getRootOffset();
+    }
+
+    /** See {@link SharedFolderSyncUnit#addChecks}. */
+    void addChecks(List<StateCheck<?>> checks) {
+        checks.add(StateCheck.of(files, key -> {
+            var guid = FileTree.guidOf(key);
+            // throws an exception if the author is not known
+            return guid.equals(FileTree.ROOT) || shortAuthorIds.toFull(guid) != null;
+        }));
+    }
+
+    // ------------------------------------------------------------------
+    // Reading
+    // ------------------------------------------------------------------
+
+    /** The file or directory with the given id, {@code null} if it is missing. */
+    public FolderEntry get(FullGuid id) {
+        var entry = find(id);
+        return entry == null ? null : toEntry(entry, files.name(entry));
+    }
+
+    /**
+     * The entries of a directory in pages, in the order in which they were added.
+     *
+     * @param afterIndex only return entries after the one with this
+     *                   {@link FolderEntry#index()}, -1 to start with the first one
+     * @param limit      the maximum number of entries
+     * @return empty if the directory does not exist
+     */
+    public List<FolderEntry> list(FullGuid directory, long afterIndex, int limit) {
+        var shortId = findShort(directory);
+        return shortId == null ? List.of()
+                : files.list(shortId, afterIndex, limit).stream().map(entry -> toEntry(entry.entry(), entry.name()))
+                        .toList();
+    }
+
+    /** The entry with the given name, {@code null} if there is none. */
+    public FolderEntry lookup(FullGuid directory, String name) {
+        var shortId = findShort(directory);
+        var entry = shortId == null ? null : files.lookup(shortId, name);
+        return entry == null ? null : toEntry(entry, name);
+    }
+
+    /**
+     * Reads at most {@code length} bytes of a file starting at {@code offset}, less
+     * at the end of the file.
+     */
+    public byte[] read(FullGuid file, long offset, int length) {
+        return files.read(requireFile(file).guid(), offset, length);
+    }
+
+    private FolderEntry toEntry(FileTree.Entry entry, String name) {
+        return new FolderEntry(toFull(entry.guid()), toFull(entry.parent()), name, entry.index(), entry.directory(),
+                entry.executable(), entry.size(), entry.creationTime(), entry.modificationTime());
+    }
+
+    private FullGuid toFull(ShortGuid id) {
+        return id.equals(FileTree.ROOT) ? ROOT : shortAuthorIds.toFull(id);
+    }
+
+    /** {@code null} if there cannot be anything with this id. */
+    private ShortGuid findShort(FullGuid id) {
+        return id.equals(ROOT) ? FileTree.ROOT : shortAuthorIds.findShort(id);
+    }
+
+    private FileTree.Entry find(FullGuid id) {
+        var shortId = findShort(id);
+        return shortId == null ? null : files.get(shortId);
+    }
+
+    private FileTree.Entry requireEntry(FullGuid id) {
+        var entry = find(id);
+        if (entry == null)
+            throw new NoSuchElementException("The file or directory does not exist anymore");
+        return entry;
+    }
+
+    /** @throws NoSuchElementException if it does not exist */
+    FolderEntry require(FullGuid id) {
+        var entry = requireEntry(id);
+        return toEntry(entry, files.name(entry));
+    }
+
+    private FileTree.Entry requireFile(FullGuid id) {
+        var entry = requireEntry(id);
+        if (entry.directory())
+            throw new IllegalArgumentException("Not a file: " + id);
+        return entry;
+    }
+
+    // ------------------------------------------------------------------
+    // Changes
+    // ------------------------------------------------------------------
+
+    /** The current time as used by the operations. */
+    static long nowNanos() {
+        var now = Instant.now();
+        return now.getEpochSecond() * 1_000_000_000L + now.getNano();
+    }
+
+    /** Creates an empty directory. Returns its id. */
+    public FullGuid createDirectory(UserId user, FullGuid parent, String name) {
+        return create(user, parent, name, true, false, null, null, null);
+    }
+
+    /**
+     * Creates a file. Returns its id.
+     *
+     * @param modificationNanos {@code null} for the current time
+     * @param pending           contains the content, which is taken over.
+     *                          {@code null} for an empty file.
+     * @param content           describes the content, {@code null} for an empty
+     *                          file
+     */
+    public FullGuid createFile(UserId user, FullGuid parent, String name, boolean executable, Long modificationNanos,
+            Long pending, DataPart content) {
+        return create(user, parent, name, false, executable, modificationNanos, pending, content);
+    }
+
+    private FullGuid create(UserId user, FullGuid parent, String name, boolean directory, boolean executable,
+            Long modificationNanos, Long pending, DataPart content) {
+        checkCanCreate(user, parent, name);
+        var id = unit.nextGuid();
+        unit.record(FolderOperations.create(id, parent, name, directory, executable, nowNanos(), modificationNanos,
+                content), user, pending);
+        return id;
+    }
+
+    /**
+     * Changes the content of a file.
+     *
+     * @param truncateTo the size the file gets before writing the ranges,
+     *                   {@code null} to keep it
+     * @param ranges     written in order, at most
+     *                   {@link FolderOperations#MAX_RANGES}
+     * @param pending    contains the data of the ranges one after the other, which
+     *                   is taken over. {@code null} if there is none.
+     * @param data       describes this data, {@code null} if there is none
+     * @param timeNanos  the new modification time
+     */
+    public void write(UserId user, FullGuid file, Long truncateTo, List<FileRange> ranges, Long pending,
+            DataPart data, long timeNanos) {
+        checkCanWrite(user, file);
+        unit.record(FolderOperations.write(file, truncateTo, ranges, data, timeNanos), user, pending);
+    }
+
+    /** Changes the attributes which are not {@code null}. */
+    public void modify(UserId user, FullGuid id, Long modificationNanos, Boolean executable) {
+        checkCanWrite(user);
+        require(id);
+        unit.record(FolderOperations.modify(id, modificationNanos, executable), user, null);
+    }
+
+    /**
+     * Moves a file or directory to another directory, renames it, or both.
+     *
+     * @throws IllegalArgumentException if a directory would be moved into itself
+     */
+    public void move(UserId user, FullGuid id, FullGuid newParent, String newName) {
+        checkCanWrite(user);
+        require(id);
+        checkCanAdd(newParent, newName);
+        for (FullGuid parent = newParent; !parent.equals(ROOT); parent = get(parent).parent()) {
+            if (parent.equals(id))
+                throw new IllegalArgumentException("A directory cannot be moved into itself");
+        }
+        unit.record(FolderOperations.move(id, newParent, newName, nowNanos()), user, null);
+    }
+
+    /**
+     * Replaces a file by another one, as if it were deleted and the other one were
+     * renamed. But the file keeps its id: if several nodes do this concurrently,
+     * there is a single file afterwards.
+     *
+     * @param id the file with the new content, which does not exist afterwards
+     */
+    public void replace(UserId user, FullGuid replaced, FullGuid id) {
+        checkCanWrite(user, id);
+        checkCanWrite(user, replaced);
+        if (id.equals(replaced))
+            throw new IllegalArgumentException("A file cannot replace itself");
+        var entry = require(replaced);
+        unit.record(FolderOperations.replace(replaced, entry.parent(), entry.name(), id, nowNanos()), user, null);
+    }
+
+    /** Deletes a file, or a directory with everything in it. */
+    public void delete(UserId user, FullGuid id) {
+        checkCanWrite(user);
+        if (id.equals(ROOT))
+            throw new IllegalArgumentException("The root directory cannot be deleted");
+        require(id);
+        unit.record(FolderOperations.delete(id, nowNanos()), user, null);
+    }
+
+    /** Has to be called before storing the data of a new file. */
+    void checkCanCreate(UserId user, FullGuid parent, String name) {
+        checkCanWrite(user);
+        checkCanAdd(parent, name);
+    }
+
+    /** Has to be called before storing data for a file. */
+    void checkCanWrite(UserId user, FullGuid file) {
+        checkCanWrite(user);
+        requireFile(file);
+    }
+
+    private void checkCanWrite(UserId user) {
+        if (!unit.canWrite(user))
+            throw new IllegalStateException("The user is not allowed to change the folder: " + user);
+    }
+
+    private void checkCanAdd(FullGuid parent, String name) {
+        if (!requireEntry(parent).directory())
+            throw new IllegalArgumentException("Not a directory: " + parent);
+        if (!FileTree.isValidName(name))
+            throw new IllegalArgumentException("Invalid name");
+    }
+
+    // ------------------------------------------------------------------
+    // Operations
+    // ------------------------------------------------------------------
+
+    /**
+     * See {@link SharedFolderSyncUnit#applyOperation}. An operation on something
+     * which has been deleted, or which would move a directory into itself, has no
+     * effect.
+     *
+     * @throws IllegalArgumentException if the operation is malformed. Nothing is
+     *                                  changed in this case.
+     */
+    void apply(TimestampP2P timestamp, UserId user, FolderOperationProto operation) {
+        if (!unit.members.canWrite(user))
+            return;
+        switch (operation.getOperationCase()) {
+            case CREATE -> applyCreate(timestamp, operation.getCreate());
+            case WRITE -> applyWrite(timestamp, operation.getWrite());
+            case MODIFY -> applyModify(operation.getModify());
+            case MOVE -> applyMove(operation.getMove());
+            case DELETE -> {
+                var id = findShort(FullGuid.fromProto(operation.getDelete().getId()));
+                if (id != null)
+                    files.delete(id, operation.getDelete().getTimeNanos());
+            }
+            default -> {
+                // unknown: ignore
+            }
+        }
+    }
+
+    private void applyCreate(TimestampP2P timestamp, FileCreateOperationProto create) {
+        var fullId = FullGuid.fromProto(create.getId());
+        var parent = findShort(FolderOperations.parent(create.hasParentId(), create.getParentId()));
+        if (parent == null || fullId.equals(ROOT) || !FileTree.isValidName(create.getName()))
+            return;
+        var id = shortAuthorIds.toShort(fullId);
+        if (files.get(id) != null || !files.create(parent, id, create.getName(), create.getDirectory(),
+                create.getExecutable(), create.getTimeNanos()))
+            return;
+        if (create.hasContent())
+            files.copyFrom(unit.operations.log, timestamp, CONTENT_PART, 0, create.getContent().getLength(), id, 0);
+        if (create.hasModificationNanos())
+            files.setAttributes(id, create.getExecutable(), create.getModificationNanos());
+    }
+
+    private void applyWrite(TimestampP2P timestamp, FileWriteOperationProto write) {
+        var file = find(FullGuid.fromProto(write.getId()));
+        if (file == null || file.directory())
+            return;
+        if (write.hasTruncateTo())
+            files.truncate(file.guid(), write.getTruncateTo());
+        // extend the file only once
+        long size = files.get(file.guid()).size();
+        for (var range : write.getRangesList())
+            size = Math.max(size, range.getOffset() + range.getLength());
+        files.truncate(file.guid(), size);
+        long position = 0;
+        for (var range : write.getRangesList()) {
+            files.copyFrom(unit.operations.log, timestamp, CONTENT_PART, position, range.getLength(), file.guid(),
+                    range.getOffset());
+            position += range.getLength();
+        }
+        files.setAttributes(file.guid(), file.executable(), write.getTimeNanos());
+    }
+
+    private void applyModify(FileModifyOperationProto modify) {
+        var entry = find(FullGuid.fromProto(modify.getId()));
+        if (entry != null)
+            files.setAttributes(entry.guid(), modify.hasExecutable() ? modify.getExecutable() : entry.executable(),
+                    modify.hasModificationNanos() ? modify.getModificationNanos() : entry.modificationTime());
+    }
+
+    private void applyMove(FileMoveOperationProto move) {
+        var id = findShort(FullGuid.fromProto(move.getId()));
+        var parent = findShort(FolderOperations.parent(move.hasParentId(), move.getParentId()));
+        if (move.hasReplacedId()) {
+            var replaced = findShort(FullGuid.fromProto(move.getReplacedId()));
+            if (id != null && replaced != null && files.replace(replaced, id, move.getTimeNanos()))
+                return;
+        }
+        if (id != null && parent != null && FileTree.isValidName(move.getName()))
+            files.move(id, parent, move.getName(), move.getTimeNanos());
+    }
+}

@@ -1,51 +1,41 @@
-# SHARE-02 — Shared Folder Label Collision
+# SHARE-02 — Folders with the Same Name
 
-| Field        | Value                                     |
-| ------------ | ----------------------------------------- |
-| **Test ID**  | SHARE-02                                  |
-| **Feature**  | Shared folder / combined root view labels |
-| **Priority** | Medium                                    |
+| Field        | Value                   |
+| ------------ | ----------------------- |
+| **Test ID**  | SHARE-02                |
+| **Feature**  | Shared folders / labels |
+| **Priority** | Medium                  |
 
 ## Test Case Description
 
-Verify that two accepted shared folders with the same per-user label do not
-produce duplicate entries or broken paths in the combined root view, and that
-the collision is resolved deterministically.
+Verify that two folders of a user with the same name can both be used.
 
 ## Prerequisites
 
-- Common prerequisites from [README.md](README.md) are met.
-- Node A is running with a user `alice`.
-- Alice participates in two different shared folders. They can be created
-  locally, or received as invitations. Both contain distinct test files.
-- Alice can set a per-user label for each shared folder.
+- The [common prerequisites](README.md#common-prerequisites) are met.
+- Node A with the user `alice` and Node B with the user `bob` are running and connected. Both
+  users have each other in the contacts, linked by the user id.
+- Alice has created the folder `Team`. The folders are mounted on both nodes, see step 6 of the
+  [two-node setup](README.md#two-node-setup).
 
 ## Steps
 
-1. Open the units panel and confirm that both shared folder units are listed and
-   accessible.
-2. Set the local label of both units to `Docs`.
-3. List Alice's combined root view:
+1. Create a folder `Team` on Node B too, with a file `bob.txt` in it.
+
+2. On Node A, create a file `alice.txt` in the folder, and invite `bob`. Accept the invitation on
+   Node B.
+
+3. List the folders and their files on Node B:
 
    ```bash
-   curl -s 'http://127.0.0.1:9222/fs/list?path=/alice'
+   ls $T/mount-b/bob/*
    ```
 
-4. Confirm that the listing contains a single `Docs` directory entry and no
-   duplicate `Docs` entries.
-5. List `/alice/Docs` and note which unit's test file is visible.
-6. In the units panel, inspect both units directly to confirm that both units
-   and their content still exist.
-7. Rename the label of the second unit and confirm that both folders are now
-   visible under distinct labels.
+4. Rename one of the folders on Node B.
 
 ## Expected Result
 
-- The combined root view shows exactly one `Docs` entry.
-- The entry resolves to the shared folder with the lowest `SyncUnitId` for that
-  label; the other unit is not exposed under the same label. The node records
-  the label collision in its root entry metadata (`conflict` is true).
-- Accessing `/alice/Docs` works and returns content from the resolved unit.
-- No file from the other unit is silently merged into the resolved folder.
-- The unit panel still lists both units, and changing one unit's label makes
-  it separately accessible.
+- Both folders are listed under different names. One of them has a number appended.
+- Each contains its own file.
+- After renaming one of them, both are shown with their own names. The name on Node A does not
+  change.

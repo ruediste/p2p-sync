@@ -5,12 +5,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Stream;
 
+import com.github.ruediste.p2psync.folder.FolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
+import com.github.ruediste.p2psync.sync.DataPart;
 
 /**
  * A direct message without its content, see {@code doc/messages.md}. The text
@@ -18,9 +21,10 @@ import com.github.ruediste.p2psync.storage.BlobPartMap;
  * {@link MessageStore#readContent}.
  *
  * @param sentAtMillis wall clock of the sender, informational only
+ * @param text         describes the text in UTF-8
  * @param textPreview  the beginning of the text
  */
-public record Message(MessageKey key, UserId recipient, long sentAtMillis, String textPreview,
+public record Message(MessageKey key, UserId recipient, long sentAtMillis, DataPart text, String textPreview,
         List<Attachment> attachments) {
     /** The part containing the text in UTF-8. */
     public static final int TEXT_PART = 1;
@@ -38,8 +42,8 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, Strin
         static Attachment fromProto(MessageAttachmentProto proto, int part) {
             return switch (proto.getContentCase()) {
                 case FILE -> new FileAttachment(proto.getFile().getName(), proto.getFile().getMediaType(),
-                        proto.getFile().getSize(), part);
-                case SAMPLEINVITE -> new SampleInvite(proto.getSampleInvite().getText());
+                        DataPart.fromProto(proto.getFile().getContent()), part);
+                case FOLDERINVITE -> new InviteAttachment(FolderInvite.fromProto(proto.getFolderInvite()));
                 default -> throw new IllegalArgumentException("Unknown attachment type");
             };
         }
@@ -48,24 +52,29 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, Strin
             var proto = MessageAttachmentProto.newBuilder();
             switch (this) {
                 case FileAttachment file -> proto.getFileBuilder().setName(file.name()).setMediaType(file.mediaType())
-                        .setSize(file.size());
-                case SampleInvite invite -> proto.getSampleInviteBuilder().setText(invite.text());
+                        .setContent(file.content().toProto());
+                case InviteAttachment invite -> proto.setFolderInvite(invite.invite().toProto());
             }
             return proto.build();
         }
     }
 
     /**
-     * @param name chosen by the sender, must not be trusted: see
-     *             {@link #safeName()}
-     * @param part the part of the message containing the content
+     * @param name    chosen by the sender, must not be trusted: see
+     *                {@link #safeName()}
+     * @param content describes the content
+     * @param part    the part of the message containing the content
      */
-    public record FileAttachment(String name, String mediaType, long size, int part) implements Attachment {
+    public record FileAttachment(String name, String mediaType, DataPart content, int part) implements Attachment {
         public FileAttachment {
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(mediaType, "mediaType");
-            if (size < 0)
-                throw new IllegalArgumentException("Invalid file size " + size);
+            Objects.requireNonNull(content, "content");
+        }
+
+        /** The number of bytes. */
+        public long size() {
+            return content.length();
         }
 
         /** The name without path and special characters, to suggest a file name. */
@@ -78,13 +87,14 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, Strin
         }
     }
 
-    /** Placeholder for the invites to join a sync unit. */
-    public record SampleInvite(String text) implements Attachment {
+    /** An invitation to a shared folder. */
+    public record InviteAttachment(FolderInvite invite) implements Attachment {
     }
 
     public Message {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(recipient, "recipient");
+        Objects.requireNonNull(text, "text");
         Objects.requireNonNull(textPreview, "textPreview");
         attachments = List.copyOf(attachments);
         int part = TEXT_PART;
@@ -117,6 +127,11 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, Strin
         return TEXT_PART + files().size();
     }
 
+    /** The parts of the message except the object: the text and the files. */
+    public List<DataPart> dataParts() {
+        return Stream.concat(Stream.of(text), files().stream().map(FileAttachment::content)).toList();
+    }
+
     /**
      * Parses a message object without verifying the signature.
      *
@@ -131,7 +146,8 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, Strin
             attachments.add(Attachment.fromProto(attachment, part));
         }
         return new Message(new MessageKey(UserId.fromProto(object.getSender()), FullGuid.fromProto(object.getId())),
-                UserId.fromProto(object.getRecipient()), object.getSentAtMillis(), textPreview, attachments);
+                UserId.fromProto(object.getRecipient()), object.getSentAtMillis(),
+                DataPart.fromProto(object.getText()), textPreview, attachments);
     }
 
     /**
@@ -155,7 +171,8 @@ public record Message(MessageKey key, UserId recipient, long sentAtMillis, Strin
                 .setId(key.messageId().toProto())
                 .setSender(sender().toProto())
                 .setRecipient(recipient.toProto())
-                .setSentAtMillis(sentAtMillis);
+                .setSentAtMillis(sentAtMillis)
+                .setText(text.toProto());
         for (Attachment attachment : attachments)
             object.addAttachments(attachment.toProto());
         return object.build();

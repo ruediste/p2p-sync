@@ -30,10 +30,10 @@ import com.github.ruediste.p2psync.proto.Unit.SignedOperationProto;
 import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
-import com.github.ruediste.p2psync.sync.PartsHasher;
 import com.github.ruediste.p2psync.sync.SignedOperations;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.user.NodeUserConfigs;
+import com.github.ruediste.p2psync.user.UserSignatures;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
@@ -173,19 +173,16 @@ public class ContactsTest {
 
         var ops = operations();
         assertEquals(3, ops.size());
-        var publicKey = NodeUserConfigs.publicKey(node.userConfigurations().get(0));
         var otherKey = NodeUserConfigs.publicKey(NodeUserConfigs.generate(""));
         for (int i = 0; i < ops.size(); i++) {
             var op = ops.get(i);
             assertEquals(authorId(), op.timestamp().authorId());
-            var list = node.userSyncUnit(alice).operations;
-            assertTrue(list.verify(op.timestamp(), publicKey));
-            assertFalse(list.verify(op.timestamp(), otherKey));
-            byte[] contentHash = new PartsHasher().addPart(op.operation().getData().toByteArray()).finish();
-            var signature = op.operation().getSignature();
-            assertTrue(SignedOperations.verify(op.timestamp(), contentHash, signature, publicKey));
+            assertTrue(SignedOperations.verify(op.timestamp(), op.operation()));
+            assertEquals(alice, SignedOperations.user(op.operation()));
+            assertFalse(SignedOperations.verify(op.timestamp(),
+                    op.operation().toBuilder().setUserPublicKey(UserSignatures.toProto(otherKey)).build()));
             assertFalse(SignedOperations.verify(new TimestampP2P(op.timestamp().counter() + 100,
-                    op.timestamp().authorId()), contentHash, signature, publicKey));
+                    op.timestamp().authorId()), op.operation()));
             if (i > 0)
                 assertTrue(ops.get(i - 1).timestamp().compareTo(op.timestamp()) < 0);
         }

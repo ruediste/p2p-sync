@@ -42,6 +42,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.contact.ContactsPage;
+import com.github.ruediste.p2psync.folder.FoldersPage;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.MessagesPage;
 import com.github.ruediste.p2psync.node.Node;
@@ -126,6 +127,8 @@ public final class DesktopApp implements AutoCloseable {
         });
         addPage(contacts);
         addPage(messages);
+        var folders = new FoldersPage(actions);
+        addPage(folders);
         node.changed.addListener(ignored -> {
             // several changes in a row only cause a single refresh
             if (refreshPending.compareAndSet(false, true))
@@ -139,6 +142,7 @@ public final class DesktopApp implements AutoCloseable {
                     else {
                         messages.refresh();
                         contacts.refresh();
+                        folders.refresh();
                     }
                 });
         });
@@ -266,6 +270,8 @@ public final class DesktopApp implements AutoCloseable {
         nav.add(navButton(ContactsPage.NAME, "Contacts"));
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(MessagesPage.NAME, "Messages"));
+        nav.add(Box.createVerticalStrut(2));
+        nav.add(navButton(FoldersPage.NAME, "Folders"));
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(UsersPage.NAME, "Users"));
         return nav;

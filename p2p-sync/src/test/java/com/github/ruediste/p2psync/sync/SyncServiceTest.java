@@ -117,7 +117,7 @@ public class SyncServiceTest {
     }
 
     private SyncResult retrieve(Node target, Node source) {
-        return target.network().sync.retrieve(connect(target, source), alice);
+        return target.network().sync.retrieve(connect(target, source), UserSyncUnit.syncUnitId(alice));
     }
 
     private static SyncResult result(Status status, int operations) {
@@ -217,7 +217,8 @@ public class SyncServiceTest {
                 connection.close();
             return false;
         });
-        assertThrows(RuntimeException.class, () -> b.network().sync.retrieve(connection, alice));
+        assertThrows(RuntimeException.class,
+                () -> b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
         b.close();
         Node b2 = startEmpty("b");
         var incomplete = b2.read(() -> unit(b2).incompleteOperations());
@@ -226,7 +227,7 @@ public class SyncServiceTest {
         assertTrue(entry.getValue().getPart() > 0);
         assertTrue(entry.getValue().getOffset() >= 1_000_000 && entry.getValue().getOffset() < 4_000_000);
 
-        var request = SyncService.request(alice, unit(b2).receivedClocks(), incomplete);
+        var request = SyncService.request(UserSyncUnit.syncUnitId(alice), unit(b2).receivedClocks(), incomplete);
         var first = respond(c, request).get(1).getChunk();
         assertEquals(entry.getKey().toProto(), first.getTimestamp());
         assertEquals(entry.getValue().getPart(), first.getPart());
@@ -240,7 +241,7 @@ public class SyncServiceTest {
     /** The responses of a node, as if the requesting node had proven the user. */
     private static List<SyncResponseProto> respond(Node node, SyncRequestProto request) {
         var result = new ArrayList<SyncResponseProto>();
-        new SyncResponseService(node).respond(request, owner -> true, result::add);
+        new SyncResponseService(node).respond(request, users -> users, result::add);
         return result;
     }
 
@@ -273,7 +274,7 @@ public class SyncServiceTest {
         var responses = new ArrayList<SyncResponseProto>();
         new SyncResponseService(a).respond(
                 SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build(),
-                owner -> true, response -> {
+                users -> users, response -> {
                     if (response.hasStart())
                         createContact(a, "Carol");
                     responses.add(response);
@@ -308,17 +309,18 @@ public class SyncServiceTest {
         var clocks = unit(b).receivedClocks();
 
         var sent = new ArrayList<TimestampP2P>();
-        new SyncResponseService(b).respond(SyncService.request(alice, Map.of(), Map.of()), owner -> true, response -> {
-            if (response.hasChunk())
-                sent.add(TimestampP2P.fromProto(response.getChunk().getTimestamp()));
-            if (sent.size() == before.size() - 1)
-                retrieve(b, c);
-        });
+        new SyncResponseService(b).respond(SyncService.request(UserSyncUnit.syncUnitId(alice), Map.of(), Map.of()),
+                users -> users, response -> {
+                    if (response.hasChunk())
+                        sent.add(TimestampP2P.fromProto(response.getChunk().getTimestamp()));
+                    if (sent.size() == before.size() - 1)
+                        retrieve(b, c);
+                });
         assertEquals(before, sent);
         var after = TestSyncUnits.operations(unit(b));
         assertTrue(after.indexOf(inserted) < before.size() - 1, "Not inserted before the position reached");
 
-        var remaining = respond(b, SyncService.request(alice, clocks, Map.of())).stream()
+        var remaining = respond(b, SyncService.request(UserSyncUnit.syncUnitId(alice), clocks, Map.of())).stream()
                 .filter(SyncResponseProto::hasChunk)
                 .map(response -> TimestampP2P.fromProto(response.getChunk().getTimestamp())).toList();
         assertEquals(after.stream().filter(timestamp -> !before.contains(timestamp)).toList(), remaining);
@@ -364,13 +366,14 @@ public class SyncServiceTest {
             int initial = TestSyncUnits.operations(unit(b)).size();
             createContact(a, "Bob");
             TestMessages.send(a, alice, alice, "text", List.of(randomFile(size)));
-            var timestamps = TestSyncUnits.operations(unit(a));
+            var timestamps = a.read(() -> TestSyncUnits.operations(unit(a)));
             var log = unit(a).operations.log;
-            var damaged = timestamps.stream().filter(t -> log.contains(t, 1) && log.length(t, 1) == size).findFirst()
-                    .get();
+            // other threads use the node as well
+            var damaged = a.read(() -> timestamps.stream()
+                    .filter(t -> log.contains(t, 1) && log.length(t, 1) == size).findFirst().get());
             int valid = timestamps.indexOf(damaged);
             assertTrue(valid > initial);
-            byte[] original = log.read(damaged, 1, size - 1, 1);
+            byte[] original = a.read(() -> log.read(damaged, 1, size - 1, 1));
 
             write(a, damaged, size - 1, (byte) (original[0] + 1));
             assertEquals(result(Status.INVALID, valid - initial), retrieve(b, a));
@@ -414,7 +417,7 @@ public class SyncServiceTest {
         b.network().peerFound(SimulatedPeer.info(peer));
         var before = TestSyncUnits.operations(unit(b));
         assertEquals(result(Status.INVALID, 0),
-                b.network().sync.retrieve(b.network().connect(peer.peerId()), alice));
+                b.network().sync.retrieve(b.network().connect(peer.peerId()), UserSyncUnit.syncUnitId(alice)));
         assertEquals(before, TestSyncUnits.operations(unit(b)));
         assertNull(b.blockedBy());
     }
@@ -457,6 +460,8 @@ public class SyncServiceTest {
                 List.of(start, modified(first, c -> c.setOffset(1)), end),
                 List.of(start, modified(first, c -> c.setLastOfOperation(false)),
                         modified(first, c -> c.setPart(2)), end), // part 1 is missing
+                List.of(start, modified(first, c -> c.setLastOfOperation(false)), // not covered by the signature
+                        modified(first, c -> c.setPart(1)), end),
                 List.of(start, modified(first, c -> c.setData(ByteString.copyFromUtf8("garbage"))), end),
                 List.of(start, modified(first, c -> c.clearTimestamp()), end),
                 List.of(start, modified(first, // not announced
@@ -477,7 +482,8 @@ public class SyncServiceTest {
         for (var responseCase : cases) {
             responses.clear();
             responses.addAll(responseCase);
-            var result = b.network().sync.retrieve(b.network().connect(malicious.peerId()), alice);
+            var result = b.network().sync.retrieve(b.network().connect(malicious.peerId()),
+                    UserSyncUnit.syncUnitId(alice));
             assertEquals(Status.INVALID, result.status(), () -> "case " + cases.indexOf(responseCase));
             // the first operation is kept if it was sent correctly
             assertEquals(result.operations(), TestSyncUnits.operations(unit(b)).size());
@@ -553,7 +559,8 @@ public class SyncServiceTest {
         Node b = startEmpty("b");
         createContact(a, "Bob");
         Connection connection = connect(a, b);
-        assertEquals(result(Status.NOT_HOSTED, 0), a.network().sync.retrieve(connection, alice));
+        assertEquals(result(Status.NOT_HOSTED, 0),
+                a.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
         b.importUserKeyPair(aliceKeyPair);
         assertEquals(Set.of(), a.network().userProofs.hostedUsers(connection, List.of(alice)));
         assertEquals(result(Status.COMPLETED, 2), retrieve(b, a)); // adding node a, and the contact
@@ -561,7 +568,8 @@ public class SyncServiceTest {
         Node c = startEmpty("c");
         c.importUserKeyPair(aliceKeyPair);
         assertEquals(result(Status.UNIT_UNAVAILABLE, 0), retrieve(a, c));
-        assertThrows(IllegalArgumentException.class, () -> startEmpty("d").network().sync.retrieve(connection, alice));
+        assertThrows(IllegalArgumentException.class,
+                () -> startEmpty("d").network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
     }
 
     /**
@@ -576,12 +584,14 @@ public class SyncServiceTest {
         Connection connection = connect(b, a);
         var concurrent = new ArrayList<SyncResult>();
         TestNodes.failCommits(b, () -> {
-            concurrent.add(b.network().sync.retrieve(connection, alice));
+            concurrent.add(b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
             return false;
         });
-        assertEquals(result(Status.COMPLETED, 1), b.network().sync.retrieve(connection, alice));
+        assertEquals(result(Status.COMPLETED, 1),
+                b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
         assertEquals(List.of(result(Status.BUSY, 0)), concurrent);
-        assertEquals(result(Status.COMPLETED, 0), b.network().sync.retrieve(connection, alice));
+        assertEquals(result(Status.COMPLETED, 0),
+                b.network().sync.retrieve(connection, UserSyncUnit.syncUnitId(alice)));
     }
 
     private PrivKey aliceKey() {

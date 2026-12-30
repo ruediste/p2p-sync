@@ -62,6 +62,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     private final LogMaintenanceAppCtrl logMaintenance;
     private final Node node;
     private final Consumer<UserId> userImportedListener = this::userImported;
+    private final Consumer<Node> foldersChangedListener = ignored -> foldersChanged();
     private final Host host;
     private final boolean discoverPeers;
     final MessageDeliveryAppCtrl messageDelivery;
@@ -120,6 +121,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
                 logMaintenance.start();
                 syncCtrl.start();
                 node.userImported.addListener(userImportedListener);
+                node.foldersChanged.addListener(foldersChangedListener);
             }
         } catch (RuntimeException e) {
             close();
@@ -148,6 +150,10 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
 
     private void userImported(UserId user) {
         syncCtrl.userImported(user);
+    }
+
+    private void foldersChanged() {
+        syncCtrl.unitsAdded();
     }
 
     private void peerAvailable(PeerId peer) {
@@ -198,6 +204,7 @@ public final class NodeNetwork implements AutoCloseable, PeerListener {
     @Override
     public void close() {
         node.userImported.removeListener(userImportedListener);
+        node.foldersChanged.removeListener(foldersChangedListener);
         messageDelivery.stop();
         if (syncCtrl != null) {
             syncNotification.stop();

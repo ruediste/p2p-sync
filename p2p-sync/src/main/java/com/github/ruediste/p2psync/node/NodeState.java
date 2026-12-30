@@ -7,13 +7,17 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
+import com.github.ruediste.p2psync.folder.FolderUsers;
+import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.NodeId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.proto.Node.NodeConfigurationProto;
+import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationsProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTree.NodeBlock;
@@ -55,6 +59,39 @@ public class NodeState {
      */
     public Set<FullGuid> removedSyncUnits = new HashSet<>();
     public BTree<FullGuid, SyncUnitEntry> syncUnitTree;
+
+    /** A user of this node. */
+    public record LocalUser(UserId id, PrivKey key, NodeUserConfigurationProto config) {
+    }
+
+    /**
+     * Derived from {@link #nodeUserConfigurations}, as this takes some time.
+     * {@code null} if not known yet.
+     */
+    private List<LocalUser> localUsers;
+
+    /** Passed to the folders. */
+    final FolderUsers folderUsers = new FolderUsers() {
+        @Override
+        public PrivKey userKey(UserId user) {
+            return NodeState.this.userKey(user);
+        }
+
+        @Override
+        public Set<UserId> participants(FullGuid folderId) {
+            return localUsers().stream().map(LocalUser::id)
+                    .filter(user -> syncUnits.get(UserSyncUnit.syncUnitId(user)) instanceof UserSyncUnit unit
+                            && unit.folders.get(folderId) != null)
+                    .collect(Collectors.toSet());
+        }
+
+        @Override
+        public Set<UserId> invitingMembers(FullGuid folderId) {
+            return participants(folderId).stream()
+                    .map(user -> (UserSyncUnit) syncUnits.get(UserSyncUnit.syncUnitId(user)))
+                    .flatMap(unit -> unit.folders.get(folderId).members().stream()).collect(Collectors.toSet());
+        }
+    };
 
     public RootRefHandle<?> nodeUserConfigurationsRef;
     public RootRefHandle<NodeBlock> syncUnitMapRef;
@@ -116,6 +153,7 @@ public class NodeState {
         syncUnitTree.rootOffset = syncUnitMapRef.blockOffset;
         syncUnits.clear();
         removedSyncUnits.clear();
+        localUsersChanged();
         for (var entry : syncUnitTree) {
             switch (entry.value.type()) {
                 case USER -> {
@@ -127,7 +165,8 @@ public class NodeState {
                     syncUnits.put(entry.key,
                             UserSyncUnit.load(storage, owner, userKey, entry.value.rootBlockOffset()));
                 }
-                default -> throw new IllegalStateException("Unsupported sync unit type " + entry.value.type());
+                case SHARED_FOLDER -> syncUnits.put(entry.key,
+                        SharedFolderSyncUnit.load(storage, entry.key, folderUsers, entry.value.rootBlockOffset()));
             }
         }
     }
@@ -137,11 +176,22 @@ public class NodeState {
      * user.
      */
     public PrivKey userKey(UserId userId) {
-        for (var config : nodeUserConfigurations.getConfigsList()) {
-            if (NodeUserConfigs.userId(config).equals(userId))
-                return NodeUserConfigs.privateKey(config.getKeyPair());
-        }
-        return null;
+        return localUsers().stream().filter(user -> user.id.equals(userId)).map(LocalUser::key).findFirst()
+                .orElse(null);
+    }
+
+    /** Has to be called when {@link #nodeUserConfigurations} changed. */
+    void localUsersChanged() {
+        localUsers = null;
+    }
+
+    List<LocalUser> localUsers() {
+        if (localUsers == null)
+            localUsers = nodeUserConfigurations.getConfigsList().stream()
+                    .map(config -> new LocalUser(NodeUserConfigs.userId(config),
+                            NodeUserConfigs.privateKey(config.getKeyPair()), config))
+                    .toList();
+        return localUsers;
     }
 
     /**
@@ -201,8 +251,11 @@ public class NodeState {
                     switch (value.type) {
                         case USER:
                             return List.of(new BlockRef(value.rootBlockOffset, UserSyncUnit.rootBlockType()));
+                        case SHARED_FOLDER:
+                            return List.of(
+                                    new BlockRef(value.rootBlockOffset, SharedFolderSyncUnit.rootBlockType()));
                         default:
-                            return List.of();
+                            throw new IllegalStateException("Unsupported sync unit type " + value.type);
                     }
                 }
 

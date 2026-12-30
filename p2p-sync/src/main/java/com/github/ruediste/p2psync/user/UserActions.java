@@ -20,10 +20,12 @@ import javax.swing.JTextField;
 import javax.swing.filechooser.FileFilter;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeBlockedException;
 import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
+import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.UnitNode;
 import com.github.ruediste.p2psync.ui.Theme;
 
@@ -121,11 +123,7 @@ public final class UserActions {
 
     public void removeUser(UserId userId, NodeUserConfigurationProto config) {
         String name = displayName(config);
-        boolean otherNodes = node.read(() -> {
-            var unit = node.findUserSyncUnit(userId);
-            return unit != null && unit.hasOtherNodes();
-        });
-        if (otherNodes)
+        if (node.folders.hasOtherNodes(userId))
             leaveUser(userId, name);
         else
             removeUserNow(userId, name);
@@ -145,7 +143,8 @@ public final class UserActions {
         if (available) {
             answer = JOptionPane.showConfirmDialog(frame.get(),
                     title + "The user remains available on the other nodes. The latest changes<br>"
-                            + "are passed on to them before the data is deleted from this node.</html>",
+                            + "are passed on to them before the data is deleted from this node."
+                            + lostFolders(userId) + "</html>",
                     "Remove user", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
         } else {
             answer = JOptionPane.showOptionDialog(frame.get(),
@@ -153,7 +152,7 @@ public final class UserActions {
                             + "<b>Wait:</b> the user is removed as soon as another node has received the<br>"
                             + "latest changes.<br>"
                             + "<b>Remove now:</b> changes no other node has received are lost. This node<br>"
-                            + "has to be removed on one of the others as well.</html>",
+                            + "has to be removed on one of the others as well." + lostFolders(userId) + "</html>",
                     "Remove user", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
                     new String[] { "Wait", "Remove now", "Cancel" }, "Wait");
             if (answer == 1) {
@@ -164,11 +163,7 @@ public final class UserActions {
         if (answer != 0)
             return;
         try {
-            node.modify(() -> {
-                var unit = node.findUserSyncUnit(userId);
-                if (unit != null)
-                    unit.leave();
-            });
+            node.folders.startRemovingUser(userId);
             usersChanged.run();
             status.accept("Passing on the latest changes of user \"" + name + "\"");
         } catch (RuntimeException error) {
@@ -180,11 +175,18 @@ public final class UserActions {
         int answer = JOptionPane.showConfirmDialog(frame.get(),
                 "<html><b>Remove user \"" + Theme.escape(name) + "\" from this node?</b><br><br>"
                         + "The key pair is deleted from this node. Unless it was exported or is<br>"
-                        + "available on another node, the user identity is lost.<br><br>"
+                        + "available on another node, the user identity is lost." + lostFolders(userId) + "<br><br>"
                         + "User ID " + userId.hex() + "</html>",
                 "Remove user", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
         if (answer == JOptionPane.OK_OPTION)
             removeUserConfirmed(userId, name);
+    }
+
+    /** Warns about files which are not available on another node. */
+    private String lostFolders(UserId userId) {
+        return node.folders.hasOnlyCopy(userId)
+                ? "<br><br><b>No other node has some of the shared folders. Their files are lost.</b>"
+                : "";
     }
 
     private void removeUserConfirmed(UserId userId, String name) {
@@ -197,32 +199,42 @@ public final class UserActions {
         }
     }
 
-    /** Asks for a new name of a node hosting the user. */
-    public void renameNode(UserId userId, UnitNode unitNode) {
+    /** Asks for a new name of a node taking part in a unit. */
+    public void renameNode(FullGuid unitId, UnitNode unitNode) {
         Object name = JOptionPane.showInputDialog(frame.get(), "Name of the node", "Rename node",
                 JOptionPane.PLAIN_MESSAGE, null, null, unitNode.name());
         if (name == null || name.toString().strip().equals(unitNode.name()))
             return;
         changeNodes("Could not rename the node", "Renamed the node to \"" + name.toString().strip() + "\"",
-                userId, unit -> unit.renameNode(unitNode.id(), name.toString().strip()));
+                unitId, unit -> unit.renameNode(unitNode.id(), name.toString().strip(), currentUser()));
     }
 
-    /** Removes a node hosting the user which has been lost. */
-    public void removeNode(UserId userId, UnitNode unitNode) {
+    /**
+     * Removes a node which has been lost from a unit.
+     *
+     * @param type of the data of the unit, such as "user"
+     */
+    public void removeNode(FullGuid unitId, String type, UnitNode unitNode) {
         int answer = JOptionPane.showConfirmDialog(frame.get(),
                 "<html><b>Remove the node \"" + Theme.escape(unitNode.name()) + "\"?</b><br><br>"
                         + "Only do this if the node is lost or not used anymore. Changes it has not passed<br>"
-                        + "on to another node are not available until it returns.<br><br>"
-                        + "If the node is still available, remove the user there instead.</html>",
+                        + "on to another node are lost, even if it returns.<br><br>"
+                        + "If the node is still available, remove the " + type + " there instead.</html>",
                 "Remove node", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
         if (answer == JOptionPane.OK_OPTION)
-            changeNodes("Could not remove the node", "Removed the node \"" + unitNode.name() + "\"", userId,
-                    unit -> unit.removeNode(unitNode.id()));
+            changeNodes("Could not remove the node", "Removed the node \"" + unitNode.name() + "\"", unitId,
+                    unit -> unit.removeNode(unitNode.id(), currentUser()));
     }
 
-    private void changeNodes(String failure, String success, UserId userId, Consumer<UserSyncUnit> change) {
+    private void changeNodes(String failure, String success, FullGuid unitId,
+            Consumer<OperationBasedSyncUnit<?>> change) {
         try {
-            node.modify(() -> change.accept(node.userSyncUnit(userId)));
+            node.modify(() -> {
+                var unit = node.findAnyUnit(unitId);
+                if (unit == null || unit.isJoining() || unit.hasLeft())
+                    throw new IllegalArgumentException("The data is not available on this node anymore");
+                change.accept(unit);
+            });
             status.accept(success);
         } catch (IllegalArgumentException error) {
             reportRejection(failure, error.getMessage());

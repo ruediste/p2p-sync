@@ -1,0 +1,54 @@
+package com.github.ruediste.p2psync.folder;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.proto.Message.FolderInviteProto;
+
+/**
+ * Invites the recipient of a message to a shared folder. The sender has added
+ * the recipient to the members already.
+ *
+ * @param label   the name the sender uses. Must not be trusted, see
+ *                {@link #safeLabel()}
+ * @param role    informational
+ * @param members some of the members, from whose nodes the folder can be joined
+ */
+public record FolderInvite(FullGuid folder, String label, FolderRole role, Set<UserId> members) {
+    public static final int MAX_MEMBERS = 20;
+
+    /**
+     * @throws IllegalArgumentException if there are too many members, or the label
+     *                                  is too long
+     */
+    public FolderInvite {
+        Objects.requireNonNull(folder, "folder");
+        Objects.requireNonNull(role, "role");
+        members = Set.copyOf(members);
+        if (members.size() > MAX_MEMBERS)
+            throw new IllegalArgumentException("Too many members");
+        if (label.getBytes(StandardCharsets.UTF_8).length > FolderListStore.MAX_LABEL_BYTES)
+            throw new IllegalArgumentException("The name of the folder is too long");
+    }
+
+    /** @throws IllegalArgumentException if it is malformed */
+    public static FolderInvite fromProto(FolderInviteProto proto) {
+        return new FolderInvite(FullGuid.fromProto(proto.getFolderId()), proto.getLabel(),
+                FolderRole.fromProto(proto.getRole()),
+                proto.getMembersList().stream().map(UserId::fromProto).collect(Collectors.toSet()));
+    }
+
+    public FolderInviteProto toProto() {
+        return FolderInviteProto.newBuilder().setFolderId(folder.toProto()).setLabel(label).setRole(role.toProto())
+                .addAllMembers(members.stream().sorted().map(UserId::toProto).toList()).build();
+    }
+
+    /** The label, if it can be used as name of a folder. */
+    public String safeLabel() {
+        return FolderListStore.isValidLabel(label) ? label : "Shared folder";
+    }
+}

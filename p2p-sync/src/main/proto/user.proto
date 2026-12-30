@@ -6,6 +6,7 @@ package com.github.ruediste.p2psync.proto;
 import "common.proto";
 import "contact.proto";
 import "draft.proto";
+import "folder.proto";
 import "libp2p.proto";
 import "message.proto";
 import "unit.proto";
@@ -27,6 +28,8 @@ message UserSyncUnitOperationProto {
     DraftAddAttachmentOperationProto    draftAddAttachment    = 12;
     DraftRemoveAttachmentOperationProto draftRemoveAttachment = 13;
     DraftDeleteOperationProto           draftDelete           = 14;
+    FolderListSetOperationProto         folderListSet         = 15;
+    FolderListRemoveOperationProto      folderListRemove      = 16;
   }
 }
 

@@ -5,8 +5,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
@@ -21,7 +22,6 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
 
 /**
@@ -74,17 +74,26 @@ public final class SyncResponseService {
     /**
      * Answers a request.
      *
-     * @param provesUser     challenges the requesting node to prove that it hosts a
-     *                       user
-     * @param responseSender sends a response to the requesting node
+     * For the parameters see {@link UnitTransferProtocol.Responder#respond}.
      */
-    void respond(SyncRequestProto request, Predicate<UserId> provesUser, Consumer<SyncResponseProto> responseSender) {
-        UserSyncUnit unit = access.requestedUnit(request.getUnitId(), provesUser, reason -> responseSender
-                .accept(SyncResponseProto.newBuilder().setRejected(reason).build()));
+    void respond(SyncRequestProto request, Function<Set<UserId>, Set<UserId>> provenUsers,
+            Consumer<SyncResponseProto> responseSender) {
+        OperationBasedSyncUnit<?> unit = access.requestedUnit(request.getUnitId(), provenUsers,
+                reason -> responseSender
+                        .accept(SyncResponseProto.newBuilder().setRejected(reason).build()),
+                // The other node could have removed the author of the removal before, see
+                // OperationBasedSyncUnit.isRemovalEffective(). It does not get any operations
+                // even then, as this cannot be verified
+                removed -> responseSender.accept(new ResponseSender(removed, request, responseSender).userRemoved()));
         if (unit == null)
             return;
         var sender = new ResponseSender(unit, request, responseSender);
         SyncResponseProto rejection = sender.start();
+        // The access could have been removed since it was checked, as verifying the
+        // proof takes time. The other node must not join again and lose its copy then
+        if (rejection != null && rejection.getRejected() == SyncRejectionProto.SYNC_NODE_REMOVED
+                && provenUsers.apply(access.read(unit, unit::accessUsers)).isEmpty())
+            rejection = sender.userRemoved();
         if (rejection != null)
             responseSender.accept(rejection);
         else
@@ -93,7 +102,7 @@ public final class SyncResponseService {
 
     /** Sends the missing operations. */
     private final class ResponseSender {
-        private final UserSyncUnit unit;
+        private final OperationBasedSyncUnit<?> unit;
         private final Consumer<SyncResponseProto> responseSender;
         private final Map<AuthorId, Long> requesterClocks = new HashMap<>();
         private final Map<TimestampP2P, IncompleteOperationProto> positions = new HashMap<>();
@@ -108,7 +117,8 @@ public final class SyncResponseService {
         private final Map<AuthorId, TimestampP2P> requesterRemovals;
         private SyncStartProto start;
 
-        ResponseSender(UserSyncUnit unit, SyncRequestProto request, Consumer<SyncResponseProto> responseSender) {
+        ResponseSender(OperationBasedSyncUnit<?> unit, SyncRequestProto request,
+                Consumer<SyncResponseProto> responseSender) {
             this.unit = unit;
             this.responseSender = responseSender;
             requester = request.getAuthorId().isEmpty() ? null
@@ -135,13 +145,11 @@ public final class SyncResponseService {
          *         gap.
          */
         SyncResponseProto start() {
-            // the methods are only accessible in the base class
-            OperationBasedSyncUnit<?> base = unit;
             return read(() -> {
-                switch (base.peerStatus(requester, requesterClocks, requesterRemovals)) {
+                switch (unit.peerStatus(requester, requesterClocks, requesterRemovals)) {
                     case REMOVED, CONFLICT -> {
                         return rejection(SyncRejectionProto.SYNC_NODE_REMOVED).setRejectedBy(state())
-                                .setRemovalCompleted(base.isRemovalCompleted(requester, requesterClocks)).build();
+                                .setRemovalCompleted(unit.isRemovalCompleted(requester, requesterClocks)).build();
                     }
                     case ACCEPTED -> {
                         // continue below
@@ -152,6 +160,18 @@ public final class SyncResponseService {
                 start = state();
                 clocks = AuthorClocksHelper.fromProto(start.getClocksList());
                 return null;
+            });
+        }
+
+        SyncResponseProto userRemoved() {
+            return read(() -> {
+                var state = SyncStartProto.newBuilder().setAuthorId(ByteString.copyFrom(unit.authorId.bytes()))
+                        .addAllRemovals(ActiveNodeStore.toProto(unit.activeNodes.removals()));
+                // tells the requesting node which of its changes have not been received
+                if (requester != null)
+                    state.addAllClocks(AuthorClocksHelper.toProto(Map.of(requester, unit.receivedClock(requester))));
+                return rejection(SyncRejectionProto.SYNC_USER_REMOVED).setRejectedBy(state)
+                        .setRemovalCompleted(unit.isRemovalCompleted(requester, requesterClocks)).build();
             });
         }
 

@@ -1,0 +1,45 @@
+package com.github.ruediste.p2psync.folder;
+
+import com.github.ruediste.p2psync.identity.FullGuid;
+
+/**
+ * A folder of a user, as shown in the list of the folders.
+ *
+ * @param selected   whether it is downloaded, or would be if only the selected
+ *                   folders are
+ * @param otherNodes whether other nodes have the folder too. Only known if it
+ *                   is
+ *                   available.
+ * @param role       of the user, {@code null} if not known or not a member
+ * @param writable   whether the user can change the files on this node
+ * @param members    the number of members, 0 if not known
+ */
+public record FolderInfo(FullGuid id, String label, State state, boolean selected, boolean otherNodes,
+        FolderRole role, boolean writable, int members) {
+    public enum State {
+        /** Only on other nodes. */
+        NOT_DOWNLOADED,
+        /** Is being downloaded for the first time. */
+        JOINING,
+        AVAILABLE,
+        /**
+         * The user is not a member anymore. The files are kept, but cannot be changed
+         * and are not synchronized.
+         */
+        EXCLUDED,
+        /**
+         * Like {@link #EXCLUDED}, but the user is a member again, or only this node has
+         * been removed. The copy on this node contains changes nobody has received, so
+         * the user has to agree before it is replaced, see
+         * {@link FolderService#replaceCopy}.
+         */
+        REPLACEABLE,
+        /** Is removed once another node has received the last changes. */
+        LEAVING
+    }
+
+    /** Whether the files can be shown. */
+    public boolean readable() {
+        return state == State.AVAILABLE || state == State.EXCLUDED || state == State.REPLACEABLE;
+    }
+}

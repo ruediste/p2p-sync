@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
@@ -373,7 +374,7 @@ public class JoinServiceTest {
     /** The responses of a node, as if the requesting node had proven the user. */
     private List<JoinResponseProto> respond(Node node, AuthorId author, JoinStateProto state) {
         var result = new ArrayList<JoinResponseProto>();
-        new JoinResponseService(node).respond(request(author, state), owner -> true, result::add);
+        new JoinResponseService(node).respond(request(author, state), users -> users, result::add);
         return result;
     }
 
@@ -393,7 +394,7 @@ public class JoinServiceTest {
         Node a = startFirst();
         var responses = new ArrayList<JoinResponseProto>();
         new JoinResponseService(a).respond(
-                request(AuthorId.generate(), JoinStateProto.getDefaultInstance()), owner -> false, responses::add);
+                request(AuthorId.generate(), JoinStateProto.getDefaultInstance()), users -> Set.of(), responses::add);
         assertEquals(List.of(
                 JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NOT_PROVEN).build()), responses);
         assertEquals(1, unit(a).activeNodes.activeNodes().size());

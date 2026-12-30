@@ -27,6 +27,13 @@ message P2PTimestampProto{
   bytes data = 1;
 }
 
+// Describes a data part of an operation or message. The object containing it is signed,
+// which covers the data by means of the hash. See DataPart and doc/core-concepts.md
+message DataPartProto {
+  int64 length = 1; // in bytes
+  bytes sha256 = 2; // 32 bytes
+}
+
 message UserPublicKeyProto {
   bytes data = 1; // serialized libp2p PublicKey
 }

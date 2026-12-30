@@ -8,53 +8,42 @@
 
 ## Test Case Description
 
-Verify that two nodes modifying the same file while disconnected converge to one
-deterministic result after reconnecting, using the operation order defined by the
-Lamport clock and `NodeId`.
+Verify that two nodes which change the same files while disconnected have the same files after
+reconnecting, see [Concurrent Changes](../shared-folder-storage.md#concurrent-changes).
 
 ## Prerequisites
 
-- Common prerequisites from [README.md](README.md) are met.
-- Node A and Node B are synchronized for user `alice`.
-- `/alice/home/conflict.txt` exists on both nodes with content `Initial`.
-- Connectivity between the two nodes can be disabled without stopping either
-  node, for example by blocking the peers' TCP traffic or by using separate
-  machines and disconnecting their network.
+- The [two-node setup](README.md#two-node-setup) including the folder has been performed.
+- The connection can be [interrupted](README.md#interrupting-the-connection).
 
 ## Steps
 
-1. Disable connectivity between Node A and Node B.
-
-2. On Node A, overwrite the file with `Version A`:
+1. Create the files on Node A and wait until Node B has them:
 
    ```bash
-   curl -s -X PUT \
-     'http://127.0.0.1:9222/fs/content?path=/alice/home/conflict.txt' \
-     --data-binary 'Version A'
+   echo Initial > $FA/conflict.txt; mkdir $FA/deleted; echo x > $FA/deleted/file.txt
    ```
 
-3. On Node B, overwrite the same file with `Version B`:
+2. Interrupt the connection.
+
+3. Make changes on both nodes:
 
    ```bash
-   curl -s -X PUT \
-     'http://127.0.0.1:9223/fs/content?path=/alice/home/conflict.txt' \
-     --data-binary 'Version B'
+   echo 'Version A' > $FA/conflict.txt; echo A > $FA/new.txt; rm -r $FA/deleted
+   echo 'Version B' > $FB/conflict.txt; echo B > $FB/new.txt; echo changed > $FB/deleted/file.txt
    ```
 
-4. Confirm that each node still shows its local value while disconnected.
+4. Check that each node shows its own changes.
 
-5. Re-enable connectivity and trigger synchronization on both nodes, or wait for
-   several background sync rounds.
+5. Restore the connection. Wait until the nodes have the same files:
 
-6. Read `/alice/home/conflict.txt` on both nodes and compare the bytes.
+   ```bash
+   timeout 90 sh -c "until diff -r $FA $FB > /dev/null; do sleep 1; done"; grep -r . $FA
+   ```
 
 ## Expected Result
 
-- Both nodes converge to byte-identical file content within a bounded wait
-  (for example 60 seconds).
-- The final content is exactly one of `Version A` or `Version B`, not a
-  concatenation or partially merged byte sequence.
-- The winner is the value of the operation that sorts later by the per-SyncUnit
-  operation order (`lamportClock | NodeId`). If the operation logs are
-  available, verify the winner matches that order.
-- Repeating the sync rounds does not change the result.
+- `conflict.txt` contains either `Version A` or `Version B`, the same on both nodes, and not a
+  mixture.
+- There are the files `new.txt` and `new (2).txt`, containing `A` and `B`.
+- The directory `deleted` does not exist, although a file in it was changed.

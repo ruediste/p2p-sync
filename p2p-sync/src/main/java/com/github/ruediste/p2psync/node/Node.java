@@ -2,15 +2,21 @@ package com.github.ruediste.p2psync.node;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.folder.FolderMountAppCtrl;
+import com.github.ruediste.p2psync.folder.FolderService;
+import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.NodeId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
@@ -19,9 +25,12 @@ import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageReceptionService;
 import com.github.ruediste.p2psync.message.MessageService;
 import com.github.ruediste.p2psync.message.PartialMessageService;
+import com.github.ruediste.p2psync.node.NodeState.LocalUser;
+import com.github.ruediste.p2psync.proto.Node.FolderSettingsProto;
 import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationsProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.SaveArgs;
 import com.github.ruediste.p2psync.user.NodeUserConfigs;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
@@ -57,6 +66,7 @@ public class Node implements AutoCloseable {
 
     /** See {@link #name()}. */
     private String name;
+    private Path databaseFile;
     private boolean closed;
     /** Whether a modification is running. */
     private boolean modifying;
@@ -70,6 +80,17 @@ public class Node implements AutoCloseable {
     /** Sending the messages of the users. */
     public final MessageService messages = new MessageService(this, partialMessages, messageReception);
 
+    /** Managing the shared folders of the users. */
+    public final FolderService folders = new FolderService(this);
+    /** Mounting the shared folders as a file system. */
+    public final FolderMountAppCtrl folderMount = new FolderMountAppCtrl(this);
+    /** Triggered after this node has started to join or leave folders. */
+    public final Event<Node> foldersChanged = new Event<>();
+
+    {
+        changed.addListener(ignored -> folders.update());
+    }
+
     /**
      * Guards starting and stopping {@link #network}. Acquired before the node lock,
      * never after it.
@@ -79,12 +100,17 @@ public class Node implements AutoCloseable {
 
     public synchronized void start(String nodeDbFile) {
         name = hostName();
+        databaseFile = Path.of(nodeDbFile).toAbsolutePath();
         storage = new DataStorage();
         nodeState = new NodeState(storage);
         storage.newFileInitialized.addListener(ignored -> nodeState.initializeNewStorage());
         storage.open(nodeDbFile);
         nodeState.load();
         partialMessages.removeAbandoned(true);
+        modifySilently(() -> {
+            allFolders().forEach(SharedFolderSyncUnit::removeAllPending);
+            return null;
+        });
     }
 
     /** Saves the node, without modifying it before. */
@@ -112,6 +138,16 @@ public class Node implements AutoCloseable {
             LOG.debug("The host name cannot be determined", e);
             return "Unknown computer";
         }
+    }
+
+    /** The users of this node, in storage order. */
+    public synchronized List<LocalUser> localUsers() {
+        return nodeState.localUsers();
+    }
+
+    /** The file containing all data of this node. */
+    public synchronized Path databaseFile() {
+        return databaseFile;
     }
 
     /** The user configurations of this node, in storage order. */
@@ -160,13 +196,46 @@ public class Node implements AutoCloseable {
      */
     public synchronized void removeUser(UserId userId) {
         modifySilently(() -> {
-            int index = userIndex(userId);
-            var syncUnitId = UserSyncUnit.syncUnitId(userId);
-            if (nodeState.syncUnits.remove(syncUnitId) != null)
-                nodeState.removedSyncUnits.add(syncUnitId);
-            updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().removeConfigs(index).build());
+            removeUserData(userId);
             return null;
         });
+    }
+
+    /**
+     * Like {@link #removeUser}, but has to be called within
+     * {@link #modify(Supplier)}. The folders no other user takes part in are
+     * removed
+     * too.
+     */
+    public void removeUserData(UserId userId) {
+        int index = userIndex(userId);
+        allFolders().filter(unit -> folderParticipants(unit.id).equals(Set.of(userId))).map(unit -> unit.id)
+                .toList().forEach(this::removeFolderUnit);
+        var syncUnitId = UserSyncUnit.syncUnitId(userId);
+        if (nodeState.syncUnits.remove(syncUnitId) != null)
+            nodeState.removedSyncUnits.add(syncUnitId);
+        updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().removeConfigs(index).build());
+    }
+
+    /**
+     * Marks a user as being removed, see {@link FolderService#startRemovingUser}.
+     * Has to be called within {@link #modify(Supplier)}.
+     *
+     * @param onlyCopy whether no other node has the data of the user
+     */
+    public void markUserRemoving(UserId userId, boolean onlyCopy) {
+        int index = userIndex(userId);
+        var configs = nodeState.nodeUserConfigurations.toBuilder();
+        configs.getConfigsBuilder(index).setRemoving(true).setOnlyCopy(onlyCopy);
+        updateUserConfigurations(configs.build());
+    }
+
+    /** Reverts {@link #markUserRemoving}. */
+    public void cancelUserRemoving(UserId userId) {
+        int index = userIndex(userId);
+        var configs = nodeState.nodeUserConfigurations.toBuilder();
+        configs.getConfigsBuilder(index).clearRemoving().clearOnlyCopy();
+        updateUserConfigurations(configs.build());
     }
 
     /**
@@ -212,20 +281,20 @@ public class Node implements AutoCloseable {
     }
 
     /**
-     * Joins the sync unit of a user again after this node has been removed from it.
-     * Until this has been completed, the data of the user is not available. The
-     * changes of this node nobody has received are kept.
+     * Joins a sync unit again after this node has been removed from it. Until this
+     * has been completed, its data is not available. The changes of this node
+     * nobody has received are lost.
      *
-     * @param unit     does nothing if this is not the current unit of the user
+     * @param unit     does nothing if this is not the current unit with its id
      * @param supplier the peer id of the node which knows about the removal
      */
-    public void rejoinUser(UserSyncUnit unit, ByteString supplier) {
+    public void rejoinUnit(OperationBasedSyncUnit<?> unit, ByteString supplier) {
         modify(() -> {
-            if (findAnyUserSyncUnit(unit.owner) != unit)
+            if (findAnyUnit(unit.id) != unit)
                 return;
-            var joining = UserSyncUnit.create(storage, unit.owner, nodeState.userKey(unit.owner), true, name);
+            var joining = unit.createSuccessor(name);
             joining.rejoin(unit, supplier);
-            nodeState.syncUnits.put(UserSyncUnit.syncUnitId(unit.owner), joining);
+            nodeState.syncUnits.put(unit.id, joining);
         });
     }
 
@@ -313,6 +382,10 @@ public class Node implements AutoCloseable {
         return blockedBy;
     }
 
+    public synchronized boolean isClosed() {
+        return closed;
+    }
+
     private void checkNotBlocked() {
         if (blockedBy != null)
             throw new NodeBlockedException(blockedBy);
@@ -354,13 +427,33 @@ public class Node implements AutoCloseable {
         return allUserSyncUnits().filter(Node::isAvailable);
     }
 
-    /**
-     * Like {@link #userSyncUnits()}, including the others. Only used to
-     * synchronize them.
-     */
-    public Stream<UserSyncUnit> allUserSyncUnits() {
+    private Stream<UserSyncUnit> allUserSyncUnits() {
         return nodeState.syncUnits.values().stream()
                 .filter(UserSyncUnit.class::isInstance).map(UserSyncUnit.class::cast);
+    }
+
+    /**
+     * The sync units of all types which are available on this node, thus neither
+     * being joined nor left.
+     */
+    public Stream<OperationBasedSyncUnit<?>> units() {
+        return allUnits().filter(unit -> isAvailable(unit) && !unit.isExcluded());
+    }
+
+    /**
+     * Like {@link #units()}, including the others. Only used to synchronize them.
+     */
+    public Stream<OperationBasedSyncUnit<?>> allUnits() {
+        return nodeState.syncUnits.values().stream().map(unit -> (OperationBasedSyncUnit<?>) unit);
+    }
+
+    /**
+     * The sync unit with the given id, or {@code null} if this node does not have
+     * it. Also returns a unit which is being joined, or which this node has left.
+     * Only used to synchronize it.
+     */
+    public OperationBasedSyncUnit<?> findAnyUnit(FullGuid id) {
+        return (OperationBasedSyncUnit<?>) nodeState.syncUnits.get(id);
     }
 
     /**
@@ -373,7 +466,7 @@ public class Node implements AutoCloseable {
         return unit == null || !isAvailable(unit) ? null : unit;
     }
 
-    private static boolean isAvailable(UserSyncUnit unit) {
+    private static boolean isAvailable(OperationBasedSyncUnit<?> unit) {
         return !unit.isJoining() && !unit.hasLeft();
     }
 
@@ -383,6 +476,91 @@ public class Node implements AutoCloseable {
      */
     public UserSyncUnit findAnyUserSyncUnit(UserId userId) {
         return (UserSyncUnit) nodeState.syncUnits.get(UserSyncUnit.syncUnitId(userId));
+    }
+
+    // ------------------------------------------------------------------
+    // Folders
+    // ------------------------------------------------------------------
+
+    /** Which folders are downloaded. */
+    public FolderSettingsProto folderSettings() {
+        return nodeState.nodeUserConfigurations.getFolders();
+    }
+
+    /** Has to be called within {@link #modify(Supplier)}. */
+    public void setFolderSettings(FolderSettingsProto settings) {
+        updateUserConfigurations(nodeState.nodeUserConfigurations.toBuilder().setFolders(settings).build());
+    }
+
+    /** The users of this node who have the folder in their list. */
+    public Set<UserId> folderParticipants(FullGuid id) {
+        return nodeState.folderUsers.participants(id);
+    }
+
+    /**
+     * The sync units of the folders on this node, also those which are being joined
+     * or which this node has left.
+     */
+    public Stream<SharedFolderSyncUnit> allFolders() {
+        return nodeState.syncUnits.values().stream()
+                .filter(SharedFolderSyncUnit.class::isInstance).map(SharedFolderSyncUnit.class::cast);
+    }
+
+    /**
+     * The sync unit of a shared folder, or {@code null} if it is not available on
+     * this node, also while it is being joined. It can be excluded, see
+     * {@link OperationBasedSyncUnit#isExcluded()}.
+     */
+    public SharedFolderSyncUnit findFolder(FullGuid id) {
+        return findAnyUnit(id) instanceof SharedFolderSyncUnit unit && isAvailable(unit) ? unit : null;
+    }
+
+    /**
+     * Creates the sync unit of a new folder. Has to be called within
+     * {@link #modify(Supplier)}, which also has to add it to the folders of the
+     * user.
+     */
+    public SharedFolderSyncUnit createFolder(UserId creator) {
+        checkUserExists(creator);
+        return addFolder(SharedFolderSyncUnit.newId(creator), false);
+    }
+
+    /**
+     * Starts joining a folder which exists on other nodes. Has to be called within
+     * {@link #modify(Supplier)}. Does nothing if this node has the folder already.
+     */
+    public void joinFolder(FullGuid id) {
+        if (findAnyUnit(id) == null)
+            addFolder(id, true);
+    }
+
+    /**
+     * Removes the sync unit of a folder, including the files, and saves the node.
+     *
+     * @throws IllegalArgumentException if this node does not have the folder
+     */
+    public void removeFolder(FullGuid id) {
+        modify(() -> {
+            if (!(findAnyUnit(id) instanceof SharedFolderSyncUnit))
+                throw new IllegalArgumentException("Unknown folder " + id);
+            removeFolderUnit(id);
+        });
+    }
+
+    /**
+     * Like {@link #removeFolder}, but has to be called within
+     * {@link #modify(Supplier)}.
+     */
+    public void removeFolderUnit(FullGuid id) {
+        nodeState.syncUnits.remove(id);
+        nodeState.removedSyncUnits.add(id);
+    }
+
+    private SharedFolderSyncUnit addFolder(FullGuid id, boolean joining) {
+        var unit = SharedFolderSyncUnit.create(storage, id, nodeState.folderUsers, joining, name);
+        nodeState.removedSyncUnits.remove(id);
+        nodeState.syncUnits.put(id, unit);
+        return unit;
     }
 
     // ------------------------------------------------------------------
@@ -483,6 +661,7 @@ public class Node implements AutoCloseable {
     private void updateUserConfigurations(NodeUserConfigurationsProto configs) {
         nodeState.nodeUserConfigurations = configs;
         nodeState.nodeUserConfigurationsChanged = true;
+        nodeState.localUsersChanged();
     }
 
     /** @throws IllegalArgumentException if this node has no such user */
@@ -510,6 +689,7 @@ public class Node implements AutoCloseable {
     @Override
     public void close() {
         try {
+            folderMount.stop();
             stopNetwork();
         } finally {
             synchronized (this) {

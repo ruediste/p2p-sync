@@ -14,6 +14,7 @@ import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.proto.Unit.SignedOperationProto;
 import com.github.ruediste.p2psync.sync.SignedOperations;
 import com.github.ruediste.p2psync.user.UserProofs.Context;
 import com.google.protobuf.ByteString;
@@ -80,7 +81,8 @@ public class UserProofsTest {
 
         assertFalse(SignedOperations.verify(
                 TimestampP2P.fromBytes(signed.substring(0, TimestampP2P.LENGTH).toByteArray()),
-                signed.substring(TimestampP2P.LENGTH).toByteArray(), proof.getSignature(), bobKey.publicKey()));
+                SignedOperationProto.newBuilder().setData(signed.substring(TimestampP2P.LENGTH))
+                        .setSignature(proof.getSignature()).setUserPublicKey(proof.getUserPublicKey()).build()));
     }
 
     private static byte[] filled(int value) {

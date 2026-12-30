@@ -5,13 +5,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.proto.Sync.NodeRemovalProto;
 import com.github.ruediste.p2psync.proto.Unit.AcknowledgeOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.CommonOperationProto;
@@ -19,6 +23,8 @@ import com.github.ruediste.p2psync.proto.Unit.NodeAddOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.NodeLeaveOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.NodeRemoveOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.NodeRenameOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.NodeUserAddOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.NodeUserRemoveOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.UnitNodeProto;
 import com.github.ruediste.p2psync.proto.Unit.UnitNodeStatusProto;
 import com.github.ruediste.p2psync.storage.BTree;
@@ -140,6 +146,49 @@ public final class ActiveNodeStore {
         return nodes(ActiveNodeStore::isActive);
     }
 
+    /**
+     * The users of a node who take part in the unit. If the node is not active
+     * anymore, the last ones.
+     */
+    Set<UserId> users(AuthorId author) {
+        UnitNodeProto node = nodes.get(author);
+        return node == null ? Set.of() : users(node);
+    }
+
+    private static Set<UserId> users(UnitNodeProto node) {
+        return node.getUsersList().stream().map(UserId::fromProto).collect(Collectors.toSet());
+    }
+
+    /** The users of the nodes which are not active anymore. */
+    Set<UserId> usersOfInactiveNodes() {
+        var result = new HashSet<UserId>();
+        nodes.forEach((author, node) -> {
+            if (!isActive(node))
+                result.addAll(users(node));
+        });
+        return result;
+    }
+
+    /** The users of the nodes which are being removed, or have left. */
+    Set<UserId> usersOfRemovingAndLeftNodes() {
+        var result = new HashSet<UserId>();
+        nodes.forEach((author, node) -> {
+            if (isRemoving(node) || node.getStatus() == UnitNodeStatusProto.UNIT_NODE_LEFT)
+                result.addAll(users(node));
+        });
+        return result;
+    }
+
+    /** Whether there is an active node with another user. */
+    boolean hasOtherUsers(UserId user) {
+        return activeNodes().stream().anyMatch(node -> users(node).stream().anyMatch(other -> !other.equals(user)));
+    }
+
+    /** The users of the nodes being removed. */
+    Set<UserId> usersOfRemovingNodes() {
+        return removingNodes().stream().flatMap(node -> users(node).stream()).collect(Collectors.toSet());
+    }
+
     /** The nodes being removed, see {@link #completeRemovals()}. */
     List<AuthorId> removingNodes() {
         return nodes(ActiveNodeStore::isRemoving);
@@ -198,7 +247,7 @@ public final class ActiveNodeStore {
         var result = new ArrayList<UnitNode>();
         nodes.forEach((author, node) -> {
             if (isApplied(node))
-                result.add(new UnitNode(author, node.getName(), author.equals(self), isRemoving(node),
+                result.add(new UnitNode(author, node.getName(), users(node), author.equals(self), isRemoving(node),
                         node.getAcknowledgedAtMillis(), !author.equals(self) && isMissingAcknowledgment(author)));
         });
         result.sort(Comparator.comparing((UnitNode node) -> !node.local()).thenComparing(UnitNode::name)
@@ -247,13 +296,21 @@ public final class ActiveNodeStore {
             // all operations applied are contained in the snapshot
             return isValidName(node.getName()) && node.getLastClock() >= 0
                     && node.getLastClock() <= clocks.getOrDefault(author, 0L)
-                    && isValidRemoval(node) && switch (node.getStatus()) {
+                    && isValidRemoval(node) && hasValidUsers(node) && switch (node.getStatus()) {
                         case UNIT_NODE_ACTIVE, UNIT_NODE_REMOVED, UNIT_NODE_LEFT, UNIT_NODE_REMOVING -> true;
                         default -> false;
                     };
         }));
         checks.add(new StateCheck<>(acknowledgments,
                 key -> nodes.contains(key.node()) && nodes.contains(key.author())));
+    }
+
+    private static boolean hasValidUsers(UnitNodeProto node) {
+        try {
+            return !users(node).isEmpty();
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private boolean isValidRemoval(UnitNodeProto node) {
@@ -282,12 +339,24 @@ public final class ActiveNodeStore {
     // ------------------------------------------------------------------
 
     /** @throws IllegalArgumentException if the name is too long */
-    static CommonOperationProto nodeAddOperation(AuthorId author, String nodeName) {
+    static CommonOperationProto nodeAddOperation(AuthorId author, String nodeName, UserId user) {
         Objects.requireNonNull(nodeName, "nodeName");
         if (!isValidName(nodeName))
             throw new IllegalArgumentException("The node name is too long");
         return CommonOperationProto.newBuilder().setNodeAdd(NodeAddOperationProto.newBuilder()
-                .setAuthorId(ByteString.copyFrom(author.bytes())).setNodeName(nodeName)).build();
+
+                .setAuthorId(ByteString.copyFrom(author.bytes())).setNodeName(nodeName).setUserId(user.toProto()))
+                .build();
+    }
+
+    static CommonOperationProto nodeUserAddOperation() {
+        return CommonOperationProto.newBuilder().setNodeUserAdd(NodeUserAddOperationProto.getDefaultInstance())
+                .build();
+    }
+
+    static CommonOperationProto nodeUserRemoveOperation(UserId user) {
+        return CommonOperationProto.newBuilder()
+                .setNodeUserRemove(NodeUserRemoveOperationProto.newBuilder().setUserId(user.toProto())).build();
     }
 
     static CommonOperationProto nodeLeaveOperation() {
@@ -353,11 +422,12 @@ public final class ActiveNodeStore {
      * Has to be called for each operation of the unit when it is applied. Malformed
      * operations have no effect.
      *
+     * @param user      who has signed the operation
      * @param operation {@code null} if it is an operation of the subclass of the
      *                  unit
      * @return false if the author is not active, so the operation has to be ignored
      */
-    boolean apply(TimestampP2P timestamp, CommonOperationProto operation) {
+    boolean apply(TimestampP2P timestamp, UserId user, CommonOperationProto operation) {
         AuthorId author = timestamp.authorId();
         if (operation != null && operation.hasNodeAdd())
             addNode(author, operation.getNodeAdd());
@@ -371,7 +441,9 @@ public final class ActiveNodeStore {
             acknowledge(timestamp, operation.getAcknowledge());
         } else
             updated.setLastChangeClock(timestamp.counter());
-        if (operation != null && operation.hasNodeLeave())
+        // Nodes can leave concurrently. The last one keeps the data and remains active
+        if (operation != null && operation.hasNodeLeave()
+                && activeNodes().stream().anyMatch(other -> !other.equals(author)))
             updated.setStatus(UnitNodeStatusProto.UNIT_NODE_LEFT);
         nodes.put(author, updated.build());
         // otherwise, two nodes removing each other would both be removed
@@ -379,9 +451,57 @@ public final class ActiveNodeStore {
             removeNode(timestamp, operation.getNodeRemove());
         if (operation != null && operation.hasNodeRename() && isActive(node))
             renameNode(operation.getNodeRename());
+        if (operation != null && operation.hasNodeUserAdd() && isActive(node))
+            addUser(author, user);
+        if (operation != null && operation.hasNodeUserRemove() && isActive(node))
+            removeUser(author, operation.getNodeUserRemove());
         if (operation != null)
             completeRemovals();
         return true;
+    }
+
+    private void addUser(AuthorId author, UserId user) {
+        UnitNodeProto node = nodes.get(author);
+        if (isActive(node) && !users(node).contains(user))
+            nodes.put(author, node.toBuilder().addUsers(user.toProto()).build());
+    }
+
+    private void removeUser(AuthorId author, NodeUserRemoveOperationProto operation) {
+        UnitNodeProto node = nodes.get(author);
+        try {
+            var user = UserId.fromProto(operation.getUserId());
+            if (isActive(node) && node.getUsersCount() > 1)
+                nodes.put(author, withoutUser(node, user));
+        } catch (IllegalArgumentException e) {
+            // malformed
+        }
+    }
+
+    private static UnitNodeProto withoutUser(UnitNodeProto node, UserId user) {
+        return node.toBuilder().clearUsers()
+                .addAllUsers(node.getUsersList().stream().filter(other -> !other.equals(user.toProto())).toList())
+                .build();
+    }
+
+    /**
+     * Has to be called when applying an operation after which a user may not access
+     * the unit anymore. The nodes of which this was the only user are removed. If
+     * the operation has been authored by one of them, that node has left: it still
+     * passes on the operation. There must be an active node with another user, see
+     * {@link #hasOtherUsers}.
+     */
+    void removeUser(TimestampP2P timestamp, UserId user) {
+        for (AuthorId author : activeNodes()) {
+            UnitNodeProto node = nodes.get(author);
+            if (!users(node).contains(user))
+                continue;
+            if (node.getUsersCount() > 1)
+                nodes.put(author, withoutUser(node, user));
+            else if (author.equals(timestamp.authorId()))
+                nodes.put(author, node.toBuilder().setStatus(UnitNodeStatusProto.UNIT_NODE_LEFT).build());
+            else
+                removeNode(timestamp, author);
+        }
     }
 
     private void renameNode(NodeRenameOperationProto operation) {
@@ -406,6 +526,10 @@ public final class ActiveNodeStore {
         } catch (IllegalArgumentException e) {
             return;
         }
+        removeNode(timestamp, removed);
+    }
+
+    private void removeNode(TimestampP2P timestamp, AuthorId removed) {
         UnitNodeProto node = nodes.get(removed);
         if (isActive(node) && !removed.equals(timestamp.authorId()))
             nodes.put(removed, node.toBuilder().setStatus(UnitNodeStatusProto.UNIT_NODE_REMOVING)
@@ -437,8 +561,10 @@ public final class ActiveNodeStore {
 
     private void addNode(AuthorId author, NodeAddOperationProto operation) {
         AuthorId added;
+        UserId user;
         try {
             added = AuthorId.fromBytes(operation.getAuthorId().toByteArray());
+            user = UserId.fromProto(operation.getUserId());
         } catch (IllegalArgumentException e) {
             return;
         }
@@ -449,7 +575,7 @@ public final class ActiveNodeStore {
         if (!isValidName(operation.getNodeName()) || nodes.contains(added) || !first && !isApplied(nodes.get(author)))
             return;
         nodes.put(added, UnitNodeProto.newBuilder().setStatus(UnitNodeStatusProto.UNIT_NODE_ACTIVE)
-                .setName(operation.getNodeName()).build());
+                .setName(operation.getNodeName()).addUsers(user.toProto()).build());
     }
 
     private void acknowledge(TimestampP2P timestamp, AcknowledgeOperationProto operation) {

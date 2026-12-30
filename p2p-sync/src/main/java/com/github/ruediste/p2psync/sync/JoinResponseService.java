@@ -2,8 +2,9 @@ package com.github.ruediste.p2psync.sync;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
+import java.util.function.Function;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.UserId;
@@ -18,7 +19,6 @@ import com.github.ruediste.p2psync.proto.Join.SnapshotPositionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Unit.NodeAddOperationProto;
-import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
  * Adds other nodes to a sync unit and supplies them with a snapshot, see
@@ -45,9 +45,13 @@ public final class JoinResponseService {
      * Answers a request. For the parameters see
      * {@link UnitTransferProtocol.Responder#respond}.
      */
-    void respond(JoinRequestProto request, Predicate<UserId> provesUser, Consumer<JoinResponseProto> responseSender) {
-        UserSyncUnit unit = access.requestedUnit(request.getUnitId(), provesUser, reason -> responseSender
-                .accept(JoinResponseProto.newBuilder().setRejected(reason).build()));
+    void respond(JoinRequestProto request, Function<Set<UserId>, Set<UserId>> provenUsers,
+            Consumer<JoinResponseProto> responseSender) {
+        OperationBasedSyncUnit<?> unit = access.requestedUnit(request.getUnitId(), provenUsers,
+                reason -> responseSender
+                        .accept(JoinResponseProto.newBuilder().setRejected(reason).build()),
+                removed -> responseSender.accept(JoinResponseProto.newBuilder()
+                        .setRejected(SyncRejectionProto.SYNC_USER_REMOVED).build()));
         if (unit == null)
             return;
         if (access.read(unit, unit::hasLeft)) {
@@ -56,7 +60,7 @@ public final class JoinResponseService {
             return;
         }
         // has to be done before sending anything else
-        addNode(unit, request.getNode());
+        addNode(unit, request.getNode(), provenUsers.apply(access.read(unit, unit::accessUsers)));
         // removed while joining
         if (!access.read(unit, () -> unit.activeNodes
                 .isActive(AuthorId.fromBytes(request.getNode().getAuthorId().toByteArray())))) {
@@ -72,16 +76,16 @@ public final class JoinResponseService {
         responseSender.accept(JoinResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
     }
 
-    private void addNode(UserSyncUnit unit, NodeAddOperationProto added) {
+    private void addNode(OperationBasedSyncUnit<?> unit, NodeAddOperationProto added, Set<UserId> users) {
         var author = AuthorId.fromBytes(added.getAuthorId().toByteArray());
         if (!access.read(unit, () -> unit.activeNodes.contains(author)))
-            access.modify(unit, () -> unit.addNode(author, added.getNodeName()));
+            access.modify(unit, () -> users.stream().filter(unit.accessUsers()::contains).sorted().findFirst()
+                    .ifPresent(user -> unit.addNode(author, added.getNodeName(), user)));
     }
 
-    private void sendSnapshot(UserSyncUnit unit, JoinStateProto state, Consumer<JoinResponseProto> responseSender) {
-        // the method is only accessible in the base class
-        OperationBasedSyncUnit<?> base = unit;
-        try (SnapshotReader reader = access.read(unit, base::openBaseSnapshot)) {
+    private void sendSnapshot(OperationBasedSyncUnit<?> unit, JoinStateProto state,
+            Consumer<JoinResponseProto> responseSender) {
+        try (SnapshotReader reader = access.read(unit, unit::openBaseSnapshot)) {
             boolean continued = state.hasPosition() && state.getSnapshot().equals(reader.id)
                     && access.read(unit, () -> reader.contains(state.getPosition()));
             responseSender.accept(JoinResponseProto.newBuilder().setStart(JoinStartProto.newBuilder()

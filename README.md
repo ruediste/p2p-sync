@@ -4,7 +4,7 @@ Java implementation of the p2p-sync peer-to-peer file storage and synchronizatio
 
 ## Requirements
 
-- Java 21
+- Java 25
 - Maven
 
 ## Building
@@ -33,6 +33,11 @@ mvn -pl p2p-sync compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
 	-Dexec.mainClass=com.github.ruediste.p2psync.ui.DesktopMain \
 	-Dexec.args="--drive 9222"
 ```
+
+On Linux, folders can be mounted, so other applications can use the files. This requires
+`libfuse3`. Java prints a warning about this unless it is started with
+`--enable-native-access=ALL-UNNAMED`. When using Maven as above, set
+`MAVEN_OPTS=--enable-native-access=ALL-UNNAMED`. See [Shared Folders](doc/shared-folder-storage.md#access-via-fuse).
 
 Arguments and options:
 

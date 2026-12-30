@@ -8,6 +8,7 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Assumptions;
 
 import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
 /** Gives tests in other packages access to internals of a node. */
@@ -26,6 +27,11 @@ public final class TestNodes {
         });
     }
 
+    /** Registers the root handles required by the check of a closed node. */
+    public static void registerRoots(DataStorage storage) {
+        new NodeState(storage);
+    }
+
     /**
      * Imports a user hosted by another node, and joins its USER sync unit at once,
      * without using the network.
@@ -33,7 +39,7 @@ public final class TestNodes {
     public static void importAndJoin(Node node, byte[] keyPair, Node source) {
         UserId user = node.importUserKeyPair(keyPair);
         var unit = node.findAnyUserSyncUnit(user);
-        source.modify(() -> source.userSyncUnit(user).addNode(unit.authorId, node.name()));
+        source.modify(() -> source.userSyncUnit(user).addNode(unit.authorId, node.name(), user));
         node.modify(() -> {
             source.read(() -> TestSyncUnits.transfer(source.userSyncUnit(user), unit, Integer.MAX_VALUE));
             TestSyncUnits.merge(unit);

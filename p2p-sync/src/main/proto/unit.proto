@@ -12,8 +12,11 @@ message SignedOperationProto{
 	// the serialized operation data
   bytes data = 1;
 
-	// over "p2p-sync:operation:v1:" || timestamp || content hash
+	// over "p2p-sync:operation:v1:" || timestamp || SHA-256(data)
   SignatureProto signature = 2;
+
+	// of the user on whose behalf the operation was authored
+  UserPublicKeyProto userPublicKey = 3;
 }
 
 // State of an operation which was retrieved from another node and is not merged yet
@@ -39,6 +42,8 @@ message CommonOperationProto {
     NodeLeaveOperationProto   nodeLeave   = 3;
     NodeRemoveOperationProto  nodeRemove  = 4;
     NodeRenameOperationProto  nodeRename  = 5;
+    NodeUserAddOperationProto    nodeUserAdd    = 6;
+    NodeUserRemoveOperationProto nodeUserRemove = 7;
   }
 }
 
@@ -60,6 +65,17 @@ message NodeRenameOperationProto {
 message NodeAddOperationProto {
   bytes  authorId = 1;
   string nodeName = 2; // shown to the user
+  // the first user of the node, who has been proven to the author of the operation. Not set
+  // in a request to join: there, the other node chooses one of the users proven
+  UserIdProto userId = 3;
+}
+
+// Adds the user who has signed the operation to the authoring node
+message NodeUserAddOperationProto {}
+
+// Removes a user from the authoring node, unless it is the only one
+message NodeUserRemoveOperationProto {
+  UserIdProto userId = 1;
 }
 
 // What the author has received
@@ -85,6 +101,22 @@ enum UnitNodeStatusProto {
 }
 
 // state entry: a node which is or was active in the unit
+// Stored in a unit which the users of this node may not access anymore. Not sent to
+// other nodes
+message ExclusionProto {
+  bool excluded = 1;
+  // the operation which removed this node, if another one has reported it
+  optional P2PTimestampProto removedBy = 2;
+  // the removal cannot be canceled anymore. Only the current state is kept
+  bool completed = 3;
+  // this node has made changes which have no effect on the others
+  bool unpublishedChanges = 4;
+  // a user of this node may access the unit again
+  bool accessRestored = 5;
+  // the user agreed to lose the unpublished changes
+  bool replacementConfirmed = 6;
+}
+
 message UnitNodeProto {
   UnitNodeStatusProto status = 1;
   string              name   = 2;
@@ -98,4 +130,7 @@ message UnitNodeProto {
   uint64 acknowledgeClock = 6;
   // the operation which removed the node
   optional P2PTimestampProto removedBy = 7;
+  // The users of the node who take part in the unit. If a node is not active anymore, the
+  // last ones
+  repeated UserIdProto users = 8;
 }

@@ -1,9 +1,9 @@
 package com.github.ruediste.p2psync.sync;
 
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Predicate;
 
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
@@ -44,11 +44,12 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     /** Answers the requests of other nodes. */
     interface Responder<Q, R> {
         /**
-         * @param provesUser     challenges the requesting node to prove that it hosts a
-         *                       user
+         * @param provenUsers    challenges the requesting node to prove which of the
+         *                       users it hosts. If some have been proven before, only
+         *                       returns those.
          * @param responseSender sends a response to the requesting node
          */
-        void respond(Q request, Predicate<UserId> provesUser, Consumer<R> responseSender);
+        void respond(Q request, Function<Set<UserId>, Set<UserId>> provenUsers, Consumer<R> responseSender);
     }
 
     private final ProtocolDescriptor descriptor;
@@ -83,16 +84,16 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     /**
      * Sends a request to the node at the other end of the connection.
      *
-     * @param owner   of the requested sync unit
+     * @param users   who may access the requested sync unit
      * @param handler processes the responses. The transfer ends when it returns.
-     * @throws IllegalStateException if the owner has not been proven on this
+     * @throws IllegalStateException if none of them has been proven on this
      *                               connection using
      *                               {@link UserProofProtocol#hostedUsers}. Nothing
      *                               is sent in this case.
      */
-    final <T> T request(Connection connection, UserId owner, Q request, Function<ResponseReader<R>, T> handler) {
-        if (!userProofs.isProven(connection, owner))
-            throw new IllegalStateException("The peer has not proven that it hosts user " + owner);
+    final <T> T request(Connection connection, Set<UserId> users, Q request, Function<ResponseReader<R>, T> handler) {
+        if (!userProofs.isAnyProven(connection, users))
+            throw new IllegalStateException("The peer has not proven that it hosts one of the users " + users);
         // Closing the connection wakes this thread, whatever it is waiting for
         try (var watchdog = new TransferWatchdog(connection::close);
                 P2PStream stream = connection.muxerSession().createStream(this)) {
@@ -129,7 +130,7 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
         try (var watchdog = new TransferWatchdog(stream::close)) {
             var request = MessageFraming.read(stream.getIn(), requestParser);
             Thread.ofVirtual().name("sync-keep-alive").start(() -> readKeepAlives(stream, watchdog));
-            responder.respond(request, owner -> userProofs.proveInitiator(stream, owner), response -> {
+            responder.respond(request, users -> userProofs.proveInitiator(stream, users), response -> {
                 MessageFraming.write(stream.getOut(), response);
                 watchdog.progress();
             });

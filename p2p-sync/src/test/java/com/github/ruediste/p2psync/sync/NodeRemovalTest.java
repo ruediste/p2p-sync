@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
@@ -143,7 +144,7 @@ public class NodeRemovalTest {
     }
 
     private void remove(Node node, AuthorId removed) {
-        node.modify(() -> unit(node).removeNode(removed));
+        node.modify(() -> unit(node).removeNode(removed, alice));
     }
 
     private void createContact(Node node, String name) {
@@ -215,7 +216,7 @@ public class NodeRemovalTest {
     /** Tells a node what another one has received. */
     private void notifyClocks(Node node, Node peer) {
         var clocks = peer.read(() -> unit(peer).receivedClocks());
-        node.network().sync.removeUserAfterLeaving(UnitChangedProto.newBuilder()
+        node.network().sync.removeAfterLeaving(UnitChangedProto.newBuilder()
                 .setUnitId(UserSyncUnit.syncUnitId(alice).toProto())
                 .addAllClocks(AuthorClocksHelper.toProto(clocks)).build());
     }
@@ -267,11 +268,11 @@ public class NodeRemovalTest {
      * with a file, and one which only one of the others has received. Verifies that
      * it neither passes on operations to a node knowing the removal, nor receives
      * any, but joins again with a new author id, also if it is restarted before
-     * this
-     * has been completed. In the end, all nodes have each change exactly once.
+     * this has been completed. In the end, all nodes have the change another node
+     * has received and the one made after joining, but not the others.
      */
     @Test
-    void removedNodeReturnsWithNewChanges() throws Exception {
+    void newChangesOfReturningNodeAreDropped() throws Exception {
         Node a = start("a", null);
         Node b = start("b", a);
         Node c = start("c", a);
@@ -287,19 +288,20 @@ public class NodeRemovalTest {
 
         c.network().sync.retrieveAll(connect(c, a), () -> false);
         assertNotEquals(previous, author(c));
-        assertFalse(contacts(c).contains("new")); // not known yet whether b has received it
         Node c2 = restart("c");
         settle(a, b, c2);
-        assertEquals(List.of("new", "received"), contacts(a));
+        assertEquals(List.of("received"), contacts(a));
+        createContact(c2, "after");
+        settle(a, b, c2);
+        assertEquals(List.of("after", "received"), contacts(a));
         assertSame(a, b, c2);
         for (Node node : List.of(a, b, c2))
-            assertEquals(100_000, node.read(
-                    () -> unit(node).messages.contentLength(MessageBox.INBOX, message.key(), 2)));
+            assertFalse(node.read(() -> unit(node).messages.contains(MessageBox.INBOX, message.key())));
     }
 
     /**
      * Two nodes remove each other without being connected. Verifies that only the
-     * one whose removal is later joins again, and that no changes are lost.
+     * one whose removal is later joins again, and that only its changes are lost.
      */
     @Test
     void nodesRemoveEachOther() {
@@ -320,7 +322,7 @@ public class NodeRemovalTest {
         sync(b, a);
         assertNotEquals(authorB, author(b));
         settle(a, b);
-        assertEquals(List.of("a", "b1", "b2"), contacts(a));
+        assertEquals(List.of("a"), contacts(a));
         assertSame(a, b);
     }
 
@@ -383,7 +385,7 @@ public class NodeRemovalTest {
 
     /**
      * A node which does not know about its removal adds another one. Verifies that
-     * both join again, and that the changes of the added node are not lost.
+     * both join again, and that changes made afterwards reach all nodes.
      */
     @Test
     void nodeAddedByRemovedOneJoinsAgain() {
@@ -400,20 +402,23 @@ public class NodeRemovalTest {
         sync(c, a);
         assertNotEquals(previous, author(c));
         settle(a, b, c);
-        assertEquals(List.of("c"), contacts(a));
+        assertEquals(List.of(), contacts(a));
+        createContact(c, "after");
+        settle(a, b, c);
+        assertEquals(List.of("after"), contacts(a));
         assertSame(a, b, c);
     }
 
     /**
      * Four nodes randomly create contacts, exchange operations, acknowledge them,
      * remove each other and restart. Verifies that in the end all nodes are active
-     * and have the same state, and that no contact is missing. Nothing is removed
-     * from the logs: nodes which removed all others would not keep their changes.
+     * and have the same state, that no contact exists twice, and that contacts
+     * created afterwards on each node reach all others.
      */
     @Tag("integration") // takes longer than a second
     @ParameterizedTest
     @ValueSource(longs = { 1, 2 })
-    void randomRemovalsLoseNoChanges(long seedOffset) {
+    void randomRemovalsConverge(long seedOffset) {
         long seed = Long.getLong("seed", 0) + seedOffset;
         var random = new Random(seed);
         var names = List.of("a", "b", "c", "d");
@@ -421,7 +426,7 @@ public class NodeRemovalTest {
         for (String name : names.subList(1, names.size()))
             start(name, first);
         settle(nodes.values().toArray(Node[]::new));
-        var expected = new ArrayList<String>();
+        var created = new ArrayList<String>();
         for (int i = 0; i < 120; i++) {
             String name = names.get(random.nextInt(names.size()));
             Node node = nodes.get(name);
@@ -447,14 +452,22 @@ public class NodeRemovalTest {
                 default -> {
                     if (node.hasUserSyncUnit(alice)) {
                         createContact(node, "" + i);
-                        expected.add("" + i);
+                        created.add("" + i);
                     }
                 }
             }
         }
         var all = nodes.values().toArray(Node[]::new);
         settle(all);
-        assertEquals(expected.stream().sorted().toList(), contacts(all[0]));
+        // changes nobody has received before a removal are lost
+        var remaining = contacts(all[0]);
+        assertEquals(remaining.stream().distinct().toList(), remaining);
+        assertTrue(created.containsAll(remaining));
+        for (String name : names)
+            createContact(nodes.get(name), "after " + name);
+        settle(all);
+        assertEquals(Stream.concat(remaining.stream(), names.stream().map(name -> "after " + name)).sorted().toList(),
+                contacts(all[0]));
         // nodes which have joined again remain listed, but are not active
         for (Node node : all) {
             assertEquals(contacts(all[0]), contacts(node));

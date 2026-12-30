@@ -58,10 +58,11 @@ message SyncResponseProto {
     // all operations up to the clocks of the start have been sent
     SyncEndProto end = 4;
   }
-  // The state of the responding node when rejecting with SYNC_NODE_REMOVED
+  // The state of the responding node when rejecting with SYNC_NODE_REMOVED or
+  // SYNC_USER_REMOVED. In the second case, only the clock of the requesting node
   SyncStartProto rejectedBy = 5;
   // Whether the responding node cannot merge operations of the requesting one anymore.
-  // Only for SYNC_NODE_REMOVED
+  // Only for SYNC_NODE_REMOVED and SYNC_USER_REMOVED
   bool removalCompleted = 6;
 }
 
@@ -97,6 +98,8 @@ enum SyncRejectionProto {
   SYNC_TRUNCATED = 4;
   // the requesting node has been removed from the unit
   SYNC_NODE_REMOVED = 5;
+  // the requesting node has been removed because its users may not access the unit anymore
+  SYNC_USER_REMOVED = 6;
 }
 
 // protocol /p2p-sync/unit-changed/1.0.0

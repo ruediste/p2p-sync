@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
-import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
@@ -75,7 +74,7 @@ public final class JoinService {
      *                          so far is kept, and the next transfer continues
      *                          there if the other node still has the same snapshot.
      */
-    SyncResult join(Connection connection, UserSyncUnit unit, LongConsumer written) {
+    SyncResult join(Connection connection, OperationBasedSyncUnit<?> unit, LongConsumer written) {
         if (!unit.startReceiving())
             return new SyncResult(Status.BUSY, 0);
         try {
@@ -83,18 +82,19 @@ public final class JoinService {
                     written);
             Status status;
             try {
-                status = protocol.request(connection, unit.owner, receiver.request(), receiver::receive);
+                status = protocol.request(connection, node.read(unit::supplyingUsers), receiver.request(),
+                        receiver::receive);
                 // the other node does not have to wait for this
                 if (status == Status.COMPLETED)
                     receiver.complete();
             } catch (InvalidSnapshotException e) {
-                LOG.warn("Peer {} sent an invalid snapshot of user {}: {}",
-                        connection.secureSession().getRemoteId(), unit.owner, e.getMessage());
+                LOG.warn("Peer {} sent an invalid snapshot of unit {}: {}",
+                        connection.secureSession().getRemoteId(), unit.id, e.getMessage());
                 receiver.discard();
                 status = Status.INVALID;
             }
-            if (status == Status.NOT_HOSTED)
-                userProofs.forgetProof(connection, unit.owner);
+            if (status == Status.NOT_HOSTED && unit instanceof UserSyncUnit userUnit)
+                userProofs.forgetProof(connection, userUnit.owner);
             return new SyncResult(status, 0);
         } finally {
             unit.endReceiving();
@@ -112,8 +112,6 @@ public final class JoinService {
 
     /** Receives the snapshot sent in response to a request. */
     private final class Receiver {
-        private final UserId owner;
-        /** The methods used are only accessible in the base class. */
         private final OperationBasedSyncUnit<?> unit;
         private final ByteString peerId;
         private final LongConsumer written;
@@ -134,8 +132,7 @@ public final class JoinService {
         private int bufferedBytes;
         private long receivedBytes;
 
-        Receiver(UserSyncUnit unit, ByteString peerId, LongConsumer written) {
-            owner = unit.owner;
+        Receiver(OperationBasedSyncUnit<?> unit, ByteString peerId, LongConsumer written) {
             this.unit = unit;
             this.peerId = peerId;
             this.written = written;
@@ -145,7 +142,7 @@ public final class JoinService {
         }
 
         JoinRequestProto request() {
-            return JoinRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(owner).toProto())
+            return JoinRequestProto.newBuilder().setUnitId(unit.id.toProto())
                     .setNode(NodeAddOperationProto.newBuilder()
                             .setAuthorId(ByteString.copyFrom(unit.authorId.bytes())).setNodeName(node.name()))
                     .setState(initialState).build();
@@ -246,7 +243,7 @@ public final class JoinService {
             byte[] data = chunk.getData().toByteArray();
             // part 0 is an object, which has to be loaded into memory
             return tree.isValidKey(key)
-                    && tree.canWrite(chunk.getPart(), chunk.getOffset(), data, chunk.getLastOfPart())
+                    && tree.canWrite(key, chunk.getPart(), chunk.getOffset(), data, chunk.getLastOfPart())
                     && (chunk.getPart() != 0
                             || chunk.getOffset() <= OperationList.MAX_OBJECT_BYTES - data.length)
                     && (chunk.getTree() != 0 || ShortAuthorIdMap.canAdd(key, data));
@@ -314,8 +311,8 @@ public final class JoinService {
         }
 
         private void checkAvailable() {
-            if (node.findAnyUserSyncUnit(owner) != unit)
-                throw new IllegalStateException("The user has been removed");
+            if (node.findAnyUnit(unit.id) != unit)
+                throw new IllegalStateException("The sync unit has been removed");
         }
     }
 }

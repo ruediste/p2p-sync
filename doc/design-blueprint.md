@@ -13,9 +13,12 @@ them. Each slice has its own package:
 - `message`: messages and drafts
 - `contact`: contact list
 - `user`: the users of the node, and `UserSyncUnit` containing the data of a user
+- `folder`: shared folders with their files and members, and the file system providing access to
+  them. `SharedFolderSyncUnit` contains the data of a folder
 - `node`: the node itself and its network connections
 
-The package `sync` is the common basis of the sync units, and `ui` contains the frame of the
+The package `sync` is the common basis of the sync units, `fuse` connects a file system written in
+Java to the operating system, and `ui` contains the frame of the
 application showing the pages of the slices.
 
 A sync unit can contain the data of several slices. Each slice defines a store for its part of

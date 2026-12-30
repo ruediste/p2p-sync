@@ -9,11 +9,31 @@ import java.util.Objects;
 import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.libp2p.security.CryptoUtils;
 import com.github.ruediste.p2psync.proto.Common.UserIdProto;
+import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.google.protobuf.ByteString;
 
 public final class UserId implements Comparable<UserId> {
     public static final int LENGTH = 32;
     private static final byte[] DOMAIN = "p2p-sync:user-id:v1:".getBytes(StandardCharsets.US_ASCII);
+
+    public static final KeyType<UserId> KEY_TYPE = new KeyType<>() {
+        @Override
+        public ByteBuffer serialize(UserId value) {
+            return ByteBuffer.wrap(value.bytes());
+        }
+
+        @Override
+        public UserId deserialize(ByteBuffer buffer) {
+            var bytes = new byte[LENGTH];
+            buffer.get(bytes);
+            return fromBytes(bytes);
+        }
+
+        @Override
+        public int keySize() {
+            return LENGTH;
+        }
+    };
 
     private final byte[] bytes;
     private final int hashCode;

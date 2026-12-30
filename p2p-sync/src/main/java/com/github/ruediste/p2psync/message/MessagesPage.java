@@ -51,12 +51,16 @@ import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.contact.Contact;
+import com.github.ruediste.p2psync.folder.FolderInfo;
+import com.github.ruediste.p2psync.folder.FolderInvite;
+import com.github.ruediste.p2psync.folder.FolderStore;
+import com.github.ruediste.p2psync.folder.ReplaceCopyDialog;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
-import com.github.ruediste.p2psync.message.Message.SampleInvite;
+import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
 import com.github.ruediste.p2psync.user.UserActions;
@@ -179,7 +183,6 @@ public final class MessagesPage extends Page {
     private final JTextArea composeText = Theme.textArea(10, 10);
     private final JPanel composeAttachments = Theme.column();
     private final JButton attachFiles = Theme.secondaryButton("Attach files\u2026");
-    private final JButton addInvite = Theme.secondaryButton("Add sample invite\u2026");
     private final JButton send = Theme.primaryButton("Send");
     private final JButton deleteDraft = Theme.dangerButton("Delete draft\u2026");
 
@@ -376,9 +379,7 @@ public final class MessagesPage extends Page {
         compose.add(left(composeAttachments));
         attachFiles.setName("attachFiles");
         attachFiles.addActionListener(event -> attachFiles());
-        addInvite.setName("addSampleInvite");
-        addInvite.addActionListener(event -> addSampleInvite());
-        compose.add(UserActions.row(attachFiles, addInvite));
+        compose.add(UserActions.row(attachFiles));
         compose.add(Box.createVerticalStrut(12));
         send.setName("sendMessage");
         send.addActionListener(event -> send());
@@ -875,14 +876,13 @@ public final class MessagesPage extends Page {
             switch (attachment) {
                 case FileAttachment file -> addAttachment(messageAttachments,
                         file.safeName() + " (" + Theme.size(file.size()) + ")",
-                        saveButton("saveAttachment", message, file.part(), file.safeName()));
-                case SampleInvite invite -> {
-                    // there is no other way to see the text, so wrap it
-                    JLabel label = Theme.muted("<html><div>Sample invite: " + Theme.escape(invite.text())
-                            + "</div></html>");
-                    label.setName("sampleInvite");
-                    messageAttachments.add(left(label));
-                    messageAttachments.add(Box.createVerticalStrut(4));
+                        saveButton("saveAttachment", message, file.part(), file.safeName()),
+                        saveToFolderButton(message, file));
+                case InviteAttachment(FolderInvite invite) -> {
+                    if (messageBox() == MessageBox.INBOX)
+                        addAttachment(messageAttachments, describe(invite), acceptButton(invite));
+                    else
+                        addAttachment(messageAttachments, describe(invite));
                 }
             }
         }
@@ -890,7 +890,35 @@ public final class MessagesPage extends Page {
             messageAttachments.add(Box.createVerticalStrut(8));
     }
 
-    private static void addAttachment(JPanel panel, String description, JButton button) {
+    private static String describe(FolderInvite invite) {
+        return "Invitation to the folder \"" + invite.safeLabel() + "\" as " + invite.role().label();
+    }
+
+    private JButton acceptButton(FolderInvite invite) {
+        UserId user = actions.currentUser();
+        boolean accepted = actions.node.folders.isAccepted(user, invite);
+        JButton button = Theme.primaryButton(accepted ? "Accepted" : "Accept");
+        button.setName("acceptInvite");
+        button.setEnabled(!accepted);
+        button.addActionListener(event -> {
+            try {
+                if (actions.node.folders.needsReplacementConfirmation(invite.folder())) {
+                    if (!ReplaceCopyDialog.confirm(actions.frame(), invite.safeLabel()))
+                        return;
+                    actions.node.folders.replaceCopy(invite.folder());
+                }
+                actions.node.folders.accept(user, invite);
+                button.setText("Accepted");
+                button.setEnabled(false);
+                actions.status("Joining the folder \"" + invite.safeLabel() + "\"");
+            } catch (RuntimeException error) {
+                actions.reportError("Could not accept the invitation", error);
+            }
+        });
+        return button;
+    }
+
+    private static void addAttachment(JPanel panel, String description, JButton... buttons) {
         JLabel label = new JLabel();
         // the text can come from another user
         label.putClientProperty("html.disable", true);
@@ -902,7 +930,7 @@ public final class MessagesPage extends Page {
         JPanel row = new JPanel(new BorderLayout(8, 0));
         row.setOpaque(false);
         row.add(label, BorderLayout.CENTER);
-        row.add(button, BorderLayout.EAST);
+        row.add(UserActions.row(buttons), BorderLayout.EAST);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         panel.add(left(row));
         panel.add(Box.createVerticalStrut(4));
@@ -914,6 +942,39 @@ public final class MessagesPage extends Page {
         MessageBox messageBox = messageBox();
         button.addActionListener(event -> saveContent(messageBox, message.key(), part, fileName));
         return button;
+    }
+
+    private JButton saveToFolderButton(Message message, FileAttachment file) {
+        JButton button = Theme.ghostButton("Save to folder\u2026");
+        button.setName("saveToFolder");
+        MessageBox messageBox = messageBox();
+        button.addActionListener(event -> saveToFolder(messageBox, message.key(), file));
+        return button;
+    }
+
+    /** Saves an attachment in the root directory of a shared folder. */
+    private void saveToFolder(MessageBox messageBox, MessageKey key, FileAttachment file) {
+        UserId user = actions.currentUser();
+        var folders = actions.node.folders.list(user).stream()
+                .filter(FolderInfo::writable).toList();
+        if (folders.isEmpty()) {
+            actions.reportRejection("Could not save the attachment",
+                    "There is no folder on this node which you can change");
+            return;
+        }
+        var labels = folders.stream().map(FolderInfo::label).toArray(String[]::new);
+        var choice = new JComboBox<>(labels);
+        choice.setName("targetFolder");
+        if (JOptionPane.showConfirmDialog(actions.frame(), choice, "Save to folder", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION)
+            return;
+        var folder = folders.get(choice.getSelectedIndex());
+        try {
+            actions.node.folders.saveAttachment(user, messageBox, key, file, folder.id(), FolderStore.ROOT);
+            actions.status("Saved to the folder \"" + folder.label() + "\"");
+        } catch (RuntimeException error) {
+            actions.reportError("Could not save the attachment", error);
+        }
     }
 
     private void saveContent(MessageBox messageBox, MessageKey key, int part, String fileName) {
@@ -981,19 +1042,6 @@ public final class MessagesPage extends Page {
                 error -> actions.reportError("Could not attach the files", error));
     }
 
-    private void addSampleInvite() {
-        String text = JOptionPane.showInputDialog(actions.frame(), "Text of the invite", "Add sample invite",
-                JOptionPane.PLAIN_MESSAGE);
-        if (text == null || text.isBlank() || !prepareAttaching())
-            return;
-        try {
-            // the resulting change event refreshes the page
-            modify(unit -> unit.messages.drafts.addAttachment(draftId, new SampleInvite(text.strip())));
-        } catch (RuntimeException error) {
-            actions.reportError("Could not add the invite", error);
-        }
-    }
-
     /**
      * Makes sure that the draft is stored. Returns false if this is not possible.
      */
@@ -1013,7 +1061,7 @@ public final class MessagesPage extends Page {
             for (DraftAttachment attachment : draft.attachments())
                 addAttachment(composeAttachments, switch (attachment.content()) {
                     case FileAttachment file -> file.name() + " (" + Theme.size(file.size()) + ")";
-                    case SampleInvite invite -> "Sample invite: " + invite.text();
+                    case InviteAttachment(FolderInvite invite) -> describe(invite);
                 }, removeButton(draft.id(), attachment.id()));
         }
         composeAttachments.revalidate();
@@ -1058,7 +1106,7 @@ public final class MessagesPage extends Page {
     private void setBusy(boolean busy, String sendLabel) {
         this.busy = busy;
         send.setText(sendLabel);
-        for (JComponent component : List.of(send, deleteDraft, composeText, recipient, attachFiles, addInvite))
+        for (JComponent component : List.of(send, deleteDraft, composeText, recipient, attachFiles))
             component.setEnabled(!busy);
         refreshFormAttachments(null);
     }
@@ -1200,7 +1248,7 @@ public final class MessagesPage extends Page {
     private static String snippet(String textPreview, List<Attachment> attachments) {
         String first = attachments.isEmpty() ? "" : "[" + switch (attachments.get(0)) {
             case FileAttachment file -> file.safeName();
-            case SampleInvite invite -> "Sample invite";
+            case InviteAttachment _ -> "Invitation";
         } + (attachments.size() > 1 ? ", \u2026" : "") + "]";
         return (textPreview.strip().lines().findFirst().orElse("") + " " + first).strip();
     }

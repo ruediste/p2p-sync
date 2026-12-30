@@ -4,11 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
+import com.github.ruediste.p2psync.folder.FolderInvite;
+import com.github.ruediste.p2psync.folder.FolderRole;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.UserId;
-import com.github.ruediste.p2psync.message.Message.SampleInvite;
+import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.user.UserSyncUnit;
 
 /**
  * Sends messages in tests the same way as the UI does: by creating and sending
@@ -18,16 +22,23 @@ public final class TestMessages {
     private TestMessages() {
     }
 
+    /** An invitation to a folder which does not exist. */
+    public static InviteAttachment invite(String label) {
+        var user = UserId.fromBytes(new byte[UserId.LENGTH]);
+        return new InviteAttachment(
+                new FolderInvite(UserSyncUnit.syncUnitId(user), label, FolderRole.WRITER, Set.of(user)));
+    }
+
     public static Message send(Node node, UserId sender, UserId recipient, String text) {
         return send(node, sender, recipient, text, List.of());
     }
 
     public static Message send(Node node, UserId sender, UserId recipient, String text, List<Path> files,
-            SampleInvite... invites) {
+            InviteAttachment... invites) {
         FullGuid draftId = node.drafts.create(sender, recipient, text);
         for (Path file : files)
             node.drafts.addFile(sender, draftId, file);
-        for (SampleInvite invite : invites)
+        for (InviteAttachment invite : invites)
             node.modify(() -> node.userSyncUnit(sender).messages.drafts.addAttachment(draftId, invite));
         return send(node, sender, draftId);
     }

@@ -21,6 +21,9 @@ mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
   -Dexec.args="--no-network --drive 9222 /absolute/path/node.db"
 ```
 
+Set `MAVEN_OPTS=--enable-native-access=ALL-UNNAMED` to avoid a warning when mounting the
+shared folders.
+
 - `--no-network` does not connect to other nodes.
 - `--drive PORT` or `--drive=PORT` starts SwingDrive on `PORT`.
 - `--drive` without a port uses `9222`.

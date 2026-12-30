@@ -6,6 +6,7 @@ import java.util.function.UnaryOperator;
 
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
+import com.github.ruediste.p2psync.storage.FileTree;
 
 /**
  * Checks each entry of a tree of a snapshot received from another node,
@@ -41,6 +42,11 @@ public final class StateCheck<K> {
     /** See {@link #StateCheck(BTree, Predicate)}. */
     public StateCheck(BlobPartMap<K> map, Predicate<K> isValid) {
         this(map::higherKey, isValid);
+    }
+
+    /** Checks the files and directories. */
+    public static StateCheck<byte[]> of(FileTree tree, Predicate<byte[]> isValid) {
+        return new StateCheck<>(tree::higherKey, key -> tree.isValid(key) && isValid.test(key));
     }
 
     private StateCheck(UnaryOperator<K> higherKey, Predicate<K> isValid) {

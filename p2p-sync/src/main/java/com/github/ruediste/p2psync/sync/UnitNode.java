@@ -1,10 +1,14 @@
 package com.github.ruediste.p2psync.sync;
 
+import java.util.Set;
+
 import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.UserId;
 
 /**
  * A node of a sync unit, as shown to the user.
  *
+ * @param users              the users of the node who take part in the unit
  * @param local              whether it is this node
  * @param removing           whether it has been removed, but not all nodes have
  *                           confirmed it yet
@@ -14,6 +18,7 @@ import com.github.ruediste.p2psync.identity.AuthorId;
  *                           changes yet. The space of deleted content cannot be
  *                           reused before.
  */
-public record UnitNode(AuthorId id, String name, boolean local, boolean removing, long acknowledgedMillis,
-                boolean behind) {
+public record UnitNode(AuthorId id, String name, Set<UserId> users, boolean local, boolean removing,
+        long acknowledgedMillis,
+        boolean behind) {
 }

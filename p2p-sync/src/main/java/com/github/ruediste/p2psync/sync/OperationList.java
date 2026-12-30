@@ -1,11 +1,11 @@
 package com.github.ruediste.p2psync.sync;
 
 import java.util.Iterator;
+import java.util.List;
 import java.util.NoSuchElementException;
 
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
-import com.github.ruediste.p2psync.libp2p.crypto.PubKey;
 import com.github.ruediste.p2psync.proto.Unit.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Unit.SignedOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
@@ -79,59 +79,32 @@ public final class OperationList implements Iterable<OperationList.Entry> {
     }
 
     /** Signs and adds an operation without data parts. */
-    public void append(TimestampP2P timestamp, ByteString data, PrivKey authorKey) {
+    public void append(TimestampP2P timestamp, ByteString data, PrivKey userKey) {
         checkNew(timestamp);
-        sign(timestamp, data, contentHash(timestamp, data), authorKey);
+        log.writeObject(timestamp, SignedOperations.sign(timestamp, data, userKey));
     }
 
     /**
      * Signs and adds an operation, using the data parts (all but part 0) of
      * {@code sourceKey}. They are copied by reference.
      *
-     * @param source      a map in the same storage
-     * @param contentHash the hash of the data and the data parts calculated by
-     *                    {@link PartsHasher}, or {@code null} to calculate it.
-     *                    Calculating it in advance avoids reading large parts while
-     *                    holding the node lock.
+     * @param source a map in the same storage
+     * @param parts  the data parts expected according to the operation
+     * @throws IllegalArgumentException if the source does not have these parts
      */
-    public <S> void append(TimestampP2P timestamp, ByteString data, PrivKey authorKey, BlobPartMap<S> source,
-            S sourceKey, byte[] contentHash) {
+    public <S> void append(TimestampP2P timestamp, ByteString data, PrivKey userKey, BlobPartMap<S> source,
+            S sourceKey, List<DataPart> parts) {
         checkNew(timestamp);
-        for (int part : source.parts(sourceKey)) {
-            if (part != 0)
-                log.copyFrom(source, sourceKey, part, timestamp, part);
-        }
-        sign(timestamp, data, contentHash != null ? contentHash : contentHash(timestamp, data), authorKey);
+        if (!DataPart.areStored(parts, source, sourceKey))
+            throw new IllegalArgumentException("The data parts do not match the operation");
+        for (int part = 1; part <= parts.size(); part++)
+            log.copyFrom(source, sourceKey, part, timestamp, part);
+        log.writeObject(timestamp, SignedOperations.sign(timestamp, data, userKey));
     }
 
     private void checkNew(TimestampP2P timestamp) {
         if (!log.parts(timestamp).isEmpty())
             throw new IllegalArgumentException("The operation " + timestamp + " exists already");
-    }
-
-    private void sign(TimestampP2P timestamp, ByteString data, byte[] contentHash, PrivKey authorKey) {
-        log.writeObject(timestamp, SignedOperationProto.newBuilder()
-                .setData(data)
-                .setSignature(SignedOperations.sign(timestamp, contentHash, authorKey))
-                .build());
-    }
-
-    /**
-     * Whether all parts of the operation are covered by a valid signature of the
-     * author.
-     */
-    public boolean verify(TimestampP2P timestamp, PubKey authorKey) {
-        try {
-            SignedOperationProto operation = get(timestamp);
-            return operation != null && SignedOperations.verify(timestamp,
-                    contentHash(timestamp, operation.getData()), operation.getSignature(), authorKey);
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return false; // malformed operation object or missing part
-        }
-    }
-
-    private byte[] contentHash(TimestampP2P timestamp, ByteString data) {
-        return new PartsHasher().addPart(data.toByteArray()).addDataParts(log, timestamp).finish();
     }
 
     // ------------------------------------------------------------------
@@ -167,8 +140,7 @@ public final class OperationList implements Iterable<OperationList.Entry> {
 
     /**
      * Marks an operation as ready to be merged, after all of its data has been
-     * received. Does not verify the signature: this has to be done before, without
-     * holding the node lock, as it requires reading all of the data.
+     * received. The caller has to verify the signature and the data before.
      */
     public void completeReceive(TimestampP2P timestamp) {
         checkReceiving(timestamp);

@@ -33,7 +33,6 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
-import com.github.ruediste.p2psync.message.Message.SampleInvite;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeState;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
@@ -45,6 +44,7 @@ import com.github.ruediste.p2psync.proto.Message.MessageSendOperationProto;
 import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 
@@ -78,6 +78,8 @@ public class MessagesTest {
         node.close();
     }
 
+    private static final DataPart EMPTY = DataPart.of(new byte[0]);
+
     private void restartNode() {
         node.close();
         node = new Node();
@@ -97,8 +99,7 @@ public class MessagesTest {
         return node.modify(() -> {
             for (int part = 0; part <= message.parts().size(); part++)
                 unit().messages.partialMessages.write(message.key(), part, 0, message.part(part), 0);
-            var result = unit().messages.receive(message.key(), MessageStore.receiveOperation(message.object(), time),
-                    null);
+            var result = unit().messages.receive(message.key(), MessageStore.receiveOperation(message.object(), time));
             return assertInstanceOf(ReceiveResult.Received.class, result).receipt();
         });
     }
@@ -214,13 +215,13 @@ public class MessagesTest {
         Path large = Files.write(tempDir.resolve("large.bin"), content);
         UserId carol = node.createUser("Carol");
         Message sent = TestMessages.send(node, alice, carol, "", List.of(empty, large),
-                new SampleInvite("join us"));
+                TestMessages.invite("join us"));
         node.modify(() -> unit().messages.deleteOutgoingMessage(sent.key().messageId()));
         restartNode();
 
         Message received = node.read(() -> node.userSyncUnit(carol).messages.inbox(null, 1000)).get(0).message();
         assertEquals("", received.textPreview());
-        assertEquals(new SampleInvite("join us"), received.attachments().get(2));
+        assertEquals(TestMessages.invite("join us"), received.attachments().get(2));
         assertEquals(List.of("empty.txt", "large.bin"), received.files().stream().map(FileAttachment::name).toList());
         assertEquals(List.of(0L, 2_500_000L), received.files().stream().map(FileAttachment::size).toList());
         Path target = tempDir.resolve("target");
@@ -243,14 +244,14 @@ public class MessagesTest {
      */
     @Test
     void messageObjectRoundTrip() {
-        var first = new FileAttachment("a", "text/plain", 5, 2);
-        var second = new FileAttachment("b", "", 0, 3);
+        var first = new FileAttachment("a", "text/plain", DataPart.of(new byte[5]), 2);
+        var second = new FileAttachment("b", "", EMPTY, 3);
         var key = fromBob(1, "", 1).key();
-        var message = new Message(key, alice, 7, "", List.of(first, new SampleInvite("join"), second));
+        var message = new Message(key, alice, 7, EMPTY, "", List.of(first, TestMessages.invite("join"), second));
         assertEquals(message, Message.fromProto(message.toProto(), ""));
         for (var files : List.of(List.of(second), List.of(first, first), List.of(second, first)))
             assertThrows(IllegalArgumentException.class,
-                    () -> new Message(key, alice, 7, "", List.copyOf(files)));
+                    () -> new Message(key, alice, 7, EMPTY, "", List.copyOf(files)));
     }
 
     /**
@@ -260,8 +261,8 @@ public class MessagesTest {
     @Test
     void numberOfAttachmentsIsLimited() {
         var key = fromBob(1, "", 1).key();
-        var max = Collections.nCopies(Message.MAX_ATTACHMENTS, new SampleInvite("join"));
-        var proto = new Message(key, alice, 7, "", List.copyOf(max)).toProto();
+        var max = Collections.nCopies(Message.MAX_ATTACHMENTS, TestMessages.invite("join"));
+        var proto = new Message(key, alice, 7, EMPTY, "", List.copyOf(max)).toProto();
         assertEquals(max, Message.fromProto(proto, "").attachments());
         var tooMany = proto.toBuilder().addAttachments(proto.getAttachments(0)).build();
         assertThrows(IllegalArgumentException.class, () -> Message.fromProto(tooMany, ""));
@@ -275,7 +276,7 @@ public class MessagesTest {
         var names = Map.of("../../etc/passwd", "passwd", "C:\\temp\\a.txt", "a.txt", "..", "attachment", ".bashrc",
                 "bashrc", "a\nb?.txt", "a_b_.txt", "/", "attachment");
         names.forEach((name, expected) -> assertEquals(expected,
-                new FileAttachment(name, "", 0, 2).safeName(), name));
+                new FileAttachment(name, "", EMPTY, 2).safeName(), name));
     }
 
     /**
@@ -539,7 +540,7 @@ public class MessagesTest {
         assertEquals(List.of("note"), inboxTexts());
         assertEquals(0, node.read(() -> unit().messages.unreadCount()));
         assertEquals(new ReceiveResult.Rejected(DeliveryRejectionProto.INVALID), node.modify(() -> unit().messages
-                .receive(message.key(), MessageStore.receiveOperation(message.toProto(), 1), null)));
+                .receive(message.key(), MessageStore.receiveOperation(message.toProto(), 1))));
     }
 
     /**
@@ -552,7 +553,8 @@ public class MessagesTest {
         var valid = fromBob(1, "text", 1);
         var other = SignedMessage.create(bobKey, 2, UserId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey()),
                 1, "text");
-        var file = new Message(fromBob(3, "", 1).key(), alice, 1, "", List.of(new FileAttachment("a", "", 5, 2)));
+        var file = new Message(fromBob(3, "", 1).key(), alice, 1, EMPTY, "",
+                List.of(new FileAttachment("a", "", DataPart.of(new byte[5]), 2)));
         node.modify(() -> {
             var partial = unit().messages.partialMessages;
             partial.write(other.key(), 1, 0, other.part(1), 0);
@@ -562,12 +564,12 @@ public class MessagesTest {
         for (var object : List.of(valid.object(), other.object(), file.toProto())) {
             var key = Message.fromProto(object, "").key();
             assertEquals(new ReceiveResult.Rejected(DeliveryRejectionProto.INVALID), node.modify(
-                    () -> unit().messages.receive(key, MessageStore.receiveOperation(object, 1), null)));
+                    () -> unit().messages.receive(key, MessageStore.receiveOperation(object, 1))));
         }
         FullGuid draft = node.drafts.create(alice, bob, "draft");
-        var message = new Message(new MessageKey(alice, draft), bob, 1, "", List.of());
+        var message = new Message(new MessageKey(alice, draft), bob, 1, EMPTY, "", List.of());
         assertEquals(new SendResult.Rejected(SendResult.Reason.INVALID), node.modify(() -> unit().messages.send(draft,
-                new MessageKey(alice, draft), MessageStore.sendOperation(message.toProto(), List.of()), null)));
+                new MessageKey(alice, draft), MessageStore.sendOperation(message.toProto(), List.of()))));
         assertEquals(List.of(), inboxTexts());
         assertEquals(List.of(), outboxTexts());
         checkStorage();
@@ -616,15 +618,11 @@ public class MessagesTest {
         var carolKey = PrivKey.generate(KeyType.ED25519);
         SignedMessage toAlice = fromBob(1, "valid", 1);
         SignedMessage toBob = SignedMessage.create(carolKey, 1, bob, 1, "not for alice");
-        SignedMessage file = SignedMessage.create(bobKey, 2, alice, 1, "wrong parts", new byte[10]);
         Message sent = send(bob, "pending");
         node.read(() -> {
             applyReceive(toAlice, 10);
             applyReceive(toAlice, 20); // received by another node as well
             applyReceive(toBob, 10);
-            applyReceive(new SignedMessage(file.object(), List.of(file.part(1))), 10); // missing file
-            applyReceive(new SignedMessage(file.object(), List.of(file.part(1), new byte[9])), 10); // wrong size
-            applyReceive(new SignedMessage(toAlice.object(), List.of()), 10); // missing text
             applyReceive(toAlice.withObject(MessageProto.getDefaultInstance()), 10);
             apply(UserSyncUnitOperationProto.newBuilder()
                     .setMessageSend(MessageSendOperationProto.newBuilder().setMessage(toBob.object())).build(),

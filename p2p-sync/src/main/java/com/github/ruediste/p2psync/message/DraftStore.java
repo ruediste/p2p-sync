@@ -13,7 +13,7 @@ import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
-import com.github.ruediste.p2psync.message.Message.SampleInvite;
+import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.OutgoingKey;
 import com.github.ruediste.p2psync.proto.Common.GuidProto;
 import com.github.ruediste.p2psync.proto.Common.P2PTimestampProto;
@@ -34,6 +34,7 @@ import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
+import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
 import com.github.ruediste.p2psync.sync.StateCheck;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
@@ -186,6 +187,7 @@ final class DraftStore {
         FullGuid fullId = shortAuthorIds.toFull(id);
         DraftProto draft = drafts.readObject(id);
         if (!drafts.parts(id).equals(List.of(0, CONTENT_PART))
+                || drafts.length(id, CONTENT_PART) != DataPart.fromProto(draft.getText()).length()
                 || !times.contains(new OutgoingKey(draft.getChangedAtMillis(), id)))
             return false;
         if (draft.hasRecipient())
@@ -204,9 +206,8 @@ final class DraftStore {
         DraftAttachmentProto attachment = attachment(id);
         if (attachment == null)
             return false;
-        boolean isFile = Attachment.fromProto(attachment.getAttachment(), CONTENT_PART) instanceof FileAttachment;
-        if (!attachments.parts(id).equals(isFile ? List.of(0, CONTENT_PART) : List.of(0))
-                || isFile && attachments.length(id, CONTENT_PART) != attachment.getAttachment().getFile().getSize())
+        boolean isFile = attachment.getAttachment().hasFile();
+        if (!DataPart.areStored(dataParts(attachment.getAttachment()), attachments, id))
             return false;
         ShortGuid draftId = shortAuthorIds.findShort(FullGuid.fromProto(attachment.getDraftId()));
         if (attachment.hasRemovedBy())
@@ -261,7 +262,7 @@ final class DraftStore {
         }
         return new Draft(shortAuthorIds.toFull(id),
                 proto.hasRecipient() ? UserId.fromProto(proto.getRecipient()) : null, proto.getChangedAtMillis(),
-                Message.readPreview(drafts, id, CONTENT_PART), contents);
+                DataPart.fromProto(proto.getText()), Message.readPreview(drafts, id, CONTENT_PART), contents);
     }
 
     /**
@@ -331,21 +332,20 @@ final class DraftStore {
      * Creates or changes a draft by authoring an operation created by
      * {@link DraftOperations}.
      *
-     * @param content     the partial message containing the text or file, which is
-     *                    removed, or {@code null} if there is none
-     * @param contentHash the hash of the operation, {@code null} to calculate it
+     * @param content the partial message containing the text or file, which is
+     *                removed, or {@code null} if there is none
      */
-    void record(ByteString operation, MessageKey content, byte[] contentHash) {
-        partialMessages.record(operation, content, contentHash);
+    void record(ByteString operation, MessageKey content) {
+        partialMessages.record(operation, content);
         if (content != null)
             partialMessages.remove(content);
     }
 
     /** Adds an attachment which is not a file to a draft. Returns its id. */
-    FullGuid addAttachment(FullGuid draftId, SampleInvite attachment) {
+    FullGuid addAttachment(FullGuid draftId, InviteAttachment attachment) {
         checkCanAttach(draftId);
         FullGuid id = nextId();
-        record(DraftOperations.addAttachment(draftId, id, attachment), null, null);
+        record(DraftOperations.addAttachment(draftId, id, attachment), null);
         return id;
     }
 
@@ -353,18 +353,34 @@ final class DraftStore {
     void removeAttachment(FullGuid draftId, FullGuid attachmentId) {
         Draft draft = get(draftId);
         if (draft != null && draft.attachments().stream().anyMatch(a -> a.id().equals(attachmentId)))
-            record(DraftOperations.removeAttachment(attachmentId), null, null);
+            record(DraftOperations.removeAttachment(attachmentId), null);
     }
 
     /** Deletes a draft. Does nothing if it is missing. */
     void delete(FullGuid id) {
         if (get(id) != null)
-            record(DraftOperations.delete(id), null, null);
+            record(DraftOperations.delete(id), null);
     }
 
     // ------------------------------------------------------------------
     // Applying operations
     // ------------------------------------------------------------------
+
+    /** See {@link UserSyncUnit#dataParts}. */
+    static List<DataPart> dataParts(UserSyncUnitOperationProto operation) {
+        return switch (operation.getOperationCase()) {
+            case DRAFTCREATE -> List.of(DataPart.fromProto(operation.getDraftCreate().getText()));
+            case DRAFTUPDATE -> operation.getDraftUpdate().hasText()
+                    ? List.of(DataPart.fromProto(operation.getDraftUpdate().getText()))
+                    : List.of();
+            case DRAFTADDATTACHMENT -> dataParts(operation.getDraftAddAttachment().getAttachment());
+            default -> List.of();
+        };
+    }
+
+    private static List<DataPart> dataParts(MessageAttachmentProto attachment) {
+        return attachment.hasFile() ? List.of(DataPart.fromProto(attachment.getFile().getContent())) : List.of();
+    }
 
     /**
      * See {@link UserSyncUnit#apply}.
@@ -388,11 +404,11 @@ final class DraftStore {
     }
 
     private void applyCreate(TimestampP2P timestamp, DraftCreateOperationProto create) {
-        checkContent(timestamp, true);
         ShortGuid id = shortAuthorIds.toShort(FullGuid.fromProto(create.getId()));
         if (drafts.containsObject(id))
             return;
-        var draft = DraftProto.newBuilder().setChangedAtMillis(create.getChangedAtMillis());
+        var draft = DraftProto.newBuilder().setChangedAtMillis(create.getChangedAtMillis())
+                .setText(create.getText());
         if (create.hasRecipient())
             draft.setRecipient(UserId.fromProto(create.getRecipient()).toProto());
         drafts.copyFrom(operationParts, timestamp, CONTENT_PART, id, CONTENT_PART);
@@ -400,8 +416,6 @@ final class DraftStore {
     }
 
     private void applyUpdate(TimestampP2P timestamp, DraftUpdateOperationProto update) {
-        boolean textChanged = operationParts.contains(timestamp, CONTENT_PART);
-        checkContent(timestamp, textChanged);
         UserId recipient = update.hasRecipient() ? UserId.fromProto(update.getRecipient()) : null;
         ShortGuid id = shortAuthorIds.findShort(FullGuid.fromProto(update.getId()));
         DraftProto existing = id == null ? null : drafts.readObject(id);
@@ -413,18 +427,15 @@ final class DraftStore {
             if (recipient != null)
                 draft.setRecipient(recipient.toProto());
         }
-        if (textChanged)
+        if (update.hasText()) {
+            draft.setText(update.getText());
             drafts.copyFrom(operationParts, timestamp, CONTENT_PART, id, CONTENT_PART);
+        }
         put(id, existing, draft.build());
     }
 
     private void applyAddAttachment(TimestampP2P timestamp, DraftAddAttachmentOperationProto add) {
-        Attachment attachment = Attachment.fromProto(add.getAttachment(), CONTENT_PART);
-        boolean isFile = attachment instanceof FileAttachment;
-        checkContent(timestamp, isFile);
-        if (attachment instanceof FileAttachment file
-                && operationParts.length(timestamp, CONTENT_PART) != file.size())
-            throw new IllegalArgumentException("The file size does not match the attachment");
+        boolean isFile = Attachment.fromProto(add.getAttachment(), CONTENT_PART) instanceof FileAttachment;
         FullGuid fullId = FullGuid.fromProto(add.getId());
         ShortGuid draftId = shortAuthorIds.toShort(FullGuid.fromProto(add.getDraftId()));
         ShortGuid id = shortAuthorIds.toShort(fullId);
@@ -577,12 +588,6 @@ final class DraftStore {
                         guid(TimestampP2P.fromProto(attachment.getRemovedBy()))), file));
             attachments.remove(file);
         }
-    }
-
-    private void checkContent(TimestampP2P timestamp, boolean expected) {
-        var dataParts = operationParts.parts(timestamp).stream().filter(part -> part != 0).toList();
-        if (!dataParts.equals(expected ? List.of(CONTENT_PART) : List.of()))
-            throw new IllegalArgumentException("Unexpected data parts " + dataParts);
     }
 
     private void put(ShortGuid id, DraftProto existing, DraftProto draft) {

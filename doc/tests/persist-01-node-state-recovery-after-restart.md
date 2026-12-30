@@ -15,7 +15,9 @@ restored from `node.db` after a clean restart.
 
 - Common prerequisites from [README.md](README.md) are met.
 - Node A is running with user `alice`.
-- `/alice/home/persist.txt` exists with content `Persistence Test`.
+- A folder `Documents` has been created and mounted, see the
+  [two-node setup](README.md#two-node-setup). `$FA/persist.txt` exists with content
+  `Persistence Test`.
 - The node's peer ID is recorded from the startup output or `/state`.
 
 ## Steps
@@ -24,7 +26,7 @@ restored from `node.db` after a clean restart.
 
    ```bash
    curl -s http://127.0.0.1:9222/state
-   curl -s 'http://127.0.0.1:9222/fs/content?path=/alice/home/persist.txt'
+   cat $FA/persist.txt
    ```
 
 2. Stop Node A cleanly by closing the application window or terminating the
@@ -36,14 +38,14 @@ restored from `node.db` after a clean restart.
 
    ```bash
    curl -s http://127.0.0.1:9222/state
-   curl -s 'http://127.0.0.1:9222/fs/content?path=/alice/home/persist.txt'
+   cat $FA/persist.txt
    ```
 
 ## Expected Result
 
 - User `alice` is still configured on Node A.
 - The node peer ID is unchanged.
-- `/alice/home/persist.txt` exists and contains `Persistence Test`.
+- The folders are mounted again, and `persist.txt` contains `Persistence Test`.
 - No corruption error, missing-user error, or storage-open error is reported.
 - A subsequent `StorageCheckMain` run would report a structurally valid file
   (covered separately by PERSIST-02).

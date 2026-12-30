@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
-import java.util.stream.IntStream;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ShortGuid;
@@ -25,7 +24,6 @@ import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.proto.Message.MessageReceiveOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageSendOperationProto;
 import com.github.ruediste.p2psync.proto.Message.OutgoingIndexEntryProto;
-import com.github.ruediste.p2psync.proto.Message.SignedMessageReceiptProto;
 import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
@@ -36,6 +34,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.IntSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
+import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.OperationList;
 import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
 import com.github.ruediste.p2psync.sync.StateCheck;
@@ -166,7 +165,7 @@ public final class MessageStore {
             Message message = Message.fromProto(inbox.readObject(key), "");
             InboxIndexEntryProto entry = inboxIndex.get(key.message());
             return message.key().equals(key.message())
-                    && message.recipient().equals(owner) && hasContent(inbox, key, message)
+                    && message.recipient().equals(owner) && DataPart.areStored(message.dataParts(), inbox, key)
                     && entry != null && entry.getState() != InboxStateProto.DELETED
                     && entry.getReceivedAtMillis() == key.receivedAtMillis();
         }));
@@ -191,7 +190,8 @@ public final class MessageStore {
             return false;
         OutgoingIndexEntryProto entry = outgoingIndex.get(key.messageId());
         return message.key().equals(new MessageKey(owner, shortAuthorIds.toFull(key.messageId())))
-                && message.sentAtMillis() == key.sentAtMillis() && hasContent(messages, key, message)
+                && message.sentAtMillis() == key.sentAtMillis()
+                && DataPart.areStored(message.dataParts(), messages, key)
                 && (delivered || !message.toOneself()) && entry != null && entry.getDelivered() == delivered
                 && entry.getSentAtMillis() == key.sentAtMillis();
     }
@@ -233,25 +233,24 @@ public final class MessageStore {
      * {@link #markDelivered(MessageReceipt)} is called. A message to the owner is
      * delivered to the inbox at once instead.
      *
-     * @param id          of the draft and the message
-     * @param text        the partial message containing the text
-     * @param operation   see {@link #sendOperation}
-     * @param contentHash the hash of the operation, {@code null} to calculate it
+     * @param id        of the draft and the message
+     * @param text      the partial message containing the text
+     * @param operation see {@link #sendOperation}
      * @return whether the message was sent. If not, nothing is changed.
      */
-    SendResult send(FullGuid id, MessageKey text, ByteString operation, byte[] contentHash) {
+    SendResult send(FullGuid id, MessageKey text, ByteString operation) {
         ShortGuid existing = shortAuthorIds.findShort(id);
         if (existing != null && outgoingIndex.contains(existing))
             return new SendResult.Rejected(SendResult.Reason.SENT_ALREADY);
         MessageSendOperationProto send = parse(operation).getMessageSend();
         Message message = Message.parse(send.getMessage()).orElse(null);
         if (message == null || !message.key().equals(new MessageKey(owner, id))
-                || !hasDataParts(partialMessages.messages, text, Message.TEXT_PART))
+                || !DataPart.areStored(List.of(message.text()), partialMessages.messages, text))
             return new SendResult.Rejected(SendResult.Reason.INVALID);
         if (drafts.findFiles(message, send.getAttachmentIdsList()) == null)
             return new SendResult.Rejected(SendResult.Reason.ATTACHMENT_MISSING);
 
-        partialMessages.record(operation, text, contentHash);
+        partialMessages.record(operation, text);
         if (!outgoingIndex.contains(shortAuthorIds.toShort(id)))
             throw new IllegalStateException("The message was not sent");
         partialMessages.remove(text);
@@ -362,6 +361,21 @@ public final class MessageStore {
         });
     }
 
+    /**
+     * Copies the text or a file of a message to a blob in the same storage. See
+     * {@link #readContent}.
+     */
+    public <T> void copyContent(MessageBox box, MessageKey key, int part, BlobPartMap<T> target, T targetKey,
+            int targetPart) {
+        access(box, key, new ContentAccess<Void>() {
+            @Override
+            public <K> Void apply(BlobPartMap<K> messages, K messageKey) {
+                target.copyFrom(messages, messageKey, part, targetKey, targetPart);
+                return null;
+            }
+        });
+    }
+
     /** The length of the text in bytes, or of a file. See {@link #readContent}. */
     public long contentLength(MessageBox box, MessageKey key, int part) {
         return access(box, key, new ContentAccess<>() {
@@ -409,22 +423,22 @@ public final class MessageStore {
     /**
      * Receives a message for the owner by authoring a {@code MESSAGE_RECEIVE}
      * operation. The text and the files are taken over from the partial message,
-     * whose signature has to be verified before. Does nothing if the message has
+     * whose signature and data have to be verified before. Does nothing if the
+     * message has
      * been received before.
      *
-     * @param operation   see {@link #receiveOperation(MessageProto, long)}
-     * @param contentHash the hash of the operation, {@code null} to calculate it
+     * @param operation see {@link #receiveOperation(MessageProto, long)}
      * @return the receipt, or a rejection if the message is not addressed to the
      *         owner, sent by the owner, or does not match its parts. Nothing is
      *         changed in the latter case.
      */
-    ReceiveResult receive(MessageKey key, ByteString operation, byte[] contentHash) {
+    ReceiveResult receive(MessageKey key, ByteString operation) {
         if (receipt(key) == null) {
             Message message = Message.parse(parse(operation).getMessageReceive().getMessage()).orElse(null);
             if (message == null || !message.key().equals(key) || !message.recipient().equals(owner)
-                    || message.toOneself() || !hasContent(partialMessages.messages, key, message))
+                    || message.toOneself() || !DataPart.areStored(message.dataParts(), partialMessages.messages, key))
                 return new ReceiveResult.Rejected(DeliveryRejectionProto.INVALID);
-            partialMessages.record(operation, key, contentHash);
+            partialMessages.record(operation, key);
         }
         MessageReceipt receipt = receipt(key);
         if (receipt == null)
@@ -525,6 +539,16 @@ public final class MessageStore {
     // Operations
     // ------------------------------------------------------------------
 
+    /** See {@link UserSyncUnit#dataParts}. */
+    public static List<DataPart> dataParts(UserSyncUnitOperationProto operation) {
+        return switch (operation.getOperationCase()) {
+            // the files are those of the draft
+            case MESSAGESEND -> List.of(DataPart.fromProto(operation.getMessageSend().getMessage().getText()));
+            case MESSAGERECEIVE -> Message.fromProto(operation.getMessageReceive().getMessage(), "").dataParts();
+            default -> DraftStore.dataParts(operation);
+        };
+    }
+
     /**
      * See {@link UserSyncUnit#apply}.
      *
@@ -556,26 +580,13 @@ public final class MessageStore {
         drafts.removeAcknowledged();
     }
 
-    /**
-     * Whether the text and the files exist and have the size given in the message.
-     */
-    private static <K> boolean hasContent(BlobPartMap<K> parts, K key, Message message) {
-        return hasDataParts(parts, key, message.lastPart())
-                && message.files().stream().allMatch(file -> parts.length(key, file.part()) == file.size());
-    }
-
-    private static <K> boolean hasDataParts(BlobPartMap<K> parts, K key, int lastPart) {
-        var dataParts = parts.parts(key).stream().filter(part -> part != 0).toList();
-        return dataParts.equals(IntStream.rangeClosed(1, lastPart).boxed().toList());
-    }
-
-    // The signature of a message is not verified when applying an operation, as
-    // this would require reading all parts. The content is covered by the
-    // signatures of the operations.
+    // The signature of a message is not verified when applying an operation. The
+    // node which authored the operation has done so before, and the operation is
+    // signed itself.
 
     private void applyMessageSend(TimestampP2P timestamp, MessageSendOperationProto send) {
         Message message = Message.fromProto(send.getMessage(), "");
-        if (!hasDataParts(operations.log, timestamp, Message.TEXT_PART) || !message.sender().equals(owner))
+        if (!message.sender().equals(owner))
             return;
         ShortGuid id = shortAuthorIds.toShort(message.key().messageId());
         if (outgoingIndex.contains(id))
@@ -614,7 +625,7 @@ public final class MessageStore {
 
     private void applyMessageReceive(TimestampP2P timestamp, MessageReceiveOperationProto receive) {
         Message message = Message.fromProto(receive.getMessage(), "");
-        if (hasContent(operations.log, timestamp, message) && message.recipient().equals(owner) && !message.toOneself())
+        if (message.recipient().equals(owner) && !message.toOneself())
             putIntoInbox(operations.log, timestamp, message, receive.getMessage(), receive.getReceivedAtMillis(),
                     InboxStateProto.UNREAD);
     }

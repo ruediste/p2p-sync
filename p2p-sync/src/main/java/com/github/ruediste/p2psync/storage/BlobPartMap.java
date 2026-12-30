@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
 
+import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.google.protobuf.MessageLite;
@@ -133,6 +134,11 @@ public sealed class BlobPartMap<K> implements Iterable<K> permits TypedBlobPartM
         var parts = parts(key);
         parts.forEach(part -> remove(key, part));
         return !parts.isEmpty();
+    }
+
+    /** See {@link FileContent#copyFrom}. */
+    void copyTo(K key, int part, long sourceOffset, long length, FileContent target, ShortGuid file, long offset) {
+        target.copyFrom(blobs, new PartKey<>(key, part), sourceOffset, length, file, offset);
     }
 
     /**

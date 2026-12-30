@@ -9,6 +9,7 @@ import com.github.ruediste.p2psync.proto.Draft.DraftDeleteOperationProto;
 import com.github.ruediste.p2psync.proto.Draft.DraftRemoveAttachmentOperationProto;
 import com.github.ruediste.p2psync.proto.Draft.DraftUpdateOperationProto;
 import com.github.ruediste.p2psync.proto.User.UserSyncUnitOperationProto;
+import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
 
 /**
@@ -19,8 +20,8 @@ final class DraftOperations {
     }
 
     /** The text is the data part. @param recipient can be {@code null} */
-    static ByteString create(FullGuid id, UserId recipient) {
-        var create = DraftCreateOperationProto.newBuilder().setId(id.toProto())
+    static ByteString create(FullGuid id, UserId recipient, DataPart text) {
+        var create = DraftCreateOperationProto.newBuilder().setId(id.toProto()).setText(text.toProto())
                 .setChangedAtMillis(System.currentTimeMillis());
         if (recipient != null)
             create.setRecipient(recipient.toProto());
@@ -30,14 +31,17 @@ final class DraftOperations {
     /**
      * If the text changed, it is the data part.
      *
+     * @param text      the new text, {@code null} if it did not change
      * @param recipient the new recipient, {@code null} to clear it. Ignored if it
      *                  did not change.
      */
-    static ByteString update(FullGuid id, boolean recipientChanged, UserId recipient) {
+    static ByteString update(FullGuid id, boolean recipientChanged, UserId recipient, DataPart text) {
         var update = DraftUpdateOperationProto.newBuilder().setId(id.toProto())
                 .setRecipientChanged(recipientChanged).setChangedAtMillis(System.currentTimeMillis());
         if (recipientChanged && recipient != null)
             update.setRecipient(recipient.toProto());
+        if (text != null)
+            update.setText(text.toProto());
         return UserSyncUnitOperationProto.newBuilder().setDraftUpdate(update).build().toByteString();
     }
 

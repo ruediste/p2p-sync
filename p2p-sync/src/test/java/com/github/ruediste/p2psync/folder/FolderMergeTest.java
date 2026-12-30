@@ -1,0 +1,556 @@
+package com.github.ruediste.p2psync.folder;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.Random;
+import java.util.Set;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.UserId;
+import com.github.ruediste.p2psync.node.Node;
+import com.github.ruediste.p2psync.node.TestNodes;
+import com.github.ruediste.p2psync.proto.Folder.FileMoveOperationProto;
+import com.github.ruediste.p2psync.proto.Folder.FolderOperationProto;
+import com.github.ruediste.p2psync.storage.DataStorage;
+import com.github.ruediste.p2psync.storage.DataStorage.Area;
+import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.sync.DataPart;
+import com.github.ruediste.p2psync.sync.TestSyncUnits;
+
+/**
+ * Tests changing a shared folder on several nodes of a user, and merging the
+ * operations. There is no network: they are transferred directly between the
+ * sync units.
+ */
+class FolderMergeTest {
+    @TempDir
+    Path tempDir;
+
+    private final List<Replica> replicas = new ArrayList<>();
+    private UserId alice;
+    private byte[] aliceKeyPair;
+    private FullGuid folder;
+
+    /** A node of alice. */
+    private final class Replica {
+        final String path;
+        Node node = new Node();
+        SharedFolderSyncUnit.OperationMerger merger;
+
+        Replica(String name) {
+            path = tempDir.resolve(name + ".db").toString();
+            node.start(path);
+            if (replicas.isEmpty()) {
+                alice = node.createUser("Alice");
+                aliceKeyPair = node.exportUserKeyPair(alice);
+                folder = TestFolders.create(node, alice, "folder");
+            } else {
+                var source = replicas.getFirst();
+                TestNodes.importAndJoin(node, aliceKeyPair, source.node);
+                join(source);
+            }
+            replicas.add(this);
+        }
+
+        private void join(Replica source) {
+            node.modify(() -> node.joinFolder(folder));
+            source.node.modify(() -> source.unit().addNode(unit().authorId, "node", alice));
+            assertTrue(node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), unit())));
+            sync(source);
+            node.modify(() -> unit().completeJoining());
+        }
+
+        SharedFolderSyncUnit unit() {
+            return (SharedFolderSyncUnit) node.findAnyUnit(folder);
+        }
+
+        void restart() {
+            node.close();
+            merger = null;
+            node = new Node();
+            node.start(path);
+        }
+
+        void retrieve(Replica source, int limit) {
+            node.modify(() -> source.node.read(() -> TestSyncUnits.transfer(source.unit(), unit(), limit)));
+        }
+
+        void merge() {
+            merger = null;
+            node.modify(() -> TestSyncUnits.merge(unit()));
+        }
+
+        void mergeNext(int maxOperations) {
+            if (merger == null)
+                merger = unit().startMerge();
+            if (!node.modify(() -> merger.next(maxOperations)))
+                merger = null;
+        }
+
+        void sync(Replica source) {
+            retrieve(source, Integer.MAX_VALUE);
+            merge();
+        }
+
+        FullGuid directory(FullGuid parent, String name) {
+            return node.modify(() -> unit().files.createDirectory(alice, parent, name));
+        }
+
+        FullGuid file(FullGuid parent, String name, String content) {
+            return node.modify(() -> TestFolders.createFile(unit(), alice, parent, name, content.getBytes()));
+        }
+
+        void write(FullGuid file, Long truncateTo, long offset, String data) {
+            node.modify(() -> TestFolders.write(unit(), alice, file, truncateTo,
+                    List.of(new FileRange(offset, data.length())), data.getBytes()));
+        }
+
+        void move(FullGuid id, FullGuid parent, String name) {
+            node.modify(() -> unit().files.move(alice, id, parent, name));
+        }
+
+        void delete(FullGuid id) {
+            node.modify(() -> unit().files.delete(alice, id));
+        }
+
+        FolderEntry get(FullGuid id) {
+            return node.read(() -> unit().files.get(id));
+        }
+
+        String content(FullGuid file) {
+            return node.read(() -> new String(unit().files.read(file, 0, 1000)));
+        }
+
+        List<String> names(FullGuid directory) {
+            return node.read(() -> unit().files.list(directory, -1, 1000).stream().map(FolderEntry::name).toList());
+        }
+
+        String state() {
+            return node.read(() -> TestFolders.describe(unit()));
+        }
+    }
+
+    @AfterEach
+    void checkStorage() {
+        for (Replica replica : replicas) {
+            assertNull(replica.node.blockedBy());
+            replica.node.close();
+            var storage = new DataStorage();
+            TestNodes.registerRoots(storage);
+            var report = StorageCheck.check(storage, replica.path);
+            assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
+        }
+    }
+
+    /** Exchanges all operations, in both directions. All must have the same state. */
+    private void syncAll() {
+        for (Replica target : replicas) {
+            for (Replica source : replicas)
+                target.sync(source);
+        }
+        for (Replica target : replicas) {
+            for (Replica source : replicas)
+                target.sync(source);
+        }
+        for (Replica replica : replicas)
+            assertEquals(replicas.getFirst().state(), replica.state());
+    }
+
+    private static <T> T pick(Random random, List<T> list) {
+        return list.get(random.nextInt(list.size()));
+    }
+
+    /** Performs a random change as a user would do, which can be impossible. */
+    private void change(Replica replica, Random random, List<FullGuid> ids) {
+        var unit = replica.unit();
+        var existing = replica.node.read(() -> ids.stream().map(unit.files::get).filter(Objects::nonNull).toList());
+        var directories = new ArrayList<FullGuid>(
+                existing.stream().filter(FolderEntry::directory).map(FolderEntry::id).toList());
+        directories.add(FolderStore.ROOT);
+        var files = existing.stream().filter(entry -> !entry.directory()).toList();
+        String name = "name" + random.nextInt(8) + (random.nextBoolean() ? ".txt" : "");
+        byte[] data = new byte[random.nextInt(8) == 0 ? random.nextInt(3_000_000) : random.nextInt(8000)];
+        random.nextBytes(data);
+        switch (random.nextInt(10)) {
+            case 0 -> ids.add(replica.directory(pick(random, directories), name));
+            case 1, 2 -> ids.add(replica.node
+                    .modify(() -> TestFolders.createFile(unit, alice, pick(random, directories), name, data)));
+            case 3, 4, 5 -> {
+                if (files.isEmpty())
+                    return;
+                var file = pick(random, files);
+                var ranges = new ArrayList<FileRange>();
+                for (int position = 0; position < data.length;) {
+                    int length = 1 + random.nextInt(data.length - position);
+                    ranges.add(new FileRange(random.nextInt((int) file.size() + 10_000), length));
+                    position += length;
+                }
+                Long truncate = random.nextBoolean() ? null : random.nextLong(file.size() + 10_000);
+                replica.node.modify(() -> TestFolders.write(unit, alice, file.id(), truncate, ranges, data));
+            }
+            case 6, 7 -> {
+                if (!existing.isEmpty())
+                    try {
+                        replica.move(pick(random, existing).id(), pick(random, directories), name);
+                    } catch (IllegalArgumentException e) {
+                        // into itself
+                    }
+            }
+            case 8 -> {
+                if (existing.size() > 5)
+                    replica.delete(pick(random, existing).id());
+            }
+            default -> {
+                if (random.nextInt(3) > 0 && !existing.isEmpty())
+                    replica.node.modify(() -> unit.files.modify(alice, pick(random, existing).id(),
+                            random.nextBoolean() ? null : random.nextLong(1000),
+                            random.nextBoolean() ? null : random.nextBoolean()));
+                else if (replica.node.read(unit::needsAcknowledgment))
+                    replica.node.modify(() -> unit.acknowledge(1));
+            }
+        }
+    }
+
+    /**
+     * Three nodes make random changes, exchange some of the operations, merge them
+     * partially, remove old ones, and restart. In the end, all have to show the same
+     * files. The same applies to further nodes, which join using the snapshot of
+     * each of them, and to one of them after a restart.
+     */
+    @Tag("integration")
+    @ParameterizedTest
+    @ValueSource(longs = { 1, 2, 3 })
+    void randomConcurrentChangesConverge(long seed) {
+        var random = new Random(seed);
+        for (String name : List.of("a", "b", "c"))
+            new Replica(name);
+        syncAll();
+        var ids = new ArrayList<FullGuid>();
+        for (int i = 0; i < 500; i++) {
+            Replica replica = pick(random, replicas);
+            switch (random.nextInt(20)) {
+                case 0, 1 -> replica.retrieve(pick(random, replicas), 1 + random.nextInt(60));
+                case 2 -> replica.mergeNext(1 + random.nextInt(50));
+                case 3 -> replica.merge();
+                case 4 -> replica.node.modify(() -> replica.unit().truncate(1 + random.nextInt(50)));
+                case 5 -> {
+                    if (random.nextInt(4) == 0)
+                        replica.restart();
+                }
+                default -> change(replica, random, ids);
+            }
+        }
+        syncAll();
+        String expected = replicas.getFirst().state();
+        assertTrue(expected.lines().count() > 10, expected);
+        for (Replica source : List.copyOf(replicas)) {
+            var joined = new Replica("joined" + replicas.size());
+            assertEquals(expected, joined.state());
+            joined.restart();
+            assertEquals(expected, joined.state());
+            source.sync(joined);
+        }
+    }
+
+    /**
+     * Two nodes create entries with the same name. Both are kept, the later one has
+     * a number. It gets its own name back once the other one is renamed.
+     */
+    @Test
+    void sameName() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        var first = a.file(FolderStore.ROOT, "file.txt", "a");
+        b.directory(FolderStore.ROOT, "other");
+        var second = b.file(FolderStore.ROOT, "file.txt", "b");
+        syncAll();
+        assertEquals(Set.of("file.txt", "file (2).txt", "other"), Set.copyOf(a.names(FolderStore.ROOT)));
+        assertEquals("file.txt", a.get(first).name());
+        assertEquals("file (2).txt", a.get(second).name());
+        assertEquals(second, a.node.read(() -> a.unit().files.lookup(FolderStore.ROOT, "file (2).txt")).id());
+        a.move(first, FolderStore.ROOT, "renamed");
+        syncAll();
+        assertEquals("file.txt", b.get(second).name());
+    }
+
+    /**
+     * Two nodes move two directories into each other. Only the first move has an
+     * effect, so there is no cycle.
+     */
+    @Test
+    void cycles() {
+        var a = new Replica("a");
+        var x = a.directory(FolderStore.ROOT, "x");
+        var y = a.directory(FolderStore.ROOT, "y");
+        var b = new Replica("b");
+        a.move(x, y, "x");
+        b.move(y, x, "y");
+        syncAll();
+        assertEquals(1, a.names(FolderStore.ROOT).size());
+        boolean firstWins = a.get(x).parent().equals(y);
+        assertEquals(FolderStore.ROOT, a.get(firstWins ? y : x).parent());
+        assertEquals(firstWins ? y : x, a.get(firstWins ? x : y).parent());
+        assertThrows(IllegalArgumentException.class, () -> a.move(firstWins ? y : x, firstWins ? x : y, "z"));
+    }
+
+    /**
+     * A node deletes a directory. Another one concurrently changes a file in it,
+     * adds one, and moves one out of it and another one into it. Whatever is in the
+     * directory when it is deleted is lost, and entries cannot be moved into a
+     * deleted directory.
+     */
+    @Test
+    void deletions() {
+        var a = new Replica("a");
+        var directory = a.directory(FolderStore.ROOT, "directory");
+        var changed = a.file(directory, "changed", "1");
+        var outside = a.file(FolderStore.ROOT, "outside", "2");
+        var b = new Replica("b");
+        a.delete(directory);
+        // later than the deletion
+        for (int i = 0; i < 5; i++)
+            b.file(FolderStore.ROOT, "other" + i, "");
+        b.write(changed, null, 0, "changed");
+        var added = b.file(directory, "added", "3");
+        b.move(outside, directory, "outside");
+        syncAll();
+        for (var id : List.of(directory, changed, added))
+            assertNull(a.get(id));
+        assertEquals("outside", a.get(outside).name());
+        assertEquals("2", a.content(outside));
+        assertThrows(NoSuchElementException.class, () -> b.delete(changed));
+        assertThrows(NoSuchElementException.class, () -> b.directory(directory, "x"));
+    }
+
+    /**
+     * Two nodes write to the same file. Different ranges are both kept. A later
+     * write of the whole file replaces the earlier one. The ranges of a single
+     * operation are applied in order.
+     */
+    @Test
+    void concurrentWrites() {
+        var a = new Replica("a");
+        var file = a.file(FolderStore.ROOT, "file", "0123456789");
+        var b = new Replica("b");
+        a.write(file, null, 1, "AA");
+        b.write(file, null, 7, "BB");
+        syncAll();
+        assertEquals("0AA3456BB9", a.content(file));
+
+        a.write(file, 0L, 0, "earlier version");
+        b.directory(FolderStore.ROOT, "so the clock is higher");
+        b.write(file, 0L, 0, "later");
+        syncAll();
+        assertEquals("later", a.content(file));
+
+        a.node.modify(() -> TestFolders.write(a.unit(), alice, file, null,
+                List.of(new FileRange(0, 4), new FileRange(2, 3)), "abcdefg".getBytes()));
+        syncAll();
+        assertEquals("abefg", b.content(file));
+    }
+
+    /** The size of all blocks with data. Restarts the node. */
+    private long dataSize(Replica replica) {
+        replica.node.close();
+        var storage = new DataStorage();
+        TestNodes.registerRoots(storage);
+        var report = StorageCheck.check(storage, replica.path);
+        assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
+        replica.restart();
+        return report.stats.get(Area.DATA).allocatedBlocks() * storage.blockSize(Area.DATA);
+    }
+
+    /**
+     * Creates and overwrites a large file, and transfers it to another node. The
+     * number of blocks in use shows that the content is stored only once, although
+     * it is part of the operation, the state and the collected data.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void contentIsStoredOnce() {
+        int size = 30_000_000;
+        byte[] content = new byte[size];
+        new Random(1).nextBytes(content);
+        var a = new Replica("a");
+        var file = a.node.modify(
+                () -> TestFolders.createFile(a.unit(), alice, FolderStore.ROOT, "large", content));
+        assertEquals(1, dataSize(a) / (double) size, 0.1);
+        var b = new Replica("b");
+        assertArrayEquals(content, b.node.read(() -> b.unit().files.read(file, 0, size)));
+        assertEquals(1, dataSize(b) / (double) size, 0.1);
+        a.node.modify(() -> TestFolders.write(a.unit(), alice, file, 0L, List.of(new FileRange(0, size)), content));
+        // the previous content is still part of an operation
+        assertEquals(2, dataSize(a) / (double) size, 0.1);
+        syncAll();
+    }
+
+    /**
+     * Applies operations which other nodes could have authored, but which are not
+     * possible or malformed. They have no effect, and the node keeps working. Those
+     * whose data does not match are already refused when receiving them.
+     */
+    @Test
+    void invalidOperationsAreIgnored() {
+        var a = new Replica("a");
+        var directory = a.directory(FolderStore.ROOT, "directory");
+        var file = a.file(directory, "file", "content");
+        String before = a.state();
+        var missing = new FullGuid(directory.authorId(), 999);
+        var data = DataPart.of(new byte[10]);
+        var malformed = FolderOperationProto.newBuilder().setMove(FileMoveOperationProto.newBuilder().setName("x"))
+                .build();
+        a.node.modify(() -> {
+            long counter = 1000;
+            for (var operation : List.of(
+                    FolderOperationProto.getDefaultInstance(), malformed,
+                    FolderOperations.create(missing, file, "x", false, false, 1, null, null),
+                    FolderOperations.create(missing, missing, "x", false, false, 1, null, null),
+                    FolderOperations.create(missing, FolderStore.ROOT, "a/b", false, false, 1, null, null),
+                    FolderOperations.create(file, FolderStore.ROOT, "x", false, false, 1, null, null),
+                    FolderOperations.create(FolderStore.ROOT, FolderStore.ROOT, "x", true, false, 1, null, null),
+                    FolderOperations.write(directory, 5L, List.of(), null, 1),
+                    FolderOperations.write(missing, 5L, List.of(), null, 1),
+                    FolderOperations.modify(missing, 1L, true),
+                    FolderOperations.move(file, directory, "..", 1),
+                    FolderOperations.move(directory, directory, "x", 1),
+                    FolderOperations.delete(FolderStore.ROOT, 1),
+                    FolderOperations.delete(missing, 1)))
+                TestSyncUnits.apply(a.unit(), new TimestampP2P(counter++, missing.authorId()), operation);
+        });
+        assertEquals(before, a.state());
+
+        for (var operation : List.of(
+                FolderOperations.create(missing, FolderStore.ROOT, "x", true, false, 1, null, data),
+                FolderOperations.write(file, null, List.of(new FileRange(0, 10)), null, 1),
+                FolderOperations.write(file, null, List.of(), data, 1),
+                FolderOperations.write(file, null, List.of(new FileRange(0, 9)), data, 1),
+                FolderOperations.write(file, null, List.of(new FileRange(-1, 10)), data, 1),
+                FolderOperations.write(file, null, List.of(new FileRange(0, 11), new FileRange(0, -1)), data, 1),
+                FolderOperations.write(file, null, List.of(new FileRange(Long.MAX_VALUE, 10)), data, 1),
+                FolderOperations.write(file, -1L, List.of(), null, 1)))
+            assertThrows(IllegalArgumentException.class, () -> FolderOperations.dataParts(operation));
+    }
+
+    /**
+     * Three users use each of the nodes. They change their roles, two of them are
+     * removed and return, and create directories, whenever this is possible according to the
+     * state of the node. The operations are only exchanged partially, so many of
+     * them turn out to be without the necessary role after merging. Verifies that
+     * the files, members and users of the nodes are the same on all nodes in the
+     * end, that a manager is left, and that a further node joining gets them too.
+     */
+    @Tag("integration")
+    @ParameterizedTest
+    @ValueSource(longs = { 1, 2, 3 })
+    void randomMemberChangesConverge(long seed) {
+        var random = new Random(seed);
+        for (String name : List.of("a", "b", "c"))
+            new Replica(name);
+        syncAll();
+        var first = replicas.getFirst().node;
+        var users = new ArrayList<UserId>(List.of(alice));
+        for (String name : List.of("Bob", "Carol")) {
+            var user = first.createUser(name);
+            users.add(user);
+            for (Replica replica : replicas) {
+                if (replica.node != first)
+                    TestNodes.importAndJoin(replica.node, first.exportUserKeyPair(user), first);
+                replica.node.modify(() -> replica.node.userSyncUnit(user).folders.set(folder, "folder"));
+            }
+        }
+        int refused = 0;
+        for (int i = 0; i < 600; i++) {
+            Replica replica = pick(random, replicas);
+            var unit = replica.unit();
+            UserId user = pick(random, users);
+            UserId member = pick(random, users);
+            String name = "name" + i;
+            try {
+                switch (random.nextInt(12)) {
+                    case 0, 1 -> replica.retrieve(pick(random, replicas), 1 + random.nextInt(20));
+                    case 2 -> replica.merge();
+                    case 3 -> replica.node.modify(() -> unit.truncate(1 + random.nextInt(20)));
+                    case 4, 5, 6 -> replica.node.modify(
+                            () -> unit.setMember(user, member, pick(random, List.of(FolderRole.values()))));
+                    case 7 -> {
+                        // otherwise, nodes could be left without users. These are not synchronized
+                        // anymore, which is not checked when transferring the operations directly
+                        if (!member.equals(alice))
+                            replica.node.modify(() -> unit.removeMember(user, member));
+                    }
+                    case 8 -> replica.node.modify(() -> {
+                        if (unit.members.role(user) != null && !unit.nodeUsers(unit.authorId).contains(user))
+                            unit.addNodeUser(user);
+                    });
+                    case 9 -> replica.node.modify(() -> {
+                        if (unit.needsAcknowledgment())
+                            unit.acknowledge(1);
+                    });
+                    default -> replica.node.modify(
+                            () -> unit.files.createDirectory(user, FolderStore.ROOT, name));
+                }
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                refused++; // not allowed for the user
+            }
+        }
+        syncAll();
+        assertTrue(refused > 0 && refused < 400, "refused: " + refused);
+        String expected = replicas.getFirst().state();
+        assertTrue(expected.contains(FolderRole.MANAGER.toString()), expected);
+        for (Replica replica : replicas) {
+            for (Replica other : replicas)
+                assertEquals(replicas.getFirst().unit().nodeUsers(other.unit().authorId),
+                        replica.unit().nodeUsers(other.unit().authorId));
+        }
+        assertEquals(expected, new Replica("joined").state());
+    }
+
+    /**
+     * A user who is not a member of the folder changes it, on the same node. The
+     * node refuses it. If such an operation is received from another node, it has no
+     * effect.
+     */
+    @Test
+    void onlyMembersCanWrite() {
+        var a = new Replica("a");
+        var bob = a.node.createUser("Bob");
+        assertThrows(IllegalStateException.class,
+                () -> a.node.modify(() -> a.unit().files.createDirectory(bob, FolderStore.ROOT, "x")));
+        a.node.modify(() -> a.unit().record(FolderOperations.create(a.unit().nextGuid(), FolderStore.ROOT, "x", true,
+                false, 1, null, null), bob, null));
+        assertEquals(List.of(), a.names(FolderStore.ROOT));
+        var b = new Replica("b");
+        assertEquals(a.state(), b.state());
+        assertEquals(FolderRole.MANAGER, b.unit().members.role(alice));
+    }
+
+    /**
+     * Collects data for a change, and restarts the node before the change was
+     * recorded. The data is removed.
+     */
+    @Test
+    void pendingDataIsDiscarded() {
+        var a = new Replica("a");
+        long key = a.node.modify(() -> TestFolders.pending(a.unit(), new byte[1000]));
+        assertEquals(1000, a.node.read(() -> a.unit().readPending(key, 0, 2000)).length);
+        a.restart();
+        assertThrows(NoSuchElementException.class, () -> a.node.read(() -> a.unit().readPending(key, 0, 2000)));
+    }
+}
