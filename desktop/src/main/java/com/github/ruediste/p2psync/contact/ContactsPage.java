@@ -233,7 +233,7 @@ public final class ContactsPage extends Page {
         return card;
     }
 
-    private void showCodes() {
+    public void showCodes() {
         selected = null;
         shownDetail = Detail.CODES;
         list.clearSelection();

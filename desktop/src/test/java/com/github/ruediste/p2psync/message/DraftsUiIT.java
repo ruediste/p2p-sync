@@ -26,6 +26,7 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
+import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.DesktopApp;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
@@ -56,12 +57,12 @@ public class DraftsUiIT {
 
     @AfterEach
     void tearDown() throws Exception {
-        System.clearProperty(MessagesPage.SAVE_INTERVAL_PROPERTY);
+        System.clearProperty(DraftForm.SAVE_INTERVAL_PROPERTY);
         if (app != null)
             stop();
     }
 
-    /** Starts the application and shows the drafts. */
+    /** Starts the application and shows the messages. */
     private void start() throws Exception {
         start(new Device());
     }
@@ -80,7 +81,18 @@ public class DraftsUiIT {
             Thread.sleep(10);
         }
         ui.click("nav-messages");
-        ui.click("messages-drafts");
+    }
+
+    /** Opens the conversation with a person. */
+    private void write(String person) {
+        ui.click("newMessage");
+        ui.select("recipients", person);
+    }
+
+    private void addBob() {
+        device.modify(() -> device.profileSyncUnit(alice()).contacts.create(ContactProto.newBuilder()
+                .setFirstName("Bob").setProfileId(ProfileId.fromPublicKey(PrivKey.generate(KeyType.ED25519)
+                        .publicKey()).toProto()).build()));
     }
 
     /** Quits the application like the user does. */
@@ -93,37 +105,38 @@ public class DraftsUiIT {
     }
 
     /**
-     * Writes drafts, and leaves the form by showing another page, by writing
-     * another message and by quitting. Verifies that the drafts are available after
-     * a restart, except for those without content.
+     * Writes drafts, and leaves the form by showing another page, by selecting
+     * another conversation and by quitting. Verifies that the drafts are shown again
+     * after a restart, and that clearing the text deletes a draft.
      */
     @Test
     void draftsAreSavedWhenLeavingTheForm() throws Exception {
         start();
-        ui.click("newMessage");
+        addBob();
+        write("Myself");
         ui.type("composeText", "first");
-        ui.click("nav-overview");
+        ui.click("nav-contacts");
         ui.click("nav-messages");
-        ui.waitForText("messageList", "first");
+        ui.waitForText("conversations", "Draft: first");
 
-        ui.click("newMessage"); // only a recipient: not stored
-        ui.select("messageRecipient", "Myself");
-        ui.click("newMessage");
-        ProfileId bob = ProfileId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
-        ui.type("messageRecipient", bob.hex());
+        write("Bob"); // nothing is entered: not stored
+        write("Myself");
+        assertEquals(List.of("first"), ui.texts("composeText"));
+        assertEquals(1, ui.items("conversations").size());
+        write("Bob");
         ui.type("composeText", "second");
         stop();
 
         start();
-        assertEquals(2, ui.items("messageList").size());
-        ui.select("messageList", "second");
+        assertEquals(2, ui.items("conversations").size());
+        ui.select("conversations", "second");
         assertEquals(List.of("second"), ui.texts("composeText"));
-        assertEquals(List.of(bob.hex()), ui.texts("messageRecipient"));
+        assertEquals(List.of("Bob"), ui.texts("conversationHeading"));
 
         ui.type("composeText", " "); // a draft without content is deleted
-        ui.select("messageList", "first");
-        ui.waitForNoText("messageList", "second");
-        assertEquals(1, ui.items("messageList").size());
+        ui.select("conversations", "first");
+        ui.waitForNoText("conversations", "second");
+        assertEquals(1, ui.items("conversations").size());
         assertEquals(List.of("first"), ui.texts("composeText"));
     }
 
@@ -134,28 +147,28 @@ public class DraftsUiIT {
     @Test
     void draftIsSavedOnRequest() throws Exception {
         start();
-        ui.click("newMessage");
+        write("Myself");
         for (String text : List.of("saved", "changed")) {
             ui.type("composeText", text);
             ui.save();
-            ui.waitForText("messageList", text);
+            ui.waitForText("conversations", text);
             assertEquals(List.of(text), ui.texts("composeText"));
-            assertEquals(1, ui.items("messageList").size());
+            assertEquals(1, ui.items("conversations").size());
         }
     }
 
     /** Keeps the form open. Verifies that the draft is saved regularly. */
     @Test
     void draftIsSavedRegularly() throws Exception {
-        System.setProperty(MessagesPage.SAVE_INTERVAL_PROPERTY, "100");
+        System.setProperty(DraftForm.SAVE_INTERVAL_PROPERTY, "100");
         start();
-        ui.click("newMessage");
+        write("Myself");
         ui.type("composeText", "saved");
-        ui.waitForText("messageList", "saved");
+        ui.waitForText("conversations", "saved");
         ui.type("composeText", "changed");
-        ui.waitForText("messageList", "changed");
+        ui.waitForText("conversations", "changed");
         assertEquals(List.of("changed"), ui.texts("composeText"));
-        assertEquals(1, ui.items("messageList").size());
+        assertEquals(1, ui.items("conversations").size());
     }
 
     /**
@@ -166,7 +179,7 @@ public class DraftsUiIT {
     @Test
     void draftWithAttachmentsIsSent() throws Exception {
         start();
-        ui.click("newMessage");
+        write("Myself");
         ui.click("attachFiles");
         ui.chooseFile(Files.write(tempDir.resolve("a.txt"), new byte[10]),
                 Files.write(tempDir.resolve("b.txt"), new byte[3000]));
@@ -186,20 +199,19 @@ public class DraftsUiIT {
         ui.send("POST", "/ui/click", Map.of("name", "removeAttachment", "matchIndex", 0));
         ui.waitForNoText("attachment", "a.txt");
 
-        ui.select("messageRecipient", "Myself");
         ui.type("composeText", "with attachments");
         ui.click("sendMessage");
         ui.waitForText("status", "The message has been delivered");
-        ui.waitForText("messageList", "with attachments");
-        ui.select("messageList", "with attachments");
-        assertEquals(List.of("b.txt (2.9 KiB)", "Invitation to the folder \"join us\" as editor"),
-                ui.texts("attachment"));
-        ui.click("messages-drafts");
-        assertEquals(List.of(), ui.items("messageList"));
+        ui.waitForText("messageText", "with attachments");
+        assertEquals(List.of("b.txt (2.9 KiB)"), ui.texts("attachment"));
+        assertEquals(List.of("Invitation to the folder join us. Myself can view and change the files."),
+                ui.texts("invitation"));
+        assertEquals(List.of(""), ui.texts("composeText"));
+        assertEquals(List.of(), device.read(() -> TestMessages.drafts(device.profileSyncUnit(alice()).messages)));
     }
 
     /**
-     * Leaves the form while drafts cannot be saved, by showing another folder and
+     * Leaves the form while drafts cannot be saved, by selecting another conversation and
      * by selecting another profile. Verifies that the form stays open in the first
      * case, that the content is shown again once the profile is selected again in the
      * second case, and that it can be saved as soon as the problem is solved.
@@ -219,11 +231,11 @@ public class DraftsUiIT {
                 return super.modifySilently(modification);
             }
         });
-        ui.click("newMessage");
+        write("Myself");
         ui.type("composeText", "important");
         failing.set(true);
 
-        ui.click("messages-inbox");
+        ui.click("newMessage");
         ui.waitForDialog("Could not save the draft");
         ui.clickText("OK");
         assertEquals(List.of("important"), ui.texts("composeText"));
@@ -243,10 +255,9 @@ public class DraftsUiIT {
         assertEquals(List.of("important"), ui.texts("composeText"));
 
         failing.set(false);
-        ui.click("messages-inbox");
+        ui.click("newMessage");
         assertEquals(List.of(), ui.texts("composeText"));
-        ui.click("messages-drafts");
-        ui.waitForText("messageList", "important");
+        ui.waitForText("conversations", "important");
     }
 
     /**
@@ -257,22 +268,22 @@ public class DraftsUiIT {
     @Test
     void blockedDeviceIsReported() throws Exception {
         start();
-        ui.click("newMessage");
+        write("Myself");
         ui.type("composeText", "saved");
         ui.save();
         TestDevices.failCommits(device, () -> true);
         ui.type("composeText", "important");
-        ui.click("messages-inbox");
+        ui.click("newMessage");
         ui.waitForDialog("Simulated failure");
         ui.clickText("OK");
         ui.waitForText("deviceBlocked", "please restart p2p-sync");
         assertEquals(List.of("important"), ui.texts("composeText"));
-        for (String button : List.of("messages-inbox", "sendMessage", "nav-overview"))
+        for (String button : List.of("newMessage", "sendMessage", "nav-contacts"))
             assertEquals(false, ui.query(button).get(0).get("enabled"), button);
         stop();
 
         start();
-        ui.waitForText("messageList", "saved");
+        ui.waitForText("conversations", "saved");
     }
 
     /**
@@ -282,17 +293,16 @@ public class DraftsUiIT {
     @Test
     void draftIsDeletedAfterConfirmation() throws Exception {
         start();
-        ui.click("newMessage");
+        write("Myself");
         ui.type("composeText", "unwanted");
-        ui.click("messages-drafts");
-        ui.waitForText("messageList", "unwanted");
-        ui.select("messageList", "unwanted");
+        ui.save();
+        ui.waitForText("conversations", "unwanted");
         assertEquals("Delete draft", ui.click("deleteDraft").dialog().get("title"));
         ui.clickText("Cancel");
         assertEquals(List.of("unwanted"), ui.texts("composeText"));
         ui.click("deleteDraft");
         ui.clickText("OK");
-        assertEquals(List.of(), ui.items("messageList"));
+        assertEquals(List.of(), ui.items("conversations"));
         ui.waitForText("status", "Deleted the draft");
     }
 
@@ -308,8 +318,8 @@ public class DraftsUiIT {
     private FullGuid openDraft(String text) throws Exception {
         start();
         FullGuid id = device.drafts.create(alice(), alice(), text);
-        ui.waitForText("messageList", text);
-        ui.select("messageList", text);
+        ui.waitForText("conversations", text);
+        ui.select("conversations", text);
         assertEquals(List.of(text), ui.texts("composeText"));
         return id;
     }
@@ -333,8 +343,9 @@ public class DraftsUiIT {
         assertEquals(List.of("mine"), ui.texts("composeText"));
         ui.save();
         assertEquals("mine", device.drafts.text(alice(), id));
-        ui.click("messages-drafts");
         ui.click("newMessage");
+        ui.select("recipients", "Myself");
+        assertEquals(List.of("mine"), ui.texts("composeText"));
         assertEquals(List.of(), ui.texts("draftNotice"));
     }
 
@@ -342,7 +353,7 @@ public class DraftsUiIT {
      * Sends the draft in the form like another device would do, while there is an
      * unsaved change. Verifies that the entered text is kept in a new draft without
      * the attachment, which is not shown anymore. Then deletes this draft while
-     * nothing has been entered. Verifies that the form is closed. The user has to
+     * nothing has been entered. Verifies that the form is cleared. The user has to
      * be told both times.
      */
     @Test
@@ -363,7 +374,7 @@ public class DraftsUiIT {
 
         device.modify(() -> device.profileSyncUnit(alice()).messages.drafts.delete(drafts.get(0).id()));
         ui.waitForText("status", "The draft was deleted on another device");
-        assertEquals(List.of(), ui.texts("composeText"));
-        assertEquals(List.of(), ui.items("messageList"));
+        assertEquals(List.of(""), ui.texts("composeText"));
+        ui.waitForNoText("conversations", "Draft:");
     }
 }

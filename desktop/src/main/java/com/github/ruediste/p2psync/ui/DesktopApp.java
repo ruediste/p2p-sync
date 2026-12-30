@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
@@ -43,7 +44,6 @@ import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.contact.ContactsPage;
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.device.OverviewPage;
 import com.github.ruediste.p2psync.folder.SharedFolderMountAppCtrl;
 import com.github.ruediste.p2psync.folder.SharedFoldersPage;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -123,12 +123,17 @@ public final class DesktopApp implements AutoCloseable {
     private JPanel buildContent() {
         actions = new ProfileActions(device, this::frame, this::status, this::profilesChanged);
         addPage(new SetupPage(actions));
-        addPage(new OverviewPage(actions, () -> showPage(ProfilesPage.NAME)));
-        var messages = new MessagesPage(actions, this::unreadChanged);
+        // the pages open each other
+        var messagesPage = new AtomicReference<MessagesPage>();
         var contacts = new ContactsPage(actions, profileId -> {
             showPage(MessagesPage.NAME);
-            messages.compose(profileId);
+            messagesPage.get().open(profileId);
         });
+        var messages = new MessagesPage(actions, this::unreadChanged, () -> {
+            showPage(ContactsPage.NAME);
+            contacts.showCodes();
+        }, () -> showPage(ProfilesPage.NAME));
+        messagesPage.set(messages);
         addPage(contacts);
         addPage(messages);
         var folders = new SharedFoldersPage(actions, folderMount);
@@ -225,7 +230,7 @@ public final class DesktopApp implements AutoCloseable {
         if (!hasProfiles)
             showPage(SetupPage.NAME);
         else if (currentPage == null || currentPage.equals(SetupPage.NAME))
-            showPage(currentPage == null ? OverviewPage.NAME : ProfilesPage.NAME);
+            showPage(MessagesPage.NAME);
     }
 
     /**
@@ -269,11 +274,9 @@ public final class DesktopApp implements AutoCloseable {
         nav.setBackground(Theme.SIDEBAR);
         nav.setLayout(new BoxLayout(nav, BoxLayout.Y_AXIS));
         nav.setBorder(new EmptyBorder(14, 10, 0, 10));
-        nav.add(navButton(OverviewPage.NAME, "Overview"));
+        nav.add(navButton(MessagesPage.NAME, "Messages"));
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(ContactsPage.NAME, "Contacts"));
-        nav.add(Box.createVerticalStrut(2));
-        nav.add(navButton(MessagesPage.NAME, "Messages"));
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(SharedFoldersPage.NAME, "Folders"));
         nav.add(Box.createVerticalStrut(2));

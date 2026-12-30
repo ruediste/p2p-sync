@@ -64,9 +64,10 @@ Many components have a name for convenient selectors, for example:
 | ------------------------------------------------ | ----------------------------------- |
 | `nav-messages`, `nav-contacts`, ...              | navigation buttons                  |
 | `status`                                         | status bar label                    |
-| `messages-inbox`, `messages-drafts`, ...         | folder buttons on the messages page |
-| `messageList`                                    | list of messages or drafts          |
-| `composeText`, `messageRecipient`, `sendMessage` | form for writing a message          |
+| `conversations`                                  | list of the conversations           |
+| `newMessage`, `recipients`                       | choosing a person for a new message |
+| `messageText`, `messageStatus`                   | each message of the conversation    |
+| `composeText`, `sendMessage`                     | form for writing a message          |
 
 `GET /state` is a compact summary: title and size of the application window, the
 text of the status bar, and the open dialogs.
@@ -260,7 +261,7 @@ seconds. The interval can be changed using the system property
 # Write a message to oneself
 curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"nav-messages"}}'
 curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"newMessage"}}'
-curl -s -X POST http://127.0.0.1:9222/ui/select -d '{"selector":{"name":"messageRecipient"},"value":"Myself"}'
+curl -s -X POST http://127.0.0.1:9222/ui/select -d '{"selector":{"name":"recipients"},"value":"Myself"}'
 curl -s -X POST http://127.0.0.1:9222/ui/type -d '{"selector":{"name":"composeText"},"value":"hello"}'
 curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"sendMessage"}}'
 

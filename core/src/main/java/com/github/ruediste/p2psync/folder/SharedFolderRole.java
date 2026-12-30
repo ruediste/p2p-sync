@@ -1,7 +1,5 @@
 package com.github.ruediste.p2psync.folder;
 
-import java.util.Locale;
-
 import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderRoleProto;
 
 /** What a member of a folder can do. Each role includes the previous ones. */
@@ -32,9 +30,22 @@ public enum SharedFolderRole {
         throw new IllegalArgumentException("Unknown role " + proto);
     }
 
-    /** The name shown to the user. */
+    /** For the user, in a list of members. */
     public String label() {
-        return name().toLowerCase(Locale.ROOT);
+        return switch (this) {
+            case VIEWER -> "can view";
+            case EDITOR -> "can change";
+            case MANAGER -> "can change and invite";
+        };
+    }
+
+    /** Continues a sentence starting with a person. */
+    public String description() {
+        return switch (this) {
+            case VIEWER -> "can view the files";
+            case EDITOR -> "can view and change the files";
+            case MANAGER -> "can view and change the files, and invite others";
+        };
     }
 
     public boolean canWrite() {

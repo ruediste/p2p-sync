@@ -236,10 +236,9 @@ public class SharedFoldersUiIT {
     }
 
     /**
-     * Another profile invites the one of the window. Verifies that the message shows
-     * the invitation, and that the folder is available after accepting it. The
-     * files
-     * cannot be changed as a viewer.
+     * Another profile invites the one of the window. Verifies that the conversation
+     * shows the invitation, that it can be postponed, and that the folder is available
+     * after joining it. The files cannot be changed as a viewer.
      */
     @Test
     void invitationIsAccepted() throws Exception {
@@ -249,11 +248,13 @@ public class SharedFoldersUiIT {
             other.modify(() -> other.findFolder(folder).files.createDirectory(bob, SharedFolderStore.ROOT, "Photos"));
             other.folders.invite(bob, folder, alice, SharedFolderRole.VIEWER, "Have a look");
             ui.click("nav-messages");
-            ui.waitForText("messageList", "Have a look");
-            ui.select("messageList", "Have a look");
-            ui.waitForText("attachment", "Invitation to the folder \"Holidays\" as viewer");
-            ui.click("acceptInvite");
-            ui.waitForText("acceptInvite", "Accepted");
+            ui.waitForText("conversations", "Have a look");
+            ui.select("conversations", "Have a look");
+            ui.waitForText("invitation", "Bob invites you to the folder Holidays. You can view the files.");
+            ui.click("notNow");
+            assertEquals(List.of(), ui.query("notNow"));
+            ui.click("joinFolder");
+            ui.waitForText("joinFolder", "Joined");
             ui.click("nav-folders");
             ui.waitForText("folderHeading-0", "Holidays");
             waitFor(() -> device.folders.list(alice).getFirst().state() == SharedFolderInfo.State.AVAILABLE);
@@ -275,7 +276,7 @@ public class SharedFoldersUiIT {
             var folder = TestSharedFolders.create(other, bob, "Holidays");
             other.folders.invite(bob, folder, alice, SharedFolderRole.EDITOR, "First");
             ui.click("nav-messages");
-            ui.waitForText("messageList", "First");
+            ui.waitForText("conversations", "First");
             device.folders.accept(alice, invite(device, alice));
             waitFor(() -> device.folders.list(alice).getFirst().state() == SharedFolderInfo.State.AVAILABLE);
             other.stopNetwork();
@@ -290,8 +291,8 @@ public class SharedFoldersUiIT {
                     && device.folders.needsReplacementConfirmation(folder));
 
             ui.click("nav-messages");
-            ui.select("messageList", "First");
-            ui.click("acceptInvite");
+            ui.select("conversations", "First");
+            ui.click("joinFolder");
             ui.waitForDialog("Replace the copy of");
             ui.clickText("Cancel");
             assertTrue(device.folders.needsReplacementConfirmation(folder));

@@ -12,12 +12,14 @@ sender. Each device hosting the sender looks for devices hosting the recipient a
 the message over. The recipient's device returns a receipt signed by the recipient, and
 the message moves from the outbox to the sent messages.
 
-- Messages from any sender are accepted. The contact list only resolves profile ids
-  to names.
+- The user sees one conversation per person, see [Conversations](#conversations). Outbox, sent
+  messages and inbox are only used internally.
+- Messages from any sender are accepted. The name of the sender is part of the message, and is
+  marked with "not in contacts" unless the user has added the sender to the contacts, see
+  [Names](contacts.md#names).
 - A message to a profile of the same device is delivered immediately, without network. If this
   fails, the message remains in the outbox and is tried again while the network is running.
-- A message to oneself is put into the sent messages and the inbox by a single
-  operation. It is marked as read already.
+- A message to oneself is put into the sent messages right away, and not into the inbox.
 
 ## Message Structure
 
@@ -36,6 +38,7 @@ the transfer:
 | Field                         | Present in | Signed |
 | ----------------------------- | ---------- | ------ |
 | message id, sender, recipient | everywhere | yes    |
+| name of the sender            | everywhere | yes    |
 | send time                     | everywhere | yes    |
 | attachment list               | everywhere | yes    |
 | length and hash of the text   | everywhere | yes    |
@@ -135,13 +138,31 @@ The number of messages is not limited, so the maps are only read in pages, start
 position (time, message id) of the last message of the previous page. Listing messages
 only reads the message objects and the beginning of the texts, not the file attachments.
 
+### Conversations
+
+The conversation with a person contains the messages of all three maps which have been
+exchanged with this person, and the draft for this person. It is identified by the
+`ProfileId`. Three trees list them, without copying anything:
+
+| Tree                   | Key                                               | Value                                                                                                      |
+| ---------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `conversationMessages` | person, time, box (inbox or outgoing), message id | empty                                                                                                      |
+| `conversations`        | person                                            | time of the latest message or draft, number of unread messages, name sent with the last message received   |
+| `conversationTimes`    | time of the latest message or draft, person       | empty; used to read the conversations in pages, latest first                                               |
+
+The time is the one of the maps: the send time of the own messages, and the receive time of
+the others. The clock of a sender thus has no influence on the order.
+
+A conversation exists as long as there is a message or a draft. Its entries only depend on
+the other trees and maps, so they are the same on all devices of the profile.
+
 ### Drafts and Their Attachments
 
 | Map or tree        | Key                               | Part 0 or value                                                                         | Part 1                                       |
 | ------------------ | --------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------- |
 | `drafts`           | draft id                          | `DraftProto`: recipient, time of the last change, list of attachment ids                | text                                         |
 | `draftAttachments` | attachment id                     | `DraftAttachmentProto`: draft id, description of the attachment, which operation removed it | the file; missing for structured attachments |
-| `draftTimes`       | time of the last change, draft id | empty; used to read the drafts in pages, latest first                                   |                                              |
+| `draftsByRecipient` | recipient, time of the last change, draft id | empty; used to find the draft of a conversation                                   |                                              |
 | `deletedDrafts`    | draft id                          | the operation which deleted the draft, see [Removing files](#drafts)                    |                                              |
 | `draftRemovals`    | operation, id                     | empty; the deleted drafts and removed files by the operation which removed them         |                                              |
 
@@ -223,8 +244,12 @@ space of its content as long as the operation exists.
 
 Messages are written as drafts, and each message is sent from a draft. Drafts are part of
 the replicated state, so they are available on all devices of the profile. They are never sent
-to other profiles. A draft consists of an optional recipient, the text and the attachments.
+to other profiles. A draft consists of the recipient, which cannot be changed, the text and the attachments.
 Each attachment has its own id. Its content never changes.
+
+A conversation shows a single draft. If several devices create one for the same person at the
+same time, the one changed last is shown. The others follow once it has been sent or deleted, so
+nothing is lost.
 
 A file is copied when it is attached. The original can be changed or deleted afterwards.
 
@@ -235,14 +260,11 @@ not referenced, as its text and attachments can be changed concurrently.
 
 **Conflicts.**
 
-- The later change of the recipient or the text wins, each on its own. The other text is
-  lost.
+- The later change of the text wins. The other text is lost.
 - Attachments added concurrently are all kept.
 - Changes to a draft which has been sent or deleted are ignored.
 - If a draft is sent by several devices, only the first `MESSAGE_SEND` takes effect. The
-  recipient keeps only the message which arrives first, as they have the same id. If the
-  recipients differ, both of them receive the message, but only one is among the sent
-  messages.
+  recipient keeps only the message which arrives first, as they have the same id.
 - If a draft is sent on one device while it is deleted or a file is removed on another one,
   the message is sent, including the file.
 
@@ -273,7 +295,7 @@ application therefore only saves a draft when leaving the form, before sending, 
 
 | Operation           | Effect                                                                                         |
 | ------------------- | ---------------------------------------------------------------------------------------------- |
-| `MESSAGE_SEND`      | Removes the draft and adds the message to the outbox; if to oneself, to the sent and inbox     |
+| `MESSAGE_SEND`      | Removes the draft and adds the message to the outbox; if to oneself, to the sent messages      |
 | `MESSAGE_DELIVERED` | Moves the message from the outbox to the sent messages, together with the receipt              |
 | `MESSAGE_RECEIVE`   | Adds the message to the inbox as unread, using the receive time of the operation               |
 | `MESSAGE_MARK_READ` | Marks a message of the inbox as read                                                           |
@@ -281,8 +303,8 @@ application therefore only saves a draft when leaving the form, before sending, 
 
 | Operation                 | Effect                                                 |
 | ------------------------- | ------------------------------------------------------ |
-| `DRAFT_CREATE`            | Creates a draft with a text and optionally a recipient |
-| `DRAFT_UPDATE`            | Changes the recipient, the text or both                |
+| `DRAFT_CREATE`            | Creates a draft with a recipient and a text            |
+| `DRAFT_UPDATE`            | Changes the text                                       |
 | `DRAFT_ADD_ATTACHMENT`    | Adds a file or a structured attachment                 |
 | `DRAFT_REMOVE_ATTACHMENT` | Removes an attachment                                  |
 | `DRAFT_DELETE`            | Deletes a draft together with its attachments          |
@@ -295,7 +317,7 @@ files are data parts, or the operation refers to content stored by an earlier on
 | Operation                 | Operation object (part 0)                                    | Part 1                                       | Parts 2 and higher               |
 | ------------------------- | ------------------------------------------------------------ | -------------------------------------------- | -------------------------------- |
 | `DRAFT_CREATE`            | draft id, recipient, time                                    | text                                         |                                  |
-| `DRAFT_UPDATE`            | draft id, new recipient if changed, time                     | new text; missing if not changed             |                                  |
+| `DRAFT_UPDATE`            | draft id, time                                               | new text                                     |                                  |
 | `DRAFT_ADD_ATTACHMENT`    | draft id, attachment id, description of the attachment, time | the file; missing for structured attachments |                                  |
 | `DRAFT_REMOVE_ATTACHMENT` | attachment id, time                                          |                                              |                                  |
 | `DRAFT_DELETE`            | draft id                                                     |                                              |                                  |
@@ -439,7 +461,7 @@ classDiagram
     class DraftService {
         Writes the texts and files of drafts
         +create(owner, recipient, text) FullGuid
-        +update(owner, id, recipient, text)
+        +update(owner, id, text)
         +text(owner, id) String
         +addFile(owner, draftId, path) FullGuid
     }
@@ -526,6 +548,11 @@ classDiagram
         ~remove(key)
         ~removeAbandoned(lastReceivedBefore, includeLocal)
     }
+    class ConversationStore {
+        Lists messages and drafts by person
+        ~messages(person, before, limit) List
+        ~sentName(person) String
+    }
     class DraftStore {
         Stores drafts and their attachments
         Changes drafts, applies the draft operations
@@ -568,6 +595,7 @@ classDiagram
     DraftService --> PartialMessageService : copy
     DraftService --> DraftStore : record
     PartialMessageService --> PartialMessageStore : write, read
+    MessageStore *-- ConversationStore
     MessageStore *-- DraftStore
     MessageStore *-- PartialMessageStore
     DraftStore --> PartialMessageStore : record
@@ -595,7 +623,8 @@ A draft which cannot be sent and a message which is rejected are expected outcom
 errors. They are returned as `SendResult.Rejected` and `ReceiveResult.Rejected` with the
 reason, without changing anything.
 
-`MessageStore` contains the two other stores, as sending a message removes its draft and
+`MessageStore` contains the other stores. It tells the `ConversationStore` about each change of a
+message or a draft. It contains the two others as sending a message removes its draft and
 takes over the data of a partial message. `DraftStore` and `PartialMessageStore` do not know
 `MessageStore`.
 

@@ -92,6 +92,17 @@ The display name is derived and not stored:
 Search uses the individual fields plus the contact and profile IDs, so a match is
 possible even when the matching text is not part of the display name.
 
+### Names
+
+Names of other people come from two sources (`PersonNames`):
+
+1. The display name of the contact.
+2. For anybody else, the name sent with the last message received. It is marked with "not in
+   contacts", as everybody can choose any name. The conversation offers to add the sender to
+   the contacts.
+
+If neither exists, the beginning of the profile ID is shown.
+
 ## Replication
 
 Contact changes are Profile SyncUnit operations authored by the owning profile. The

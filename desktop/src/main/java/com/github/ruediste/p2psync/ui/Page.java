@@ -26,6 +26,14 @@ public abstract class Page extends JPanel {
     protected final JPanel content = Theme.column();
 
     protected Page(String name, String title, String description) {
+        this(name, title, description, false);
+    }
+
+    /**
+     * @param description can be empty
+     * @param fill        whether the content uses the whole height of the page
+     */
+    protected Page(String name, String title, String description, boolean fill) {
         super(new BorderLayout());
         setName(name);
         setBackground(Theme.PAPER);
@@ -33,14 +41,16 @@ public abstract class Page extends JPanel {
         JPanel column = Theme.column();
         column.setBorder(new EmptyBorder(32, 40, 32, 40));
         column.add(left(Theme.title(title)));
-        column.add(Box.createVerticalStrut(6));
-        column.add(left(Theme.muted("<html><div>" + Theme.escape(description) + "</div></html>")));
+        if (!description.isEmpty()) {
+            column.add(Box.createVerticalStrut(6));
+            column.add(left(Theme.muted("<html><div>" + Theme.escape(description) + "</div></html>")));
+        }
         column.add(Box.createVerticalStrut(18));
         column.add(left(content));
 
-        JPanel view = new ViewportWidthPanel();
+        JPanel view = new ViewportWidthPanel(fill);
         view.setBackground(Theme.PAPER);
-        view.add(column, BorderLayout.NORTH);
+        view.add(column, fill ? BorderLayout.CENTER : BorderLayout.NORTH);
         JScrollPane scroll = new JScrollPane(view);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.getViewport().setBackground(Theme.PAPER);
@@ -69,8 +79,11 @@ public abstract class Page extends JPanel {
 
     /** Scroll view that follows the viewport width, so long text wraps. */
     private static final class ViewportWidthPanel extends JPanel implements Scrollable {
-        ViewportWidthPanel() {
+        private final boolean fill;
+
+        ViewportWidthPanel(boolean fill) {
             super(new BorderLayout());
+            this.fill = fill;
         }
 
         @Override
@@ -95,7 +108,7 @@ public abstract class Page extends JPanel {
 
         @Override
         public boolean getScrollableTracksViewportHeight() {
-            return false;
+            return fill && getParent().getHeight() > getPreferredSize().height;
         }
     }
 }
