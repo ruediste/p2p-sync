@@ -78,8 +78,8 @@ public class NodeState {
         }
 
         @Override
-        public Set<UserId> participants(FullGuid folderId) {
-            return localUsers().stream().map(LocalUser::id)
+        public Set<UserId> localUsers(FullGuid folderId) {
+            return NodeState.this.localUsers().stream().map(LocalUser::id)
                     .filter(user -> syncUnits.get(UserSyncUnit.syncUnitId(user)) instanceof UserSyncUnit unit
                             && unit.folders.get(folderId) != null)
                     .collect(Collectors.toSet());
@@ -87,7 +87,7 @@ public class NodeState {
 
         @Override
         public Set<UserId> invitingMembers(FullGuid folderId) {
-            return participants(folderId).stream()
+            return localUsers(folderId).stream()
                     .map(user -> (UserSyncUnit) syncUnits.get(UserSyncUnit.syncUnitId(user)))
                     .flatMap(unit -> unit.folders.get(folderId).members().stream()).collect(Collectors.toSet());
         }

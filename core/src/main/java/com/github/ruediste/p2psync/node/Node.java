@@ -220,7 +220,7 @@ public class Node implements AutoCloseable {
      */
     public void removeUserData(UserId userId) {
         int index = userIndex(userId);
-        allFolders().filter(unit -> folderParticipants(unit.id).equals(Set.of(userId))).map(unit -> unit.id)
+        allFolders().filter(unit -> folderLocalUsers(unit.id).equals(Set.of(userId))).map(unit -> unit.id)
                 .toList().forEach(this::removeFolderUnit);
         var syncUnitId = UserSyncUnit.syncUnitId(userId);
         if (nodeState.syncUnits.remove(syncUnitId) != null)
@@ -504,8 +504,8 @@ public class Node implements AutoCloseable {
     }
 
     /** The users of this node who have the folder in their list. */
-    public Set<UserId> folderParticipants(FullGuid id) {
-        return nodeState.folderUsers.participants(id);
+    public Set<UserId> folderLocalUsers(FullGuid id) {
+        return nodeState.folderUsers.localUsers(id);
     }
 
     /**

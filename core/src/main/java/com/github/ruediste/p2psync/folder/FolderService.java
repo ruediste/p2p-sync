@@ -341,7 +341,7 @@ public final class FolderService {
 
     /** The folders on this node no other user takes part in. */
     private Stream<SharedFolderSyncUnit> foldersOnlyOf(UserId user) {
-        return node.allFolders().filter(unit -> node.folderParticipants(unit.id).equals(Set.of(user)));
+        return node.allFolders().filter(unit -> node.folderLocalUsers(unit.id).equals(Set.of(user)));
     }
 
     /**
@@ -420,10 +420,10 @@ public final class FolderService {
         if (!unit.canRecord())
             return false;
         var users = unit.nodeUsers(unit.authorId);
-        var participants = node.folderParticipants(unit.id).stream()
+        var localUsers = node.folderLocalUsers(unit.id).stream()
                 .filter(user -> unit.members.role(user) != null).collect(Collectors.toSet());
         boolean changes = false;
-        for (var user : participants) {
+        for (var user : localUsers) {
             if (users.contains(user) || isRemoving(user))
                 continue;
             changes = true;
@@ -431,12 +431,12 @@ public final class FolderService {
                 unit.addNodeUser(user);
         }
         // only somebody who is not a member anymore still has the folder in the list
-        if (participants.isEmpty())
+        if (localUsers.isEmpty())
             return leave(unit, change);
-        if (!users.stream().anyMatch(participants::contains))
+        if (!users.stream().anyMatch(localUsers::contains))
             return changes; // continues once the operations above have been recorded
         for (var user : users) {
-            if (participants.contains(user))
+            if (localUsers.contains(user))
                 continue;
             if (unit.userKey(user) != null && node.findUserSyncUnit(user) == null)
                 continue; // the folders of the user are not known yet
@@ -461,11 +461,11 @@ public final class FolderService {
     }
 
     private boolean leave(SharedFolderSyncUnit unit, boolean change) {
-        var participants = node.folderParticipants(unit.id).stream()
+        var localUsers = node.folderLocalUsers(unit.id).stream()
                 .filter(user -> unit.isJoining() || unit.members.role(user) != null).collect(Collectors.toSet());
         // Removed from all lists, so the other nodes remove it as well. They would wait
         // for each other
-        boolean deleted = participants.isEmpty()
+        boolean deleted = localUsers.isEmpty()
                 && unit.members.users().stream().allMatch(user -> unit.userKey(user) != null);
         if (unit.isJoining() || unit.isExcluded() || deleted) {
             if (change)
@@ -474,12 +474,12 @@ public final class FolderService {
             return false; // has left, or has been removed and joins again
         else if (unit.hasOtherNodes()) {
             if (change) {
-                if (participants.isEmpty())
+                if (localUsers.isEmpty())
                     removeMembers(unit);
                 if (!unit.hasLeft())
                     unit.leave();
             }
-        } else if (participants.stream().allMatch(this::isRemoving)) {
+        } else if (localUsers.stream().allMatch(this::isRemoving)) {
             if (change)
                 node.removeFolderUnit(unit.id);
         } else if (change)

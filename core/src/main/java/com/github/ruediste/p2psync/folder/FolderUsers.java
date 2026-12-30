@@ -12,10 +12,10 @@ public interface FolderUsers {
     PrivKey userKey(UserId user);
 
     /** The users of this node whose list of folders contains the given one. */
-    Set<UserId> participants(FullGuid folderId);
+    Set<UserId> localUsers(FullGuid folderId);
 
     /**
-     * The members known from the invitations of the participants, from whose nodes
+     * The members known from the invitations of the local users, from whose nodes
      * a
      * folder can be joined.
      */

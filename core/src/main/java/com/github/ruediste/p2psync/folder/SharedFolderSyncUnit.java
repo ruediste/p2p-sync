@@ -110,7 +110,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     @Override
     public Set<UserId> accessUsers() {
         // the members are not known yet while joining
-        return isJoining() ? users.participants(id) : members.users();
+        return isJoining() ? users.localUsers(id) : members.users();
     }
 
     @Override
@@ -248,7 +248,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
 
     @Override
     protected UserId defaultUser() {
-        return users.participants(id).stream().filter(user -> members.role(user) != null).sorted().findFirst()
+        return users.localUsers(id).stream().filter(user -> members.role(user) != null).sorted().findFirst()
                 // while the folder is being created
                 .or(() -> members.users().stream().filter(user -> users.userKey(user) != null).sorted().findFirst())
                 .orElseThrow(() -> new IllegalStateException("No user of this node is a member of the folder"));
