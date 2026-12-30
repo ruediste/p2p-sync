@@ -221,6 +221,11 @@ public final class MessagesPage extends Page {
         return detail;
     }
 
+    /** Whether the page suggests adding contacts and devices. */
+    public boolean showsNextSteps() {
+        return nextSteps.isVisible();
+    }
+
     @Override
     public void refresh() {
         if (actions.device.blockedBy() != null)

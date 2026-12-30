@@ -240,16 +240,18 @@ public class DraftsUiIT {
         ui.clickText("OK");
         assertEquals(List.of("important"), ui.texts("composeText"));
 
-        ui.click("nav-profiles");
+        ui.click("nav-devices");
         ui.waitForDialog("Could not save the draft");
         ui.clickText("OK");
+        ui.click("devicesDetails");
         ui.click("selectProfile-1");
         ui.waitForDialog("Could not save the draft");
         ui.clickText("OK");
         ui.click("nav-messages");
         assertEquals(List.of(), ui.texts("composeText"));
 
-        ui.click("nav-profiles");
+        ui.click("nav-devices");
+        ui.click("devicesDetails");
         ui.click("selectProfile-0");
         ui.click("nav-messages");
         assertEquals(List.of("important"), ui.texts("composeText"));

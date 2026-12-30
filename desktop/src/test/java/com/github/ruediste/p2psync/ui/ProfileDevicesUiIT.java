@@ -82,7 +82,8 @@ public class ProfileDevicesUiIT {
         server = SwingDriveServer.start(0, app::frame, app::saveInput);
         ui = new SwingDriveClient(server.port());
         waitFor(() -> app.frame() != null && app.frame().isShowing());
-        ui.click("nav-profiles");
+        ui.click("nav-devices");
+        ui.click("devicesDetails");
     }
 
     @AfterEach

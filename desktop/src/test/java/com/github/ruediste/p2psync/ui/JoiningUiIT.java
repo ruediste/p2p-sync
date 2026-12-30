@@ -60,7 +60,8 @@ public class JoiningUiIT {
                     assertTrue(System.nanoTime() < deadline, "The window did not appear");
                     Thread.sleep(10);
                 }
-                ui.click("nav-profiles");
+                ui.click("nav-devices");
+                ui.click("devicesDetails");
                 ui.waitForText("profileSyncStatus-0", "not available on this device yet");
                 ui.waitForText("profileSyncStatus-0", "No other device");
                 ui.click("syncNow");
@@ -73,7 +74,8 @@ public class JoiningUiIT {
                 ui.waitForText("contactList", "Bob");
                 assertEquals(1, ui.items("contactList").size());
 
-                ui.click("nav-profiles");
+                ui.click("nav-devices");
+                ui.click("devicesDetails");
                 ui.waitForText("profileSyncStatus-0", "Last synchronized");
                 ui.waitForText("profileSyncStatus-0", "1 other device");
                 ui.waitForNoText("profileSyncStatus-0", "not available");
@@ -119,7 +121,8 @@ public class JoiningUiIT {
                     assertTrue(System.nanoTime() < deadline, "The window did not appear");
                     Thread.sleep(10);
                 }
-                ui.click("nav-profiles");
+                ui.click("nav-devices");
+                ui.click("devicesDetails");
                 ui.waitForText("profileSyncStatus-0", "Waiting for the device \"lost laptop\"");
                 ui.waitForNoText("profileSyncStatus-0", "another device instead");
 

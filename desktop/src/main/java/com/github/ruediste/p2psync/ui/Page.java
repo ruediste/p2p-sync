@@ -61,6 +61,14 @@ public abstract class Page extends JPanel {
     /** Rebuilds the page from the current device state. Called on the EDT. */
     public abstract void refresh();
 
+    /** Called when the page is shown instead of another one. */
+    public void shown() {
+    }
+
+    /** Called when another page is shown instead of this one. */
+    public void hidden() {
+    }
+
     /**
      * Called when another page is shown or the application is closed, to save
      * unsaved input.

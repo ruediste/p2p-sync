@@ -6,17 +6,17 @@ import com.github.ruediste.p2psync.profile.ProfileActions;
 
 /**
  * Shown while the device has no profile: asks whether to create a new profile or to
- * import an existing one.
+ * use the one of another device.
  */
 final class SetupPage extends Page {
     static final String NAME = "setup";
 
-    SetupPage(ProfileActions actions) {
+    SetupPage(ProfileActions actions, Runnable useExisting) {
         super(NAME, "Welcome to p2p-sync",
-                "This device does not have a profile yet. Create a new profile, or import the access key of a profile "
-                        + "you already use on another device.");
+                "Exchange messages and folders with others, without a server. Do you already use p2p-sync on another "
+                        + "device?");
         content.add(Box.createVerticalStrut(4));
-        content.add(left(actions.addProfileCard("setup-")));
+        content.add(left(actions.addProfileCard("setup-", useExisting)));
     }
 
     @Override

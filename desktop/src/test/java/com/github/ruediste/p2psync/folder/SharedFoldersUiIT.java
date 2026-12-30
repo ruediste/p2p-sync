@@ -330,7 +330,8 @@ public class SharedFoldersUiIT {
             device.folders.addFile(alice, folder, SharedFolderStore.ROOT,
                     Files.writeString(tempDir.resolve("file.txt"), "content"));
 
-            ui.click("nav-profiles");
+            ui.click("nav-devices");
+            ui.click("devicesDetails");
             for (String answer : List.of("Cancel", "Wait")) {
                 assertEquals(1, device.profileConfigurations().size());
                 ui.click("removeProfile-0");

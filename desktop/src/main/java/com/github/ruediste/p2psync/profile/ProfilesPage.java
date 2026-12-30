@@ -36,11 +36,11 @@ public final class ProfilesPage extends Page {
     });
     private final JPanel profilesPanel = Theme.column();
 
-    public ProfilesPage(ProfileActions actions) {
-        super(NAME, "Profiles",
-                "The profiles this device synchronizes. The current profile is the one whose data, such "
-                + "as the contacts, is shown. Export an access key to use the same profile on another device. The "
-                + "exported file contains the unencrypted private key: keep it secret.");
+    /** @param useExisting opens the page for using the profile of another device */
+    public ProfilesPage(ProfileActions actions, Runnable useExisting) {
+        super(NAME, "Details",
+                "Technical details, and further profiles if you want to appear as different people. The "
+                + "current profile is the one whose messages, contacts and folders are shown.");
         this.actions = actions;
         syncNow.setName("syncNow");
         syncNow.setToolTipText("Retrieves the changes of all known devices now, instead of within a minute");
@@ -51,7 +51,7 @@ public final class ProfilesPage extends Page {
         content.add(Box.createVerticalStrut(28));
         content.add(section("Add a profile"));
         content.add(Box.createVerticalStrut(10));
-        content.add(left(actions.addProfileCard("profiles-")));
+        content.add(left(actions.addProfileCard("profiles-", useExisting)));
     }
 
     @Override

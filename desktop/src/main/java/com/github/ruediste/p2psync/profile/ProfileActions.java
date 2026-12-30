@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -300,26 +301,27 @@ public final class ProfileActions {
             var code = new QrCodeComponent(AccessKeyQrCode.create(device.exportAccessKey(profileId)), 360);
             code.setName("accessKeyQrCode");
             JOptionPane.showMessageDialog(frame.get(),
-                    new Object[] { "In the P2P Sync app on the phone, select \"Scan QR code\".", code },
+                    new Object[] { "In the P2P Sync app on the phone, select \"Use my existing profile\", then \"Scan QR code\".", code },
                     "Access key of " + name, JOptionPane.PLAIN_MESSAGE);
         } catch (RuntimeException error) {
             reportError("Could not show the QR code", error);
         }
     }
 
-    public void importAccessKey() {
+    /** Lets the user select the file. Returns the imported profile. */
+    public Optional<ProfileId> importAccessKey() {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("Import access key");
         chooser.setFileFilter(KEY_FILE_FILTER);
         if (chooser.showOpenDialog(frame.get()) != JFileChooser.APPROVE_OPTION)
-            return;
+            return Optional.empty();
         Path path = chooser.getSelectedFile().toPath();
         try {
             ProfileId profileId = device.importAccessKey(Files.readAllBytes(path));
-            profilesChanged.run();
-            status.accept("Imported profile " + profileId.hex() + " from " + path);
+            return Optional.of(profileId);
         } catch (IOException | RuntimeException error) {
             reportError("Could not import the access key", error);
+            return Optional.empty();
         }
     }
 
@@ -343,17 +345,18 @@ public final class ProfileActions {
     }
 
     /**
-     * A card offering to create a new profile or to import an existing one from an
-     * exported access key. Component names start with {@code namePrefix}.
+     * A card offering to create a new profile or to use the one of another device.
+     * Component names start with {@code namePrefix}.
+     *
+     * @param useExisting opens the page for using the profile of another device
      */
-    public Theme.RoundedPanel addProfileCard(String namePrefix) {
+    public Theme.RoundedPanel addProfileCard(String namePrefix, Runnable useExisting) {
         Theme.RoundedPanel card = Theme.card();
         card.setName(namePrefix + "addProfile");
 
-        card.add(Theme.subheading("Create a new profile"));
+        card.add(Theme.subheading("Start with a new profile"));
         card.add(Box.createVerticalStrut(4));
-        card.add(Theme.muted(
-                "<html><div>Generates a new access key, and thereby a new profile identity.</div></html>"));
+        card.add(Theme.muted("<html><div>Your name is shown to the people you write to.</div></html>"));
         card.add(Box.createVerticalStrut(10));
         JTextField name = Theme.textField(24);
         name.setName(namePrefix + "newProfileName");
@@ -366,18 +369,18 @@ public final class ProfileActions {
         };
         create.addActionListener(event -> doCreate.run());
         name.addActionListener(event -> doCreate.run());
-        card.add(Theme.formField("Name", row(name, create)));
+        card.add(Theme.formField("Your name", row(name, create)));
 
         card.add(Box.createVerticalStrut(20));
-        card.add(Theme.subheading("Import an existing profile"));
+        card.add(Theme.subheading("Use my existing profile"));
         card.add(Box.createVerticalStrut(4));
-        card.add(Theme.muted("<html><div>Uses an access key exported on another device, so this device acts as the "
-                + "same profile.</div></html>"));
+        card.add(Theme.muted("<html><div>You already use p2p-sync on another device, and want to have your messages, "
+                + "contacts and folders here as well.</div></html>"));
         card.add(Box.createVerticalStrut(10));
-        JButton importButton = Theme.secondaryButton("Import access key\u2026");
-        importButton.setName(namePrefix + "importAccessKey");
-        importButton.addActionListener(event -> importAccessKey());
-        card.add(row(importButton));
+        JButton existing = Theme.secondaryButton("Use my existing profile");
+        existing.setName(namePrefix + "useExisting");
+        existing.addActionListener(event -> useExisting.run());
+        card.add(row(existing));
         return card;
     }
 

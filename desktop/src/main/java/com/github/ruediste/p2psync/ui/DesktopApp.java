@@ -24,8 +24,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
@@ -40,8 +43,11 @@ import javax.swing.JPanel;
 import javax.swing.JScrollBar;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 
+import com.github.ruediste.p2psync.adddevice.AddDevicePage;
+import com.github.ruediste.p2psync.adddevice.UseExistingPage;
 import com.github.ruediste.p2psync.contact.ContactsPage;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.folder.SharedFolderMountAppCtrl;
@@ -51,6 +57,9 @@ import com.github.ruediste.p2psync.message.MessagesPage;
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfilesPage;
+import com.github.ruediste.p2psync.status.DevicesPage;
+import com.github.ruediste.p2psync.status.StatusHint;
+import com.github.ruediste.p2psync.status.StatusLine;
 
 /**
  * Single-window desktop application: a sidebar with the current profile and the
@@ -59,6 +68,10 @@ import com.github.ruediste.p2psync.profile.ProfilesPage;
  * disabled.
  */
 public final class DesktopApp implements AutoCloseable {
+    /** The pages everybody uses, with the status line. */
+    private static final Set<String> MAIN_PAGES = Set.of(MessagesPage.NAME, ContactsPage.NAME,
+            SharedFoldersPage.NAME);
+
     private final Runnable shutdown;
     private final Device device;
     /** Mounting the shared folders as a file system. */
@@ -68,6 +81,11 @@ public final class DesktopApp implements AutoCloseable {
 
     private final JLabel blockedBanner = new JLabel();
     private final JLabel statusLabel = Theme.muted("Ready");
+    /** Whether there is a network the other devices can be reached by. */
+    private final BooleanSupplier connected;
+    private final StatusLine statusLine = new StatusLine(() -> showPage(AddDevicePage.NAME),
+            () -> showPage(DevicesPage.NAME));
+    private final Timer statusLineTimer = new Timer(5000, event -> refreshStatusLine());
     private final CardLayout pageLayout = new CardLayout();
     private final JPanel pagePanel = new JPanel(pageLayout);
     private final Map<String, Page> pages = new LinkedHashMap<>();
@@ -82,6 +100,15 @@ public final class DesktopApp implements AutoCloseable {
     private volatile TrayIcon trayIcon;
 
     public DesktopApp(Device device, Runnable shutdown) {
+        this(device, shutdown, () -> true);
+    }
+
+    /**
+     * @param connected whether there is a network the other devices can be reached by.
+     *                  Called regularly on the EDT
+     */
+    public DesktopApp(Device device, Runnable shutdown, BooleanSupplier connected) {
+        this.connected = Objects.requireNonNull(connected);
         this.device = Objects.requireNonNull(device);
         this.shutdown = Objects.requireNonNull(shutdown);
         folderMount = new SharedFolderMountAppCtrl(device);
@@ -118,11 +145,12 @@ public final class DesktopApp implements AutoCloseable {
         profilesChanged();
         addTrayIcon();
         frame.setVisible(true);
+        statusLineTimer.start();
     }
 
     private JPanel buildContent() {
         actions = new ProfileActions(device, this::frame, this::status, this::profilesChanged);
-        addPage(new SetupPage(actions));
+        addPage(new SetupPage(actions, () -> showPage(UseExistingPage.NAME)));
         // the pages open each other
         var messagesPage = new AtomicReference<MessagesPage>();
         var contacts = new ContactsPage(actions, profileId -> {
@@ -132,12 +160,14 @@ public final class DesktopApp implements AutoCloseable {
         var messages = new MessagesPage(actions, this::unreadChanged, () -> {
             showPage(ContactsPage.NAME);
             contacts.showCodes();
-        }, () -> showPage(ProfilesPage.NAME));
+        }, () -> showPage(AddDevicePage.NAME));
         messagesPage.set(messages);
         addPage(contacts);
         addPage(messages);
         var folders = new SharedFoldersPage(actions, folderMount);
         addPage(folders);
+        var devices = new DevicesPage(actions, () -> showPage(AddDevicePage.NAME),
+                () -> showPage(ProfilesPage.NAME));
         device.changed.addListener(ignored -> {
             // several changes in a row only cause a single refresh
             if (refreshPending.compareAndSet(false, true))
@@ -152,10 +182,19 @@ public final class DesktopApp implements AutoCloseable {
                         messages.refresh();
                         contacts.refresh();
                         folders.refresh();
+                        devices.refresh();
+                        refreshStatusLine();
                     }
                 });
         });
-        addPage(new ProfilesPage(actions));
+        addPage(new ProfilesPage(actions, () -> showPage(UseExistingPage.NAME)));
+        addPage(devices);
+        addPage(new AddDevicePage(actions, () -> showPage(DevicesPage.NAME)));
+        addPage(new UseExistingPage(actions, profile -> {
+            actions.selectProfile(profile);
+            showPage(MessagesPage.NAME);
+            status("This computer now uses your profile. Your data is being downloaded.");
+        }, () -> showPage(device.profileConfigurations().isEmpty() ? SetupPage.NAME : DevicesPage.NAME)));
         device.blocked.addListener(ignored -> SwingUtilities.invokeLater(this::showBlocked));
 
         JPanel root = new JPanel(new BorderLayout());
@@ -164,7 +203,10 @@ public final class DesktopApp implements AutoCloseable {
         JPanel main = new JPanel(new BorderLayout());
         main.setBackground(Theme.PAPER);
         pagePanel.setBackground(Theme.PAPER);
-        main.add(buildBlockedBanner(), BorderLayout.NORTH);
+        JPanel banners = new JPanel(new BorderLayout());
+        banners.add(buildBlockedBanner(), BorderLayout.NORTH);
+        banners.add(statusLine, BorderLayout.SOUTH);
+        main.add(banners, BorderLayout.NORTH);
         main.add(pagePanel, BorderLayout.CENTER);
         main.add(buildStatusBar(), BorderLayout.SOUTH);
         root.add(main, BorderLayout.CENTER);
@@ -227,10 +269,27 @@ public final class DesktopApp implements AutoCloseable {
         currentProfileButton.setEnabled(current != null);
         boolean hasProfiles = !device.profileConfigurations().isEmpty();
         navButtons.values().forEach(button -> button.setEnabled(hasProfiles));
-        if (!hasProfiles)
-            showPage(SetupPage.NAME);
-        else if (currentPage == null || currentPage.equals(SetupPage.NAME))
+        if (!hasProfiles) {
+            if (!UseExistingPage.NAME.equals(currentPage))
+                showPage(SetupPage.NAME);
+        } else if (currentPage == null || currentPage.equals(SetupPage.NAME))
             showPage(MessagesPage.NAME);
+        refreshStatusLine();
+    }
+
+    /** Only the main pages show it. */
+    private void refreshStatusLine() {
+        if (device.blockedBy() != null || closed.get())
+            return;
+        ProfileId profile = actions.currentProfile();
+        Optional<StatusHint> hint = profile == null || !MAIN_PAGES.contains(currentPage) ? Optional.empty()
+                : device.status.hint(profile, connected.getAsBoolean(), true, System.currentTimeMillis());
+        // the next steps on the page suggest the same
+        if (hint.isPresent() && hint.get() instanceof StatusHint.SingleDevice
+                && currentPage.equals(MessagesPage.NAME)
+                && ((MessagesPage) pages.get(MessagesPage.NAME)).showsNextSteps())
+            hint = Optional.empty();
+        statusLine.show(hint);
     }
 
     /**
@@ -243,12 +302,21 @@ public final class DesktopApp implements AutoCloseable {
     }
 
     private void showPage(String name) {
-        if (!name.equals(currentPage))
+        String previous = currentPage;
+        if (!name.equals(previous))
             saveInput();
         currentPage = name;
         pageLayout.show(pagePanel, name);
+        if (!name.equals(previous)) {
+            if (previous != null)
+                pages.get(previous).hidden();
+            pages.get(name).refresh();
+            pages.get(name).shown();
+            refreshStatusLine();
+        }
         navButtons.forEach((page, button) -> {
-            boolean active = page.equals(name);
+            boolean active = page.equals(name) || page.equals(DevicesPage.NAME) && !MAIN_PAGES.contains(name)
+                    && !device.profileConfigurations().isEmpty();
             button.setBackground(active ? Theme.SIDEBAR_ACTIVE : Theme.SIDEBAR);
             button.setForeground(active ? Color.WHITE : Theme.MUTED_LIGHT);
         });
@@ -280,12 +348,12 @@ public final class DesktopApp implements AutoCloseable {
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(SharedFoldersPage.NAME, "Folders"));
         nav.add(Box.createVerticalStrut(2));
-        nav.add(navButton(ProfilesPage.NAME, "Profiles"));
+        nav.add(navButton(DevicesPage.NAME, "My devices"));
         return nav;
     }
 
     /**
-     * Shows the current profile; clicking it opens the profiles page to switch the profile.
+     * Shows the current profile; clicking it opens the details to switch the profile.
      */
     private JPanel buildCurrentProfile() {
         JPanel panel = new JPanel();
@@ -302,7 +370,7 @@ public final class DesktopApp implements AutoCloseable {
         panel.add(caption);
 
         currentProfileButton.setName("currentProfile");
-        currentProfileButton.setToolTipText("Switch the current profile on the Profiles page");
+        currentProfileButton.setToolTipText("Switch the current profile");
         currentProfileButton.setFont(Theme.BODY.deriveFont(Font.BOLD));
         currentProfileButton.setForeground(Color.WHITE);
         currentProfileButton.setBackground(Theme.SIDEBAR_ACTIVE);
@@ -447,6 +515,7 @@ public final class DesktopApp implements AutoCloseable {
 
     /** Disposes the window and tray icon without invoking the shutdown callback. */
     void dispose() {
+        statusLineTimer.stop();
         TrayIcon icon = trayIcon;
         trayIcon = null;
         if (icon != null)

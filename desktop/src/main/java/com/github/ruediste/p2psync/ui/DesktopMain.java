@@ -1,6 +1,8 @@
 package com.github.ruediste.p2psync.ui;
 
 import java.io.IOException;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -74,7 +76,7 @@ public final class DesktopMain {
             }, "p2p-sync-shutdown");
             shutdown.setDaemon(false);
             shutdown.start();
-        });
+        }, DesktopMain::isConnected);
         desktopApp.set(app);
 
         if (options.drivePort() != null) {
@@ -116,6 +118,21 @@ public final class DesktopMain {
                     }
                 }
             });
+        }
+    }
+
+    /** Whether there is an address other devices could reach. */
+    private static boolean isConnected() {
+        try {
+            return NetworkInterface.networkInterfaces().filter(network -> {
+                try {
+                    return network.isUp() && !network.isLoopback();
+                } catch (SocketException e) {
+                    return false;
+                }
+            }).flatMap(NetworkInterface::inetAddresses).anyMatch(address -> !address.isLinkLocalAddress());
+        } catch (SocketException e) {
+            return false;
         }
     }
 
