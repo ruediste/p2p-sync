@@ -4,8 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Message.Attachment;
@@ -22,7 +22,7 @@ public record SignedMessage(MessageProto object, List<byte[]> parts) {
 
     public static SignedMessage create(PrivKey sender, long counter, UserId recipient, long sentAt, String text,
             byte[]... files) {
-        var authorId = AuthorId.generate();
+        var participantId = ParticipantId.generate();
         var attachments = new ArrayList<Attachment>();
         var parts = new ArrayList<byte[]>();
         parts.add(text.getBytes(StandardCharsets.UTF_8));
@@ -31,7 +31,8 @@ public record SignedMessage(MessageProto object, List<byte[]> parts) {
             attachments.add(new FileAttachment("file", "", DataPart.of(file), parts.size()));
         }
         var object = new Message(
-                new MessageKey(UserId.fromPublicKey(sender.publicKey()), new FullGuid(authorId, counter)), recipient,
+                new MessageKey(UserId.fromPublicKey(sender.publicKey()), new FullGuid(participantId, counter)),
+                recipient,
                 sentAt, DataPart.of(parts.get(0)), "", attachments).toProto();
         return new SignedMessage(MessageSignatures.sign(object, sender), parts);
     }

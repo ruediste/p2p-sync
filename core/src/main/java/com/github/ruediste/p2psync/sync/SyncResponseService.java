@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
@@ -91,7 +91,7 @@ public final class SyncResponseService {
         SyncResponseProto rejection = sender.start();
         // The access could have been removed since it was checked, as verifying the
         // proof takes time. The other node must not join again and lose its copy then
-        if (rejection != null && rejection.getRejected() == SyncRejectionProto.SYNC_NODE_REMOVED
+        if (rejection != null && rejection.getRejected() == SyncRejectionProto.SYNC_PARTICIPANT_REMOVED
                 && provenUsers.apply(access.read(unit, unit::accessUsers)).isEmpty())
             rejection = sender.userRemoved();
         if (rejection != null)
@@ -104,28 +104,28 @@ public final class SyncResponseService {
     private final class ResponseSender {
         private final OperationBasedSyncUnit<?> unit;
         private final Consumer<SyncResponseProto> responseSender;
-        private final Map<AuthorId, Long> requesterClocks = new HashMap<>();
+        private final Map<ParticipantId, Long> requesterClocks = new HashMap<>();
         private final Map<TimestampP2P, IncompleteOperationProto> positions = new HashMap<>();
         /**
          * What is sent. Not extended while sending: operations retrieved in the
          * meantime can be before those already sent, so sending a later one of the same
          * author would leave a gap.
          */
-        private Map<AuthorId, Long> clocks;
+        private Map<ParticipantId, Long> clocks;
         /** {@code null} if the requesting node did not send it. */
-        private final AuthorId requester;
-        private final Map<AuthorId, TimestampP2P> requesterRemovals;
+        private final ParticipantId requester;
+        private final Map<ParticipantId, TimestampP2P> requesterRemovals;
         private SyncStartProto start;
 
         ResponseSender(OperationBasedSyncUnit<?> unit, SyncRequestProto request,
                 Consumer<SyncResponseProto> responseSender) {
             this.unit = unit;
             this.responseSender = responseSender;
-            requester = request.getAuthorId().isEmpty() ? null
-                    : AuthorId.fromBytes(request.getAuthorId().toByteArray());
-            requesterRemovals = ActiveNodeStore.fromProto(request.getRemovalsList());
+            requester = request.getParticipantId().isEmpty() ? null
+                    : ParticipantId.fromBytes(request.getParticipantId().toByteArray());
+            requesterRemovals = ParticipantStore.fromProto(request.getRemovalsList());
             for (var progress : request.getAuthorsList()) {
-                var author = AuthorId.fromBytes(progress.getAuthorId().toByteArray());
+                var author = ParticipantId.fromBytes(progress.getParticipantId().toByteArray());
                 requesterClocks.put(author, progress.getClock());
                 if (progress.hasIncomplete())
                     positions.put(new TimestampP2P(progress.getIncomplete().getClock(), author),
@@ -148,7 +148,7 @@ public final class SyncResponseService {
             return read(() -> {
                 switch (unit.peerStatus(requester, requesterClocks, requesterRemovals)) {
                     case REMOVED, CONFLICT -> {
-                        return rejection(SyncRejectionProto.SYNC_NODE_REMOVED).setRejectedBy(state())
+                        return rejection(SyncRejectionProto.SYNC_PARTICIPANT_REMOVED).setRejectedBy(state())
                                 .setRemovalCompleted(unit.isRemovalCompleted(requester, requesterClocks)).build();
                     }
                     case ACCEPTED -> {
@@ -165,8 +165,9 @@ public final class SyncResponseService {
 
         SyncResponseProto userRemoved() {
             return read(() -> {
-                var state = SyncStartProto.newBuilder().setAuthorId(ByteString.copyFrom(unit.authorId.bytes()))
-                        .addAllRemovals(ActiveNodeStore.toProto(unit.activeNodes.removals()));
+                var state = SyncStartProto.newBuilder()
+                        .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
+                        .addAllRemovals(ParticipantStore.toProto(unit.participantStore.removals()));
                 // tells the requesting node which of its changes have not been received
                 if (requester != null)
                     state.addAllClocks(AuthorClocksHelper.toProto(Map.of(requester, unit.receivedClock(requester))));
@@ -182,8 +183,8 @@ public final class SyncResponseService {
         /** The caller holds the node lock. */
         private SyncStartProto state() {
             return SyncStartProto.newBuilder().addAllClocks(AuthorClocksHelper.toProto(unit.receivedClocks()))
-                    .setAuthorId(ByteString.copyFrom(unit.authorId.bytes()))
-                    .addAllRemovals(ActiveNodeStore.toProto(unit.activeNodes.removals())).build();
+                    .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
+                    .addAllRemovals(ParticipantStore.toProto(unit.participantStore.removals())).build();
         }
 
         void send() {
@@ -198,7 +199,7 @@ public final class SyncResponseService {
             responseSender.accept(SyncResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
         }
 
-        private long requesterClock(AuthorId author) {
+        private long requesterClock(ParticipantId author) {
             return requesterClocks.getOrDefault(author, 0L);
         }
 
@@ -213,12 +214,12 @@ public final class SyncResponseService {
                     .filter(entry -> entry.getValue() > requesterClock(entry.getKey()))
                     .mapToLong(entry -> requesterClock(entry.getKey()) + 1).min();
             return first.isEmpty() ? null
-                    : new TimestampP2P(first.getAsLong(), AuthorId.fromBytes(new byte[AuthorId.LENGTH]));
+                    : new TimestampP2P(first.getAsLong(), ParticipantId.fromBytes(new byte[ParticipantId.LENGTH]));
         }
 
         private boolean isMissing(TimestampP2P timestamp) {
-            return timestamp.counter() > requesterClock(timestamp.authorId())
-                    && timestamp.counter() <= clocks.getOrDefault(timestamp.authorId(), 0L);
+            return timestamp.counter() > requesterClock(timestamp.participantId())
+                    && timestamp.counter() <= clocks.getOrDefault(timestamp.participantId(), 0L);
         }
 
         /** The caller holds the node lock. */

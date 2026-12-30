@@ -37,44 +37,44 @@ message UnitOperationProto {
 // Operations concerning the nodes of a sync unit, see doc/core-concepts.md
 message CommonOperationProto {
   oneof operation {
-    NodeAddOperationProto     nodeAdd     = 1;
-    AcknowledgeOperationProto acknowledge = 2;
-    NodeLeaveOperationProto   nodeLeave   = 3;
-    NodeRemoveOperationProto  nodeRemove  = 4;
-    NodeRenameOperationProto  nodeRename  = 5;
-    NodeUserAddOperationProto    nodeUserAdd    = 6;
-    NodeUserRemoveOperationProto nodeUserRemove = 7;
+    ParticipantAddOperationProto        participantAdd        = 1;
+    AcknowledgeOperationProto           acknowledge           = 2;
+    ParticipantLeaveOperationProto      participantLeave      = 3;
+    ParticipantRemoveOperationProto     participantRemove     = 4;
+    ParticipantRenameOperationProto     participantRename     = 5;
+    ParticipantUserAddOperationProto    participantUserAdd    = 6;
+    ParticipantUserRemoveOperationProto participantUserRemove = 7;
   }
 }
 
 // The author does not take part in the unit anymore. Its last operation
-message NodeLeaveOperationProto {}
+message ParticipantLeaveOperationProto {}
 
 // Removes a node which has been lost
-message NodeRemoveOperationProto {
-  bytes authorId = 1;
+message ParticipantRemoveOperationProto {
+  bytes participantId = 1;
 }
 
 // Changes the name of any node
-message NodeRenameOperationProto {
-  bytes  authorId = 1;
-  string nodeName = 2; // not blank
+message ParticipantRenameOperationProto {
+  bytes  participantId = 1;
+  string nodeName      = 2; // not blank
 }
 
 // Adds an active node to the unit
-message NodeAddOperationProto {
-  bytes  authorId = 1;
-  string nodeName = 2; // shown to the user
+message ParticipantAddOperationProto {
+  bytes  participantId = 1;
+  string nodeName      = 2; // shown to the user
   // the first user of the node, who has been proven to the author of the operation. Not set
   // in a request to join: there, the other node chooses one of the users proven
   UserIdProto userId = 3;
 }
 
 // Adds the user who has signed the operation to the authoring node
-message NodeUserAddOperationProto {}
+message ParticipantUserAddOperationProto {}
 
 // Removes a user from the authoring node, unless it is the only one
-message NodeUserRemoveOperationProto {
+message ParticipantUserRemoveOperationProto {
   UserIdProto userId = 1;
 }
 
@@ -87,20 +87,19 @@ message AcknowledgeOperationProto {
 
 // All operations of the author up to this clock value are available
 message AuthorClockProto {
-  bytes  authorId = 1;
-  uint64 clock    = 2;
+  bytes  participantId = 1;
+  uint64 clock         = 2;
 }
 
-enum UnitNodeStatusProto {
-  UNIT_NODE_STATUS_UNSPECIFIED = 0;
-  UNIT_NODE_ACTIVE             = 1;
-  UNIT_NODE_REMOVED            = 2; // removed by another node
-  UNIT_NODE_LEFT               = 3;
+enum ParticipantStatusProto {
+  PARTICIPANT_STATUS_UNSPECIFIED = 0;
+  PARTICIPANT_ACTIVE             = 1;
+  PARTICIPANT_REMOVED            = 2; // removed by another node
+  PARTICIPANT_LEFT               = 3;
   // removed, but not all active nodes have confirmed it yet
-  UNIT_NODE_REMOVING = 4;
+  PARTICIPANT_REMOVING           = 4;
 }
 
-// state entry: a node which is or was active in the unit
 // Stored in a unit which the users of this node may not access anymore. Not sent to
 // other nodes
 message ExclusionProto {
@@ -117,9 +116,10 @@ message ExclusionProto {
   bool replacementConfirmed = 6;
 }
 
-message UnitNodeProto {
-  UnitNodeStatusProto status = 1;
-  string              name   = 2;
+// state entry: a node which is or was active in the unit
+message ParticipantProto {
+  ParticipantStatusProto status = 1;
+  string                 name   = 2;
   // the clock value of the last operation which has been applied
   uint64 lastClock = 3;
   // the same, but not considering acknowledgments

@@ -15,8 +15,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
@@ -48,7 +48,7 @@ public class ContactsTest {
      * have.
      */
     private static final TimestampP2P OPERATION_TIME = new TimestampP2P(1,
-            AuthorId.generate());
+            ParticipantId.generate());
 
     @TempDir
     Path tempDir;
@@ -87,8 +87,8 @@ public class ContactsTest {
         assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
     }
 
-    private AuthorId authorId() {
-        return node.userSyncUnit(alice).authorId;
+    private ParticipantId participantId() {
+        return node.userSyncUnit(alice).participantId;
     }
 
     private List<Contact> contacts() {
@@ -132,14 +132,14 @@ public class ContactsTest {
     /**
      * Creates, updates and deletes contacts, restarting the node in between.
      * Verifies the contact list reflects every change after the restart, that
-     * text fields are trimmed, that the contact ids are built from the author id,
+     * text fields are trimmed, that the contact ids are built from the participant id,
      * and that the storage stays consistent.
      */
     @Test
     void contactChangesSurviveRestart() {
         var bob = create(contact(" Bob ", "Builder"));
         var carol = create(ContactProto.newBuilder().setEmail("carol@example.com").build());
-        assertEquals(authorId(), bob.authorId());
+        assertEquals(participantId(), bob.participantId());
 
         restartNode();
         var contacts = contacts();
@@ -160,7 +160,7 @@ public class ContactsTest {
 
     /**
      * Records a create, an update and a delete. Verifies that each change is stored
-     * as an operation with increasing timestamps of the author id of the unit, that
+     * as an operation with increasing timestamps of the participant id of the unit, that
      * the signature verifies with the user's public key but not with another key or
      * another timestamp, and that the update only contains the changed field.
      */
@@ -176,13 +176,13 @@ public class ContactsTest {
         var otherKey = NodeUserConfigs.publicKey(NodeUserConfigs.generate(""));
         for (int i = 0; i < ops.size(); i++) {
             var op = ops.get(i);
-            assertEquals(authorId(), op.timestamp().authorId());
+            assertEquals(participantId(), op.timestamp().participantId());
             assertTrue(SignedOperations.verify(op.timestamp(), op.operation()));
             assertEquals(alice, SignedOperations.user(op.operation()));
             assertFalse(SignedOperations.verify(op.timestamp(),
                     op.operation().toBuilder().setUserPublicKey(UserSignatures.toProto(otherKey)).build()));
             assertFalse(SignedOperations.verify(new TimestampP2P(op.timestamp().counter() + 100,
-                    op.timestamp().authorId()), op.operation()));
+                    op.timestamp().participantId()), op.operation()));
             if (i > 0)
                 assertTrue(ops.get(i - 1).timestamp().compareTo(op.timestamp()) < 0);
         }
@@ -211,7 +211,7 @@ public class ContactsTest {
                 ContactProto.newBuilder().setUserId(dave.toProto()).build()));
         assertThrows(IllegalArgumentException.class,
                 () -> update(bob, ContactProto.getDefaultInstance()));
-        var unknown = new FullGuid(authorId(), 999);
+        var unknown = new FullGuid(participantId(), 999);
         assertThrows(IllegalArgumentException.class, () -> update(unknown, contact("X", "")));
         assertThrows(IllegalArgumentException.class, () -> delete(unknown));
 
@@ -249,10 +249,10 @@ public class ContactsTest {
     void replayResolvesConflicts() {
         var unit = node.userSyncUnit(alice);
         var dave = randomUser();
-        var authorId = authorId();
-        var bob = new FullGuid(authorId, 101);
-        var onlyLink = new FullGuid(authorId, 102);
-        var carol = new FullGuid(authorId, 103);
+        var participantId = participantId();
+        var bob = new FullGuid(participantId, 101);
+        var onlyLink = new FullGuid(participantId, 102);
+        var carol = new FullGuid(participantId, 103);
 
         TestSyncUnits.apply(unit, OPERATION_TIME,
                 createOp(bob, contact("Bob", "").toBuilder().setUserId(dave.toProto()).build()));
@@ -369,9 +369,9 @@ public class ContactsTest {
                 ContactUpdateProto.newBuilder().setEmail(expected.getEmail()).build(),
                 ContactUpdateProto.newBuilder().setPhone(expected.getPhone()).build(),
                 ContactUpdateProto.newBuilder().setNotes(expected.getNotes()).build());
-        var bob = new FullGuid(authorId(), 101);
-        var carol = new FullGuid(authorId(), 102);
-        var unknown = new FullGuid(authorId(), 103);
+        var bob = new FullGuid(participantId(), 101);
+        var carol = new FullGuid(participantId(), 102);
+        var unknown = new FullGuid(participantId(), 103);
 
         node.modify(() -> {
             var unit = node.userSyncUnit(alice);

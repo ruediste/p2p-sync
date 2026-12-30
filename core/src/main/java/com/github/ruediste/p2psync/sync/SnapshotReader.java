@@ -5,7 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
 import com.github.ruediste.p2psync.proto.Join.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Join.SnapshotIdProto;
@@ -23,19 +23,19 @@ final class SnapshotReader implements AutoCloseable {
     /**
      * For each author, up to where its operations are contained in the snapshot.
      */
-    final Map<AuthorId, Long> clocks;
-    private final ShortAuthorIdMap shortAuthorIds;
+    final Map<ParticipantId, Long> clocks;
+    private final ShortParticipantIdMap shortParticipantIds;
     /** Later ones are not used by the snapshot. */
-    private final int lastShortAuthorId;
+    private final int lastShortParticipantId;
     private final List<SerializedTree> stateTrees;
     private final Runnable onClose;
 
-    SnapshotReader(SnapshotIdProto id, Map<AuthorId, Long> clocks, ShortAuthorIdMap shortAuthorIds,
+    SnapshotReader(SnapshotIdProto id, Map<ParticipantId, Long> clocks, ShortParticipantIdMap shortParticipantIds,
             List<SerializedTree> stateTrees, Runnable onClose) {
         this.id = id;
         this.clocks = clocks;
-        this.shortAuthorIds = shortAuthorIds;
-        lastShortAuthorId = shortAuthorIds.lastShortAuthorId;
+        this.shortParticipantIds = shortParticipantIds;
+        lastShortParticipantId = shortParticipantIds.lastShortParticipantId;
         this.stateTrees = stateTrees;
         this.onClose = onClose;
     }
@@ -49,7 +49,7 @@ final class SnapshotReader implements AutoCloseable {
     private List<SerializedTree> trees() {
         var result = new ArrayList<SerializedTree>();
         // is modified while the snapshot is being read
-        result.add(shortAuthorIds.serializedTree());
+        result.add(shortParticipantIds.serializedTree());
         result.addAll(stateTrees);
         return result;
     }
@@ -96,7 +96,7 @@ final class SnapshotReader implements AutoCloseable {
         for (; index < trees.size(); index++) {
             var tree = trees.get(index);
             key = tree.higherKey(key);
-            if (key != null && (index > 0 || ByteBuffer.wrap(key).getLong() <= lastShortAuthorId))
+            if (key != null && (index > 0 || ByteBuffer.wrap(key).getLong() <= lastShortParticipantId))
                 return chunk(tree, index, key, tree.parts(key).get(0), 0);
             key = null;
         }

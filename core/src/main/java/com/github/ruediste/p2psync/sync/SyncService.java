@@ -20,8 +20,8 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
@@ -171,7 +171,7 @@ public final class SyncService {
                     observer.received(id, 0, bytes);
                     yieldIfNecessary(unit, observer);
                 });
-                if (result.status() == Status.NODE_REMOVED && canRejoin)
+                if (result.status() == Status.PARTICIPANT_REMOVED && canRejoin)
                     return rejoin(connection, unit, observer);
                 if (result.status() != Status.COMPLETED) {
                     observer.finished(id, result);
@@ -202,7 +202,7 @@ public final class SyncService {
         // excluded even then, so nothing is changed anymore while checking whether the
         // user has to be asked before joining again
         if (result.status() == Status.USER_REMOVED
-                || result.status() != Status.NODE_REMOVED && node.read(unit::isExcludedByState)
+                || result.status() != Status.PARTICIPANT_REMOVED && node.read(unit::isExcludedByState)
                 || unit.type == SyncUnitType.SHARED_FOLDER && node.read(() -> unit.canRejoin(answer)))
             exclude(unit);
         if (node.read(unit::isExcluded)) {
@@ -215,7 +215,7 @@ public final class SyncService {
                 return result.status() != Status.INVALID;
             }
         }
-        if (canRejoin && (result.status() == Status.NODE_REMOVED || node.read(unit::isRemoved)))
+        if (canRejoin && (result.status() == Status.PARTICIPANT_REMOVED || node.read(unit::isRemoved)))
             return rejoin(connection, unit, observer);
         if (result.status() == Status.COMPLETED)
             completeJoining(unit);
@@ -235,7 +235,7 @@ public final class SyncService {
         boolean completed = node.read(unit::isJoining) && node.modifySilently(() -> {
             if (node.findAnyUnit(unit.id) != unit)
                 return false; // removed in the meantime
-            if (!unit.activeNodes.isActive(unit.authorId))
+            if (!unit.participantStore.isActive(unit.participantId))
                 return false;
             unit.completeJoining();
             return true;
@@ -286,7 +286,7 @@ public final class SyncService {
     }
 
     /**
-     * After joining again, removes the previous author ids of this node, see
+     * After joining again, removes the previous participant ids of this node, see
      * {@link OperationBasedSyncUnit#activePreviousId()}.
      */
     private void removePreviousIds(OperationBasedSyncUnit<?> unit) {
@@ -307,7 +307,7 @@ public final class SyncService {
         var clocks = AuthorClocksHelper.fromProto(notification.getClocksList());
         OperationBasedSyncUnit<?> unit = node.read(() -> node.findAnyUnit(id));
         if (unit == null || !node.read(() -> unit.hasLeft()
-                && clocks.getOrDefault(unit.authorId, 0L) >= unit.receivedClock(unit.authorId)))
+                && clocks.getOrDefault(unit.participantId, 0L) >= unit.receivedClock(unit.participantId)))
             return;
         removeLeft(unit);
     }
@@ -434,7 +434,7 @@ public final class SyncService {
             if (unit == null)
                 return Set.of();
             var result = new HashSet<>(unit.accessUsers());
-            result.addAll(unit.activeNodes.usersOfRemovingAndLeftNodes());
+            result.addAll(unit.participantStore.usersOfRemovingAndLeft());
             return result;
         });
     }
@@ -445,7 +445,7 @@ public final class SyncService {
      * are being joined: they are not supplied to other nodes. But contains those
      * this node has left, as another one has to receive the last operations.
      */
-    Map<FullGuid, Map<AuthorId, Long>> receivedClocks() {
+    Map<FullGuid, Map<ParticipantId, Long>> receivedClocks() {
         return node.read(() -> node.allUnits().filter(unit -> !unit.isJoining())
                 .collect(Collectors.toMap(unit -> unit.id, OperationBasedSyncUnit::receivedClocks)));
     }
@@ -535,11 +535,11 @@ public final class SyncService {
      * @param incompleteOperations see
      *                             {@link OperationBasedSyncUnit#incompleteOperations()}
      */
-    static SyncRequestProto request(FullGuid unitId, Map<AuthorId, Long> received,
+    static SyncRequestProto request(FullGuid unitId, Map<ParticipantId, Long> received,
             Map<TimestampP2P, OperationReceiveStateProto> incompleteOperations) {
-        var authors = new HashMap<AuthorId, AuthorProgressProto.Builder>();
+        var authors = new HashMap<ParticipantId, AuthorProgressProto.Builder>();
         received.forEach((author, clock) -> progress(authors, author).setClock(clock));
-        incompleteOperations.forEach((timestamp, state) -> progress(authors, timestamp.authorId())
+        incompleteOperations.forEach((timestamp, state) -> progress(authors, timestamp.participantId())
                 .setIncomplete(IncompleteOperationProto.newBuilder().setClock(timestamp.counter())
                         .setPart(state.getPart()).setOffset(state.getOffset())));
         var request = SyncRequestProto.newBuilder().setUnitId(unitId.toProto());
@@ -547,10 +547,10 @@ public final class SyncService {
         return request.build();
     }
 
-    private static AuthorProgressProto.Builder progress(Map<AuthorId, AuthorProgressProto.Builder> authors,
-            AuthorId author) {
+    private static AuthorProgressProto.Builder progress(Map<ParticipantId, AuthorProgressProto.Builder> authors,
+            ParticipantId author) {
         return authors.computeIfAbsent(author, key -> AuthorProgressProto.newBuilder()
-                .setAuthorId(ByteString.copyFrom(key.bytes())));
+                .setParticipantId(ByteString.copyFrom(key.bytes())));
     }
 
     /** Receives the operations sent in response to a request. */
@@ -560,17 +560,17 @@ public final class SyncService {
         /**
          * The clock value up to which the operations of each author have been received.
          */
-        private final Map<AuthorId, Long> receivedClocks;
+        private final Map<ParticipantId, Long> receivedClocks;
         /** Operations of earlier transfers which are not complete. */
         private final Map<TimestampP2P, OperationReceiveStateProto> incompleteOperations;
         /** No operation up to this one can be merged anymore. */
         private final TimestampP2P baseSnapshot;
         private SyncProtocol.ResponseReader<SyncResponseProto> responseReader;
         /** What the other node has. */
-        private Map<AuthorId, Long> available;
-        private AuthorId peer;
+        private Map<ParticipantId, Long> available;
+        private ParticipantId peer;
         /** The nodes which have been removed according to the other node. */
-        private Map<AuthorId, TimestampP2P> removals;
+        private Map<ParticipantId, TimestampP2P> removals;
         private int count;
         private long receivedBytes;
 
@@ -607,8 +607,8 @@ public final class SyncService {
 
         SyncRequestProto request() {
             return SyncService.request(unit.id, receivedClocks, incompleteOperations).toBuilder()
-                    .setAuthorId(ByteString.copyFrom(unit.authorId.bytes()))
-                    .addAllRemovals(ActiveNodeStore.toProto(read(unit.activeNodes::removals))).build();
+                    .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
+                    .addAllRemovals(ParticipantStore.toProto(read(unit.participantStore::removals))).build();
         }
 
         SyncResult receive(SyncProtocol.ResponseReader<SyncResponseProto> responseReader) {
@@ -654,7 +654,7 @@ public final class SyncService {
         private SyncResult rejection(SyncResponseProto response) throws InvalidDataException {
             Status status = Status.of(response.getRejected());
             boolean userRemoved = status == Status.USER_REMOVED && response.hasRejectedBy();
-            if (!userRemoved && status != Status.NODE_REMOVED)
+            if (!userRemoved && status != Status.PARTICIPANT_REMOVED)
                 return new SyncResult(status, 0);
             readState(response.getRejectedBy());
             boolean completed = response.getRemovalCompleted();
@@ -663,27 +663,27 @@ public final class SyncService {
                     : unit.hasToRejoin(peer, available, removals, completed));
             if (!effective)
                 return new SyncResult(Status.PEER_REMOVED, 0);
-            return new SyncResult(status, 0, new SyncResult.Removal(removals.get(unit.authorId),
-                    available.getOrDefault(unit.authorId, 0L), completed));
+            return new SyncResult(status, 0, new SyncResult.Removal(removals.get(unit.participantId),
+                    available.getOrDefault(unit.participantId, 0L), completed));
         }
 
         private void readState(SyncStartProto state) throws InvalidDataException {
             available = clocks(state);
             peer = author(state);
             try {
-                removals = ActiveNodeStore.fromProto(state.getRemovalsList());
+                removals = ParticipantStore.fromProto(state.getRemovalsList());
             } catch (IllegalArgumentException e) {
                 throw new InvalidDataException("Malformed removal");
             }
         }
 
         /** {@code null} if the other node did not send it. */
-        private static AuthorId author(SyncStartProto state) throws InvalidDataException {
-            var id = state.getAuthorId();
+        private static ParticipantId author(SyncStartProto state) throws InvalidDataException {
+            var id = state.getParticipantId();
             try {
-                return id.isEmpty() ? null : AuthorId.fromBytes(id.toByteArray());
+                return id.isEmpty() ? null : ParticipantId.fromBytes(id.toByteArray());
             } catch (IllegalArgumentException e) {
-                throw new InvalidDataException("Malformed author id");
+                throw new InvalidDataException("Malformed participant id");
             }
         }
 
@@ -693,11 +693,11 @@ public final class SyncService {
                     : unit.peerStatus(peer, available, removals));
         }
 
-        private static Map<AuthorId, Long> clocks(SyncStartProto state) throws InvalidDataException {
+        private static Map<ParticipantId, Long> clocks(SyncStartProto state) throws InvalidDataException {
             try {
                 return AuthorClocksHelper.fromProto(state.getClocksList());
             } catch (IllegalArgumentException e) {
-                throw new InvalidDataException("Malformed author id");
+                throw new InvalidDataException("Malformed participant id");
             }
         }
 
@@ -759,7 +759,7 @@ public final class SyncService {
 
         private void start(TimestampP2P timestamp, OperationChunkProto chunk) throws InvalidDataException {
             long clock = timestamp.counter();
-            AuthorId author = timestamp.authorId();
+            ParticipantId author = timestamp.participantId();
             if (previous != null && timestamp.compareTo(previous) <= 0)
                 throw new InvalidDataException("The operations are not in order");
             if (clock <= receivedClocks.getOrDefault(author, 0L) || clock > available.getOrDefault(author, 0L))
@@ -776,7 +776,7 @@ public final class SyncService {
             // The incomplete operation of the author is not used if the other node starts
             // it from the beginning, or does not have it. In both cases it cannot be valid.
             for (var other : List.copyOf(incompleteOperations.keySet())) {
-                if (!other.authorId().equals(author))
+                if (!other.participantId().equals(author))
                     continue;
                 incompleteOperations.remove(other);
                 if (!continued)
@@ -813,7 +813,7 @@ public final class SyncService {
                 throw new InvalidDataException("Data of operation " + current + " is missing");
             TimestampP2P timestamp = current;
             change(timestamp, () -> unit.completeReceive(timestamp));
-            receivedClocks.put(timestamp.authorId(), timestamp.counter());
+            receivedClocks.put(timestamp.participantId(), timestamp.counter());
             previous = timestamp;
             current = null;
             count++;

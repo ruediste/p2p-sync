@@ -15,7 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
@@ -24,9 +24,9 @@ import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Unit.AcknowledgeOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.AuthorClockProto;
 import com.github.ruediste.p2psync.proto.Unit.CommonOperationProto;
-import com.github.ruediste.p2psync.proto.Unit.NodeAddOperationProto;
-import com.github.ruediste.p2psync.proto.Unit.NodeRenameOperationProto;
-import com.github.ruediste.p2psync.proto.Unit.UnitNodeStatusProto;
+import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.ParticipantRenameOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.ParticipantStatusProto;
 import com.github.ruediste.p2psync.proto.Unit.UnitOperationProto;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
@@ -37,7 +37,7 @@ import com.google.protobuf.ByteString;
  * {@code MergeTest}, and when acknowledgments are authored by
  * {@link SyncAppCtrlTest}.
  */
-public class ActiveNodeStoreTest {
+public class ParticipantStoreTest {
     @TempDir
     Path tempDir;
 
@@ -101,8 +101,8 @@ public class ActiveNodeStoreTest {
     @Test
     void joiningNodeIsAdded() {
         Node a = start("a");
-        AuthorId authorA = unit(a).authorId;
-        assertEquals(List.of(authorA), unit(a).activeNodes.activeNodes());
+        ParticipantId participantA = unit(a).participantId;
+        assertEquals(List.of(participantA), unit(a).participantStore.active());
         Node notAdded = new Node();
         nodes.add(notAdded);
         notAdded.start(tempDir.resolve("notAdded.db").toString());
@@ -111,8 +111,8 @@ public class ActiveNodeStoreTest {
                 () -> notAdded.modify(() -> notAdded.findAnyUserSyncUnit(alice).completeJoining()));
 
         Node b = start("b");
-        AuthorId authorB = unit(b).authorId;
-        assertTrue(unit(a).activeNodes.isActive(authorB));
+        ParticipantId participantB = unit(b).participantId;
+        assertTrue(unit(a).participantStore.isActive(participantB));
         assertEquals(TestSyncUnits.describeNodes(unit(a)), TestSyncUnits.describeNodes(unit(b)));
 
         a.close();
@@ -120,8 +120,8 @@ public class ActiveNodeStoreTest {
         nodes.add(a2);
         a2.start(tempDir.resolve("a.db").toString());
         assertEquals(TestSyncUnits.describeNodes(unit(b)), TestSyncUnits.describeNodes(unit(a2)));
-        var added = unit(a2).activeNodes.nodes.get(authorB);
-        assertEquals(UnitNodeStatusProto.UNIT_NODE_ACTIVE, added.getStatus());
+        var added = unit(a2).participantStore.entries.get(participantB);
+        assertEquals(ParticipantStatusProto.PARTICIPANT_ACTIVE, added.getStatus());
         assertEquals(b.name(), added.getName());
     }
 
@@ -147,19 +147,20 @@ public class ActiveNodeStoreTest {
             assertFalse(acknowledge(node, 11));
 
         createContact(a, "Bob");
-        long changed = unit(a).receivedClock(unit(a).authorId);
+        long changed = unit(a).receivedClock(unit(a).participantId);
         b.modify(() -> TestSyncUnits.transfer(unit(a), unit(b), Integer.MAX_VALUE));
         assertFalse(acknowledge(b, 12)); // not merged
         sync(b, a);
         assertTrue(acknowledge(b, 13));
         // includes the acknowledgment of c, which was received before
-        assertEquals(Map.of(unit(a).authorId, changed, unit(c).authorId, unit(b).receivedClock(unit(c).authorId)),
+        assertEquals(Map.of(unit(a).participantId, changed, unit(c).participantId,
+                unit(b).receivedClock(unit(c).participantId)),
                 AuthorClocksHelper.fromProto(lastAcknowledgment(b).getClocksList()));
         createContact(a, "Carol");
-        long last = unit(a).receivedClock(unit(a).authorId);
+        long last = unit(a).receivedClock(unit(a).participantId);
         sync(b, a);
         assertTrue(acknowledge(b, 13));
-        assertEquals(Map.of(unit(a).authorId, last),
+        assertEquals(Map.of(unit(a).participantId, last),
                 AuthorClocksHelper.fromProto(lastAcknowledgment(b).getClocksList()));
         exchangeAll();
         assertFalse(acknowledge(a, 14)); // only received an acknowledgment
@@ -167,10 +168,10 @@ public class ActiveNodeStoreTest {
         exchangeAll();
         for (Node node : nodes) {
             assertFalse(acknowledge(node, 16));
-            var active = unit(node).activeNodes;
-            assertEquals(last, active.acknowledged(unit(b).authorId, unit(a).authorId));
-            assertEquals(last, active.acknowledged(unit(c).authorId, unit(a).authorId));
-            assertEquals(13, active.nodes.get(unit(b).authorId).getAcknowledgedAtMillis());
+            var active = unit(node).participantStore;
+            assertEquals(last, active.acknowledged(unit(b).participantId, unit(a).participantId));
+            assertEquals(last, active.acknowledged(unit(c).participantId, unit(a).participantId));
+            assertEquals(13, active.entries.get(unit(b).participantId).getAcknowledgedAtMillis());
             assertEquals(TestSyncUnits.describeNodes(unit(a)), TestSyncUnits.describeNodes(unit(node)));
         }
     }
@@ -218,19 +219,21 @@ public class ActiveNodeStoreTest {
         Node a = start("a");
         a.modify(() -> {
             unit(a).markChanged();
-            var store = unit(a).activeNodes;
-            AuthorId self = unit(a).authorId;
-            AuthorId unknown = AuthorId.generate();
-            String name = "x".repeat(ActiveNodeStore.MAX_NAME_BYTES + 1);
+            var store = unit(a).participantStore;
+            ParticipantId self = unit(a).participantId;
+            ParticipantId unknown = ParticipantId.generate();
+            String name = "x".repeat(ParticipantStore.MAX_NAME_BYTES + 1);
 
-            var valid = ActiveNodeStore.nodeAddOperation(AuthorId.generate(), "name", alice);
+            var valid = ParticipantStore.participantAddOperation(ParticipantId.generate(), "name", alice);
             assertFalse(store.apply(new TimestampP2P(10, unknown), alice, valid)); // the author is not active
-            var tooLong = CommonOperationProto.newBuilder().setNodeAdd(NodeAddOperationProto.newBuilder()
-                    .setAuthorId(ByteString.copyFrom(unknown.bytes())).setNodeName(name).setUserId(alice.toProto()))
+            var tooLong = CommonOperationProto.newBuilder().setParticipantAdd(ParticipantAddOperationProto.newBuilder()
+                    .setParticipantId(ByteString.copyFrom(unknown.bytes())).setNodeName(name)
+                    .setUserId(alice.toProto()))
                     .build();
             assertFalse(store.apply(new TimestampP2P(10, unknown), alice, tooLong));
             for (var operation : List.of(tooLong,
-                    CommonOperationProto.newBuilder().setNodeAdd(NodeAddOperationProto.getDefaultInstance()).build(),
+                    CommonOperationProto.newBuilder()
+                            .setParticipantAdd(ParticipantAddOperationProto.getDefaultInstance()).build(),
                     CommonOperationProto.getDefaultInstance(),
                     acknowledge(ByteString.copyFromUtf8("garbage"), 1),
                     acknowledge(ByteString.copyFrom(unknown.bytes()), 1), // not a node of the unit
@@ -238,20 +241,21 @@ public class ActiveNodeStoreTest {
                     acknowledge(ByteString.copyFrom(self.bytes()), -1)))
                 assertTrue(store.apply(new TimestampP2P(10, self), alice, operation));
             assertFalse(store.acknowledgments.iterator().hasNext());
-            var remaining = new ArrayList<AuthorId>();
-            store.nodes.forEach((author, node) -> remaining.add(author));
+            var remaining = new ArrayList<ParticipantId>();
+            store.entries.forEach((id, participant) -> remaining.add(id));
             assertEquals(List.of(self), remaining);
-            assertThrows(IllegalArgumentException.class, () -> ActiveNodeStore.nodeAddOperation(unknown, name, alice));
+            assertThrows(IllegalArgumentException.class,
+                    () -> ParticipantStore.participantAddOperation(unknown, name, alice));
         });
     }
 
     private static CommonOperationProto acknowledge(ByteString author, long clock) {
         return CommonOperationProto.newBuilder().setAcknowledge(AcknowledgeOperationProto.newBuilder()
-                .addClocks(AuthorClockProto.newBuilder().setAuthorId(author).setClock(clock))).build();
+                .addClocks(AuthorClockProto.newBuilder().setParticipantId(author).setClock(clock))).build();
     }
 
-    private String nodeName(Node node, AuthorId author) {
-        return unit(node).activeNodes.nodes.get(author).getName();
+    private String nodeName(Node node, ParticipantId author) {
+        return unit(node).participantStore.entries.get(author).getName();
     }
 
     /**
@@ -266,32 +270,32 @@ public class ActiveNodeStoreTest {
         Node b = start("b");
         Node c = start("c");
         exchangeAll();
-        AuthorId authorC = unit(c).authorId;
-        a.modify(() -> unit(a).renameNode(authorC, "first", alice));
-        b.modify(() -> unit(b).renameNode(authorC, "earlier", alice));
-        b.modify(() -> unit(b).renameNode(authorC, "last", alice));
+        ParticipantId participantC = unit(c).participantId;
+        a.modify(() -> unit(a).renameParticipant(participantC, "first", alice));
+        b.modify(() -> unit(b).renameParticipant(participantC, "earlier", alice));
+        b.modify(() -> unit(b).renameParticipant(participantC, "last", alice));
         exchangeAll();
         for (Node node : nodes)
-            assertEquals("last", nodeName(node, authorC));
+            assertEquals("last", nodeName(node, participantC));
 
-        String tooLong = "\u00e4".repeat(ActiveNodeStore.MAX_NAME_BYTES / 2 + 1);
+        String tooLong = "\u00e4".repeat(ParticipantStore.MAX_NAME_BYTES / 2 + 1);
         int operations = TestSyncUnits.operations(unit(a)).size();
         for (String name : List.of(tooLong, " "))
-            assertThrows(IllegalArgumentException.class, () -> unit(a).renameNode(authorC, name, alice));
+            assertThrows(IllegalArgumentException.class, () -> unit(a).renameParticipant(participantC, name, alice));
         assertEquals(operations, TestSyncUnits.operations(unit(a)).size());
-        a.modify(() -> unit(a).renameNode(authorC, tooLong.substring(1), alice));
-        assertEquals(tooLong.substring(1), nodeName(a, authorC));
+        a.modify(() -> unit(a).renameParticipant(participantC, tooLong.substring(1), alice));
+        assertEquals(tooLong.substring(1), nodeName(a, participantC));
 
         for (String name : List.of(tooLong, "")) {
             a.modify(() -> {
-                var operation = NodeRenameOperationProto.newBuilder().setNodeName(name)
-                        .setAuthorId(ByteString.copyFrom(authorC.bytes()));
+                var operation = ParticipantRenameOperationProto.newBuilder().setNodeName(name)
+                        .setParticipantId(ByteString.copyFrom(participantC.bytes()));
                 OperationBasedSyncUnit<?> base = unit(a);
                 base.markChanged();
-                base.activeNodes.apply(new TimestampP2P(1_000_000, base.authorId), alice,
-                        CommonOperationProto.newBuilder().setNodeRename(operation).build());
+                base.participantStore.apply(new TimestampP2P(1_000_000, base.participantId), alice,
+                        CommonOperationProto.newBuilder().setParticipantRename(operation).build());
             });
-            assertEquals(tooLong.substring(1), nodeName(a, authorC));
+            assertEquals(tooLong.substring(1), nodeName(a, participantC));
         }
     }
 
@@ -307,17 +311,18 @@ public class ActiveNodeStoreTest {
         exchangeAll();
         acknowledge(b, 5);
         exchangeAll();
-        b.modify(() -> unit(b).renameNode(unit(b).authorId, "0", alice));
+        b.modify(() -> unit(b).renameParticipant(unit(b).participantId, "0", alice));
         exchangeAll();
         createContact(a, "Bob");
-        assertEquals(List.of(new UnitNode(unit(a).authorId, a.name(), Set.of(alice), true, false, 0, false),
-                new UnitNode(unit(b).authorId, "0", Set.of(alice), false, false, 5, true)), unit(a).nodes());
+        assertEquals(List.of(new Participant(unit(a).participantId, a.name(), Set.of(alice), true, false, 0, false),
+                new Participant(unit(b).participantId, "0", Set.of(alice), false, false, 5, true)),
+                unit(a).participants());
         exchangeAll();
         acknowledge(b, 20);
         exchangeAll();
-        assertEquals(new UnitNode(unit(b).authorId, "0", Set.of(alice), false, false, 20, false),
-                unit(a).nodes().get(1));
-        a.modify(() -> unit(a).removeNode(unit(b).authorId, alice));
-        assertTrue(unit(a).nodes().get(1).removing());
+        assertEquals(new Participant(unit(b).participantId, "0", Set.of(alice), false, false, 20, false),
+                unit(a).participants().get(1));
+        a.modify(() -> unit(a).removeParticipant(unit(b).participantId, alice));
+        assertTrue(unit(a).participants().get(1).removing());
     }
 }

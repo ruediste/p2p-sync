@@ -26,8 +26,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -123,8 +123,8 @@ public class MessagesTest {
         assertTrue(report.isOk(), () -> "Storage errors: " + report.errors);
     }
 
-    private static AuthorId randomNode() {
-        return AuthorId.generate();
+    private static ParticipantId randomNode() {
+        return ParticipantId.generate();
     }
 
     private List<String> outboxTexts() {

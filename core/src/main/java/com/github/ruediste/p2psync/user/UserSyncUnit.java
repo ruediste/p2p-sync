@@ -7,7 +7,7 @@ import java.util.function.Consumer;
 
 import com.github.ruediste.p2psync.contact.ContactStore;
 import com.github.ruediste.p2psync.folder.FolderListStore;
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
@@ -62,8 +62,8 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     /** The private key of the owner, signs all operations. */
     public final PrivKey userKey;
 
-    private UserSyncUnit(DataStorage storage, UserId owner, AuthorId authorId, PrivKey userKey) {
-        super(SyncUnitType.USER, storage, StateBlock.STATE_TYPE, syncUnitId(owner), authorId);
+    private UserSyncUnit(DataStorage storage, UserId owner, ParticipantId participantId, PrivKey userKey) {
+        super(SyncUnitType.USER, storage, StateBlock.STATE_TYPE, syncUnitId(owner), participantId);
         this.storage = storage;
         this.owner = Objects.requireNonNull(owner, "owner");
         this.userKey = Objects.requireNonNull(userKey, "userKey");
@@ -75,22 +75,22 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     /**
      * The id of the USER sync unit of a user. It is derived from the user id, so
      * every node hosting the user arrives at the same id without coordination:
-     * the 32 bytes of the {@link UserId} take the place of the author id of the
+     * the 32 bytes of the {@link UserId} take the place of the participant id of the
      * {@link FullGuid}, and the counter is 0.
      */
     public static FullGuid syncUnitId(UserId userId) {
-        return new FullGuid(AuthorId.fromBytes(userId.bytes()), 0);
+        return new FullGuid(ParticipantId.fromBytes(userId.bytes()), 0);
     }
 
     /**
      * The owner of a USER sync unit, the inverse of {@link #syncUnitId(UserId)}.
      */
     public static UserId owner(FullGuid syncUnitId) {
-        return UserId.fromBytes(syncUnitId.authorId().bytes());
+        return UserId.fromBytes(syncUnitId.participantId().bytes());
     }
 
     /**
-     * Creates an empty sync unit with a new author id.
+     * Creates an empty sync unit with a new participant id.
      *
      * @param userKey  the private key of the owner
      * @param joining  whether the unit exists on other nodes already, see
@@ -99,7 +99,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
      */
     public static UserSyncUnit create(DataStorage storage, UserId owner, PrivKey userKey, boolean joining,
             String nodeName) {
-        var unit = new UserSyncUnit(storage, owner, AuthorId.generate(), userKey);
+        var unit = new UserSyncUnit(storage, owner, ParticipantId.generate(), userKey);
         unit.initialize(joining, nodeName);
         return unit;
     }
@@ -111,7 +111,7 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
      */
     public static UserSyncUnit load(DataStorage storage, UserId owner, PrivKey userKey, long rootBlockOffset) {
         RootBlock rootBlock = storage.readBlock(rootBlockOffset, RootBlock.TYPE);
-        var unit = new UserSyncUnit(storage, owner, authorId(rootBlock.common), userKey);
+        var unit = new UserSyncUnit(storage, owner, participantId(rootBlock.common), userKey);
         unit.load(rootBlock.common);
         unit.messages.partialMessages.load(rootBlock.partialMessages);
         return unit;
@@ -224,8 +224,8 @@ public class UserSyncUnit extends OperationBasedSyncUnit<UserSyncUnit.StateBlock
     }
 
     @Override
-    protected void nodesChanged() {
-        messages.nodesChanged();
+    protected void participantsChanged() {
+        messages.participantsChanged();
     }
 
     /**

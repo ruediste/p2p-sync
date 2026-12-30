@@ -21,8 +21,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -58,7 +58,7 @@ public class DraftsTest {
     private final UserId bob = randomUser();
     private final UserId carol = randomUser();
     /** The node authoring the applied operations. */
-    private final AuthorId otherNode = AuthorId.generate();
+    private final ParticipantId otherNode = ParticipantId.generate();
     private long otherClock = 1000;
 
     private static UserId randomUser() {
@@ -348,7 +348,7 @@ public class DraftsTest {
      */
     @Test
     void draftDeletedConcurrentlyIsSent() throws Exception {
-        node.modify(() -> TestSyncUnits.addNode(unit(), otherNode));
+        node.modify(() -> TestSyncUnits.addParticipant(unit(), otherNode));
         FullGuid id = node.drafts.create(alice, bob, "text");
         FullGuid first = node.drafts.addFile(alice, id, file("first", new byte[] { 1 }));
         var firstFile = draftFile(id);

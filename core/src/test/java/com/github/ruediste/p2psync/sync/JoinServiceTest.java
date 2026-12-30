@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
@@ -44,7 +44,7 @@ import com.github.ruediste.p2psync.proto.Join.JoinResponseProto;
 import com.github.ruediste.p2psync.proto.Join.JoinStateProto;
 import com.github.ruediste.p2psync.proto.Join.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
-import com.github.ruediste.p2psync.proto.Unit.NodeAddOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
@@ -56,7 +56,7 @@ import com.google.protobuf.ByteString;
  * {@code MergeTest}, using random changes.
  */
 public class JoinServiceTest {
-    /** After the short author ids, the nodes and their acknowledgments. */
+    /** After the short participant ids, the nodes and their acknowledgments. */
     private static final int CONTACTS_TREE = 3;
 
     @TempDir
@@ -179,7 +179,7 @@ public class JoinServiceTest {
         sync(c, b);
         assertTrue(c.hasUserSyncUnit(alice));
         sync(a, c);
-        assertEquals(3, unit(a).activeNodes.activeNodes().size());
+        assertEquals(3, unit(a).participantStore.active().size());
         for (Node node : List.of(b, c)) {
             assertEquals(List.of("0", "1", "2"), contacts(node));
             assertEquals(1, node.read(() -> unit(node).messages.outbox(null, 10)).size());
@@ -265,7 +265,7 @@ public class JoinServiceTest {
      * advancing. Then does the same with a further node, which continues with
      * another supplying node having a snapshot at the same operation, as agreed by
      * the user. Verifies that
-     * the transfer starts again, as the short author ids can differ.
+     * the transfer starts again, as the short participant ids can differ.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -287,7 +287,7 @@ public class JoinServiceTest {
             Node node = start(name);
             var state = joinState(node);
             Node source = continued ? a : b;
-            var responses = respond(source, unit(node).authorId, state);
+            var responses = respond(source, unit(node).participantId, state);
             assertEquals(continued, responses.get(0).getStart().getContinued());
             var first = responses.get(1).getChunk();
             assertEquals(continued ? state.getPosition().getOffset() : 0, first.getOffset());
@@ -372,15 +372,16 @@ public class JoinServiceTest {
     }
 
     /** The responses of a node, as if the requesting node had proven the user. */
-    private List<JoinResponseProto> respond(Node node, AuthorId author, JoinStateProto state) {
+    private List<JoinResponseProto> respond(Node node, ParticipantId author, JoinStateProto state) {
         var result = new ArrayList<JoinResponseProto>();
         new JoinResponseService(node).respond(request(author, state), users -> users, result::add);
         return result;
     }
 
-    private JoinRequestProto request(AuthorId author, JoinStateProto state) {
+    private JoinRequestProto request(ParticipantId author, JoinStateProto state) {
         return JoinRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto())
-                .setNode(NodeAddOperationProto.newBuilder().setAuthorId(ByteString.copyFrom(author.bytes()))
+                .setParticipant(ParticipantAddOperationProto.newBuilder()
+                        .setParticipantId(ByteString.copyFrom(author.bytes()))
                         .setNodeName("name"))
                 .setState(state).build();
     }
@@ -394,10 +395,11 @@ public class JoinServiceTest {
         Node a = startFirst();
         var responses = new ArrayList<JoinResponseProto>();
         new JoinResponseService(a).respond(
-                request(AuthorId.generate(), JoinStateProto.getDefaultInstance()), users -> Set.of(), responses::add);
+                request(ParticipantId.generate(), JoinStateProto.getDefaultInstance()),
+                users -> Set.of(), responses::add);
         assertEquals(List.of(
                 JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NOT_PROVEN).build()), responses);
-        assertEquals(1, unit(a).activeNodes.activeNodes().size());
+        assertEquals(1, unit(a).participantStore.active().size());
     }
 
     /**
@@ -419,7 +421,7 @@ public class JoinServiceTest {
         TestMessages.send(a, alice, alice, "text", List.of(randomFile(100)));
         TestMessages.send(a, alice, bob, "text", List.of());
         Node b = startJoining("b");
-        var valid = respond(a, unit(b).authorId, JoinStateProto.getDefaultInstance());
+        var valid = respond(a, unit(b).participantId, JoinStateProto.getDefaultInstance());
         var start = valid.getFirst();
         var end = valid.getLast();
         var chunks = valid.subList(1, valid.size() - 1);
@@ -489,7 +491,7 @@ public class JoinServiceTest {
         sync(b, a);
         assertTrue(b.hasUserSyncUnit(alice));
         assertEquals(contacts(a), contacts(b));
-        assertNotEquals(unit(a).authorId, unit(b).authorId);
+        assertNotEquals(unit(a).participantId, unit(b).participantId);
     }
 
     private static List<JoinResponseProto> with(List<JoinResponseProto> list, int index, JoinResponseProto value) {

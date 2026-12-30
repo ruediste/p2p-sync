@@ -22,7 +22,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
@@ -396,7 +396,7 @@ public class SyncServiceTest {
         Node a = start("a");
         createContact(a, "Bob");
         Node b = start("b");
-        var early = new TimestampP2P(1, AuthorId.generate());
+        var early = new TimestampP2P(1, ParticipantId.generate());
         assertTrue(unit(b).baseSnapshot().compareTo(early) > 0);
         byte[] data = a.modify(() -> {
             var operations = unit(a).operations;
@@ -405,7 +405,7 @@ public class SyncServiceTest {
             operations.log.remove(early);
             return object;
         });
-        var responses = List.of(start(Map.of(early.authorId(), 1L)),
+        var responses = List.of(start(Map.of(early.participantId(), 1L)),
                 SyncResponseProto.newBuilder().setChunk(OperationChunkProto.newBuilder()
                         .setTimestamp(early.toProto()).setData(ByteString.copyFrom(data)).setLastOfOperation(true))
                         .build(),
@@ -446,7 +446,7 @@ public class SyncServiceTest {
                 SyncRequestProto.newBuilder().setUnitId(UserSyncUnit.syncUnitId(alice).toProto()).build());
         assertEquals(4, valid.size());
         SyncResponseProto start = valid.get(0), first = valid.get(1), second = valid.get(2), end = valid.get(3);
-        AuthorId author = unit(a).authorId;
+        ParticipantId author = unit(a).participantId;
 
         var cases = List.of(
                 List.of(first, second, end), // no start
@@ -499,7 +499,7 @@ public class SyncServiceTest {
         assertSameOperations(a, b);
     }
 
-    private static SyncResponseProto start(Map<AuthorId, Long> clocks) {
+    private static SyncResponseProto start(Map<ParticipantId, Long> clocks) {
         return SyncResponseProto.newBuilder()
                 .setStart(SyncStartProto.newBuilder().addAllClocks(AuthorClocksHelper.toProto(clocks))).build();
     }

@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.storage.TestSlotBlocks;
@@ -45,8 +45,8 @@ public final class TestSyncUnits {
         for (var timestamp : operations(source)) {
             if (count == limit)
                 break;
-            if (timestamp.counter() > source.receivedClock(timestamp.authorId())
-                    || timestamp.counter() <= target.receivedClock(timestamp.authorId()))
+            if (timestamp.counter() > source.receivedClock(timestamp.participantId())
+                    || timestamp.counter() <= target.receivedClock(timestamp.participantId()))
                 continue;
             transfer(source, target, timestamp);
             if (!completeReceive(target, timestamp))
@@ -153,16 +153,17 @@ public final class TestSyncUnits {
     }
 
     /** Adds another node, without any operations of it. */
-    public static void addNode(OperationBasedSyncUnit<?> unit, AuthorId author) {
-        unit.addNode(author, "test", unit.defaultUser());
+    public static void addParticipant(OperationBasedSyncUnit<?> unit, ParticipantId author) {
+        unit.addParticipant(author, "test", unit.defaultUser());
     }
 
     /** Describes the active nodes and their acknowledgments. */
     public static String describeNodes(OperationBasedSyncUnit<?> unit) {
         var result = new StringBuilder();
-        unit.activeNodes.nodes.forEach((author, node) -> result.append("node ").append(author).append(" ")
+        unit.participantStore.entries.forEach((author, node) -> result.append("node ").append(author).append(" ")
                 .append(node.toString().replace('\n', ' ')).append("\n"));
-        unit.activeNodes.acknowledgments.forEach((key, clock) -> result.append(key.node()).append(" acknowledged ")
+        unit.participantStore.acknowledgments.forEach((key, clock) -> result.append(key.participant())
+                .append(" acknowledged ")
                 .append(key.author()).append(" ").append(clock).append("\n"));
         return result.toString();
     }

@@ -38,8 +38,8 @@ import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.UserId
 import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit
+import com.github.ruediste.p2psync.sync.Participant
 import com.github.ruediste.p2psync.sync.SyncStatus
-import com.github.ruediste.p2psync.sync.UnitNode
 import com.github.ruediste.p2psync.user.NodeUserConfigs
 import com.github.ruediste.p2psync.user.UserSyncUnit
 import io.github.ruediste.p2psync.R
@@ -214,7 +214,7 @@ private fun RemoveUserDialog(id: UserId, name: String, onDismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
-private class UnitState(val joining: Boolean, val nodes: List<UnitNode>, val changeable: Set<UnitNode>,
+private class UnitState(val joining: Boolean, val nodes: List<Participant>, val changeable: Set<Participant>,
     val status: SyncStatus?)
 
 /** Shows how the synchronization of a unit is going, and the nodes taking part in it. */
@@ -229,9 +229,11 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
         val status = node.network()?.syncCtrl?.status(unitId)
         node.reading {
             val unit: OperationBasedSyncUnit<*>? = node.findAnyUnit(unitId)
-            val nodes = if (unit == null || unit.isJoining || unit.hasLeft() || unit.isExcluded) emptyList() else unit.nodes()
+            val nodes = if (unit == null || unit.isJoining || unit.hasLeft() || unit.isExcluded) emptyList()
+                else unit.participants()
             UnitState(unit != null && unit.isJoining, nodes,
-                nodes.filter { !it.removing() && user != null && unit!!.canChangeNode(it.id(), user) }.toSet(), status)
+                nodes.filter { !it.removing() && user != null &&
+                    unit!!.canChangeParticipant(it.id(), user) }.toSet(), status)
         }
     }
     val current = state ?: return
@@ -268,7 +270,7 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Node(unitId: FullGuid, node: UnitNode, changeable: Boolean, typeName: String) {
+private fun Node(unitId: FullGuid, node: Participant, changeable: Boolean, typeName: String) {
     val ui = LocalUi.current
     var dialog by remember { mutableStateOf("") }
     fun change(failure: Int, action: (OperationBasedSyncUnit<*>, UserId) -> Unit) = ui.run(failure) {
@@ -293,11 +295,11 @@ private fun Node(unitId: FullGuid, node: UnitNode, changeable: Boolean, typeName
     val close = { dialog = "" }
     when (dialog) {
         "rename" -> NameDialog(stringResource(R.string.rename), node.name(), close) { name ->
-            change(R.string.rename_failed) { unit, user -> unit.renameNode(node.id(), name, user) }
+            change(R.string.rename_failed) { unit, user -> unit.renameParticipant(node.id(), name, user) }
         }
         "remove" -> ConfirmDialog(stringResource(R.string.remove_node_title, node.name()),
             stringResource(R.string.remove_node_text, typeName), stringResource(R.string.remove), close) {
-            change(R.string.remove_failed) { unit, user -> unit.removeNode(node.id(), user) }
+            change(R.string.remove_failed) { unit, user -> unit.removeParticipant(node.id(), user) }
         }
     }
 }

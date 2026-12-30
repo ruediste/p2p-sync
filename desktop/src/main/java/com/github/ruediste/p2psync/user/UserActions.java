@@ -26,7 +26,7 @@ import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.NodeBlockedException;
 import com.github.ruediste.p2psync.proto.Node.NodeUserConfigurationProto;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
-import com.github.ruediste.p2psync.sync.UnitNode;
+import com.github.ruediste.p2psync.sync.Participant;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
@@ -200,13 +200,13 @@ public final class UserActions {
     }
 
     /** Asks for a new name of a node taking part in a unit. */
-    public void renameNode(FullGuid unitId, UnitNode unitNode) {
+    public void renameNode(FullGuid unitId, Participant unitNode) {
         Object name = JOptionPane.showInputDialog(frame.get(), "Name of the node", "Rename node",
                 JOptionPane.PLAIN_MESSAGE, null, null, unitNode.name());
         if (name == null || name.toString().strip().equals(unitNode.name()))
             return;
         changeNodes("Could not rename the node", "Renamed the node to \"" + name.toString().strip() + "\"",
-                unitId, unit -> unit.renameNode(unitNode.id(), name.toString().strip(), currentUser()));
+                unitId, unit -> unit.renameParticipant(unitNode.id(), name.toString().strip(), currentUser()));
     }
 
     /**
@@ -214,7 +214,7 @@ public final class UserActions {
      *
      * @param type of the data of the unit, such as "user"
      */
-    public void removeNode(FullGuid unitId, String type, UnitNode unitNode) {
+    public void removeNode(FullGuid unitId, String type, Participant unitNode) {
         int answer = JOptionPane.showConfirmDialog(frame.get(),
                 "<html><b>Remove the node \"" + Theme.escape(unitNode.name()) + "\"?</b><br><br>"
                         + "Only do this if the node is lost or not used anymore. Changes it has not passed<br>"
@@ -223,7 +223,7 @@ public final class UserActions {
                 "Remove node", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
         if (answer == JOptionPane.OK_OPTION)
             changeNodes("Could not remove the node", "Removed the node \"" + unitNode.name() + "\"", unitId,
-                    unit -> unit.removeNode(unitNode.id(), currentUser()));
+                    unit -> unit.removeParticipant(unitNode.id(), currentUser()));
     }
 
     private void changeNodes(String failure, String success, FullGuid unitId,

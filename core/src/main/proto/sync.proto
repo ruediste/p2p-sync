@@ -12,20 +12,20 @@ import "unit.proto";
 message SyncRequestProto {
   GuidProto unitId = 1;
   // what the requesting node has. Authors of which it has nothing are omitted
-  repeated AuthorProgressProto authors = 2;
-  bytes authorId = 3; // of the requesting node
-  repeated NodeRemovalProto removals = 4; // known to the requesting node
+  repeated AuthorProgressProto     authors       = 2;
+  bytes                            participantId = 3; // of the requesting node
+  repeated ParticipantRemovalProto removals      = 4; // known to the requesting node
 }
 
 // A node which has been removed, and the operation which removed it
-message NodeRemovalProto {
-  bytes             authorId  = 1;
-  P2PTimestampProto removedBy = 2;
+message ParticipantRemovalProto {
+  bytes             participantId = 1;
+  P2PTimestampProto removedBy     = 2;
 }
 
 // Up to where the operations of an author have been retrieved
 message AuthorProgressProto {
-  bytes authorId = 1;
+  bytes participantId = 1;
   // all operations up to this clock value are complete, 0 if there are none
   uint64 clock = 2;
   // the operation following them, if a part of it has been retrieved
@@ -58,20 +58,20 @@ message SyncResponseProto {
     // all operations up to the clocks of the start have been sent
     SyncEndProto end = 4;
   }
-  // The state of the responding node when rejecting with SYNC_NODE_REMOVED or
+  // The state of the responding node when rejecting with SYNC_PARTICIPANT_REMOVED or
   // SYNC_USER_REMOVED. In the second case, only the clock of the requesting node
   SyncStartProto rejectedBy = 5;
   // Whether the responding node cannot merge operations of the requesting one anymore.
-  // Only for SYNC_NODE_REMOVED and SYNC_USER_REMOVED
+  // Only for SYNC_PARTICIPANT_REMOVED and SYNC_USER_REMOVED
   bool removalCompleted = 6;
 }
 
 message SyncStartProto {
   // what the responding node has
-  repeated AuthorClockProto clocks = 1;
-  bytes authorId = 2; // of the responding node
+  repeated AuthorClockProto clocks        = 1;
+  bytes                     participantId = 2; // of the responding node
   // known to the responding node
-  repeated NodeRemovalProto removals = 3;
+  repeated ParticipantRemovalProto removals = 3;
 }
 
 // The operations are sent in the order of their timestamps, and the data of an
@@ -97,7 +97,7 @@ enum SyncRejectionProto {
   // the requesting node is missing operations which have been removed from the log
   SYNC_TRUNCATED = 4;
   // the requesting node has been removed from the unit
-  SYNC_NODE_REMOVED = 5;
+  SYNC_PARTICIPANT_REMOVED = 5;
   // the requesting node has been removed because its users may not access the unit anymore
   SYNC_USER_REMOVED = 6;
 }

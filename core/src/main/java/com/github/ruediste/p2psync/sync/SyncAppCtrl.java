@@ -321,7 +321,7 @@ public final class SyncAppCtrl {
                             "It has removed changes which are missing on this node");
                     case PEER_REMOVED -> state.rejections.put(unit,
                             "It has been removed from the nodes, and has to join again");
-                    case NODE_REMOVED -> state.rejections.put(unit,
+                    case PARTICIPANT_REMOVED -> state.rejections.put(unit,
                             "This node has been removed from the nodes, and joins again");
                     case USER_REMOVED -> state.rejections.put(unit,
                             "The user does not have access anymore");

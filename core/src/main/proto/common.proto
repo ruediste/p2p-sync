@@ -13,9 +13,9 @@ message UserIdProto {
 // Identifies an entity within a sync unit, such as a contact or a message, or a sync
 // unit itself. See FullGuid and doc/core-concepts.md
 message GuidProto {
-  // 40 bytes: the AuthorId (32 bytes), followed by a counter (8 bytes, big endian).
+  // 40 bytes: the ParticipantId (32 bytes), followed by a counter (8 bytes, big endian).
   // The order is the opposite of P2PTimestampProto. The id of a USER sync unit contains
-  // the UserId of the owner instead of the AuthorId, and the counter is 0.
+  // the UserId of the owner instead of the ParticipantId, and the counter is 0.
   bytes data = 1;
 }
 
@@ -23,7 +23,7 @@ message GuidProto {
 // operations. See TimestampP2P and doc/core-concepts.md
 message P2PTimestampProto{
 	// 40 bytes: the value of the Lamport clock (8 bytes, big endian), followed by
-	// the AuthorId (32 bytes)
+	// the ParticipantId (32 bytes)
   bytes data = 1;
 }
 

@@ -35,7 +35,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.storage.TypedBlobPartMap;
 import com.github.ruediste.p2psync.sync.DataPart;
-import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
+import com.github.ruediste.p2psync.sync.ShortParticipantIdMap;
 import com.github.ruediste.p2psync.sync.StateCheck;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.ByteString;
@@ -130,7 +130,7 @@ public final class DraftStore {
     private final UserSyncUnit unit;
     private final PartialMessageStore partialMessages;
     private final BlobPartMap<TimestampP2P> operationParts;
-    private final ShortAuthorIdMap shortAuthorIds;
+    private final ShortParticipantIdMap shortParticipantIds;
 
     DraftStore(DataStorage storage, UserSyncUnit unit, PartialMessageStore partialMessages) {
         drafts = new TypedBlobPartMap<>(storage, BLOBS_CONFIG, DraftProto.parser());
@@ -141,7 +141,7 @@ public final class DraftStore {
         this.unit = unit;
         this.partialMessages = partialMessages;
         operationParts = unit.operations.log;
-        shortAuthorIds = unit.shortAuthorIds;
+        shortParticipantIds = unit.shortParticipantIds;
     }
 
     void load(Slots slots) {
@@ -179,12 +179,12 @@ public final class DraftStore {
     }
 
     private boolean isRemovalListed(P2PTimestampProto operation, ShortGuid id) {
-        ShortGuid shortOperation = shortAuthorIds.findShort(guid(TimestampP2P.fromProto(operation)));
+        ShortGuid shortOperation = shortParticipantIds.findShort(guid(TimestampP2P.fromProto(operation)));
         return shortOperation != null && removals.contains(new RemovalKey(shortOperation, id));
     }
 
     private boolean isValidDraft(ShortGuid id) {
-        FullGuid fullId = shortAuthorIds.toFull(id);
+        FullGuid fullId = shortParticipantIds.toFull(id);
         DraftProto draft = drafts.readObject(id);
         if (!drafts.parts(id).equals(List.of(0, CONTENT_PART))
                 || drafts.length(id, CONTENT_PART) != DataPart.fromProto(draft.getText()).length()
@@ -193,7 +193,8 @@ public final class DraftStore {
         if (draft.hasRecipient())
             UserId.fromProto(draft.getRecipient()); // checks the format
         for (GuidProto attachmentId : draft.getAttachmentIdsList()) {
-            DraftAttachmentProto attachment = attachment(shortAuthorIds.findShort(FullGuid.fromProto(attachmentId)));
+            DraftAttachmentProto attachment =
+                    attachment(shortParticipantIds.findShort(FullGuid.fromProto(attachmentId)));
             if (attachment == null || attachment.hasRemovedBy()
                     || !attachment.getDraftId().equals(fullId.toProto()))
                 return false;
@@ -202,14 +203,14 @@ public final class DraftStore {
     }
 
     private boolean isValidAttachment(ShortGuid id) {
-        GuidProto fullId = shortAuthorIds.toFull(id).toProto();
+        GuidProto fullId = shortParticipantIds.toFull(id).toProto();
         DraftAttachmentProto attachment = attachment(id);
         if (attachment == null)
             return false;
         boolean isFile = attachment.getAttachment().hasFile();
         if (!DataPart.areStored(dataParts(attachment.getAttachment()), attachments, id))
             return false;
-        ShortGuid draftId = shortAuthorIds.findShort(FullGuid.fromProto(attachment.getDraftId()));
+        ShortGuid draftId = shortParticipantIds.findShort(FullGuid.fromProto(attachment.getDraftId()));
         if (attachment.hasRemovedBy())
             return isFile && isRemovalListed(attachment.getRemovedBy(), id);
         DraftProto draft = draftId == null ? null : drafts.readObject(draftId);
@@ -222,7 +223,7 @@ public final class DraftStore {
 
     /** The draft with the given id, or {@code null} if there is none. */
     public Draft get(FullGuid id) {
-        ShortGuid shortId = shortAuthorIds.findShort(id);
+        ShortGuid shortId = shortParticipantIds.findShort(id);
         return shortId == null ? null : get(shortId);
     }
 
@@ -255,12 +256,12 @@ public final class DraftStore {
         int part = Message.TEXT_PART;
         for (GuidProto attachmentId : proto.getAttachmentIdsList()) {
             FullGuid fullId = FullGuid.fromProto(attachmentId);
-            MessageAttachmentProto attachment = attachment(shortAuthorIds.findShort(fullId)).getAttachment();
+            MessageAttachmentProto attachment = attachment(shortParticipantIds.findShort(fullId)).getAttachment();
             if (attachment.hasFile())
                 part++;
             contents.add(new DraftAttachment(fullId, Attachment.fromProto(attachment, part)));
         }
-        return new Draft(shortAuthorIds.toFull(id),
+        return new Draft(shortParticipantIds.toFull(id),
                 proto.hasRecipient() ? UserId.fromProto(proto.getRecipient()) : null, proto.getChangedAtMillis(),
                 DataPart.fromProto(proto.getText()), Message.readPreview(drafts, id, CONTENT_PART), contents);
     }
@@ -274,7 +275,7 @@ public final class DraftStore {
      */
     public List<Draft> list(MessageCursor before, int limit) {
         var result = new ArrayList<Draft>();
-        var entry = before == null ? times.lastEntry() : times.lowerEntry(OutgoingKey.of(before, shortAuthorIds));
+        var entry = before == null ? times.lastEntry() : times.lowerEntry(OutgoingKey.of(before, shortParticipantIds));
         while (entry != null && result.size() < limit) {
             result.add(get(entry.key.messageId()));
             entry = times.lowerEntry(entry.key);
@@ -309,7 +310,7 @@ public final class DraftStore {
     }
 
     private ShortGuid existing(FullGuid id) {
-        ShortGuid result = shortAuthorIds.findShort(id);
+        ShortGuid result = shortParticipantIds.findShort(id);
         if (result == null)
             throw new NoSuchElementException("The draft does not exist anymore");
         return result;
@@ -404,7 +405,7 @@ public final class DraftStore {
     }
 
     private void applyCreate(TimestampP2P timestamp, DraftCreateOperationProto create) {
-        ShortGuid id = shortAuthorIds.toShort(FullGuid.fromProto(create.getId()));
+        ShortGuid id = shortParticipantIds.toShort(FullGuid.fromProto(create.getId()));
         if (drafts.containsObject(id))
             return;
         var draft = DraftProto.newBuilder().setChangedAtMillis(create.getChangedAtMillis())
@@ -417,7 +418,7 @@ public final class DraftStore {
 
     private void applyUpdate(TimestampP2P timestamp, DraftUpdateOperationProto update) {
         UserId recipient = update.hasRecipient() ? UserId.fromProto(update.getRecipient()) : null;
-        ShortGuid id = shortAuthorIds.findShort(FullGuid.fromProto(update.getId()));
+        ShortGuid id = shortParticipantIds.findShort(FullGuid.fromProto(update.getId()));
         DraftProto existing = id == null ? null : drafts.readObject(id);
         if (existing == null)
             return; // sent or deleted
@@ -437,8 +438,8 @@ public final class DraftStore {
     private void applyAddAttachment(TimestampP2P timestamp, DraftAddAttachmentOperationProto add) {
         boolean isFile = Attachment.fromProto(add.getAttachment(), CONTENT_PART) instanceof FileAttachment;
         FullGuid fullId = FullGuid.fromProto(add.getId());
-        ShortGuid draftId = shortAuthorIds.toShort(FullGuid.fromProto(add.getDraftId()));
-        ShortGuid id = shortAuthorIds.toShort(fullId);
+        ShortGuid draftId = shortParticipantIds.toShort(FullGuid.fromProto(add.getDraftId()));
+        ShortGuid id = shortParticipantIds.toShort(fullId);
         if (attachments.containsObject(id))
             return;
         DraftProto draft = drafts.readObject(draftId);
@@ -463,12 +464,12 @@ public final class DraftStore {
 
     private void applyRemoveAttachment(TimestampP2P timestamp, DraftRemoveAttachmentOperationProto remove) {
         FullGuid fullId = FullGuid.fromProto(remove.getId());
-        ShortGuid id = shortAuthorIds.findShort(fullId);
+        ShortGuid id = shortParticipantIds.findShort(fullId);
         DraftAttachmentProto attachment = attachment(id);
         if (attachment == null || attachment.hasRemovedBy())
             return;
         // an attachment which is not removed belongs to an existing draft
-        ShortGuid draftId = shortAuthorIds.findShort(FullGuid.fromProto(attachment.getDraftId()));
+        ShortGuid draftId = shortParticipantIds.findShort(FullGuid.fromProto(attachment.getDraftId()));
         DraftProto draft = drafts.readObject(draftId);
         var ids = new ArrayList<>(draft.getAttachmentIdsList());
         ids.remove(fullId.toProto());
@@ -479,17 +480,17 @@ public final class DraftStore {
     }
 
     private void applyDelete(TimestampP2P timestamp, FullGuid draftId) {
-        ShortGuid id = shortAuthorIds.findShort(draftId);
+        ShortGuid id = shortParticipantIds.findShort(draftId);
         DraftProto draft = id == null ? null : drafts.readObject(id);
         if (draft == null)
             return;
         for (GuidProto attachmentId : draft.getAttachmentIdsList()) {
-            ShortGuid shortId = shortAuthorIds.findShort(FullGuid.fromProto(attachmentId));
+            ShortGuid shortId = shortParticipantIds.findShort(FullGuid.fromProto(attachmentId));
             hide(shortId, attachment(shortId), timestamp);
         }
         remove(id, draft);
         deleted.put(id, timestamp.toProto());
-        removals.put(new RemovalKey(shortAuthorIds.toShort(guid(timestamp)), id), Empty.getDefaultInstance());
+        removals.put(new RemovalKey(shortParticipantIds.toShort(guid(timestamp)), id), Empty.getDefaultInstance());
         removeAcknowledged();
     }
 
@@ -500,7 +501,7 @@ public final class DraftStore {
     private void hide(ShortGuid id, DraftAttachmentProto attachment, TimestampP2P removedBy) {
         if (attachment.getAttachment().hasFile()) {
             attachments.writeObject(id, attachment.toBuilder().setRemovedBy(removedBy.toProto()).build());
-            removals.put(new RemovalKey(shortAuthorIds.toShort(guid(removedBy)), id), Empty.getDefaultInstance());
+            removals.put(new RemovalKey(shortParticipantIds.toShort(guid(removedBy)), id), Empty.getDefaultInstance());
         } else
             attachments.remove(id);
     }
@@ -514,9 +515,9 @@ public final class DraftStore {
         RemovalKey key = removals.higherKey(null);
         while (key != null) {
             // the operations of the same author are next to each other
-            int author = key.operation().shortAuthorId();
-            long acknowledged = unit.acknowledgedByAll(timestamp(key.operation()).authorId());
-            while (key != null && key.operation().shortAuthorId() == author
+            int author = key.operation().shortParticipantId();
+            long acknowledged = unit.acknowledgedByAll(timestamp(key.operation()).participantId());
+            while (key != null && key.operation().shortParticipantId() == author
                     && key.operation().counter() <= acknowledged) {
                 removals.remove(key);
                 // an id is only used by one of them
@@ -524,18 +525,18 @@ public final class DraftStore {
                     attachments.remove(key.id());
                 key = removals.higherKey(key);
             }
-            if (key != null && key.operation().shortAuthorId() == author)
+            if (key != null && key.operation().shortParticipantId() == author)
                 key = removals.higherKey(new RemovalKey(new ShortGuid(author, Long.MAX_VALUE), key.id()));
         }
     }
 
     private static FullGuid guid(TimestampP2P timestamp) {
-        return new FullGuid(timestamp.authorId(), timestamp.counter());
+        return new FullGuid(timestamp.participantId(), timestamp.counter());
     }
 
     private TimestampP2P timestamp(ShortGuid operation) {
-        FullGuid guid = shortAuthorIds.toFull(operation);
-        return new TimestampP2P(guid.counter(), guid.authorId());
+        FullGuid guid = shortParticipantIds.toFull(operation);
+        return new TimestampP2P(guid.counter(), guid.participantId());
     }
 
     /**
@@ -551,7 +552,7 @@ public final class DraftStore {
         var result = new ArrayList<ShortGuid>();
         for (int i = 0; i < files.size(); i++) {
             FileAttachment file = files.get(i);
-            ShortGuid id = shortAuthorIds.findShort(FullGuid.fromProto(attachmentIds.get(i)));
+            ShortGuid id = shortParticipantIds.findShort(FullGuid.fromProto(attachmentIds.get(i)));
             DraftAttachmentProto attachment = attachment(id);
             if (attachment == null || !attachment.getDraftId().equals(message.key().messageId().toProto())
                     || !attachment.getAttachment().hasFile()
@@ -576,7 +577,7 @@ public final class DraftStore {
         DraftProto draft = drafts.readObject(draftId);
         if (draft != null) {
             for (GuidProto attachmentId : draft.getAttachmentIdsList())
-                attachments.remove(shortAuthorIds.findShort(FullGuid.fromProto(attachmentId)));
+                attachments.remove(shortParticipantIds.findShort(FullGuid.fromProto(attachmentId)));
             remove(draftId, draft);
         }
         for (ShortGuid file : files) {
@@ -584,7 +585,7 @@ public final class DraftStore {
             if (attachment == null)
                 continue; // belonged to the draft
             if (attachment.hasRemovedBy())
-                removals.remove(new RemovalKey(shortAuthorIds.findShort(
+                removals.remove(new RemovalKey(shortParticipantIds.findShort(
                         guid(TimestampP2P.fromProto(attachment.getRemovedBy()))), file));
             attachments.remove(file);
         }

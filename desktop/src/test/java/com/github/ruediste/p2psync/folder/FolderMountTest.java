@@ -398,7 +398,7 @@ class FolderMountTest {
         var other = start("other");
         TestNodes.importAndJoin(other, node.exportUserKeyPair(alice), node);
         other.modify(() -> other.joinFolder(folder));
-        node.modify(() -> unit(node).addNode(unit(other).authorId, "other", alice));
+        node.modify(() -> unit(node).addParticipant(unit(other).participantId, "other", alice));
         assertTrue(other.modify(() -> TestSyncUnits.transferSnapshot(unit(node), unit(other))));
         sync(node, other);
         other.modify(() -> unit(other).completeJoining());

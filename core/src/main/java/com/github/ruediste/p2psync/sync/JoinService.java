@@ -10,7 +10,7 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.node.Node;
@@ -22,7 +22,7 @@ import com.github.ruediste.p2psync.proto.Join.JoinStateProto;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Join.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Join.SnapshotPositionProto;
-import com.github.ruediste.p2psync.proto.Unit.NodeAddOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
 import com.github.ruediste.p2psync.storage.SerializedTree;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
 import com.github.ruediste.p2psync.user.UserProofProtocol;
@@ -122,7 +122,7 @@ public final class JoinService {
         private JoinProtocol.ResponseReader<JoinResponseProto> responseReader;
         /** The timestamp of the snapshot, {@code null} if none is needed anymore. */
         private TimestampP2P timestamp;
-        private Map<AuthorId, Long> clocks;
+        private Map<ParticipantId, Long> clocks;
         /** Whether the unit contains data of this snapshot. */
         private boolean started;
         /** After the last chunk received, {@code null} at the beginning. */
@@ -143,8 +143,8 @@ public final class JoinService {
 
         JoinRequestProto request() {
             return JoinRequestProto.newBuilder().setUnitId(unit.id.toProto())
-                    .setNode(NodeAddOperationProto.newBuilder()
-                            .setAuthorId(ByteString.copyFrom(unit.authorId.bytes())).setNodeName(node.name()))
+                    .setParticipant(ParticipantAddOperationProto.newBuilder()
+                            .setParticipantId(ByteString.copyFrom(unit.participantId.bytes())).setNodeName(node.name()))
                     .setState(initialState).build();
         }
 
@@ -179,13 +179,13 @@ public final class JoinService {
             try {
                 timestamp = TimestampP2P.fromProto(start.getSnapshot().getTimestamp());
                 clocks = AuthorClocksHelper.fromProto(start.getClocksList());
-                AuthorId.fromBytes(start.getSnapshot().getAuthorId().toByteArray()); // checks the format
+                ParticipantId.fromBytes(start.getSnapshot().getParticipantId().toByteArray()); // checks the format
             } catch (IllegalArgumentException e) {
                 throw new InvalidDataException("Malformed start");
             }
             if (!OperationBasedSyncUnit.isValidSnapshot(timestamp, clocks))
                 throw new InvalidDataException("The timestamp or a clock value is out of range");
-            if (!ActiveNodeStore.isValidName(start.getNodeName()))
+            if (!ParticipantStore.isValidName(start.getNodeName()))
                 throw new InvalidDataException("The node name is too long");
             if (start.getContinued()) {
                 if (!initialState.hasPosition() || !start.getSnapshot().equals(initialState.getSnapshot()))
@@ -246,7 +246,7 @@ public final class JoinService {
                     && tree.canWrite(key, chunk.getPart(), chunk.getOffset(), data, chunk.getLastOfPart())
                     && (chunk.getPart() != 0
                             || chunk.getOffset() <= OperationList.MAX_OBJECT_BYTES - data.length)
-                    && (chunk.getTree() != 0 || ShortAuthorIdMap.canAdd(key, data));
+                    && (chunk.getTree() != 0 || ShortParticipantIdMap.canAdd(key, data));
         }
 
         /** Whether the chunk is after the previous one, and does not leave a gap. */
@@ -278,7 +278,7 @@ public final class JoinService {
                 return;
             // otherwise, all later operations would be ignored
             if (!timestamp.equals(OperationBasedSyncUnit.INITIAL_SNAPSHOT)
-                    && read(() -> unit.activeNodes.activeNodes().isEmpty()))
+                    && read(() -> unit.participantStore.active().isEmpty()))
                 throw new InvalidSnapshotException(new InvalidDataException("There are no active nodes"));
             for (var check : read(() -> unit.snapshotChecks(clocks))) {
                 while (!check.isComplete()) {

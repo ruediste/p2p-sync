@@ -10,12 +10,12 @@ import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.google.protobuf.ByteString;
 
 /**
- * A full entity id consisting of a 32-byte {@link AuthorId} followed by an
+ * A full entity id consisting of a 32-byte {@link ParticipantId} followed by an
  * 8-byte counter. The byte representation is the 40-byte big-endian encoding
  * stored in user operations and file-tree state.
  */
 public final class FullGuid {
-    public static final int LENGTH = AuthorId.LENGTH + Long.BYTES;
+    public static final int LENGTH = ParticipantId.LENGTH + Long.BYTES;
 
     public static KeyType<FullGuid> KEY_TYPE = new KeyType<FullGuid>() {
 
@@ -38,11 +38,11 @@ public final class FullGuid {
 
     };
 
-    private final AuthorId authorId;
+    private final ParticipantId participantId;
     private final long counter;
 
-    public FullGuid(AuthorId authorId, long counter) {
-        this.authorId = Objects.requireNonNull(authorId, "authorId");
+    public FullGuid(ParticipantId participantId, long counter) {
+        this.participantId = Objects.requireNonNull(participantId, "participantId");
         this.counter = counter;
     }
 
@@ -50,8 +50,8 @@ public final class FullGuid {
         Objects.requireNonNull(bytes, "bytes");
         if (bytes.length != LENGTH)
             throw new IllegalArgumentException("Full entity id must contain 40 bytes");
-        return new FullGuid(AuthorId.fromBytes(Arrays.copyOfRange(bytes, 0, AuthorId.LENGTH)),
-                ByteBuffer.wrap(bytes, AuthorId.LENGTH, Long.BYTES).getLong());
+        return new FullGuid(ParticipantId.fromBytes(Arrays.copyOfRange(bytes, 0, ParticipantId.LENGTH)),
+                ByteBuffer.wrap(bytes, ParticipantId.LENGTH, Long.BYTES).getLong());
     }
 
     public static FullGuid fromHex(String hex) {
@@ -59,8 +59,8 @@ public final class FullGuid {
         return fromBytes(HexFormat.of().parseHex(hex));
     }
 
-    public AuthorId authorId() {
-        return authorId;
+    public ParticipantId participantId() {
+        return participantId;
     }
 
     public long counter() {
@@ -79,7 +79,7 @@ public final class FullGuid {
     }
 
     public byte[] bytes() {
-        return ByteBuffer.allocate(LENGTH).put(authorId.bytes()).putLong(counter).array();
+        return ByteBuffer.allocate(LENGTH).put(participantId.bytes()).putLong(counter).array();
     }
 
     public String hex() {
@@ -88,12 +88,12 @@ public final class FullGuid {
 
     @Override
     public boolean equals(Object obj) {
-        return obj instanceof FullGuid other && counter == other.counter && authorId.equals(other.authorId);
+        return obj instanceof FullGuid other && counter == other.counter && participantId.equals(other.participantId);
     }
 
     @Override
     public int hashCode() {
-        return 31 * Long.hashCode(counter) + authorId.hashCode();
+        return 31 * Long.hashCode(counter) + participantId.hashCode();
     }
 
     @Override

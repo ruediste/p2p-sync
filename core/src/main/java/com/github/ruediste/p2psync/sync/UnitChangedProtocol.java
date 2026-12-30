@@ -2,8 +2,8 @@ package com.github.ruediste.p2psync.sync;
 
 import java.util.Map;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
 import com.github.ruediste.p2psync.node.RequestProtocol;
@@ -32,7 +32,7 @@ public final class UnitChangedProtocol extends RequestProtocol<UnitChangedProto>
      * @param unitId only sent to nodes hosting a user who may access the unit
      * @param clocks see {@link OperationBasedSyncUnit#receivedClocks()}
      */
-    void send(Connection connection, FullGuid unitId, Map<AuthorId, Long> clocks) {
+    void send(Connection connection, FullGuid unitId, Map<ParticipantId, Long> clocks) {
         exchange(connection.muxerSession(), UnitChangedProto.newBuilder()
                 .setUnitId(unitId.toProto())
                 .addAllClocks(AuthorClocksHelper.toProto(clocks)).build(), UnitChangedResponseProto.parser());

@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
@@ -55,8 +55,8 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
      */
     private final BlobPartMap<Long> pending;
 
-    private SharedFolderSyncUnit(DataStorage storage, FullGuid id, AuthorId authorId, FolderUsers users) {
-        super(SyncUnitType.SHARED_FOLDER, storage, StateBlock.STATE_TYPE, id, authorId);
+    private SharedFolderSyncUnit(DataStorage storage, FullGuid id, ParticipantId participantId, FolderUsers users) {
+        super(SyncUnitType.SHARED_FOLDER, storage, StateBlock.STATE_TYPE, id, participantId);
         this.storage = storage;
         this.users = users;
         files = new FolderStore(storage, this);
@@ -71,22 +71,22 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     public static FullGuid newId(UserId creator) {
         // nextLong with bounds is missing in Android 14
         long counter = new SecureRandom().longs(1, 1, Long.MAX_VALUE).findFirst().getAsLong();
-        return new FullGuid(AuthorId.fromBytes(creator.bytes()), counter);
+        return new FullGuid(ParticipantId.fromBytes(creator.bytes()), counter);
     }
 
     private static UserId creator(FullGuid id) {
-        return UserId.fromBytes(id.authorId().bytes());
+        return UserId.fromBytes(id.participantId().bytes());
     }
 
     /**
-     * Creates an empty unit with a new author id.
+     * Creates an empty unit with a new participant id.
      *
      * @param joining  whether the folder exists on other nodes already
      * @param nodeName the name of this node shown to the user
      */
     public static SharedFolderSyncUnit create(DataStorage storage, FullGuid id, FolderUsers users, boolean joining,
             String nodeName) {
-        var unit = new SharedFolderSyncUnit(storage, id, AuthorId.generate(), users);
+        var unit = new SharedFolderSyncUnit(storage, id, ParticipantId.generate(), users);
         if (!joining)
             unit.members.initialize(creator(id));
         unit.initialize(joining, nodeName);
@@ -97,7 +97,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     public static SharedFolderSyncUnit load(DataStorage storage, FullGuid id, FolderUsers users,
             long rootBlockOffset) {
         var rootBlock = storage.readBlock(rootBlockOffset, RootBlock.TYPE);
-        var unit = new SharedFolderSyncUnit(storage, id, authorId(rootBlock.common), users);
+        var unit = new SharedFolderSyncUnit(storage, id, participantId(rootBlock.common), users);
         unit.load(rootBlock.common);
         unit.pending.setRootOffset(rootBlock.pending.blockOffset);
         return unit;
@@ -124,22 +124,22 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     }
 
     @Override
-    protected boolean isEffective(AuthorId author, UserId user, CommonOperationProto operation) {
+    protected boolean isEffective(ParticipantId author, UserId user, CommonOperationProto operation) {
         if (members.role(user) == null)
             return false;
         // signed by the user to be added
-        if (operation.hasNodeUserAdd())
+        if (operation.hasParticipantUserAdd())
             return true;
-        boolean first = operation.hasNodeAdd() && nodes().isEmpty();
-        if (!first && !nodeUsers(author).contains(user))
+        boolean first = operation.hasParticipantAdd() && participants().isEmpty();
+        if (!first && !participantUsers(author).contains(user))
             return false;
         try {
-            if (operation.hasNodeAdd())
-                return members.role(UserId.fromProto(operation.getNodeAdd().getUserId())) != null;
-            if (operation.hasNodeRemove())
-                return canChange(operation.getNodeRemove().getAuthorId(), user);
-            if (operation.hasNodeRename())
-                return canChange(operation.getNodeRename().getAuthorId(), user);
+            if (operation.hasParticipantAdd())
+                return members.role(UserId.fromProto(operation.getParticipantAdd().getUserId())) != null;
+            if (operation.hasParticipantRemove())
+                return canChange(operation.getParticipantRemove().getParticipantId(), user);
+            if (operation.hasParticipantRename())
+                return canChange(operation.getParticipantRename().getParticipantId(), user);
         } catch (IllegalArgumentException e) {
             return false; // malformed
         }
@@ -149,7 +149,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     /** Nodes can be changed by their own users and by managers. */
     private boolean canChange(ByteString node, UserId user) {
         return members.role(user) == FolderRole.MANAGER
-                || nodeUsers(AuthorId.fromBytes(node.toByteArray())).contains(user);
+                || participantUsers(ParticipantId.fromBytes(node.toByteArray())).contains(user);
     }
 
     /** Whether this node can make changes at the moment. */
@@ -168,7 +168,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
      * {@link FolderService#update()}.
      */
     boolean isParticipating(UserId user) {
-        return canRecord() && nodeUsers(authorId).contains(user);
+        return canRecord() && participantUsers(participantId).contains(user);
     }
 
     /** Whether a user can see the files on this node. */
@@ -196,7 +196,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
      * lost.
      */
     public boolean canRemoveMember(UserId user, UserId member) {
-        return isParticipating(user) && members.canRemove(user, member) && hasOtherNodeUsers(member);
+        return isParticipating(user) && members.canRemove(user, member) && hasOtherParticipantUsers(member);
     }
 
     /**
@@ -234,10 +234,10 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
 
     private void applyRemoveMember(TimestampP2P timestamp, UserId user, FolderMemberRemoveOperationProto operation) {
         var member = UserId.fromProto(operation.getUserId());
-        if (!members.canRemove(user, member) || !hasOtherNodeUsers(member))
+        if (!members.canRemove(user, member) || !hasOtherParticipantUsers(member))
             return;
         members.remove(member);
-        removeUserNodes(timestamp, member);
+        removeUserParticipants(timestamp, member);
     }
 
     @Override
@@ -331,7 +331,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     protected void applyOperation(TimestampP2P timestamp, UserId user, ByteString data) {
         try {
             // the signature only proves that the user has made the change
-            if (!nodeUsers(timestamp.authorId()).contains(user))
+            if (!participantUsers(timestamp.participantId()).contains(user))
                 return;
             var operation = FolderOperationProto.parseFrom(data);
             switch (operation.getOperationCase()) {
@@ -345,7 +345,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
     }
 
     @Override
-    protected void nodesChanged() {
+    protected void participantsChanged() {
         // nothing depends on it
     }
 

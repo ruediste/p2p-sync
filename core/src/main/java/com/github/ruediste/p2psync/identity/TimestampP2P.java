@@ -10,12 +10,12 @@ import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.google.protobuf.ByteString;
 
 public class TimestampP2P implements Comparable<TimestampP2P> {
-    public static final int LENGTH = Long.BYTES + AuthorId.LENGTH;
+    public static final int LENGTH = Long.BYTES + ParticipantId.LENGTH;
     private final long counter;
-    private final AuthorId authorId;
+    private final ParticipantId participantId;
 
-    public TimestampP2P(long counter, AuthorId authorId) {
-        this.authorId = Objects.requireNonNull(authorId, "authorId");
+    public TimestampP2P(long counter, ParticipantId participantId) {
+        this.participantId = Objects.requireNonNull(participantId, "participantId");
         this.counter = counter;
     }
 
@@ -46,7 +46,7 @@ public class TimestampP2P implements Comparable<TimestampP2P> {
             throw new IllegalArgumentException("Timestamp must contain " + LENGTH + " bytes");
         return new TimestampP2P(
                 ByteBuffer.wrap(bytes, 0, Long.BYTES).getLong(),
-                AuthorId.fromBytes(Arrays.copyOfRange(bytes, Long.BYTES, LENGTH)));
+                ParticipantId.fromBytes(Arrays.copyOfRange(bytes, Long.BYTES, LENGTH)));
     }
 
     public static TimestampP2P fromHex(String hex) {
@@ -63,8 +63,8 @@ public class TimestampP2P implements Comparable<TimestampP2P> {
         return P2PTimestampProto.newBuilder().setData(ByteString.copyFrom(bytes())).build();
     }
 
-    public AuthorId authorId() {
-        return authorId;
+    public ParticipantId participantId() {
+        return participantId;
     }
 
     public long counter() {
@@ -72,7 +72,7 @@ public class TimestampP2P implements Comparable<TimestampP2P> {
     }
 
     public byte[] bytes() {
-        return ByteBuffer.allocate(LENGTH).putLong(counter).put(authorId.bytes()).array();
+        return ByteBuffer.allocate(LENGTH).putLong(counter).put(participantId.bytes()).array();
     }
 
     public String hex() {
@@ -84,17 +84,18 @@ public class TimestampP2P implements Comparable<TimestampP2P> {
         var result = Long.compare(counter, other.counter);
         if (result != 0)
             return result;
-        return authorId.compareTo(other.authorId);
+        return participantId.compareTo(other.participantId);
     }
 
     @Override
     public boolean equals(Object obj) {
-        return obj instanceof TimestampP2P other && counter == other.counter && authorId.equals(other.authorId);
+        return obj instanceof TimestampP2P other && counter == other.counter
+                && participantId.equals(other.participantId);
     }
 
     @Override
     public int hashCode() {
-        return 31 * Long.hashCode(counter) + authorId.hashCode();
+        return 31 * Long.hashCode(counter) + participantId.hashCode();
     }
 
     @Override

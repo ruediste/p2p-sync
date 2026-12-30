@@ -8,7 +8,7 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
  *
  * @param operations the number of operations received completely. They are kept
  *                   in any case. 0 when retrieving a snapshot.
- * @param removal    only for {@link Status#NODE_REMOVED} and
+ * @param removal    only for {@link Status#PARTICIPANT_REMOVED} and
  *                   {@link Status#USER_REMOVED} when retrieving operations,
  *                   {@code null} otherwise
  */
@@ -41,7 +41,7 @@ public record SyncResult(Status status, int operations, Removal removal) {
         /** The other node did not accept the proof that this node hosts the user. */
         NOT_PROVEN,
         /** This node has been removed from the unit, and has to join again. */
-        NODE_REMOVED,
+        PARTICIPANT_REMOVED,
         /** The users of this node may not access the unit anymore. */
         USER_REMOVED,
         /** The other node has been removed from the unit. */
@@ -63,7 +63,7 @@ public record SyncResult(Status status, int operations, Removal removal) {
                 case SYNC_UNIT_UNAVAILABLE -> UNIT_UNAVAILABLE;
                 case SYNC_NOT_PROVEN -> NOT_PROVEN;
                 case SYNC_TRUNCATED -> TRUNCATED;
-                case SYNC_NODE_REMOVED -> NODE_REMOVED;
+                case SYNC_PARTICIPANT_REMOVED -> PARTICIPANT_REMOVED;
                 case SYNC_USER_REMOVED -> USER_REMOVED;
                 default -> throw new InvalidDataException("Unknown rejection");
             };

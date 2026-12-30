@@ -24,7 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.message.MessageBox;
@@ -42,7 +42,7 @@ import com.github.ruediste.p2psync.user.UserSyncUnit;
  * Tests nodes leaving a sync unit, and removing lost ones, with nodes connected
  * over loopback TCP.
  */
-public class NodeRemovalTest {
+public class ParticipantRemovalTest {
     @TempDir
     Path tempDir;
 
@@ -128,10 +128,10 @@ public class NodeRemovalTest {
         throw new AssertionError("The nodes still exchange operations");
     }
 
-    private Map<AuthorId, Map<AuthorId, Long>> clocks(Node... nodes) {
-        var result = new HashMap<AuthorId, Map<AuthorId, Long>>();
+    private Map<ParticipantId, Map<ParticipantId, Long>> clocks(Node... nodes) {
+        var result = new HashMap<ParticipantId, Map<ParticipantId, Long>>();
         for (Node node : nodes)
-            node.read(() -> result.put(author(node), unit(node).receivedClocks()));
+            node.read(() -> result.put(participantId(node), unit(node).receivedClocks()));
         return result;
     }
 
@@ -139,12 +139,12 @@ public class NodeRemovalTest {
         return node.findAnyUserSyncUnit(alice);
     }
 
-    private AuthorId author(Node node) {
-        return unit(node).authorId;
+    private ParticipantId participantId(Node node) {
+        return unit(node).participantId;
     }
 
-    private void remove(Node node, AuthorId removed) {
-        node.modify(() -> unit(node).removeNode(removed, alice));
+    private void remove(Node node, ParticipantId removed) {
+        node.modify(() -> unit(node).removeParticipant(removed, alice));
     }
 
     private void createContact(Node node, String name) {
@@ -156,8 +156,8 @@ public class NodeRemovalTest {
                 .toList());
     }
 
-    private List<AuthorId> activeNodes(Node node) {
-        return node.read(() -> unit(node).activeNodes.activeNodes());
+    private List<ParticipantId> activeParticipants(Node node) {
+        return node.read(() -> unit(node).participantStore.active());
     }
 
     private String describeNodes(Node node) {
@@ -168,7 +168,7 @@ public class NodeRemovalTest {
         for (Node node : nodes) {
             assertEquals(contacts(nodes[0]), contacts(node));
             assertEquals(describeNodes(nodes[0]), describeNodes(node));
-            assertEquals(nodes.length, activeNodes(node).size());
+            assertEquals(nodes.length, activeParticipants(node).size());
         }
     }
 
@@ -242,19 +242,19 @@ public class NodeRemovalTest {
         sync(a, lost);
         createContact(lost, "2");
         sync(b, lost);
-        AuthorId removed = author(lost);
+        ParticipantId removed = participantId(lost);
         lost.close();
         createContact(a, "a");
 
         remove(a, removed);
-        assertEquals(List.of(removed), a.read(() -> unit(a).activeNodes.removingNodes()));
+        assertEquals(List.of(removed), a.read(() -> unit(a).participantStore.removing()));
         acknowledge(a);
         sync(b, a);
         sync(a, b);
         // b has not confirmed yet
-        assertEquals(List.of(removed), a.read(() -> unit(a).activeNodes.removingNodes()));
+        assertEquals(List.of(removed), a.read(() -> unit(a).participantStore.removing()));
         settle(a, b);
-        assertEquals(List.of(), a.read(() -> unit(a).activeNodes.removingNodes()));
+        assertEquals(List.of(), a.read(() -> unit(a).participantStore.removing()));
         assertEquals(List.of("1", "2", "a"), contacts(a));
         assertSame(a, b);
         for (Node node : List.of(a, b)) {
@@ -267,7 +267,7 @@ public class NodeRemovalTest {
      * A removed node returns with changes nobody has received, among them a message
      * with a file, and one which only one of the others has received. Verifies that
      * it neither passes on operations to a node knowing the removal, nor receives
-     * any, but joins again with a new author id, also if it is restarted before
+     * any, but joins again with a new participant id, also if it is restarted before
      * this has been completed. In the end, all nodes have the change another node
      * has received and the one made after joining, but not the others.
      */
@@ -281,13 +281,13 @@ public class NodeRemovalTest {
         createContact(c, "new");
         Path file = Files.write(tempDir.resolve("file"), new byte[100_000]);
         var message = TestMessages.send(c, alice, alice, "text", List.of(file));
-        AuthorId previous = author(c);
+        ParticipantId previous = participantId(c);
         remove(a, previous);
         sync(a, c);
         assertEquals(List.of(), contacts(a));
 
         c.network().sync.retrieveAll(connect(c, a), () -> false);
-        assertNotEquals(previous, author(c));
+        assertNotEquals(previous, participantId(c));
         Node c2 = restart("c");
         settle(a, b, c2);
         assertEquals(List.of("received"), contacts(a));
@@ -308,19 +308,19 @@ public class NodeRemovalTest {
         Node a = start("a", null);
         Node b = start("b", a);
         settle(a, b);
-        AuthorId authorA = author(a);
-        AuthorId authorB = author(b);
+        ParticipantId participantA = participantId(a);
+        ParticipantId participantB = participantId(b);
         createContact(b, "b1");
-        remove(a, authorB);
-        remove(b, authorA);
+        remove(a, participantB);
+        remove(b, participantA);
         createContact(a, "a");
         createContact(b, "b2");
         acknowledge(a);
         acknowledge(b);
         sync(a, b);
-        assertEquals(authorA, author(a));
+        assertEquals(participantA, participantId(a));
         sync(b, a);
-        assertNotEquals(authorB, author(b));
+        assertNotEquals(participantB, participantId(b));
         settle(a, b);
         assertEquals(List.of("a"), contacts(a));
         assertSame(a, b);
@@ -336,17 +336,17 @@ public class NodeRemovalTest {
         Node b = start("b", a);
         Node c = start("c", a);
         settle(a, b, c);
-        AuthorId authorA = author(a);
-        AuthorId authorB = author(b);
+        ParticipantId participantA = participantId(a);
+        ParticipantId participantB = participantId(b);
         createContact(b, "b"); // so its removal is later
-        remove(a, authorB);
-        remove(b, authorA);
+        remove(a, participantB);
+        remove(b, participantA);
         sync(c, b);
         sync(c, a);
-        assertTrue(activeNodes(c).contains(author(c)));
+        assertTrue(activeParticipants(c).contains(participantId(c)));
         settle(a, b, c);
-        assertEquals(authorA, author(a));
-        assertNotEquals(authorB, author(b));
+        assertEquals(participantA, participantId(a));
+        assertNotEquals(participantB, participantId(b));
         assertEquals(List.of("b"), contacts(a));
         assertSame(a, b, c);
     }
@@ -367,18 +367,18 @@ public class NodeRemovalTest {
         settle(a, b, c, d);
         createContact(d, "only c");
         sync(c, d);
-        AuthorId authorC = author(c);
-        AuthorId authorD = author(d);
+        ParticipantId participantC = participantId(c);
+        ParticipantId participantD = participantId(d);
         d.close();
-        remove(a, authorD);
+        remove(a, participantD);
         sync(c, a);
         acknowledge(c);
         c.close();
         settle(a, b);
-        assertEquals(List.of(authorD), a.read(() -> unit(a).activeNodes.removingNodes()));
-        remove(b, authorC);
+        assertEquals(List.of(participantD), a.read(() -> unit(a).participantStore.removing()));
+        remove(b, participantC);
         settle(a, b);
-        assertEquals(List.of(), a.read(() -> unit(a).activeNodes.removingNodes()));
+        assertEquals(List.of(), a.read(() -> unit(a).participantStore.removing()));
         assertEquals(List.of(), contacts(a));
         assertSame(a, b);
     }
@@ -392,15 +392,15 @@ public class NodeRemovalTest {
         Node a = start("a", null);
         Node b = start("b", a);
         settle(a, b);
-        remove(a, author(b));
+        remove(a, participantId(b));
         acknowledge(a);
         Node c = start("c", b);
-        AuthorId previous = author(c);
+        ParticipantId previous = participantId(c);
         createContact(c, "c");
         sync(a, c);
         assertEquals(List.of(), contacts(a));
         sync(c, a);
-        assertNotEquals(previous, author(c));
+        assertNotEquals(previous, participantId(c));
         settle(a, b, c);
         assertEquals(List.of(), contacts(a));
         createContact(c, "after");
@@ -444,8 +444,9 @@ public class NodeRemovalTest {
                 case 8 -> {
                     if (random.nextInt(3) > 0 || !node.hasUserSyncUnit(alice))
                         continue;
-                    var others = activeNodes(node).stream().filter(author -> !author.equals(author(node))).toList();
-                    if (!others.isEmpty() && activeNodes(node).contains(author(node))) {
+                    var others = activeParticipants(node).stream()
+                            .filter(author -> !author.equals(participantId(node))).toList();
+                    if (!others.isEmpty() && activeParticipants(node).contains(participantId(node))) {
                         remove(node, others.get(random.nextInt(others.size())));
                     }
                 }
@@ -472,7 +473,7 @@ public class NodeRemovalTest {
         for (Node node : all) {
             assertEquals(contacts(all[0]), contacts(node));
             assertEquals(describeNodes(all[0]), describeNodes(node));
-            assertTrue(activeNodes(node).contains(author(node)));
+            assertTrue(activeParticipants(node).contains(participantId(node)));
         }
     }
 }

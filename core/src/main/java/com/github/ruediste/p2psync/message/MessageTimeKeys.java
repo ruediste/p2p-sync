@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 
 import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
-import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
+import com.github.ruediste.p2psync.sync.ShortParticipantIdMap;
 
 /**
  * The keys of the trees containing messages: ordered by wall clock time, with
@@ -20,9 +20,9 @@ final class MessageTimeKeys {
      */
     record OutgoingKey(long sentAtMillis, ShortGuid messageId) {
         /** @param cursor can be {@code null} */
-        static OutgoingKey of(MessageCursor cursor, ShortAuthorIdMap shortAuthorIds) {
+        static OutgoingKey of(MessageCursor cursor, ShortParticipantIdMap shortParticipantIds) {
             return cursor == null ? null
-                    : new OutgoingKey(cursor.timeMillis(), shortAuthorIds.findShort(cursor.key().messageId()));
+                    : new OutgoingKey(cursor.timeMillis(), shortParticipantIds.findShort(cursor.key().messageId()));
         }
 
         static final KeyType<OutgoingKey> KEY_TYPE = new KeyType<>() {

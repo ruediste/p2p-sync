@@ -20,7 +20,7 @@ import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
-import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
+import com.github.ruediste.p2psync.sync.ShortParticipantIdMap;
 import com.github.ruediste.p2psync.sync.StateCheck;
 import com.github.ruediste.p2psync.user.UserSyncUnit;
 import com.google.protobuf.UnknownFieldSet;
@@ -46,13 +46,13 @@ public final class ContactStore {
 
     private final UserSyncUnit unit;
     private final UserId owner;
-    private final ShortAuthorIdMap shortAuthorIds;
+    private final ShortParticipantIdMap shortParticipantIds;
     private final BTree<ShortGuid, ContactProto> contacts;
 
     public ContactStore(DataStorage storage, UserSyncUnit unit) {
         this.unit = unit;
         owner = unit.owner;
-        shortAuthorIds = unit.shortAuthorIds;
+        shortParticipantIds = unit.shortParticipantIds;
         contacts = new BTree<>(storage, CONFIG, 0);
     }
 
@@ -67,7 +67,7 @@ public final class ContactStore {
     /** See {@link UserSyncUnit#addChecks}. */
     public void addChecks(List<StateCheck<?>> checks) {
         checks.add(new StateCheck<>(contacts, id -> {
-            shortAuthorIds.toFull(id); // has to exist
+            shortParticipantIds.toFull(id); // has to exist
             ContactProto contact = contacts.get(id);
             Contact.checkFieldSizes(contact);
             return Contact.isNonEmpty(contact) && sanitize(contact).equals(contact);
@@ -78,14 +78,14 @@ public final class ContactStore {
     public List<Contact> list() {
         var result = new ArrayList<Contact>();
         for (var entry : contacts)
-            result.add(new Contact(shortAuthorIds.toFull(entry.key), entry.value));
+            result.add(new Contact(shortParticipantIds.toFull(entry.key), entry.value));
         result.sort(Comparator.comparing(Contact::displayName, String.CASE_INSENSITIVE_ORDER));
         return result;
     }
 
     /** The contact with the given id, or {@code null} if there is none. */
     public Contact get(FullGuid id) {
-        ShortGuid shortId = shortAuthorIds.findShort(id);
+        ShortGuid shortId = shortParticipantIds.findShort(id);
         ContactProto contact = shortId == null ? null : contacts.get(shortId);
         return contact == null ? null : new Contact(id, contact);
     }
@@ -119,7 +119,7 @@ public final class ContactStore {
      *                                  {@link #create(ContactProto)}
      */
     public void update(FullGuid id, ContactProto values) {
-        ShortGuid shortId = shortAuthorIds.findShort(id);
+        ShortGuid shortId = shortParticipantIds.findShort(id);
         ContactProto existing = shortId == null ? null : contacts.get(shortId);
         if (existing == null)
             throw new IllegalArgumentException("Unknown contact " + id);
@@ -171,7 +171,7 @@ public final class ContactStore {
         for (var entry : contacts) {
             if (!entry.key.equals(self) && userId.equals(Contact.userId(entry.value)))
                 throw new IllegalArgumentException("User " + userId + " is already linked to contact "
-                        + new Contact(shortAuthorIds.toFull(entry.key), entry.value).displayName());
+                        + new Contact(shortParticipantIds.toFull(entry.key), entry.value).displayName());
         }
     }
 
@@ -225,7 +225,7 @@ public final class ContactStore {
         FullGuid id = FullGuid.fromProto(create.getId());
         Contact.checkFieldSizes(create.getContact());
         ContactProto contact = sanitize(create.getContact());
-        ShortGuid shortId = shortAuthorIds.toShort(id);
+        ShortGuid shortId = shortParticipantIds.toShort(id);
         if (contacts.contains(shortId) || !Contact.isNonEmpty(contact))
             return;
         store(shortId, contact);
@@ -237,7 +237,7 @@ public final class ContactStore {
             Contact.userId(update.getUpdate().getUserId()); // validates the length
         // only depends on the operation, not on the existing contact
         Contact.checkFieldSizes(Contact.apply(ContactProto.getDefaultInstance(), update.getUpdate()));
-        ShortGuid shortId = shortAuthorIds.findShort(id);
+        ShortGuid shortId = shortParticipantIds.findShort(id);
         ContactProto existing = shortId == null ? null : contacts.get(shortId);
         if (existing == null)
             return; // updates to deleted (or unknown) contacts are ignored
@@ -249,7 +249,7 @@ public final class ContactStore {
     }
 
     private void applyDelete(ContactDeleteOperationProto delete) {
-        ShortGuid shortId = shortAuthorIds.findShort(FullGuid.fromProto(delete.getId()));
+        ShortGuid shortId = shortParticipantIds.findShort(FullGuid.fromProto(delete.getId()));
         if (shortId != null)
             contacts.remove(shortId);
     }

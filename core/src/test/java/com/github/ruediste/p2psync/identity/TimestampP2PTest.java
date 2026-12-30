@@ -14,10 +14,10 @@ public class TimestampP2PTest {
 
     @Test
     void roundTrip() {
-        byte[] nodeBytes = new byte[AuthorId.LENGTH];
+        byte[] nodeBytes = new byte[ParticipantId.LENGTH];
         Arrays.fill(nodeBytes, (byte) 7);
-        nodeBytes[AuthorId.LENGTH - 1] = 42;
-        var timestamp = new TimestampP2P(123456789L, AuthorId.fromBytes(nodeBytes));
+        nodeBytes[ParticipantId.LENGTH - 1] = 42;
+        var timestamp = new TimestampP2P(123456789L, ParticipantId.fromBytes(nodeBytes));
 
         assertEquals(timestamp, TimestampP2P.fromBytes(timestamp.bytes()));
         assertEquals(timestamp, TimestampP2P.KEY_TYPE.deserialize(TimestampP2P.KEY_TYPE.serialize(timestamp)));

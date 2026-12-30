@@ -39,7 +39,7 @@ public final class TestNodes {
     public static void importAndJoin(Node node, byte[] keyPair, Node source) {
         UserId user = node.importUserKeyPair(keyPair);
         var unit = node.findAnyUserSyncUnit(user);
-        source.modify(() -> source.userSyncUnit(user).addNode(unit.authorId, node.name(), user));
+        source.modify(() -> source.userSyncUnit(user).addParticipant(unit.participantId, node.name(), user));
         node.modify(() -> {
             source.read(() -> TestSyncUnits.transfer(source.userSyncUnit(user), unit, Integer.MAX_VALUE));
             TestSyncUnits.merge(unit);

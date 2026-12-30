@@ -25,7 +25,7 @@ import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.MessageKey;
 import com.github.ruediste.p2psync.message.SendResult;
 import com.github.ruediste.p2psync.node.Node;
-import com.github.ruediste.p2psync.sync.UnitNode;
+import com.github.ruediste.p2psync.sync.Participant;
 
 /**
  * Manages the shared folders of the users, and which of them are downloaded to
@@ -61,7 +61,7 @@ public final class FolderService {
         var state = state(user, unit);
         boolean available = state == FolderInfo.State.AVAILABLE;
         return new FolderInfo(folder.id(), folder.label(), state, isSelected(folder.id()),
-                available && unit.hasOtherNodes(), available ? unit.members.role(user) : null,
+                available && unit.hasOtherParticipants(), available ? unit.members.role(user) : null,
                 available && unit.canWrite(user), available ? unit.members.users().size() : 0);
     }
 
@@ -146,13 +146,13 @@ public final class FolderService {
             var unit = node.findFolder(folder);
             if (unit == null || unit.isExcluded() || unit.members.role(user) == null)
                 return List.of();
-            var nodes = unit.nodes();
+            var nodes = unit.participants();
             return unit.members.users().stream()
                     .sorted(Comparator.comparing((UserId member) -> !member.equals(user))
                             .thenComparing(Comparator.naturalOrder()))
                     .map(member -> new FolderMember(member, unit.members.role(member),
                             nodes.stream().filter(other -> other.users().contains(member) && !other.removing())
-                                    .map(UnitNode::name).toList()))
+                                    .map(Participant::name).toList()))
                     .toList();
         });
     }
@@ -300,7 +300,7 @@ public final class FolderService {
             setSelected(folder, selected);
             var unit = node.findFolder(folder);
             // leaving would not have an effect
-            if (!selected && unit != null && !unit.hasOtherNodes())
+            if (!selected && unit != null && !unit.hasOtherParticipants())
                 node.removeFolderUnit(folder);
         });
     }
@@ -334,8 +334,8 @@ public final class FolderService {
     public boolean hasOtherNodes(UserId user) {
         return node.read(() -> {
             var unit = node.findUserSyncUnit(user);
-            return unit != null && (unit.hasOtherNodes() || foldersOnlyOf(user)
-                    .anyMatch(folder -> !folder.isJoining() && folder.hasOtherNodes()));
+            return unit != null && (unit.hasOtherParticipants() || foldersOnlyOf(user)
+                    .anyMatch(folder -> !folder.isJoining() && folder.hasOtherParticipants()));
         });
     }
 
@@ -350,7 +350,7 @@ public final class FolderService {
      */
     public boolean hasOnlyCopy(UserId user) {
         return node.read(() -> foldersOnlyOf(user)
-                .anyMatch(folder -> !folder.isJoining() && !folder.hasOtherNodes()));
+                .anyMatch(folder -> !folder.isJoining() && !folder.hasOtherParticipants()));
     }
 
     /**
@@ -358,7 +358,7 @@ public final class FolderService {
      * and then the data of the user, have been passed on to another node.
      */
     public void startRemovingUser(UserId user) {
-        node.modify(() -> node.markUserRemoving(user, !node.findAnyUserSyncUnit(user).hasOtherNodes()));
+        node.modify(() -> node.markUserRemoving(user, !node.findAnyUserSyncUnit(user).hasOtherParticipants()));
     }
 
     /**
@@ -419,7 +419,7 @@ public final class FolderService {
     private boolean updateUsers(SharedFolderSyncUnit unit, boolean change) {
         if (!unit.canRecord())
             return false;
-        var users = unit.nodeUsers(unit.authorId);
+        var users = unit.participantUsers(unit.participantId);
         var localUsers = node.folderLocalUsers(unit.id).stream()
                 .filter(user -> unit.members.role(user) != null).collect(Collectors.toSet());
         boolean changes = false;
@@ -428,7 +428,7 @@ public final class FolderService {
                 continue;
             changes = true;
             if (change)
-                unit.addNodeUser(user);
+                unit.addParticipantUser(user);
         }
         // only somebody who is not a member anymore still has the folder in the list
         if (localUsers.isEmpty())
@@ -447,14 +447,14 @@ public final class FolderService {
             if (unit.userKey(user) != null && unit.canRemoveMember(user, user))
                 unit.removeMember(user, user);
             else
-                unit.removeNodeUser(user);
+                unit.removeParticipantUser(user);
         }
         return changes;
     }
 
     /** Ends the membership of the users who have removed the folder. */
     private static void removeMembers(SharedFolderSyncUnit unit) {
-        for (var user : unit.nodeUsers(unit.authorId)) {
+        for (var user : unit.participantUsers(unit.participantId)) {
             if (unit.userKey(user) != null && unit.canRemoveMember(user, user))
                 unit.removeMember(user, user);
         }
@@ -472,7 +472,7 @@ public final class FolderService {
                 node.removeFolderUnit(unit.id);
         } else if (!unit.canRecord())
             return false; // has left, or has been removed and joins again
-        else if (unit.hasOtherNodes()) {
+        else if (unit.hasOtherParticipants()) {
             if (change) {
                 if (localUsers.isEmpty())
                     removeMembers(unit);
@@ -501,7 +501,7 @@ public final class FolderService {
      */
     private boolean removeUser(UserId user, boolean onlyCopy, boolean change) {
         var unit = node.findAnyUserSyncUnit(user);
-        if (unit != null && !unit.isJoining() && unit.hasOtherNodes()) {
+        if (unit != null && !unit.isJoining() && unit.hasOtherParticipants()) {
             // the key is needed until the folders have been passed on
             if (unit.hasLeft() || foldersOnlyOf(user).findAny().isPresent())
                 return false;

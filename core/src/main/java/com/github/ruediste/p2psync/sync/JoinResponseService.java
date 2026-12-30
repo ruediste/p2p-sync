@@ -6,7 +6,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.node.Node;
 import com.github.ruediste.p2psync.node.PartTransferHelper;
@@ -18,7 +18,7 @@ import com.github.ruediste.p2psync.proto.Join.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Join.SnapshotPositionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncEndProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
-import com.github.ruediste.p2psync.proto.Unit.NodeAddOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
 
 /**
  * Adds other nodes to a sync unit and supplies them with a snapshot, see
@@ -60,12 +60,12 @@ public final class JoinResponseService {
             return;
         }
         // has to be done before sending anything else
-        addNode(unit, request.getNode(), provenUsers.apply(access.read(unit, unit::accessUsers)));
+        addParticipant(unit, request.getParticipant(), provenUsers.apply(access.read(unit, unit::accessUsers)));
         // removed while joining
-        if (!access.read(unit, () -> unit.activeNodes
-                .isActive(AuthorId.fromBytes(request.getNode().getAuthorId().toByteArray())))) {
+        if (!access.read(unit, () -> unit.participantStore
+                .isActive(ParticipantId.fromBytes(request.getParticipant().getParticipantId().toByteArray())))) {
             responseSender.accept(
-                    JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NODE_REMOVED).build());
+                    JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_PARTICIPANT_REMOVED).build());
             return;
         }
         if (request.getState().getSnapshotReceived())
@@ -76,11 +76,11 @@ public final class JoinResponseService {
         responseSender.accept(JoinResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
     }
 
-    private void addNode(OperationBasedSyncUnit<?> unit, NodeAddOperationProto added, Set<UserId> users) {
-        var author = AuthorId.fromBytes(added.getAuthorId().toByteArray());
-        if (!access.read(unit, () -> unit.activeNodes.contains(author)))
+    private void addParticipant(OperationBasedSyncUnit<?> unit, ParticipantAddOperationProto added, Set<UserId> users) {
+        var author = ParticipantId.fromBytes(added.getParticipantId().toByteArray());
+        if (!access.read(unit, () -> unit.participantStore.contains(author)))
             access.modify(unit, () -> users.stream().filter(unit.accessUsers()::contains).sorted().findFirst()
-                    .ifPresent(user -> unit.addNode(author, added.getNodeName(), user)));
+                    .ifPresent(user -> unit.addParticipant(author, added.getNodeName(), user)));
     }
 
     private void sendSnapshot(OperationBasedSyncUnit<?> unit, JoinStateProto state,

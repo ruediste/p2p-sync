@@ -204,7 +204,7 @@ public final class FolderFileSystem implements VirtualFileSystem {
             digest.update(user.bytes());
         for (var id : new FullGuid[] { folder, entry }) {
             if (id != null) {
-                digest.update(id.authorId().bytes());
+                digest.update(id.participantId().bytes());
                 digest.update(ByteBuffer.allocate(Long.BYTES).putLong(id.counter()).flip());
             }
         }

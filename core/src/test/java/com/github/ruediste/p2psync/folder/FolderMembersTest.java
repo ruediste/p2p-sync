@@ -20,8 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.folder.FolderInfo.State;
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.node.NetworkConfig;
@@ -182,7 +182,7 @@ class FolderMembersTest {
 
         // pretends to be allowed to make a change
         c.modify(() -> c.findFolder(folder)
-                .record(FolderOperations.create(new FullGuid(c.findFolder(folder).authorId, 1),
+                .record(FolderOperations.create(new FullGuid(c.findFolder(folder).participantId, 1),
                         FolderStore.ROOT, "forged", true, false, 1, null, null), carol, null));
         c.modify(() -> c.findFolder(folder).record(FolderOperations.setMember(carol, FolderRole.MANAGER), carol, null));
         assertEquals(List.of("1", "2"), names(c));
@@ -268,7 +268,7 @@ class FolderMembersTest {
         assertEquals(List.of("1", "offline"), names(b));
         assertEquals(List.of("1", "2"), names(a));
         assertThrows(IllegalStateException.class, () -> createDirectory(b, bob, "3"));
-        waitFor(() -> a.read(() -> a.findFolder(folder).nodes()).size() == 2);
+        waitFor(() -> a.read(() -> a.findFolder(folder).participants()).size() == 2);
         assertEquals(List.of(), b.folders.members(bob, folder));
         assertFalse(b.folders.isAccepted(bob, invite(b, bob)));
 
@@ -308,21 +308,21 @@ class FolderMembersTest {
         for (Node node : nodes)
             waitFor(() -> names(node).equals(List.of("1")));
         waitUntilKnown();
-        var first = author(b);
+        var first = participantId(b);
         disconnect();
-        removeNode(first);
+        removeParticipant(first);
         reconnect(a, b, c);
         syncUntil(b, () -> {
-            var current = author(b);
+            var current = participantId(b);
             return current != null && !current.equals(first) && state(b, bob) == State.AVAILABLE;
         });
         assertEquals(List.of("1"), names(b));
         waitUntilKnown();
 
-        var second = author(b);
+        var second = participantId(b);
         disconnect();
         createDirectory(b, bob, "offline");
-        removeNode(second);
+        removeParticipant(second);
         createDirectory(a, alice, "2");
         reconnect(a, b, c);
         syncUntil(b, () -> state(b, bob) == State.REPLACEABLE);
@@ -332,7 +332,7 @@ class FolderMembersTest {
             Thread.sleep(100);
         }
         assertEquals(State.REPLACEABLE, state(b, bob));
-        assertEquals(second, author(b));
+        assertEquals(second, participantId(b));
         assertEquals(List.of("1", "offline"), names(b));
         assertThrows(IllegalStateException.class, () -> createDirectory(b, bob, "3"));
 
@@ -356,16 +356,16 @@ class FolderMembersTest {
         for (Node node : nodes)
             waitFor(() -> names(node).equals(List.of("1")));
         waitUntilKnown();
-        var previous = author(b);
+        var previous = participantId(b);
         disconnect();
-        removeNode(previous);
+        removeParticipant(previous);
         reconnect(a, c);
-        waitFor(() -> c.read(() -> c.findFolder(folder).nodes().stream()
+        waitFor(() -> c.read(() -> c.findFolder(folder).participants().stream()
                 .noneMatch(node -> node.id().equals(previous) && !node.removing())));
         a.stopNetwork();
         reconnect(b);
         syncUntil(b, () -> {
-            var current = author(b);
+            var current = participantId(b);
             return current != null && !current.equals(previous) && state(b, bob) == State.AVAILABLE;
         });
         assertEquals(List.of("1"), names(b));
@@ -379,7 +379,7 @@ class FolderMembersTest {
     @Test
     void nodeOfflineDuringRemovalAndInvitationAsks() throws Exception {
         join(b, bob, FolderRole.WRITER);
-        waitFor(() -> a.read(() -> a.findFolder(folder).nodes().size()) == 2);
+        waitFor(() -> a.read(() -> a.findFolder(folder).participants().size()) == 2);
         disconnect();
         createDirectory(b, bob, "offline");
         a.folders.removeMember(alice, folder, bob);
@@ -393,15 +393,15 @@ class FolderMembersTest {
     }
 
     /** {@code null} while the folder is not available, also while joining it again. */
-    private AuthorId author(Node node) {
+    private ParticipantId participantId(Node node) {
         return node.read(() -> {
             var unit = node.findFolder(folder);
-            return unit == null ? null : unit.authorId;
+            return unit == null ? null : unit.participantId;
         });
     }
 
-    private void removeNode(AuthorId author) {
-        a.modify(() -> a.findFolder(folder).removeNode(author, alice));
+    private void removeParticipant(ParticipantId author) {
+        a.modify(() -> a.findFolder(folder).removeParticipant(author, alice));
     }
 
     /** Synchronizes repeatedly, as an excluded node is not notified. */
@@ -418,7 +418,7 @@ class FolderMembersTest {
      */
     private void waitUntilKnown() throws InterruptedException {
         for (Node node : nodes)
-            waitFor(() -> node.read(() -> node.findFolder(folder).nodes().size()) == nodes.size());
+            waitFor(() -> node.read(() -> node.findFolder(folder).participants().size()) == nodes.size());
     }
 
     private boolean hasOperations(Node node) {

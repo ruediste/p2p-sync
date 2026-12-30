@@ -22,8 +22,8 @@ import com.github.ruediste.p2psync.folder.FileRange;
 import com.github.ruediste.p2psync.folder.FolderStore;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
 import com.github.ruediste.p2psync.folder.TestFolders;
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.node.NetworkConfig;
@@ -235,8 +235,8 @@ class FolderSyncTest {
         });
         Node b = startSecond(a);
         var chunks = new ArrayList<SnapshotChunkProto>();
-        var clocks = new HashMap<AuthorId, Long>();
-        a.modify(() -> unit(a).addNode(unit(b).authorId, "b", alice));
+        var clocks = new HashMap<ParticipantId, Long>();
+        a.modify(() -> unit(a).addParticipant(unit(b).participantId, "b", alice));
         try (var reader = baseUnit(a).openBaseSnapshot()) {
             clocks.putAll(reader.clocks);
             for (var chunk = reader.next(null); chunk != null; chunk = reader
@@ -265,7 +265,7 @@ class FolderSyncTest {
     }
 
     /** Whether a node would accept a snapshot consisting of the chunks. */
-    private boolean isAccepted(Node node, List<SnapshotChunkProto> chunks, Map<AuthorId, Long> clocks) {
+    private boolean isAccepted(Node node, List<SnapshotChunkProto> chunks, Map<ParticipantId, Long> clocks) {
         return node.modify(() -> {
             var unit = baseUnit(node);
             unit.startSnapshot(SnapshotIdProto.getDefaultInstance(), JoinSupplierProto.getDefaultInstance());
@@ -312,6 +312,6 @@ class FolderSyncTest {
         }
         assertNull(b.read(() -> b.findAnyUnit(folder)));
         assertEquals(1, a.read(() -> unit(a).files.list(FolderStore.ROOT, -1, 10)).size());
-        assertEquals(1, a.read(() -> unit(a).activeNodes.activeNodes()).size());
+        assertEquals(1, a.read(() -> unit(a).participantStore.active()).size());
     }
 }

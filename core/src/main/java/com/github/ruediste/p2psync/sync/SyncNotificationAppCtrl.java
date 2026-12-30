@@ -8,8 +8,8 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.node.Node;
@@ -39,7 +39,7 @@ public final class SyncNotificationAppCtrl {
      * The clocks of all sync units when the other nodes were notified. Only used by
      * the thread.
      */
-    private Map<FullGuid, Map<AuthorId, Long>> notified;
+    private Map<FullGuid, Map<ParticipantId, Long>> notified;
 
     // guarded by this
     private boolean changed;

@@ -2,7 +2,7 @@ package com.github.ruediste.p2psync.sync;
 
 import java.util.Set;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 
 /**
@@ -18,7 +18,7 @@ import com.github.ruediste.p2psync.identity.UserId;
  *                           changes yet. The space of deleted content cannot be
  *                           reused before.
  */
-public record UnitNode(AuthorId id, String name, Set<UserId> users, boolean local, boolean removing,
+public record Participant(ParticipantId id, String name, Set<UserId> users, boolean local, boolean removing,
         long acknowledgedMillis,
         boolean behind) {
 }

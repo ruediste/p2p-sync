@@ -23,8 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
@@ -166,7 +166,7 @@ public class MergeTest {
          */
         private String describe() {
             var lines = new ArrayList<String>();
-            var ids = unit().shortAuthorIds;
+            var ids = unit().shortParticipantIds;
             unit().contacts.list().forEach(contact -> lines.add("contact " + contact));
             MessageStore store = messages();
             for (var key : store.outbox)
@@ -424,7 +424,7 @@ public class MergeTest {
             if (i == 200 || i == 400) {
                 Replica source = pick(random, replicas);
                 var joining = new Replica("joining" + i, true);
-                source.node.modify(() -> source.unit().addNode(joining.unit().authorId, "joining", alice));
+                source.node.modify(() -> source.unit().addParticipant(joining.unit().participantId, "joining", alice));
                 assertTrue(joining.node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joining.unit())));
                 assertFalse(source.unit().isTruncatedAfter(joining.unit().receivedClocks()));
                 joining.sync(source);
@@ -496,9 +496,9 @@ public class MergeTest {
         b.sync(a);
 
         assertEquals(a.state(), b.state());
-        // the first change of both nodes has the same clock value, so the author id
+        // the first change of both nodes has the same clock value, so the participant id
         // decides
-        String notes = a.unit().authorId.compareTo(b.unit().authorId) > 0 ? "a" : "b";
+        String notes = a.unit().participantId.compareTo(b.unit().participantId) > 0 ? "a" : "b";
         assertEquals(
                 ContactProto.newBuilder().setFirstName("First").setEmail("a").setPhone("b").setNotes(notes).build(),
                 a.contact(first));
@@ -689,7 +689,7 @@ public class MergeTest {
 
         b.createContact("Later");
         var latest = TestSyncUnits.operations(b.unit()).getLast();
-        assertEquals(b.unit().authorId, latest.authorId());
+        assertEquals(b.unit().participantId, latest.participantId());
         assertTrue(latest.counter() > timestamps.getLast().counter());
 
         assertTrue(b.merge());
@@ -716,7 +716,7 @@ public class MergeTest {
         var tooLarge = operation(OperationList.MAX_OBJECT_BYTES);
         assertThrows(IllegalArgumentException.class, () -> a.node.modify(() -> a.unit().record(tooLarge)));
         assertThrows(IllegalArgumentException.class, () -> b.node.modify(() -> b.unit()
-                .receive(new TimestampP2P(100, a.unit().authorId), 0, 0, tooLarge.toByteArray())));
+                .receive(new TimestampP2P(100, a.unit().participantId), 0, 0, tooLarge.toByteArray())));
         assertEquals(2, TestSyncUnits.operations(a.unit()).size()); // adding the nodes
 
         a.node.modify(() -> a.unit().record(operation(OperationList.MAX_OBJECT_BYTES - 2000)));
@@ -739,7 +739,7 @@ public class MergeTest {
     void invalidOperationsAreNotMerged() {
         var a = new Replica("a");
         var b = new Replica("b");
-        long received = b.unit().receivedClock(a.unit().authorId);
+        long received = b.unit().receivedClock(a.unit().participantId);
         a.createContact("Contact");
         String before = b.state();
         var timestamp = TestSyncUnits.operations(a.unit()).getLast();
@@ -747,11 +747,11 @@ public class MergeTest {
 
         for (long clock : new long[] { -1, 0, Long.MAX_VALUE })
             assertThrows(IllegalArgumentException.class, () -> b.node.modify(
-                    () -> b.unit().receive(new TimestampP2P(clock, timestamp.authorId()), 0, 0, data)));
+                    () -> b.unit().receive(new TimestampP2P(clock, timestamp.participantId()), 0, 0, data)));
         assertThrows(IllegalArgumentException.class,
                 () -> a.node.modify(() -> a.unit().receive(timestamp, 0, 0, data)));
 
-        var moved = new TimestampP2P(timestamp.counter(), AuthorId.generate());
+        var moved = new TimestampP2P(timestamp.counter(), ParticipantId.generate());
         byte[] garbage = "garbage".getBytes(StandardCharsets.UTF_8);
         b.node.modify(() -> {
             b.unit().receive(moved, 0, 0, data);
@@ -759,13 +759,13 @@ public class MergeTest {
             b.unit().receive(timestamp, 0, 0, garbage);
             assertFalse(TestSyncUnits.completeReceive(b.unit(), timestamp));
         });
-        assertEquals(received, b.unit().receivedClock(timestamp.authorId()));
+        assertEquals(received, b.unit().receivedClock(timestamp.participantId()));
         assertFalse(b.merge());
         assertEquals(before, b.state());
 
         b.sync(a);
         assertEquals(a.state(), b.state());
-        assertEquals(timestamp.counter(), b.unit().receivedClock(timestamp.authorId()));
+        assertEquals(timestamp.counter(), b.unit().receivedClock(timestamp.participantId()));
         checkStorage();
     }
 
@@ -936,7 +936,7 @@ public class MergeTest {
         checkSnapshots(a, 5);
 
         var c = new Replica("c", true);
-        b.node.modify(() -> b.unit().addNode(c.unit().authorId, "c", alice));
+        b.node.modify(() -> b.unit().addParticipant(c.unit().participantId, "c", alice));
         c.sync(b);
         c.node.modify(() -> c.unit().completeJoining());
         for (int i = 0; i < 120; i++)
@@ -980,7 +980,7 @@ public class MergeTest {
     void operationsBeforeBaseSnapshotAreRejected() {
         var a = new Replica("a");
         var b = new Replica("b");
-        var early = new TimestampP2P(b.unit().baseSnapshot().counter() + 1, AuthorId.generate());
+        var early = new TimestampP2P(b.unit().baseSnapshot().counter() + 1, ParticipantId.generate());
         b.node.modify(() -> b.unit().receive(early, 0, 0, new byte[10]));
         assertEquals(1, b.unit().incompleteOperations().size());
         for (int i = 0; i < 5; i++)
@@ -1051,7 +1051,7 @@ public class MergeTest {
         assertTrue(values.stream().allMatch(value -> value.matches(".*[^0].*")), "Not set: " + values);
 
         var b = new Replica("b", true);
-        a.node.modify(() -> a.unit().addNode(b.unit().authorId, "b", alice));
+        a.node.modify(() -> a.unit().addParticipant(b.unit().participantId, "b", alice));
         assertTrue(b.node.modify(() -> TestSyncUnits.transferSnapshot(a.unit(), b.unit())));
         assertEquals(values, TestSyncUnits.plainStateValues(b.unit()));
     }

@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.UserId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
@@ -141,7 +141,7 @@ public class SyncAppCtrlTest {
                 SyncResponseProto.newBuilder().setEnd(SyncEndProto.getDefaultInstance()).build());
     }
 
-    private static void sendNotification(Host from, Node to, UserId user, Map<AuthorId, Long> clocks)
+    private static void sendNotification(Host from, Node to, UserId user, Map<ParticipantId, Long> clocks)
             throws Exception {
         var peer = to.network().self();
         var connection = from.network().connect(peer.getPeerId()).get(10, TimeUnit.SECONDS);
@@ -324,7 +324,7 @@ public class SyncAppCtrlTest {
             createContact(a, "" + i);
             int count = i;
             waitFor(i + " contacts", () -> contacts(b).size() == count);
-            sendNotification(invalid, b, alice, Map.of(AuthorId.generate(), 1L));
+            sendNotification(invalid, b, alice, Map.of(ParticipantId.generate(), 1L));
         }
         assertEquals(1, invalidRequests.get());
     }
@@ -350,10 +350,10 @@ public class SyncAppCtrlTest {
         sendNotification(peer, a, alice, clocks);
         sendNotification(peer, a, UserId.fromPublicKey(
                 PrivKey.generate(KeyType.ED25519).publicKey()),
-                Map.of(AuthorId.generate(), 1L));
+                Map.of(ParticipantId.generate(), 1L));
         Thread.sleep(200);
         assertEquals(1, requests.get());
-        sendNotification(peer, a, alice, Map.of(AuthorId.generate(), 1L));
+        sendNotification(peer, a, alice, Map.of(ParticipantId.generate(), 1L));
         waitFor("the second request", () -> requests.get() == 2);
     }
 
@@ -417,7 +417,7 @@ public class SyncAppCtrlTest {
      * its unit only becomes available with all contacts, and that both nodes
      * receive the changes of the other one afterwards. Then removes the user from
      * the second node and imports it again. Verifies that it is joined again with a
-     * new author id, and that new contacts of both nodes still arrive.
+     * new participant id, and that new contacts of both nodes still arrive.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -434,11 +434,11 @@ public class SyncAppCtrlTest {
         waitForContacts(a, "1", "2", "3", "4", "5");
         waitForContacts(b, "1", "2", "3", "4", "5");
 
-        AuthorId previous = b.userSyncUnit(alice).authorId;
+        ParticipantId previous = b.userSyncUnit(alice).participantId;
         b.removeUser(alice);
         b.importUserKeyPair(aliceKeyPair);
         waitForUnit(b);
-        assertNotEquals(previous, b.userSyncUnit(alice).authorId);
+        assertNotEquals(previous, b.userSyncUnit(alice).participantId);
         assertEquals(contacts(a), contacts(b));
         createContact(b, "6");
         waitForContacts(a, "1", "2", "3", "4", "5", "6");
@@ -513,7 +513,7 @@ public class SyncAppCtrlTest {
         Node c = startOffline("c", false);
         var supplier = JoinSupplierProto.newBuilder().setNodeName("laptop")
                 .setPeerId(ByteString.copyFrom(a.network().self().getPeerId().getBytes())).build();
-        a.modify(() -> a.userSyncUnit(alice).addNode(c.findAnyUserSyncUnit(alice).authorId, "c", alice));
+        a.modify(() -> a.userSyncUnit(alice).addParticipant(c.findAnyUserSyncUnit(alice).participantId, "c", alice));
         assertTrue(c.modify(() -> a.read(() -> TestSyncUnits.transferSnapshot(a.userSyncUnit(alice),
                 c.findAnyUserSyncUnit(alice), supplier))));
         c.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
@@ -578,19 +578,19 @@ public class SyncAppCtrlTest {
                     .withLogMaintenanceDelay(Duration.ofMillis(500)));
         Node a = nodes.get(0);
         Node b = nodes.get(1);
-        AuthorId authorA = a.userSyncUnit(alice).authorId;
-        AuthorId authorB = b.userSyncUnit(alice).authorId;
+        ParticipantId participantA = a.userSyncUnit(alice).participantId;
+        ParticipantId participantB = b.userSyncUnit(alice).participantId;
         introduce(b, a);
         for (int i = 0; i < 50; i++)
             createContact(a, "" + i);
         createContact(b, "b");
-        long lastChange = a.read(() -> a.userSyncUnit(alice).receivedClock(authorA));
+        long lastChange = a.read(() -> a.userSyncUnit(alice).receivedClock(participantA));
 
         for (Node node : nodes) {
             waitFor("the acknowledgments arrive", () -> node.read(() -> {
-                var active = node.userSyncUnit(alice).activeNodes;
-                return active.acknowledged(authorB, authorA) >= lastChange
-                        && active.acknowledged(authorA, authorB) > 0;
+                var active = node.userSyncUnit(alice).participantStore;
+                return active.acknowledged(participantB, participantA) >= lastChange
+                        && active.acknowledged(participantA, participantB) > 0;
             }));
             // only the latest acknowledgments remain
             waitFor("the operations are removed", () -> operationCount(node) < 10);

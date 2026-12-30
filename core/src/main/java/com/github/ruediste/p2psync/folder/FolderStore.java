@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.NoSuchElementException;
 
-import com.github.ruediste.p2psync.identity.AuthorId;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
@@ -19,7 +19,7 @@ import com.github.ruediste.p2psync.storage.FileTree;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.sync.DataPart;
-import com.github.ruediste.p2psync.sync.ShortAuthorIdMap;
+import com.github.ruediste.p2psync.sync.ShortParticipantIdMap;
 import com.github.ruediste.p2psync.sync.StateCheck;
 
 /**
@@ -35,7 +35,7 @@ import com.github.ruediste.p2psync.sync.StateCheck;
  */
 public final class FolderStore {
     /** The root directory. Not used as id by any node. */
-    public static final FullGuid ROOT = new FullGuid(AuthorId.fromBytes(new byte[AuthorId.LENGTH]), 0);
+    public static final FullGuid ROOT = new FullGuid(ParticipantId.fromBytes(new byte[ParticipantId.LENGTH]), 0);
     private static final int CONTENT_PART = 1;
 
     /** The slots of a block referencing the files. */
@@ -48,12 +48,12 @@ public final class FolderStore {
     }
 
     private final SharedFolderSyncUnit unit;
-    private final ShortAuthorIdMap shortAuthorIds;
+    private final ShortParticipantIdMap shortParticipantIds;
     private final FileTree files;
 
     FolderStore(DataStorage storage, SharedFolderSyncUnit unit) {
         this.unit = unit;
-        shortAuthorIds = unit.shortAuthorIds;
+        shortParticipantIds = unit.shortParticipantIds;
         files = new FileTree(storage);
     }
 
@@ -70,7 +70,7 @@ public final class FolderStore {
         checks.add(StateCheck.of(files, key -> {
             var guid = FileTree.guidOf(key);
             // throws an exception if the author is not known
-            return guid.equals(FileTree.ROOT) || shortAuthorIds.toFull(guid) != null;
+            return guid.equals(FileTree.ROOT) || shortParticipantIds.toFull(guid) != null;
         }));
     }
 
@@ -120,12 +120,12 @@ public final class FolderStore {
     }
 
     private FullGuid toFull(ShortGuid id) {
-        return id.equals(FileTree.ROOT) ? ROOT : shortAuthorIds.toFull(id);
+        return id.equals(FileTree.ROOT) ? ROOT : shortParticipantIds.toFull(id);
     }
 
     /** {@code null} if there cannot be anything with this id. */
     private ShortGuid findShort(FullGuid id) {
-        return id.equals(ROOT) ? FileTree.ROOT : shortAuthorIds.findShort(id);
+        return id.equals(ROOT) ? FileTree.ROOT : shortParticipantIds.findShort(id);
     }
 
     private FileTree.Entry find(FullGuid id) {
@@ -317,7 +317,7 @@ public final class FolderStore {
         var parent = findShort(FolderOperations.parent(create.hasParentId(), create.getParentId()));
         if (parent == null || fullId.equals(ROOT) || !FileTree.isValidName(create.getName()))
             return;
-        var id = shortAuthorIds.toShort(fullId);
+        var id = shortParticipantIds.toShort(fullId);
         if (files.get(id) != null || !files.create(parent, id, create.getName(), create.getDirectory(),
                 create.getExecutable(), create.getTimeNanos()))
             return;

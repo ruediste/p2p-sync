@@ -71,7 +71,7 @@ class FolderMergeTest {
 
         private void join(Replica source) {
             node.modify(() -> node.joinFolder(folder));
-            source.node.modify(() -> source.unit().addNode(unit().authorId, "node", alice));
+            source.node.modify(() -> source.unit().addParticipant(unit().participantId, "node", alice));
             assertTrue(node.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), unit())));
             sync(source);
             node.modify(() -> unit().completeJoining());
@@ -412,7 +412,7 @@ class FolderMergeTest {
         var directory = a.directory(FolderStore.ROOT, "directory");
         var file = a.file(directory, "file", "content");
         String before = a.state();
-        var missing = new FullGuid(directory.authorId(), 999);
+        var missing = new FullGuid(directory.participantId(), 999);
         var data = DataPart.of(new byte[10]);
         var malformed = FolderOperationProto.newBuilder().setMove(FileMoveOperationProto.newBuilder().setName("x"))
                 .build();
@@ -432,7 +432,7 @@ class FolderMergeTest {
                     FolderOperations.move(directory, directory, "x", 1),
                     FolderOperations.delete(FolderStore.ROOT, 1),
                     FolderOperations.delete(missing, 1)))
-                TestSyncUnits.apply(a.unit(), new TimestampP2P(counter++, missing.authorId()), operation);
+                TestSyncUnits.apply(a.unit(), new TimestampP2P(counter++, missing.participantId()), operation);
         });
         assertEquals(before, a.state());
 
@@ -496,8 +496,9 @@ class FolderMergeTest {
                             replica.node.modify(() -> unit.removeMember(user, member));
                     }
                     case 8 -> replica.node.modify(() -> {
-                        if (unit.members.role(user) != null && !unit.nodeUsers(unit.authorId).contains(user))
-                            unit.addNodeUser(user);
+                        if (unit.members.role(user) != null
+                                && !unit.participantUsers(unit.participantId).contains(user))
+                            unit.addParticipantUser(user);
                     });
                     case 9 -> replica.node.modify(() -> {
                         if (unit.needsAcknowledgment())
@@ -516,8 +517,8 @@ class FolderMergeTest {
         assertTrue(expected.contains(FolderRole.MANAGER.toString()), expected);
         for (Replica replica : replicas) {
             for (Replica other : replicas)
-                assertEquals(replicas.getFirst().unit().nodeUsers(other.unit().authorId),
-                        replica.unit().nodeUsers(other.unit().authorId));
+                assertEquals(replicas.getFirst().unit().participantUsers(other.unit().participantId),
+                        replica.unit().participantUsers(other.unit().participantId));
         }
         assertEquals(expected, new Replica("joined").state());
     }

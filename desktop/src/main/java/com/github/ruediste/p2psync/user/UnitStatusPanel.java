@@ -16,8 +16,8 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.sync.Participant;
 import com.github.ruediste.p2psync.sync.SyncStatus;
-import com.github.ruediste.p2psync.sync.UnitNode;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
@@ -38,7 +38,7 @@ public final class UnitStatusPanel extends JPanel {
     private final JButton switchSupplier = Theme.secondaryButton("Use another node");
     private final JPanel nodesPanel = Theme.column();
     /** What the {@link #nodesPanel} shows. */
-    private List<UnitNode> shownNodes = List.of();
+    private List<Participant> shownNodes = List.of();
 
     /**
      * @param type           of the data, such as "user"
@@ -93,18 +93,19 @@ public final class UnitStatusPanel extends JPanel {
         refreshNodes();
     }
 
-    private boolean canChange(UnitNode unitNode) {
+    private boolean canChange(Participant unitNode) {
         return actions.node.read(() -> {
             var unit = actions.node.findAnyUnit(unitId);
             return unit != null && actions.currentUser() != null
-                    && unit.canChangeNode(unitNode.id(), actions.currentUser());
+                    && unit.canChangeParticipant(unitNode.id(), actions.currentUser());
         });
     }
 
     private void refreshNodes() {
-        List<UnitNode> nodes = actions.node.read(() -> {
+        List<Participant> nodes = actions.node.read(() -> {
             var unit = actions.node.findAnyUnit(unitId);
-            return unit == null || unit.isJoining() || unit.hasLeft() || unit.isExcluded() ? List.of() : unit.nodes();
+            return unit == null || unit.isJoining() || unit.hasLeft() || unit.isExcluded() ? List.of()
+                    : unit.participants();
         });
         // keep the components while the user might be using them
         if (nodes.equals(shownNodes))
@@ -114,7 +115,7 @@ public final class UnitStatusPanel extends JPanel {
         if (!nodes.isEmpty())
             nodesPanel.add(left(Theme.subheading("Nodes of this " + type)));
         for (int i = 0; i < nodes.size(); i++) {
-            UnitNode unitNode = nodes.get(i);
+            Participant unitNode = nodes.get(i);
             String nodeSuffix = "-" + suffix + "-" + i;
             JLabel description = Theme.muted(nodeText(unitNode));
             description.setName("node" + nodeSuffix);
@@ -141,7 +142,7 @@ public final class UnitStatusPanel extends JPanel {
         nodesPanel.repaint();
     }
 
-    private static String nodeText(UnitNode unitNode) {
+    private static String nodeText(Participant unitNode) {
         var text = new StringBuilder("<html><div><b>").append(Theme.escape(unitNode.name())).append("</b>");
         if (unitNode.local())
             return text.append(" (this node)</div></html>").toString();
