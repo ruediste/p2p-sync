@@ -58,6 +58,9 @@ message JoinSupplierProto {
   string nodeName = 2;
   // the user agreed to start again with another node
   bool switchAllowed = 3;
+  // the users who had access before this node was removed and joins again. Kept when
+  // the supplier changes
+  repeated UserIdProto previousUsers = 4;
 }
 
 // The snapshot is sent in the order of the trees, the keys and the parts, without gaps.

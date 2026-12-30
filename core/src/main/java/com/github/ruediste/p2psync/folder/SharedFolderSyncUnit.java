@@ -119,6 +119,7 @@ public final class SharedFolderSyncUnit extends OperationBasedSyncUnit<SharedFol
             return accessUsersAndRemoved();
         var result = new HashSet<>(accessUsers());
         result.addAll(users.invitingMembers(id));
+        result.addAll(previousUsers());
         return result;
     }
 

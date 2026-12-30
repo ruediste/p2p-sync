@@ -312,7 +312,10 @@ class FolderMembersTest {
         disconnect();
         removeNode(first);
         reconnect(a, b, c);
-        syncUntil(b, () -> !author(b).equals(first) && state(b, bob) == State.AVAILABLE);
+        syncUntil(b, () -> {
+            var current = author(b);
+            return current != null && !current.equals(first) && state(b, bob) == State.AVAILABLE;
+        });
         assertEquals(List.of("1"), names(b));
         waitUntilKnown();
 
@@ -341,6 +344,34 @@ class FolderMembersTest {
     }
 
     /**
+     * Removes a node which can afterwards only reach a member who did not invite
+     * its user. Verifies that it joins again using the node of this member, which it
+     * only knows from its previous copy of the folder.
+     */
+    @Test
+    void removedNodeJoinsAgainUsingOtherMember() throws Exception {
+        join(b, bob, FolderRole.WRITER);
+        join(c, carol, FolderRole.WRITER);
+        createDirectory(b, bob, "1");
+        for (Node node : nodes)
+            waitFor(() -> names(node).equals(List.of("1")));
+        waitUntilKnown();
+        var previous = author(b);
+        disconnect();
+        removeNode(previous);
+        reconnect(a, c);
+        waitFor(() -> c.read(() -> c.findFolder(folder).nodes().stream()
+                .noneMatch(node -> node.id().equals(previous) && !node.removing())));
+        a.stopNetwork();
+        reconnect(b);
+        syncUntil(b, () -> {
+            var current = author(b);
+            return current != null && !current.equals(previous) && state(b, bob) == State.AVAILABLE;
+        });
+        assertEquals(List.of("1"), names(b));
+    }
+
+    /**
      * Removes a member and adds the user again while the node is offline, so it
      * never learns that the user was not a member. Verifies that it still asks
      * before its changes are lost.
@@ -361,8 +392,12 @@ class FolderMembersTest {
         assertEquals(List.of(), names(b));
     }
 
+    /** {@code null} while the folder is not available, also while joining it again. */
     private AuthorId author(Node node) {
-        return node.read(() -> node.findFolder(folder).authorId);
+        return node.read(() -> {
+            var unit = node.findFolder(folder);
+            return unit == null ? null : unit.authorId;
+        });
     }
 
     private void removeNode(AuthorId author) {

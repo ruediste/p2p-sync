@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import com.github.ruediste.p2psync.identity.AuthorId;
 import com.github.ruediste.p2psync.identity.FullGuid;
@@ -654,7 +655,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     final void startSnapshot(SnapshotIdProto id, JoinSupplierProto supplier) {
         discardJoining();
         joinState = JoinStateProto.newBuilder().setSnapshot(id).build();
-        joinSupplier = supplier;
+        joinSupplier = supplier.toBuilder().addAllPreviousUsers(joinSupplier.getPreviousUsersList()).build();
     }
 
     /**
@@ -677,7 +678,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         setCurrentState(stateType.blockType.newInstance());
         snapshotTree.put(INITIAL_SNAPSHOT, storage.writeNewBlock(currentState()));
         joinState = JoinStateProto.getDefaultInstance();
-        joinSupplier = JoinSupplierProto.getDefaultInstance();
+        joinSupplier = JoinSupplierProto.newBuilder().addAllPreviousUsers(joinSupplier.getPreviousUsersList()).build();
     }
 
     /**
@@ -1174,7 +1175,20 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         changed = true;
         previous.previousIds.forEach(previousIds::put);
         previousIds.put(previous.authorId, 0L);
-        joinSupplier = JoinSupplierProto.newBuilder().setPeerId(supplier).build();
+        // Removed users are not included, as they must not supply the new state
+        var users = previous.isJoining() ? previous.supplyingUsers() : previous.accessUsers();
+        joinSupplier = JoinSupplierProto.newBuilder().setPeerId(supplier)
+                .addAllPreviousUsers(users.stream().sorted().map(UserId::toProto).toList()).build();
+    }
+
+    /**
+     * The users who had access to the unit before this node was removed and started
+     * joining again, see {@link #rejoin}. The state is not known while joining, but
+     * the supplier has to host a user known to have access. Empty if this node is
+     * not joining again.
+     */
+    protected final Set<UserId> previousUsers() {
+        return joinSupplier.getPreviousUsersList().stream().map(UserId::fromProto).collect(Collectors.toSet());
     }
 
     /**

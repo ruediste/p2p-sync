@@ -201,7 +201,7 @@ A `NODE_REMOVE` authored by a node which is being removed itself, according to t
 
 #### Returning Nodes
 
-If a removed node returns, the others reject its requests with `SYNC_NODE_REMOVED`. It [joins](#joining) again with a new `AuthorId`, using the node which has rejected it as supplier. It replaces its data with the current state. The operations others have received before the removal remain part of it. Changes no other node has received are lost. The dialog for removing a node warns about this. See `OperationBasedSyncUnit.rejoin`.
+If a removed node returns, the others reject its requests with `SYNC_NODE_REMOVED`. It [joins](#joining) again with a new `AuthorId`, using the node which has rejected it as supplier. As the new unit does not contain the members of a shared folder yet, it remembers those with access before, so that the supplier is accepted even if its user is not known from the invitation. It replaces its data with the current state. The operations others have received before the removal remain part of it. Changes no other node has received are lost. The dialog for removing a node warns about this. See `OperationBasedSyncUnit.rejoin`.
 
 Before a node joins a shared folder again, it is [excluded](#excluded-nodes). If there are changes nobody has received, it remains so until the user agrees to lose them, and the files can be exported before. Otherwise, it joins again at once. The data of a user is replaced without asking.
 
