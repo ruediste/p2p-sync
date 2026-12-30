@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -34,6 +36,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.github.ruediste.p2psync.folder.ProfileRemoval
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs
@@ -141,7 +144,7 @@ private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, curr
     }
     Section(name) {
         if (current)
-            Text(stringResource(R.string.current_profile), color = androidx.compose.material3.MaterialTheme.colorScheme.primary)
+            Text(stringResource(R.string.current_profile), color = MaterialTheme.colorScheme.primary)
         SelectionContainer { Muted(id.hex()) }
         if (config.removing)
             Text(stringResource(R.string.profile_removing))
@@ -178,38 +181,47 @@ private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, curr
     }
 }
 
-private class Removal(val otherDevices: Boolean, val reachable: Boolean, val onlyCopy: Boolean)
+private class Removal(val profile: ProfileRemoval, val reachable: Boolean)
 
 @Composable
 private fun RemoveProfileDialog(id: ProfileId, name: String, onDismiss: () -> Unit) {
     val ui = LocalUi.current
     val state by deviceValue<Removal?>(id, initial = null) {
-        val network = device.network()
-        Removal(device.folders.hasOtherDevices(id), (network?.syncCtrl?.status(id)?.devices() ?: 0) > 0,
-            device.folders.hasOnlyCopy(id))
+        Removal(device.folders.removal(id), (device.network()?.syncCtrl?.status(id)?.devices() ?: 0) > 0)
     }
     val removal = state ?: return
-    val removeNow = { ui.run(R.string.remove_failed) { ui.device.removeProfile(id) } }
+    val copies = removal.profile.copies()
+    val onlyDevice = copies == ProfileRemoval.Copies.NONE
+    val passOn = removal.profile.passOn()
+    val mayWait = passOn && (onlyDevice || !removal.reachable)
     AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.remove_profile_title, name)) },
         text = {
-            Text(listOfNotNull(
-                stringResource(when {
-                    !removal.otherDevices -> R.string.remove_profile_only
-                    removal.reachable -> R.string.remove_profile_reachable
-                    else -> R.string.remove_profile_unreachable
-                }),
-                if (removal.onlyCopy) stringResource(R.string.folders_lost) else null).joinToString("\n\n"))
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (onlyDevice)
+                    Text(stringResource(R.string.remove_profile_only), color = MaterialTheme.colorScheme.error)
+                Text(stringResource(when (copies) {
+                    ProfileRemoval.Copies.NONE -> R.string.remove_profile_only_help
+                    ProfileRemoval.Copies.UNKNOWN -> R.string.remove_profile_unknown
+                    ProfileRemoval.Copies.OTHER_DEVICES ->
+                        if (removal.reachable) R.string.remove_profile_reachable else R.string.remove_profile_unreachable
+                }))
+                if (removal.profile.losesFiles())
+                    Text(stringResource(R.string.folders_lost), color = MaterialTheme.colorScheme.error)
+                if (onlyDevice && passOn)
+                    Text(stringResource(R.string.remove_profile_shared))
+            }
         },
         confirmButton = {
-            if (removal.otherDevices)
+            if (passOn)
                 TextButton(onClick = {
                     onDismiss()
                     ui.run(R.string.remove_failed) { ui.device.folders.startRemovingProfile(id) }
-                }) { Text(stringResource(if (removal.reachable) R.string.remove else R.string.wait)) }
-            if (!removal.otherDevices || !removal.reachable)
-                TextButton(onClick = { onDismiss(); removeNow() }) {
-                    Text(stringResource(if (removal.otherDevices) R.string.remove_now else R.string.remove))
-                }
+                }) { Text(stringResource(if (mayWait) R.string.wait else R.string.remove)) }
+            if (!passOn || mayWait)
+                TextButton(onClick = {
+                    onDismiss()
+                    ui.run(R.string.remove_failed) { ui.device.removeProfile(id) }
+                }) { Text(stringResource(if (mayWait) R.string.remove_now else R.string.remove)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
@@ -257,7 +269,7 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
                     ui.run(R.string.action_failed) { ui.device.network()?.syncCtrl?.switchSupplier(unitId) }
                 }) { Text(stringResource(R.string.use_other_device)) }
         }
-        status.problem()?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
+        status.problem()?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
     if (current.devices.isNotEmpty())

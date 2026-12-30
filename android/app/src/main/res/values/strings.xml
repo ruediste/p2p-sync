@@ -68,9 +68,12 @@
     <string name="copy_id">Copy ID</string>
     <string name="profile_removing">This profile is being removed. Waiting until another device has received the latest changes.</string>
     <string name="remove_profile_title">Remove %1$s from this phone?</string>
-    <string name="remove_profile_only">No other device has this profile. Unless you have exported the access key, the profile and all its data are lost.</string>
+    <string name="remove_profile_only">This is your only device. Your messages and your identity will be lost.</string>
+    <string name="remove_profile_only_help">Add another device first to keep them. If you have exported the access key, you can restore the identity, but not the messages, contacts and files.</string>
+    <string name="remove_profile_shared">You share folders with other people. You can wait until one of their devices has received your latest changes. If you remove the profile now, changes nobody has received are lost.</string>
+    <string name="remove_profile_unknown">The data of the profile has not been received yet. If you neither have another device with the profile nor the exported access key, the identity will be lost.</string>
     <string name="remove_profile_reachable">The profile remains on the other devices. The latest changes are passed on to them first.</string>
-    <string name="remove_profile_unreachable">No other device of this profile can be reached at the moment. You can wait until one has received the latest changes. If you remove the profile now, changes no other device has received are lost, and you have to remove this phone on another device as well.</string>
+    <string name="remove_profile_unreachable">None of your other devices can be reached at the moment. You can wait until one has received the latest changes. If you remove the profile now, changes no other device has received are lost, and you have to remove this phone on another device as well.</string>
     <string name="folders_lost">No other device has some of the folders. Their files are lost.</string>
     <string name="wait">Wait</string>
     <string name="remove_now">Remove now</string>

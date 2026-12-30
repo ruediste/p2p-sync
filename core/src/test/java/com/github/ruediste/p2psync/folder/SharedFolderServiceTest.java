@@ -25,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.folder.ProfileRemoval.Copies;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
@@ -189,8 +190,7 @@ class SharedFolderServiceTest {
         b.stopNetwork();
         a.stopNetwork();
         b.folders.addFile(alice, folder, SharedFolderStore.ROOT, file("last", "content"));
-        assertTrue(b.folders.hasOtherDevices(alice));
-        assertFalse(b.folders.hasOnlyCopy(alice));
+        assertEquals(new ProfileRemoval(Copies.OTHER_DEVICES, true, false), b.folders.removal(alice));
         b.folders.startRemovingProfile(alice);
         assertEquals(1, b.profileConfigurations().size());
         a.startNetwork(NetworkConfig.loopback());
@@ -199,8 +199,7 @@ class SharedFolderServiceTest {
         waitFor(() -> b.profileConfigurations().isEmpty());
         assertEquals(0, b.read(() -> b.allUnits().count()));
         assertEquals(List.of("last"), names(a, folder));
-        waitFor(() -> !a.folders.hasOtherDevices(alice));
-        assertTrue(a.folders.hasOnlyCopy(alice));
+        waitFor(() -> a.folders.removal(alice).equals(new ProfileRemoval(Copies.NONE, false, true)));
         a.removeProfile(alice);
         assertEquals(0, a.read(() -> a.allUnits().count()));
     }

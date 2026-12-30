@@ -328,30 +328,26 @@ public final class SharedFolderService {
     // ------------------------------------------------------------------
 
     /**
-     * Whether removing a profile from this device affects other devices, so they have to
-     * be
-     * told. See {@link #startRemovingProfile}.
+     * What is lost if a profile is removed from this device, and whether other devices
+     * have to be told.
      */
-    public boolean hasOtherDevices(ProfileId profile) {
+    public ProfileRemoval removal(ProfileId profile) {
         return device.read(() -> {
             var unit = device.findProfileSyncUnit(profile);
-            return unit != null && (unit.hasOtherParticipants() || foldersOnlyOf(profile)
-                    .anyMatch(folder -> !folder.isJoining() && folder.hasOtherParticipants()));
+            var folders = foldersOnlyOf(profile).filter(folder -> !folder.isJoining()).toList();
+            // the devices of other people have the folders, but not the profile
+            var copies = unit == null ? ProfileRemoval.Copies.UNKNOWN
+                    : unit.hasOtherParticipants() ? ProfileRemoval.Copies.OTHER_DEVICES : ProfileRemoval.Copies.NONE;
+            return new ProfileRemoval(copies,
+                    unit != null && (unit.hasOtherParticipants()
+                            || folders.stream().anyMatch(SharedFolderSyncUnit::hasOtherParticipants)),
+                    folders.stream().anyMatch(folder -> !folder.hasOtherParticipants()));
         });
     }
 
     /** The folders on this device no other profile takes part in. */
     private Stream<SharedFolderSyncUnit> foldersOnlyOf(ProfileId profile) {
         return device.allFolders().filter(unit -> device.folderLocalProfiles(unit.id).equals(Set.of(profile)));
-    }
-
-    /**
-     * Whether files are lost if a profile is removed from this device, as no other device
-     * has them.
-     */
-    public boolean hasOnlyCopy(ProfileId profile) {
-        return device.read(() -> foldersOnlyOf(profile)
-                .anyMatch(folder -> !folder.isJoining() && !folder.hasOtherParticipants()));
     }
 
     /**

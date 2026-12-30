@@ -22,6 +22,7 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceBlockedException;
+import com.github.ruediste.p2psync.folder.ProfileRemoval;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
@@ -123,45 +124,79 @@ public final class ProfileActions {
 
     public void removeProfile(ProfileId profileId, DeviceProfileConfigurationProto config) {
         String name = displayName(config);
-        if (device.folders.hasOtherDevices(profileId))
-            leaveProfile(profileId, name);
-        else
-            removeProfileNow(profileId, name);
-    }
-
-    /**
-     * Removes a profile which other devices host as well. They have to be told, and have
-     * to receive the latest changes of this device. If none is available, the profile
-     * decides whether to wait for one.
-     */
-    private void leaveProfile(ProfileId profileId, String name) {
-        var network = device.network();
-        boolean available = network != null && network.syncCtrl != null
-                && network.syncCtrl.status(profileId).devices() > 0;
+        ProfileRemoval removal = device.folders.removal(profileId);
         String title = "<html><b>Remove profile \"" + Theme.escape(name) + "\" from this device?</b><br><br>";
-        int answer;
-        if (available) {
-            answer = JOptionPane.showConfirmDialog(frame.get(),
-                    title + "The profile remains available on the other devices. The latest changes<br>"
+        String lostFiles = removal.losesFiles()
+                ? "<br><br><b>No other device has some of the shared folders. Their files are lost.</b>"
+                : "";
+        switch (removal.copies()) {
+            case OTHER_DEVICES -> {
+                if (isReachable(profileId))
+                    confirmRemoval(profileId, name, title
+                            + "The profile remains available on the other devices. The latest changes<br>"
                             + "are passed on to them before the data is deleted from this device."
-                            + lostFolders(profileId) + "</html>",
-                    "Remove profile", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
-        } else {
-            answer = JOptionPane.showOptionDialog(frame.get(),
-                    title + "No other device hosting the profile can be reached at the moment.<br><br>"
+                            + lostFiles + "</html>", "Remove", true);
+                else
+                    chooseRemoval(profileId, name, title
+                            + "None of your other devices can be reached at the moment.<br><br>"
                             + "<b>Wait:</b> the profile is removed as soon as another device has received the<br>"
                             + "latest changes.<br>"
                             + "<b>Remove now:</b> changes no other device has received are lost. This device<br>"
-                            + "has to be removed on one of the others as well." + lostFolders(profileId) + "</html>",
-                    "Remove profile", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
-                    new String[] { "Wait", "Remove now", "Cancel" }, "Wait");
-            if (answer == 1) {
-                removeProfileConfirmed(profileId, name);
-                return;
+                            + "has to be removed on one of the others as well." + lostFiles + "</html>");
+            }
+            case NONE -> {
+                String warning = title + "<b>This is your only device. Your messages and your identity will be lost.</b>"
+                        + "<br><br>Add another device first to keep them. If you have exported the access key, you<br>"
+                        + "can restore the identity, but not the messages, contacts and files." + lostFiles;
+                if (removal.passOn())
+                    chooseRemoval(profileId, name, warning + "<br><br>"
+                            + "You share folders with other people.<br>"
+                            + "<b>Wait:</b> the profile is removed as soon as one of their devices has received your<br>"
+                            + "latest changes.<br>"
+                            + "<b>Remove now:</b> changes nobody has received are lost.</html>");
+                else
+                    confirmRemoval(profileId, name, warning + "</html>", "Remove and lose the data", false);
+            }
+            case UNKNOWN -> confirmRemoval(profileId, name, title
+                    + "The data of the profile has not been received yet. If you neither have another<br>"
+                    + "device with the profile nor the exported access key, the identity will be lost."
+                    + lostFiles + "</html>", "Remove", false);
+        }
+    }
+
+    /** Whether another device having the profile is available. */
+    private boolean isReachable(ProfileId profileId) {
+        var network = device.network();
+        return network != null && network.syncCtrl != null && network.syncCtrl.status(profileId).devices() > 0;
+    }
+
+    /** @param passOn whether other devices have to receive the latest changes first */
+    private void confirmRemoval(ProfileId profileId, String name, String text, String confirm, boolean passOn) {
+        if (showRemovalDialog(text, confirm, "Cancel") != 0)
+            return;
+        if (passOn)
+            passOnAndRemoveProfile(profileId, name);
+        else
+            removeProfileConfirmed(profileId, name);
+    }
+
+    /** Lets the user decide whether to wait for another device. */
+    private void chooseRemoval(ProfileId profileId, String name, String text) {
+        switch (showRemovalDialog(text, "Wait", "Remove now", "Cancel")) {
+            case 0 -> passOnAndRemoveProfile(profileId, name);
+            case 1 -> removeProfileConfirmed(profileId, name);
+            default -> {
+                // cancelled
             }
         }
-        if (answer != 0)
-            return;
+    }
+
+    private int showRemovalDialog(String text, String... options) {
+        return JOptionPane.showOptionDialog(frame.get(), text, "Remove profile", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.WARNING_MESSAGE, null, options, "Cancel");
+    }
+
+    private void passOnAndRemoveProfile(ProfileId profileId, String name) {
         try {
             device.folders.startRemovingProfile(profileId);
             profilesChanged.run();
@@ -169,25 +204,6 @@ public final class ProfileActions {
         } catch (RuntimeException error) {
             reportError("Could not remove the profile", error);
         }
-    }
-
-    private void removeProfileNow(ProfileId profileId, String name) {
-        int answer = JOptionPane.showConfirmDialog(frame.get(),
-                "<html><b>Remove profile \"" + Theme.escape(name) + "\" from this device?</b><br><br>"
-                        + "The access key is deleted from this device. Unless it was exported or is<br>"
-                        + "available on another device, the profile identity is lost." + lostFolders(profileId)
-                        + "<br><br>"
-                        + "Profile ID " + profileId.hex() + "</html>",
-                "Remove profile", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (answer == JOptionPane.OK_OPTION)
-            removeProfileConfirmed(profileId, name);
-    }
-
-    /** Warns about files which are not available on another device. */
-    private String lostFolders(ProfileId profileId) {
-        return device.folders.hasOnlyCopy(profileId)
-                ? "<br><br><b>No other device has some of the shared folders. Their files are lost.</b>"
-                : "";
     }
 
     private void removeProfileConfirmed(ProfileId profileId, String name) {

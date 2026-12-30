@@ -112,7 +112,7 @@ public class ProfileDevicesUiIT {
     @Test
     void profileIsRemovedAfterPassingOnChanges() throws Exception {
         ui.click("removeProfile-0");
-        ui.waitForDialog("No other device hosting the profile can be reached");
+        ui.waitForDialog("None of your other devices can be reached");
         ui.clickText("Wait");
         ui.waitForText("profileSyncStatus-0", "being removed from this device");
         assertFalse(device.hasProfileSyncUnit(alice));
@@ -132,7 +132,7 @@ public class ProfileDevicesUiIT {
     @Test
     void profileIsRemovedWithoutWaiting() throws Exception {
         ui.click("removeProfile-0");
-        ui.waitForDialog("No other device hosting the profile can be reached");
+        ui.waitForDialog("None of your other devices can be reached");
         ui.clickText("Remove now");
         waitFor(() -> device.profileConfigurations().isEmpty());
         assertEquals(0, other.read(() -> other.profileSyncUnit(alice).contacts.list().size()));

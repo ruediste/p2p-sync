@@ -28,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.fuse.FuseMount;
+import com.github.ruediste.p2psync.folder.ProfileRemoval.Copies;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
@@ -308,6 +309,36 @@ public class SharedFoldersUiIT {
             waitFor(() -> device.folders.list(alice).getFirst().state() == SharedFolderInfo.State.AVAILABLE);
             assertEquals(List.of(), entries(folder, SharedFolderStore.ROOT));
             waitFor(() -> ui.query("replaceCopy-0").isEmpty());
+        }
+    }
+
+    /**
+     * Shares a folder with Bob, and removes the profile from its only device. Verifies
+     * the warning that everything is lost, although the folder is on another device, and
+     * that nothing changes when canceling. After choosing to wait, the profile is removed
+     * and Bob has the latest file.
+     */
+    @Test
+    void removingOnlyDeviceWarns() throws Exception {
+        try (var other = new Device()) {
+            var bob = connectProfile(other, "Bob");
+            var folder = TestSharedFolders.create(device, alice, "Documents");
+            device.folders.invite(alice, folder, bob, SharedFolderRole.VIEWER, "");
+            other.folders.accept(bob, invite(other, bob));
+            waitFor(() -> device.folders.removal(alice).equals(new ProfileRemoval(Copies.NONE, true, false)));
+            device.folders.addFile(alice, folder, SharedFolderStore.ROOT,
+                    Files.writeString(tempDir.resolve("file.txt"), "content"));
+
+            ui.click("nav-profiles");
+            for (String answer : List.of("Cancel", "Wait")) {
+                assertEquals(1, device.profileConfigurations().size());
+                ui.click("removeProfile-0");
+                ui.waitForDialog("This is your only device. Your messages and your identity will be lost.");
+                ui.clickText(answer);
+            }
+            waitFor(() -> device.profileConfigurations().isEmpty());
+            waitFor(() -> other.read(() -> other.findFolder(folder).files.list(SharedFolderStore.ROOT, -1, 100)
+                    .size()) == 1);
         }
     }
 
