@@ -96,6 +96,13 @@ message InboxIndexEntryProto {
   InboxStateProto state            = 2;
 }
 
+// All messages exchanged with a person. The numbers can be derived from the messages
+message ConversationProto {
+  int64  latestMillis = 1; // of the latest message or draft
+  uint32 unreadCount  = 2;
+  string senderName   = 3; // sent with the last message received, empty if there is none
+}
+
 // operations
 
 // Sends the draft with the same id. The text is data part 1 of the operation.

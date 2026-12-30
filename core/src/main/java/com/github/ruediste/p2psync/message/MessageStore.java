@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.message;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.function.Function;
@@ -10,7 +11,10 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.message.ConversationMessage.State;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
+import com.github.ruediste.p2psync.message.MessageTimeKeys.ConversationMessageKey;
+import com.github.ruediste.p2psync.message.MessageTimeKeys.ConversationTimeKey;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.InboxKey;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.OutgoingKey;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
@@ -75,6 +79,7 @@ public final class MessageStore {
         private final RefSlot inbox;
         private final RefSlot inboxIndex;
         private final IntSlot unreadCount;
+        private final ConversationStore.Slots conversations;
         private final DraftStore.Slots drafts;
 
         public Slots(SlotBlock<?> block) {
@@ -84,13 +89,14 @@ public final class MessageStore {
             inbox = block.refSlot(INBOX_CONFIG);
             inboxIndex = block.refSlot(INBOX_INDEX_CONFIG);
             unreadCount = block.intSlot();
+            conversations = new ConversationStore.Slots(block);
             drafts = new DraftStore.Slots(block);
         }
     }
 
     private final ProfileSyncUnit unit;
     private final ProfileId owner;
-    private final ShortParticipantIdMap shortParticipantIds;
+    final ShortParticipantIdMap shortParticipantIds;
     private final OperationList operations;
     /**
      * The messages to be delivered, by send time. Never contains messages to the
@@ -114,6 +120,7 @@ public final class MessageStore {
     /** Not part of the current state, so it is loaded and saved separately. */
     public final PartialMessageStore partialMessages;
     public final DraftStore drafts;
+    private final ConversationStore conversations;
 
     public MessageStore(DataStorage storage, ProfileSyncUnit unit) {
         this.unit = unit;
@@ -126,7 +133,12 @@ public final class MessageStore {
         inbox = new TypedBlobPartMap<>(storage, INBOX_CONFIG, MessageProto.parser());
         inboxIndex = new BTree<>(storage, INBOX_INDEX_CONFIG, 0);
         partialMessages = new PartialMessageStore(storage, unit);
-        drafts = new DraftStore(storage, unit, partialMessages);
+        drafts = new DraftStore(storage, unit, partialMessages, this::draftChanged);
+        conversations = new ConversationStore(storage, drafts);
+    }
+
+    private void draftChanged(ProfileId recipient) {
+        conversations.refresh(recipient);
     }
 
     /** Loads the messages and drafts of the current state. */
@@ -138,6 +150,7 @@ public final class MessageStore {
         inboxIndex.rootOffset = state.inboxIndex.blockOffset;
         unreadCount = state.unreadCount.value;
         drafts.load(state.drafts);
+        conversations.load(state.conversations);
     }
 
     public void save(Slots state) {
@@ -148,6 +161,7 @@ public final class MessageStore {
         state.inboxIndex.blockOffset = inboxIndex.rootOffset;
         state.unreadCount.value = unreadCount;
         drafts.save(state.drafts);
+        conversations.save(state.conversations);
     }
 
     /** See {@link ProfileSyncUnit#addChecks}. */
@@ -165,7 +179,8 @@ public final class MessageStore {
             Message message = Message.fromProto(inbox.readObject(key), "");
             InboxIndexEntryProto entry = inboxIndex.get(key.message());
             return message.key().equals(key.message())
-                    && message.recipient().equals(owner) && DataPart.areStored(message.dataParts(), inbox, key)
+                    && message.recipient().equals(owner) && !message.toOneself()
+                    && conversations.contains(incoming(key)) && DataPart.areStored(message.dataParts(), inbox, key)
                     && entry != null && entry.getState() != InboxStateProto.DELETED
                     && entry.getReceivedAtMillis() == key.receivedAtMillis();
         }));
@@ -178,6 +193,19 @@ public final class MessageStore {
             };
         }));
         drafts.addChecks(checks);
+        conversations.addChecks(checks, this::isValidConversationMessage);
+    }
+
+    private boolean isValidConversationMessage(ConversationMessageKey key) {
+        if (!key.outgoing()) {
+            InboxIndexEntryProto entry = inboxIndex.get(new MessageKey(key.person(), key.messageId()));
+            return entry != null && entry.getState() != InboxStateProto.DELETED
+                    && entry.getReceivedAtMillis() == key.timeMillis();
+        }
+        ShortGuid id = shortParticipantIds.findShort(key.messageId());
+        OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
+        return entry != null && entry.getSentAtMillis() == key.timeMillis()
+                && outgoing(new MessageKey(owner, key.messageId())).recipient().equals(key.person());
     }
 
     private boolean isValidOutgoing(TypedBlobPartMap<OutgoingKey, MessageProto> messages, OutgoingKey key,
@@ -191,6 +219,7 @@ public final class MessageStore {
         OutgoingIndexEntryProto entry = outgoingIndex.get(key.messageId());
         return message.key().equals(new MessageKey(owner, shortParticipantIds.toFull(key.messageId())))
                 && message.sentAtMillis() == key.sentAtMillis()
+                && conversations.contains(outgoing(message))
                 && DataPart.areStored(message.dataParts(), messages, key)
                 && (delivered || !message.toOneself()) && entry != null && entry.getDelivered() == delivered
                 && entry.getSentAtMillis() == key.sentAtMillis();
@@ -198,11 +227,23 @@ public final class MessageStore {
 
     /** Counts the unread messages again, after receiving a snapshot. */
     public void restoreUnreadCount() {
-        unreadCount = 0;
+        var unread = new HashMap<ProfileId, Integer>();
         inboxIndex.forEach((key, entry) -> {
             if (entry.getState() == InboxStateProto.UNREAD)
-                unreadCount++;
+                unread.merge(key.sender(), 1, Integer::sum);
         });
+        unreadCount = unread.values().stream().mapToInt(Integer::intValue).sum();
+        conversations.restoreUnreadCounts(unread);
+    }
+
+    private static ConversationMessageKey incoming(InboxKey key) {
+        return new ConversationMessageKey(key.message().sender(), key.receivedAtMillis(), false,
+                key.message().messageId());
+    }
+
+    private static ConversationMessageKey outgoing(Message message) {
+        return new ConversationMessageKey(message.recipient(), message.sentAtMillis(), true,
+                message.key().messageId());
     }
 
     /**
@@ -231,7 +272,7 @@ public final class MessageStore {
      * Sends a draft by authoring a {@code MESSAGE_SEND} operation, which removes
      * the draft and puts the message into the outbox until
      * {@link #markDelivered(MessageReceipt)} is called. A message to the owner is
-     * delivered to the inbox at once instead.
+     * put into the sent messages at once instead.
      *
      * @param id        of the draft and the message
      * @param text      the partial message containing the text
@@ -268,19 +309,54 @@ public final class MessageStore {
     // The number of messages is not limited, so they can only be read page by page
 
     /**
-     * The messages which have to be delivered, latest first. Never contains
-     * messages to the owner.
+     * The conversations, the one with the latest message or draft first.
      *
-     * @param before only return messages before this one, {@code null} to start
+     * @param before only return conversations before this one, {@code null} to start
      *               with the latest
-     * @param limit  the maximum number of messages returned
+     * @param limit  the maximum number of conversations returned
      */
-    public List<Message> outbox(MessageCursor before, int limit) {
-        return page(OutgoingKey.of(before, shortParticipantIds), limit, outbox::lowerKey, key -> load(outbox, key));
+    public List<Conversation> conversations(Conversation before, int limit) {
+        return page(before == null ? null : new ConversationTimeKey(before.latestMillis(), before.person()), limit,
+                conversations::next, key -> {
+                    var latest = messages(key.person(), null, 1);
+                    return new Conversation(key.person(), key.latestMillis(), conversations.unreadCount(key.person()),
+                            latest.isEmpty() ? null : latest.get(0), drafts.latest(key.person()));
+                });
     }
 
     /**
-     * Like {@link #outbox}, but the oldest messages first.
+     * The messages exchanged with a person, latest first.
+     *
+     * @param before only return messages before this one, {@code null} to start with
+     *               the latest
+     * @param limit  the maximum number of messages returned
+     */
+    public List<ConversationMessage> messages(ProfileId person, ConversationMessage before, int limit) {
+        var start = before == null ? null : new ConversationMessageKey(person, before.timeMillis(),
+                before.isOutgoing(), before.key().messageId());
+        return conversations.messages(person, start, limit).stream().map(key -> {
+            if (!key.outgoing()) {
+                InboxMessage message = inboxMessage(new MessageKey(person, key.messageId()));
+                return new ConversationMessage(message.message(), key.timeMillis(),
+                        message.read() ? State.READ : State.UNREAD);
+            }
+            var messageKey = new MessageKey(owner, key.messageId());
+            return new ConversationMessage(outgoing(messageKey), key.timeMillis(),
+                    isPending(messageKey) ? State.WAITING : State.DELIVERED);
+        }).toList();
+    }
+
+    /**
+     * The name a person has sent with the last message, empty if there is none. Must not
+     * be trusted, see {@link com.github.ruediste.p2psync.profile.PersonNames}.
+     */
+    public String sentName(ProfileId person) {
+        return conversations.sentName(person);
+    }
+
+    /**
+     * The messages which have to be delivered, oldest first. Never contains messages to
+     * the owner.
      *
      * @param after only return messages after this one, {@code null} to start with
      *              the oldest
@@ -290,21 +366,10 @@ public final class MessageStore {
     }
 
     /**
-     * The delivered messages, latest first. For the parameters see {@link #outbox}.
-     */
-    public List<SentMessage> sent(MessageCursor before, int limit) {
-        return page(OutgoingKey.of(before, shortParticipantIds), limit, sent::lowerKey, key -> {
-            MessageProto object = sent.readObject(key);
-            Message message = load(sent, key, object);
-            return new SentMessage(message, object.hasReceipt()
-                    ? MessageReceipt.parse(object.getReceipt()).receivedAtMillis()
-                    : message.sentAtMillis());
-        });
-    }
-
-    /**
-     * The messages received by the owner, the one received last first. For the
-     * parameters see {@link #outbox}.
+     * The messages received by the owner, the one received last first.
+     *
+     * @param before only return messages before this one, {@code null} to start with
+     *               the latest
      */
     public List<InboxMessage> inbox(MessageCursor before, int limit) {
         return page(before == null ? null : new InboxKey(before.timeMillis(), before.key()), limit, inbox::lowerKey,
@@ -339,7 +404,7 @@ public final class MessageStore {
         });
     }
 
-    private static <K, T> List<T> page(K start, int limit, UnaryOperator<K> next, Function<K, T> loader) {
+    static <K, T> List<T> page(K start, int limit, UnaryOperator<K> next, Function<K, T> loader) {
         var result = new ArrayList<T>();
         for (K key = start; result.size() < limit && (key = next.apply(key)) != null;)
             result.add(loader.apply(key));
@@ -363,11 +428,11 @@ public final class MessageStore {
         }
     }
 
-    private static <K> Message load(TypedBlobPartMap<K, MessageProto> messages, K key) {
+    static <K> Message load(TypedBlobPartMap<K, MessageProto> messages, K key) {
         return load(messages, key, messages.readObject(key));
     }
 
-    private static <K> Message load(BlobPartMap<K> messages, K key, MessageProto object) {
+    static <K> Message load(BlobPartMap<K> messages, K key, MessageProto object) {
         return Message.fromProto(object, Message.readPreview(messages, key, Message.TEXT_PART));
     }
 
@@ -512,8 +577,7 @@ public final class MessageStore {
     }
 
     /**
-     * Deletes a message from the inbox. A message to oneself remains in the sent
-     * messages. Does nothing if it is missing.
+     * Deletes a message from the inbox. Does nothing if it is missing.
      */
     public void deleteInboxMessage(MessageKey key) {
         InboxIndexEntryProto entry = inboxIndex.get(key);
@@ -632,9 +696,8 @@ public final class MessageStore {
         target.copyFrom(operations.log, timestamp, Message.TEXT_PART, key, Message.TEXT_PART);
         for (int i = 0; i < files.size(); i++)
             drafts.copyFile(files.get(i), target, key, Message.TEXT_PART + 1 + i);
+        conversations.sent(outgoing(message));
         drafts.removeSent(id, files);
-        if (message.toOneself())
-            putIntoInbox(sent, key, message, send.getMessage(), message.sentAtMillis(), InboxStateProto.READ);
     }
 
     private void applyMessageDelivered(MessageDeliveredOperationProto delivered) {
@@ -652,27 +715,20 @@ public final class MessageStore {
 
     private void applyMessageReceive(TimestampP2P timestamp, MessageReceiveOperationProto receive) {
         Message message = Message.fromProto(receive.getMessage(), "");
-        if (message.recipient().equals(owner) && !message.toOneself())
-            putIntoInbox(operations.log, timestamp, message, receive.getMessage(), receive.getReceivedAtMillis(),
-                    InboxStateProto.UNREAD);
-    }
-
-    /**
-     * Adds a message to the inbox, unless it has been received before. The content
-     * is shared with the source.
-     */
-    private <S> void putIntoInbox(BlobPartMap<S> source, S sourceKey, Message message, MessageProto object,
-            long receivedAtMillis, InboxStateProto state) {
-        if (inboxIndex.contains(message.key()))
+        if (!message.recipient().equals(owner) || message.toOneself() || inboxIndex.contains(message.key()))
             return;
+        long receivedAtMillis = receive.getReceivedAtMillis();
         putInboxIndex(message.key(), null, InboxIndexEntryProto.newBuilder()
                 .setReceivedAtMillis(receivedAtMillis)
-                .setState(state)
+                .setState(InboxStateProto.UNREAD)
                 .build());
         var key = new InboxKey(receivedAtMillis, message.key());
-        inbox.writeObject(key, object.toBuilder().clearReceipt().setReceivedAtMillis(receivedAtMillis).build());
+        inbox.writeObject(key, receive.getMessage().toBuilder().clearReceipt().setReceivedAtMillis(receivedAtMillis)
+                .build());
+        // the content is shared, not copied
         for (int part = 1; part <= message.lastPart(); part++)
-            inbox.copyFrom(source, sourceKey, part, key, part);
+            inbox.copyFrom(operations.log, timestamp, part, key, part);
+        conversations.received(incoming(key), message.senderName());
     }
 
     /**
@@ -693,8 +749,10 @@ public final class MessageStore {
         var key = new MessageKey(ProfileId.fromProto(markRead.getSender()),
                 FullGuid.fromProto(markRead.getMessageId()));
         InboxIndexEntryProto entry = inboxIndex.get(key);
-        if (entry != null && entry.getState() == InboxStateProto.UNREAD)
+        if (entry != null && entry.getState() == InboxStateProto.UNREAD) {
             putInboxIndex(key, entry, entry.toBuilder().setState(InboxStateProto.READ).build());
+            conversations.markedRead(key.sender());
+        }
     }
 
     private void applyMessageDelete(MessageDeleteOperationProto delete) {
@@ -704,8 +762,10 @@ public final class MessageStore {
                 var key = new MessageKey(ProfileId.fromProto(delete.getSender()), messageId);
                 InboxIndexEntryProto entry = inboxIndex.get(key);
                 if (entry != null && entry.getState() != InboxStateProto.DELETED) {
-                    inbox.remove(new InboxKey(entry.getReceivedAtMillis(), key));
+                    var inboxKey = new InboxKey(entry.getReceivedAtMillis(), key);
+                    inbox.remove(inboxKey);
                     putInboxIndex(key, entry, entry.toBuilder().setState(InboxStateProto.DELETED).build());
+                    conversations.deleted(incoming(inboxKey), entry.getState() == InboxStateProto.UNREAD);
                 }
             }
             case OUTGOING -> {
@@ -713,11 +773,13 @@ public final class MessageStore {
                 OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
                 if (entry != null) {
                     var key = new OutgoingKey(entry.getSentAtMillis(), id);
+                    Message message = outgoing(new MessageKey(owner, messageId));
                     if (entry.getDelivered())
                         sent.remove(key);
                     else
                         outbox.remove(key);
                     outgoingIndex.remove(id);
+                    conversations.deleted(outgoing(message), false);
                 }
             }
             default -> {

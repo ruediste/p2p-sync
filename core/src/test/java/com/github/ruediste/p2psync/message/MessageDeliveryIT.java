@@ -41,9 +41,9 @@ public class MessageDeliveryIT {
 
             long deadline = System.currentTimeMillis() + 25_000;
             while (System.currentTimeMillis() < deadline
-                    && a.read(() -> a.profileSyncUnit(alice).messages.sent(null, 1000).isEmpty()))
+                    && a.read(() -> TestMessages.sent(a.profileSyncUnit(alice).messages, null, 1000).isEmpty()))
                 Thread.sleep(50);
-            assertEquals(1, a.read(() -> a.profileSyncUnit(alice).messages.sent(null, 1000).size()));
+            assertEquals(1, a.read(() -> TestMessages.sent(a.profileSyncUnit(alice).messages, null, 1000).size()));
             assertEquals(List.of("hello"),
                     b.read(() -> b.profileSyncUnit(bob).messages.inbox(null, 1000).stream()
                             .map(m -> m.message().textPreview()).toList()));

@@ -18,7 +18,6 @@ public sealed interface SendResult {
         /** Another device has removed it while the draft was being sent. */
         ATTACHMENT_MISSING("An attachment has been removed on another device"),
         SENT_ALREADY("The draft has been sent already"),
-        NO_RECIPIENT("The message has no recipient"),
         EMPTY("The message is empty"),
         TOO_MANY_ATTACHMENTS("A message can have at most " + Message.MAX_ATTACHMENTS + " attachments"),
         ATTACHMENTS_TOO_LARGE("The descriptions of the attachments are too large"),

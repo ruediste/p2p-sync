@@ -128,11 +128,11 @@ public class MessagesTest {
     }
 
     private List<String> outboxTexts() {
-        return device.read(() -> unit().messages.outbox(null, 1000).stream().map(Message::textPreview).toList());
+        return device.read(() -> TestMessages.outbox(unit().messages, null, 1000).stream().map(Message::textPreview).toList());
     }
 
     private List<String> sentTexts() {
-        return device.read(() -> unit().messages.sent(null, 1000).stream().map(m -> m.message().textPreview())
+        return device.read(() -> TestMessages.sent(unit().messages, null, 1000).stream().map(m -> m.message().textPreview())
                 .toList());
     }
 
@@ -198,7 +198,7 @@ public class MessagesTest {
         assertEquals(List.of("second"), outboxTexts());
         assertEquals(large, text(MessageBox.OUTGOING, first.key()));
         assertEquals(1, sentTexts().size());
-        assertEquals(300, device.read(() -> unit().messages.sent(null, 1000).get(0).deliveredAtMillis()));
+        assertEquals(300, device.read(() -> TestMessages.sent(unit().messages, null, 1000).get(0).deliveredAtMillis()));
 
         checkStorage();
     }
@@ -382,15 +382,15 @@ public class MessagesTest {
         } while (inbox.size() == 5);
         assertEquals(expectedInbox, received);
 
-        var latest = device.read(() -> unit().messages.outbox(null, 5));
-        var rest = device.read(() -> unit().messages.outbox(MessageCursor.of(latest.getLast()), 100));
+        var latest = device.read(() -> TestMessages.outbox(unit().messages, null, 5));
+        var rest = device.read(() -> TestMessages.outbox(unit().messages, MessageCursor.of(latest.getLast()), 100));
         assertEquals(expectedOutbox, Stream.concat(latest.stream(), rest.stream()).map(Message::textPreview).toList());
         var oldest = device.read(() -> unit().messages.oldestOutbox(null, 5));
         var newer = device.read(() -> unit().messages.oldestOutbox(MessageCursor.of(oldest.getLast()), 100));
         assertEquals(expectedOutbox.reversed(),
                 Stream.concat(oldest.stream(), newer.stream()).map(Message::textPreview).toList());
         assertTrue(device.read(() -> unit().messages.isPending(oldest.get(0).key())));
-        assertEquals(List.of(), device.read(() -> unit().messages.sent(null, 5)));
+        assertEquals(List.of(), device.read(() -> TestMessages.sent(unit().messages, null, 5)));
     }
 
     /**
@@ -444,7 +444,7 @@ public class MessagesTest {
         send(carol, "to carol");
         send(bob, "to bob");
         assertEquals(List.of("to bob", "to carol"), outboxTexts());
-        assertEquals(List.of(), device.read(() -> unit().messages.drafts.list(null, 10)));
+        assertEquals(List.of(), device.read(() -> TestMessages.drafts(unit().messages)));
         var processed = new ArrayList<String>();
         delivery.forEachPendingMessage(message -> processed.add(message.textPreview()));
         assertEquals(List.of("to bob"), processed);
@@ -531,8 +531,8 @@ public class MessagesTest {
     }
 
     /**
-     * Sends a message to oneself. Verifies that it is in the sent messages and,
-     * already read, in the inbox, is not pending, and is not accepted from another
+     * Sends a message to oneself. Verifies that it is in the sent messages, but
+     * not in the inbox, is not pending, and is not accepted from another
      * device.
      */
     @Test
@@ -540,7 +540,7 @@ public class MessagesTest {
         Message message = TestMessages.send(device, alice, alice, "note");
         assertEquals(List.of(), outboxTexts());
         assertEquals(List.of("note"), sentTexts());
-        assertEquals(List.of("note"), inboxTexts());
+        assertEquals(List.of(), inboxTexts());
         assertEquals(0, device.read(() -> unit().messages.unreadCount()));
         assertEquals(new ReceiveResult.Rejected(DeliveryRejectionProto.INVALID), device.modify(() -> unit().messages
                 .receive(message.key(), MessageStore.receiveOperation(message.toProto(), 1))));

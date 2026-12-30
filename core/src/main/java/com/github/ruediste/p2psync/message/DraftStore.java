@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.function.Consumer;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -14,7 +15,7 @@ import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
-import com.github.ruediste.p2psync.message.MessageTimeKeys.OutgoingKey;
+import com.github.ruediste.p2psync.message.MessageTimeKeys.DraftKey;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Common.GuidProto;
 import com.github.ruediste.p2psync.proto.Common.P2PTimestampProto;
@@ -54,7 +55,7 @@ public final class DraftStore {
     private static final int CONTENT_PART = 1;
 
     static final BlobPartMap.Config<ShortGuid> BLOBS_CONFIG = new BlobPartMap.Config<>(Area.META, ShortGuid.KEY_TYPE);
-    static final BTreeConfig<OutgoingKey, Empty> TIMES_CONFIG = BTreeConfig.create(Area.META, OutgoingKey.KEY_TYPE,
+    static final BTreeConfig<DraftKey, Empty> BY_RECIPIENT_CONFIG = BTreeConfig.create(Area.META, DraftKey.KEY_TYPE,
             Empty.parser());
 
     /**
@@ -91,14 +92,14 @@ public final class DraftStore {
     /** The slots of a block referencing the drafts. */
     static final class Slots {
         private final RefSlot drafts;
-        private final RefSlot times;
+        private final RefSlot byRecipient;
         private final RefSlot attachments;
         private final RefSlot deleted;
         private final RefSlot removals;
 
         Slots(SlotBlock<?> block) {
             drafts = block.refSlot(BLOBS_CONFIG);
-            times = block.refSlot(TIMES_CONFIG);
+            byRecipient = block.refSlot(BY_RECIPIENT_CONFIG);
             attachments = block.refSlot(BLOBS_CONFIG);
             deleted = block.refSlot(DELETED_CONFIG);
             removals = block.refSlot(REMOVALS_CONFIG);
@@ -107,8 +108,8 @@ public final class DraftStore {
 
     /** Part 0 is the {@link DraftProto}, part 1 the text. */
     final TypedBlobPartMap<ShortGuid, DraftProto> drafts;
-    /** The drafts by the time of the last change. */
-    final BTree<OutgoingKey, Empty> times;
+    /** The drafts by recipient and the time of the last change. */
+    final BTree<DraftKey, Empty> byRecipient;
     /**
      * Part 0 is the {@link DraftAttachmentProto}, part 1 the content of a file.
      * Also contains the files removed from their draft, as an operation of another
@@ -129,12 +130,16 @@ public final class DraftStore {
 
     private final ProfileSyncUnit unit;
     private final PartialMessageStore partialMessages;
+    private final Consumer<ProfileId> changed;
     private final BlobPartMap<TimestampP2P> operationParts;
     private final ShortParticipantIdMap shortParticipantIds;
 
-    DraftStore(DataStorage storage, ProfileSyncUnit unit, PartialMessageStore partialMessages) {
+    /** @param changed called with the recipient after a draft was changed */
+    DraftStore(DataStorage storage, ProfileSyncUnit unit, PartialMessageStore partialMessages,
+            Consumer<ProfileId> changed) {
+        this.changed = changed;
         drafts = new TypedBlobPartMap<>(storage, BLOBS_CONFIG, DraftProto.parser());
-        times = new BTree<>(storage, TIMES_CONFIG, 0);
+        byRecipient = new BTree<>(storage, BY_RECIPIENT_CONFIG, 0);
         attachments = new TypedBlobPartMap<>(storage, BLOBS_CONFIG, DraftAttachmentProto.parser());
         deleted = new BTree<>(storage, DELETED_CONFIG, 0);
         removals = new BTree<>(storage, REMOVALS_CONFIG, 0);
@@ -146,7 +151,7 @@ public final class DraftStore {
 
     void load(Slots slots) {
         drafts.setRootOffset(slots.drafts.blockOffset);
-        times.rootOffset = slots.times.blockOffset;
+        byRecipient.rootOffset = slots.byRecipient.blockOffset;
         attachments.setRootOffset(slots.attachments.blockOffset);
         deleted.rootOffset = slots.deleted.blockOffset;
         removals.rootOffset = slots.removals.blockOffset;
@@ -154,7 +159,7 @@ public final class DraftStore {
 
     void save(Slots slots) {
         slots.drafts.blockOffset = drafts.rootOffset();
-        slots.times.blockOffset = times.rootOffset;
+        slots.byRecipient.blockOffset = byRecipient.rootOffset;
         slots.attachments.blockOffset = attachments.rootOffset();
         slots.deleted.blockOffset = deleted.rootOffset;
         slots.removals.blockOffset = removals.rootOffset;
@@ -163,9 +168,10 @@ public final class DraftStore {
     /** See {@link ProfileSyncUnit#addChecks}. */
     void addChecks(List<StateCheck<?>> checks) {
         checks.add(new StateCheck<>(drafts, this::isValidDraft));
-        checks.add(new StateCheck<>(times, key -> {
-            DraftProto draft = drafts.readObject(key.messageId());
-            return draft != null && draft.getChangedAtMillis() == key.sentAtMillis();
+        checks.add(new StateCheck<>(byRecipient, key -> {
+            ShortGuid id = shortParticipantIds.findShort(key.id());
+            DraftProto draft = id == null ? null : drafts.readObject(id);
+            return draft != null && key(id, draft).equals(key);
         }));
         checks.add(new StateCheck<>(attachments, this::isValidAttachment));
         checks.add(new StateCheck<>(deleted,
@@ -188,10 +194,8 @@ public final class DraftStore {
         DraftProto draft = drafts.readObject(id);
         if (!drafts.parts(id).equals(List.of(0, CONTENT_PART))
                 || drafts.length(id, CONTENT_PART) != DataPart.fromProto(draft.getText()).length()
-                || !times.contains(new OutgoingKey(draft.getChangedAtMillis(), id)))
+                || !byRecipient.contains(key(id, draft)))
             return false;
-        if (draft.hasRecipient())
-            ProfileId.fromProto(draft.getRecipient()); // checks the format
         for (GuidProto attachmentId : draft.getAttachmentIdsList()) {
             DraftAttachmentProto attachment =
                     attachment(shortParticipantIds.findShort(FullGuid.fromProto(attachmentId)));
@@ -262,25 +266,34 @@ public final class DraftStore {
             contents.add(new DraftAttachment(fullId, Attachment.fromProto(attachment, part)));
         }
         return new Draft(shortParticipantIds.toFull(id),
-                proto.hasRecipient() ? ProfileId.fromProto(proto.getRecipient()) : null, proto.getChangedAtMillis(),
+                ProfileId.fromProto(proto.getRecipient()), proto.getChangedAtMillis(),
                 DataPart.fromProto(proto.getText()), Message.readPreview(drafts, id, CONTENT_PART), contents);
     }
 
     /**
-     * The drafts, the one changed last first.
-     *
-     * @param before only return drafts before this one, {@code null} to start with
-     *               the latest
-     * @param limit  the maximum number of drafts returned
+     * The draft for a person, {@code null} if there is none. If there are several,
+     * because devices have written one concurrently, it is the one changed last. The
+     * next one appears after it was sent or deleted.
      */
-    public List<Draft> list(MessageCursor before, int limit) {
-        var result = new ArrayList<Draft>();
-        var entry = before == null ? times.lastEntry() : times.lowerEntry(OutgoingKey.of(before, shortParticipantIds));
-        while (entry != null && result.size() < limit) {
-            result.add(get(entry.key.messageId()));
-            entry = times.lowerEntry(entry.key);
-        }
-        return result;
+    public Draft latest(ProfileId recipient) {
+        DraftKey key = latestKey(recipient);
+        return key == null ? null : get(key.id());
+    }
+
+    /** When a draft for a person was changed last, {@code null} if there is none. */
+    Long latestChange(ProfileId recipient) {
+        DraftKey key = latestKey(recipient);
+        return key == null ? null : key.changedAtMillis();
+    }
+
+    private DraftKey latestKey(ProfileId recipient) {
+        var entry = byRecipient.lowerEntry(new DraftKey(recipient, Long.MAX_VALUE, MessageTimeKeys.lastId()));
+        return entry == null || !entry.key.recipient().equals(recipient) ? null : entry.key;
+    }
+
+    private DraftKey key(ShortGuid id, DraftProto draft) {
+        return new DraftKey(ProfileId.fromProto(draft.getRecipient()), draft.getChangedAtMillis(),
+                shortParticipantIds.toFull(id));
     }
 
     long textLength(FullGuid draftId) {
@@ -371,9 +384,7 @@ public final class DraftStore {
     static List<DataPart> dataParts(ProfileSyncUnitOperationProto operation) {
         return switch (operation.getOperationCase()) {
             case DRAFTCREATE -> List.of(DataPart.fromProto(operation.getDraftCreate().getText()));
-            case DRAFTUPDATE -> operation.getDraftUpdate().hasText()
-                    ? List.of(DataPart.fromProto(operation.getDraftUpdate().getText()))
-                    : List.of();
+            case DRAFTUPDATE -> List.of(DataPart.fromProto(operation.getDraftUpdate().getText()));
             case DRAFTADDATTACHMENT -> dataParts(operation.getDraftAddAttachment().getAttachment());
             default -> List.of();
         };
@@ -409,30 +420,19 @@ public final class DraftStore {
         if (drafts.containsObject(id))
             return;
         var draft = DraftProto.newBuilder().setChangedAtMillis(create.getChangedAtMillis())
-                .setText(create.getText());
-        if (create.hasRecipient())
-            draft.setRecipient(ProfileId.fromProto(create.getRecipient()).toProto());
+                .setText(create.getText()).setRecipient(ProfileId.fromProto(create.getRecipient()).toProto());
         drafts.copyFrom(operationParts, timestamp, CONTENT_PART, id, CONTENT_PART);
         put(id, null, draft.build());
     }
 
     private void applyUpdate(TimestampP2P timestamp, DraftUpdateOperationProto update) {
-        ProfileId recipient = update.hasRecipient() ? ProfileId.fromProto(update.getRecipient()) : null;
         ShortGuid id = shortParticipantIds.findShort(FullGuid.fromProto(update.getId()));
         DraftProto existing = id == null ? null : drafts.readObject(id);
         if (existing == null)
             return; // sent or deleted
-        var draft = existing.toBuilder().setChangedAtMillis(update.getChangedAtMillis());
-        if (update.getRecipientChanged()) {
-            draft.clearRecipient();
-            if (recipient != null)
-                draft.setRecipient(recipient.toProto());
-        }
-        if (update.hasText()) {
-            draft.setText(update.getText());
-            drafts.copyFrom(operationParts, timestamp, CONTENT_PART, id, CONTENT_PART);
-        }
-        put(id, existing, draft.build());
+        drafts.copyFrom(operationParts, timestamp, CONTENT_PART, id, CONTENT_PART);
+        put(id, existing, existing.toBuilder().setChangedAtMillis(update.getChangedAtMillis())
+                .setText(update.getText()).build());
     }
 
     private void applyAddAttachment(TimestampP2P timestamp, DraftAddAttachmentOperationProto add) {
@@ -593,13 +593,17 @@ public final class DraftStore {
 
     private void put(ShortGuid id, DraftProto existing, DraftProto draft) {
         if (existing != null)
-            times.remove(new OutgoingKey(existing.getChangedAtMillis(), id));
+            byRecipient.remove(key(id, existing));
         drafts.writeObject(id, draft);
-        times.put(new OutgoingKey(draft.getChangedAtMillis(), id), Empty.getDefaultInstance());
+        DraftKey key = key(id, draft);
+        byRecipient.put(key, Empty.getDefaultInstance());
+        changed.accept(key.recipient());
     }
 
     private void remove(ShortGuid id, DraftProto draft) {
-        times.remove(new OutgoingKey(draft.getChangedAtMillis(), id));
+        DraftKey key = key(id, draft);
+        byRecipient.remove(key);
         drafts.remove(id);
+        changed.accept(key.recipient());
     }
 }

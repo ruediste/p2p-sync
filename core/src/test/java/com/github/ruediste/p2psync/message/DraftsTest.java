@@ -105,11 +105,11 @@ public class DraftsTest {
     }
 
     private List<Draft> drafts() {
-        return device.read(() -> unit().messages.drafts.list(null, 1000));
+        return device.read(() -> TestMessages.drafts(unit().messages));
     }
 
     private List<Message> outbox() {
-        return device.read(() -> unit().messages.outbox(null, 1000));
+        return device.read(() -> TestMessages.outbox(unit().messages, null, 1000));
     }
 
     private int storedAttachments() {
@@ -170,12 +170,11 @@ public class DraftsTest {
     void draftIsEditedAndSent() throws Exception {
         byte[] content = new byte[1_500_000];
         new Random(1).nextBytes(content);
-        FullGuid id = device.drafts.create(alice, null, "");
+        FullGuid id = device.drafts.create(alice, bob, "");
         assertEquals("", text(id));
-        assertNull(draft(id).recipient());
 
         String large = "\u00e4".repeat(700_000);
-        device.drafts.update(alice, id, bob, large);
+        device.drafts.update(alice, id, large);
         restartDevice();
         assertEquals(large, text(id));
         assertEquals(bob, draft(id).recipient());
@@ -202,7 +201,7 @@ public class DraftsTest {
             assertArrayEquals(content,
                     unit().messages.readContent(MessageBox.OUTGOING, message.key(), 2, 0, Integer.MAX_VALUE));
             assertFalse(unit().messages.partialMessages.messages.iterator().hasNext());
-            assertFalse(unit().messages.drafts.times.iterator().hasNext());
+            assertFalse(unit().messages.drafts.byRecipient.iterator().hasNext());
             return null;
         });
         assertEquals(0, storedAttachments()); // also not the removed one
@@ -237,37 +236,35 @@ public class DraftsTest {
     }
 
     /**
-     * Changes drafts in another order than they were created. Verifies that the one
-     * changed last comes first, that the pages contain each draft once, and that
+     * Writes several drafts for the same person, and one for another. Verifies that the
+     * one changed last is offered, that the next one appears when it was sent, and that
      * saving without a change does not author an operation.
      */
     @Test
-    void draftsAreListedByChangeTimeInPages() throws Exception {
-        var ids = new ArrayList<FullGuid>();
-        for (int i = 0; i < 5; i++)
-            ids.add(device.drafts.create(alice, null, "draft " + i));
+    void latestDraftOfRecipientIsOffered() throws Exception {
+        FullGuid first = device.drafts.create(alice, bob, "first");
         Thread.sleep(2); // changes the wall clock
-        device.drafts.update(alice, ids.get(1), null, "changed");
-        var expected = List.of(ids.get(1), ids.get(4), ids.get(3), ids.get(2), ids.get(0));
-
-        var paged = new ArrayList<Draft>();
-        MessageCursor cursor = null;
-        List<Draft> page;
-        do {
-            MessageCursor before = cursor;
-            page = device.read(() -> unit().messages.drafts.list(before, 2));
-            paged.addAll(page);
-            if (!page.isEmpty())
-                cursor = new MessageCursor(page.getLast().changedAtMillis(),
-                        new MessageKey(alice, page.getLast().id()));
-        } while (!page.isEmpty());
-        assertEquals(drafts(), paged);
-        assertEquals(expected.get(0), paged.get(0).id());
-        assertEquals(Set.copyOf(expected), Set.copyOf(paged.stream().map(Draft::id).toList()));
+        FullGuid second = device.drafts.create(alice, bob, "second");
+        FullGuid other = device.drafts.create(alice, carol, "other");
+        assertEquals(second, latest(bob).id());
+        Thread.sleep(2);
+        device.drafts.update(alice, first, "changed");
+        assertEquals("changed", latest(bob).textPreview());
+        assertEquals(other, latest(carol).id());
+        assertNull(latest(alice));
 
         int operations = operationCount();
-        device.drafts.update(alice, ids.get(1), null, "changed");
+        device.drafts.update(alice, first, "changed");
         assertEquals(operations, operationCount());
+
+        TestMessages.send(device, alice, first);
+        assertEquals(second, latest(bob).id());
+        device.modify(() -> unit().messages.drafts.delete(second));
+        assertNull(latest(bob));
+    }
+
+    private Draft latest(ProfileId recipient) {
+        return device.read(() -> unit().messages.drafts.latest(recipient));
     }
 
     /**
@@ -295,16 +292,15 @@ public class DraftsTest {
     }
 
     /**
-     * Sends an empty draft and one without recipient, attaches a missing file, and
+     * Sends an empty draft, attaches a missing file, and
      * uses a deleted draft. Verifies that each is rejected, that the drafts are
      * kept, and that no partial messages remain.
      */
     @Test
     void invalidActionsAreRejected() throws Exception {
         FullGuid empty = device.drafts.create(alice, bob, " \n");
-        FullGuid noRecipient = device.drafts.create(alice, null, "text");
+        FullGuid other = device.drafts.create(alice, bob, "text");
         assertEquals(new Rejected(Reason.EMPTY), device.messages.sendDraft(alice, empty));
-        assertEquals(new Rejected(Reason.NO_RECIPIENT), device.messages.sendDraft(alice, noRecipient));
         assertThrows(IllegalArgumentException.class,
                 () -> device.drafts.addFile(alice, empty, tempDir.resolve("missing")));
         assertEquals(2, drafts().size());
@@ -312,33 +308,27 @@ public class DraftsTest {
 
         Path file = file("a", new byte[1]);
         device.modify(() -> unit().messages.drafts.delete(empty));
-        assertThrows(NoSuchElementException.class, () -> device.drafts.update(alice, empty, bob, "new"));
+        assertThrows(NoSuchElementException.class, () -> device.drafts.update(alice, empty, "new"));
         assertThrows(NoSuchElementException.class, () -> device.drafts.addFile(alice, empty, file));
         assertEquals(new Rejected(Reason.DRAFT_MISSING), device.messages.sendDraft(alice, empty));
-        assertEquals(List.of(noRecipient), drafts().stream().map(Draft::id).toList());
+        assertEquals(List.of(other), drafts().stream().map(Draft::id).toList());
         assertFalse(device.read(() -> unit().messages.partialMessages.messages.iterator().hasNext()));
     }
 
     /**
-     * Another device changes the recipient, then the text, and adds a file. Verifies
+     * Another device changes the text and adds a file. Verifies
      * that the changes are independent of each other and of the local ones.
      */
     @Test
     void concurrentChangesAreMerged() throws Exception {
         FullGuid id = device.drafts.create(alice, bob, "text");
         FullGuid local = device.drafts.addFile(alice, id, file("local", new byte[3]));
-        apply(DraftOperations.update(id, true, carol, null), null);
-        assertEquals("text", text(id));
-        apply(DraftOperations.update(id, false, null, describe("other text")),
-                "other text".getBytes(StandardCharsets.UTF_8));
+        apply(DraftOperations.update(id, describe("other text")), "other text".getBytes(StandardCharsets.UTF_8));
         var remote = new FullGuid(otherDevice, 1);
         apply(DraftOperations.addAttachment(id, remote, new FileAttachment("remote", "", DataPart.of(new byte[2]), 2)),
                 new byte[2]);
         assertEquals("other text", text(id));
-        assertEquals(carol, draft(id).recipient());
         assertEquals(List.of(local, remote), draft(id).attachments().stream().map(DraftAttachment::id).toList());
-        apply(DraftOperations.update(id, true, null, null), null);
-        assertNull(draft(id).recipient());
     }
 
     /**
@@ -380,7 +370,7 @@ public class DraftsTest {
     void sentDraftCannotBeChanged() {
         FullGuid id = device.drafts.create(alice, bob, "text");
         device.messages.sendDraft(alice, id);
-        apply(DraftOperations.update(id, true, carol, describe("changed")), "changed".getBytes(StandardCharsets.UTF_8));
+        apply(DraftOperations.update(id, describe("changed")), "changed".getBytes(StandardCharsets.UTF_8));
         apply(DraftOperations.addAttachment(id, new FullGuid(otherDevice, 1),
                 new FileAttachment("a", "", DataPart.of(new byte[1]), 2)),
                 new byte[1]);
@@ -407,7 +397,7 @@ public class DraftsTest {
         var file = draftFile(id);
         var before = drafts();
 
-        apply(DraftOperations.create(id, null, describe("")), new byte[0]); // exists already
+        apply(DraftOperations.create(id, bob, describe("")), new byte[0]); // exists already
         apply(DraftOperations.removeAttachment(new FullGuid(otherDevice, 2)), null);
         apply(DraftOperations.delete(new FullGuid(otherDevice, 1)), null);
         applySend(id, bob, "text", List.of(file), List.of());
@@ -441,14 +431,13 @@ public class DraftsTest {
         var file = new FileAttachment("a", "", DataPart.of(new byte[2]), 2);
         var key = device.modify(() -> unit().messages.partialMessages.nextKey());
         device.modify(() -> unit().messages.partialMessages.write(key, 1, 0, new byte[1], 0));
-        var create = DraftOperations.create(newId, null, text);
-        var update = DraftOperations.update(id, false, null, text);
+        var create = DraftOperations.create(newId, bob, text);
+        var update = DraftOperations.update(id, text);
         var attach = DraftOperations.addAttachment(id, newId, file);
         for (var operation : List.of(create, update, attach)) {
             assertRejected(operation, null);
             assertRejected(operation, key);
         }
-        assertRejected(DraftOperations.update(id, true, carol, null), key);
         assertRejected(DraftOperations.addAttachment(id, newId, TestMessages.invite("a")), key);
         assertRejected(DraftOperations.delete(id), key);
         assertRejected(ProfileSyncUnitOperationProto.newBuilder()
@@ -466,17 +455,15 @@ public class DraftsTest {
     }
 
     /**
-     * Verifies that a draft to oneself with a file arrives in the inbox and the
-     * sent messages.
+     * Verifies that a draft to oneself with a file arrives in the sent messages.
      */
     @Test
     void draftToOneself() throws Exception {
         FullGuid id = device.drafts.create(alice, alice, "note");
         device.drafts.addFile(alice, id, file("a", new byte[] { 7 }));
         Message message = TestMessages.send(device, alice, id);
-        for (var box : MessageBox.values())
-            assertArrayEquals(new byte[] { 7 },
-                    device.read(() -> unit().messages.readContent(box, message.key(), 2, 0, 10)));
+        assertArrayEquals(new byte[] { 7 },
+                device.read(() -> unit().messages.readContent(MessageBox.OUTGOING, message.key(), 2, 0, 10)));
         checkStorage();
     }
 }

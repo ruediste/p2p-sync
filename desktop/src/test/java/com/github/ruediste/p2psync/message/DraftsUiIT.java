@@ -180,7 +180,7 @@ public class DraftsUiIT {
         ui.clickText("OK");
         ui.waitForEnabled("attachFiles");
 
-        var draft = device.read(() -> device.profileSyncUnit(alice()).messages.drafts.list(null, 10)).getFirst().id();
+        var draft = device.read(() -> TestMessages.drafts(device.profileSyncUnit(alice()).messages)).getFirst().id();
         device.drafts.addInvite(alice(), draft, TestMessages.invite("join us").invite());
         ui.waitForText("attachment", "join us");
         ui.send("POST", "/ui/click", Map.of("name", "removeAttachment", "matchIndex", 0));
@@ -323,12 +323,12 @@ public class DraftsUiIT {
     @Test
     void draftIsChangedByAnotherDevice() throws Exception {
         FullGuid id = openDraft("first");
-        device.drafts.update(alice(), id, alice(), "theirs");
+        device.drafts.update(alice(), id, "theirs");
         ui.waitForText("draftNotice", "The text was changed");
         assertEquals(List.of("theirs"), ui.texts("composeText"));
 
         ui.type("composeText", "mine");
-        device.drafts.update(alice(), id, alice(), "theirs 2");
+        device.drafts.update(alice(), id, "theirs 2");
         ui.waitForText("draftNotice", "The text was also changed");
         assertEquals(List.of("mine"), ui.texts("composeText"));
         ui.save();
@@ -357,7 +357,7 @@ public class DraftsUiIT {
         assertEquals(List.of("mine"), ui.texts("composeText"));
         assertEquals(List.of(), ui.texts("attachment"));
         ui.save();
-        var drafts = device.read(() -> device.profileSyncUnit(alice()).messages.drafts.list(null, 10));
+        var drafts = device.read(() -> TestMessages.drafts(device.profileSyncUnit(alice()).messages));
         assertEquals(List.of("mine"), drafts.stream().map(Draft::textPreview).toList());
         assertNotEquals(id, drafts.get(0).id());
 

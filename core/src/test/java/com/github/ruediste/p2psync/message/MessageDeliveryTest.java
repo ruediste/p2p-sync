@@ -102,11 +102,11 @@ public class MessageDeliveryTest {
     }
 
     private static int outboxSize(Device device, ProfileId profile) {
-        return device.read(() -> device.profileSyncUnit(profile).messages.outbox(null, 1000).size());
+        return device.read(() -> TestMessages.outbox(device.profileSyncUnit(profile).messages, null, 1000).size());
     }
 
     private static int sentSize(Device device, ProfileId profile) {
-        return device.read(() -> device.profileSyncUnit(profile).messages.sent(null, 1000).size());
+        return device.read(() -> TestMessages.sent(device.profileSyncUnit(profile).messages, null, 1000).size());
     }
 
     /**

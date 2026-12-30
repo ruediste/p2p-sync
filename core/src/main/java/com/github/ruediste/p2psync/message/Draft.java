@@ -13,7 +13,6 @@ import com.github.ruediste.p2psync.sync.DataPart;
  * text is read using {@link DraftService#text}.
  *
  * @param id              becomes the id of the message
- * @param recipient       {@code null} if there is none yet
  * @param changedAtMillis wall clock time of the last change
  * @param text            describes the text
  * @param textPreview     the beginning of the text
@@ -30,6 +29,7 @@ public record Draft(FullGuid id, ProfileId recipient, long changedAtMillis, Data
 
     public Draft {
         Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(recipient, "recipient");
         Objects.requireNonNull(text, "text");
         Objects.requireNonNull(textPreview, "textPreview");
         attachments = List.copyOf(attachments);

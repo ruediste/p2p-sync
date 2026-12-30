@@ -158,17 +158,18 @@ public class JoinServiceTest {
     void devicesJoinUsingSnapshot() throws Exception {
         Device a = startFirst();
         ProfileId bob = a.createProfile("Bob");
+        var received = TestMessages.send(a, bob, alice, "text", List.of(randomFile(1000)));
+        var deleted = TestMessages.send(a, bob, alice, "deleted", List.of(randomFile(2000)));
+        a.modify(() -> unit(a).messages.deleteInboxMessage(deleted.key()));
         a.removeProfile(bob); // cannot be delivered
         for (int i = 0; i < 3; i++)
             createContact(a, "" + i);
         var draft = a.drafts.create(alice, bob, "x".repeat(300_000));
         a.drafts.addFile(alice, draft, randomFile(0));
         a.drafts.addFile(alice, draft, randomFile(3_000_000));
-        a.drafts.create(alice, null, "");
-        var toOneself = TestMessages.send(a, alice, alice, "text", List.of(randomFile(1000)));
+        a.drafts.create(alice, alice, "");
+        TestMessages.send(a, alice, alice, "to oneself", List.of(randomFile(1000)));
         TestMessages.send(a, alice, bob, "pending", List.of());
-        var deleted = TestMessages.send(a, alice, alice, "deleted", List.of(randomFile(2000)));
-        a.modify(() -> unit(a).messages.deleteInboxMessage(deleted.key()));
 
         Device b = startJoining("b");
         sync(b, a);
@@ -182,11 +183,15 @@ public class JoinServiceTest {
         assertEquals(3, unit(a).participantStore.active().size());
         for (Device device : List.of(b, c)) {
             assertEquals(List.of("0", "1", "2"), contacts(device));
-            assertEquals(1, device.read(() -> unit(device).messages.outbox(null, 10)).size());
+            assertEquals(1, device.read(() -> TestMessages.outbox(unit(device).messages, null, 10)).size());
             assertEquals(1, device.read(() -> unit(device).messages.inbox(null, 10)).size());
-            assertEquals(0, unit(device).messages.unreadCount());
+            assertEquals(1, unit(device).messages.unreadCount());
+            device.read(() -> {
+                TestMessages.checkConversations(unit(device).messages);
+                return null;
+            });
             assertEquals(1000, device.read(
-                    () -> unit(device).messages.contentLength(MessageBox.INBOX, toOneself.key(), 2)));
+                    () -> unit(device).messages.contentLength(MessageBox.INBOX, received.key(), 2)));
         }
         assertEquals(TestSyncUnits.describeDevices(unit(a)), TestSyncUnits.describeDevices(unit(c)));
 
@@ -197,7 +202,7 @@ public class JoinServiceTest {
         sync(c, b);
         for (Device device : devices.values()) {
             assertEquals(List.of("0", "1", "2", "3"), contacts(device));
-            assertEquals(2, device.read(() -> unit(device).messages.outbox(null, 10)).size());
+            assertEquals(2, device.read(() -> TestMessages.outbox(unit(device).messages, null, 10)).size());
             assertNull(device.blockedBy());
         }
     }
@@ -214,7 +219,7 @@ public class JoinServiceTest {
         Device a = startFirst();
         Device b = startJoining("b");
         sync(b, a);
-        a.drafts.create(alice, null, "x".repeat(5_000_000));
+        a.drafts.create(alice, alice, "x".repeat(5_000_000));
         sync(b, a);
         createContact(b, "first");
         sync(a, b);
@@ -272,7 +277,7 @@ public class JoinServiceTest {
     void interruptedTransferContinues() throws Exception {
         String text = "x".repeat(5_000_000);
         Device a = startFirst();
-        var draft = a.drafts.create(alice, null, text);
+        var draft = a.drafts.create(alice, alice, text);
         Device b = startJoining("b");
         sync(b, a);
         sync(a, b);

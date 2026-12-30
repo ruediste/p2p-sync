@@ -183,8 +183,14 @@ public class MergeTest {
             store.drafts.removals.forEach((key, value) -> lines
                     .add("removal " + ids.toFull(key.operation()) + " " + ids.toFull(key.id())));
             store.drafts.deleted.forEach((key, value) -> lines.add("deleted " + ids.toFull(key) + " " + value));
-            store.drafts.times.forEach((key, value) -> lines
-                    .add("time " + key.sentAtMillis() + " " + ids.toFull(key.messageId())));
+            store.drafts.byRecipient.forEach((key, value) -> lines
+                    .add("time " + key.recipient() + " " + key.changedAtMillis() + " " + key.id()));
+            TestMessages.checkConversations(store);
+            store.conversations(null, 1000).forEach(conversation -> lines.add("conversation "
+                    + conversation.person() + " " + conversation.latestMillis() + " " + conversation.unreadCount() + " "
+                    + (conversation.latest() == null ? "" : conversation.latest().key()) + " "
+                    + (conversation.draft() == null ? "" : conversation.draft().id()) + " "
+                    + store.sentName(conversation.person())));
             store.outgoingIndex.forEach((key, value) -> lines.add("outgoing " + ids.toFull(key) + " " + value));
             store.inboxIndex.forEach((key, value) -> lines.add("received " + key + " " + value));
             lines.add("unread " + store.unreadCount());
@@ -243,7 +249,7 @@ public class MergeTest {
         Device device = replica.device;
         MessageStore store = replica.messages();
         var contacts = device.read(() -> replica.unit().contacts.list());
-        var drafts = device.read(() -> store.drafts.list(null, 1000));
+        var drafts = device.read(() -> TestMessages.drafts(store));
         String text = "text " + "x".repeat(random.nextInt(4) == 0 ? 5000 : 10) + random.nextInt(1000);
         switch (random.nextInt(15)) {
             case 0 -> replica.createContact("name " + random.nextInt());
@@ -269,7 +275,7 @@ public class MergeTest {
             case 4 -> device.drafts.create(alice, random.nextBoolean() ? bob : alice, text);
             case 5, 6 -> {
                 if (!drafts.isEmpty())
-                    device.drafts.update(alice, pick(random, drafts).id(), random.nextBoolean() ? bob : alice, text);
+                    device.drafts.update(alice, pick(random, drafts).id(), text);
             }
             case 7, 8 -> {
                 if (!drafts.isEmpty()) {
@@ -302,7 +308,7 @@ public class MergeTest {
             case 12 -> receive(replica, pick(random, bobsMessages), random.nextInt(1000));
             default -> {
                 var inbox = device.read(() -> store.inbox(null, 1000));
-                var outbox = device.read(() -> store.outbox(null, 1000));
+                var outbox = device.read(() -> TestMessages.outbox(store, null, 1000));
                 if (!inbox.isEmpty()) {
                     var key = pick(random, inbox).message().key();
                     if (random.nextBoolean())
@@ -536,8 +542,8 @@ public class MergeTest {
                 b.sync(a);
 
                 assertEquals(a.state(), b.state());
-                assertEquals(List.of(), b.device.read(() -> b.messages().drafts.list(null, 10)));
-                var outbox = b.device.read(() -> b.messages().outbox(null, 10));
+                assertEquals(List.of(), b.device.read(() -> TestMessages.drafts(b.messages())));
+                var outbox = b.device.read(() -> TestMessages.outbox(b.messages(), null, 10));
                 assertEquals(List.of(draft), outbox.stream().map(m -> m.key().messageId()).toList());
                 assertEquals(message.attachments(), outbox.get(0).attachments());
                 assertEquals(5000,
@@ -598,7 +604,7 @@ public class MergeTest {
                 b.sync(c);
                 a.sync(b);
                 assertEquals(send ? 0 : 2, storedAttachments(a));
-                assertEquals(send ? 1 : 0, a.device.read(() -> a.messages().outbox(null, 10)).size());
+                assertEquals(send ? 1 : 0, a.device.read(() -> TestMessages.outbox(a.messages(), null, 10)).size());
 
                 c.sync(b);
                 acknowledge(c);

@@ -173,7 +173,7 @@ public class SyncServiceTest {
         createContact(a, "Bob");
         a.modify(() -> unit(a).contacts.delete(unit(a).contacts.list().get(0).id()));
         createContact(a, "Carol");
-        a.drafts.create(alice, null, "");
+        a.drafts.create(alice, alice, "");
         TestMessages.send(a, alice, alice, "x".repeat(200_000),
                 List.of(randomFile(0), randomFile(1_500_000), randomFile(1000)));
         int count = TestSyncUnits.operations(unit(a)).size() - initial;

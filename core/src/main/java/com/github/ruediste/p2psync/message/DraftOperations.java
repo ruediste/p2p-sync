@@ -19,29 +19,17 @@ final class DraftOperations {
     private DraftOperations() {
     }
 
-    /** The text is the data part. @param recipient can be {@code null} */
+    /** The text is the data part. */
     static ByteString create(FullGuid id, ProfileId recipient, DataPart text) {
         var create = DraftCreateOperationProto.newBuilder().setId(id.toProto()).setText(text.toProto())
-                .setChangedAtMillis(System.currentTimeMillis());
-        if (recipient != null)
-            create.setRecipient(recipient.toProto());
+                .setRecipient(recipient.toProto()).setChangedAtMillis(System.currentTimeMillis());
         return ProfileSyncUnitOperationProto.newBuilder().setDraftCreate(create).build().toByteString();
     }
 
-    /**
-     * If the text changed, it is the data part.
-     *
-     * @param text      the new text, {@code null} if it did not change
-     * @param recipient the new recipient, {@code null} to clear it. Ignored if it
-     *                  did not change.
-     */
-    static ByteString update(FullGuid id, boolean recipientChanged, ProfileId recipient, DataPart text) {
-        var update = DraftUpdateOperationProto.newBuilder().setId(id.toProto())
-                .setRecipientChanged(recipientChanged).setChangedAtMillis(System.currentTimeMillis());
-        if (recipientChanged && recipient != null)
-            update.setRecipient(recipient.toProto());
-        if (text != null)
-            update.setText(text.toProto());
+    /** The text is the data part. */
+    static ByteString update(FullGuid id, DataPart text) {
+        var update = DraftUpdateOperationProto.newBuilder().setId(id.toProto()).setText(text.toProto())
+                .setChangedAtMillis(System.currentTimeMillis());
         return ProfileSyncUnitOperationProto.newBuilder().setDraftUpdate(update).build().toByteString();
     }
 

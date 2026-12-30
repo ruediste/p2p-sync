@@ -204,7 +204,7 @@ public class SyncAppCtrlTest {
 
         TestMessages.send(a, alice, bob, "hello");
         waitFor("the message is delivered",
-                () -> a.read(() -> a.profileSyncUnit(alice).messages.sent(null, 10).size()) == 1);
+                () -> a.read(() -> TestMessages.sent(a.profileSyncUnit(alice).messages, null, 10).size()) == 1);
         assertEquals(1, c.read(() -> c.profileSyncUnit(bob).messages.inbox(null, 10).size()));
     }
 
@@ -696,7 +696,7 @@ public class SyncAppCtrlTest {
     void progressIsReported() throws Exception {
         Device a = start("a", null);
         Device b = start("b");
-        a.drafts.create(alice, null, "x".repeat(5_000_000));
+        a.drafts.create(alice, alice, "x".repeat(5_000_000));
         var reported = new AtomicReference<SyncStatus.Transfer>();
         TestDevices.failCommits(b, () -> {
             var transfer = b.network().syncCtrl.status(alice).transfer();

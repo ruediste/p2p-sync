@@ -297,9 +297,9 @@ class SharedFolderServiceTest {
         var message = TestMessages.send(a, alice, alice, "text", List.of(file("attachment", content)));
         var folder = a.folders.create(alice, "folder");
         var attachment = (FileAttachment) message.attachments().getFirst();
-        var id = a.folders.saveAttachment(alice, MessageBox.INBOX, message.key(), attachment, folder,
+        var id = a.folders.saveAttachment(alice, MessageBox.OUTGOING, message.key(), attachment, folder,
                 SharedFolderStore.ROOT);
-        a.modify(() -> a.profileSyncUnit(alice).messages.deleteInboxMessage(message.key()));
+        a.modify(() -> a.profileSyncUnit(alice).messages.deleteOutgoingMessage(message.key().messageId()));
         Path target = tempDir.resolve("target");
         a.folders.saveCopy(folder, id, target);
         assertEquals(content, Files.readString(target));

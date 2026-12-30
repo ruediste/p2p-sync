@@ -104,8 +104,6 @@ public final class MessageService {
         });
         if (draft == null)
             return new Rejected(Reason.DRAFT_MISSING);
-        if (draft.recipient() == null)
-            return new Rejected(Reason.NO_RECIPIENT);
         if (draft.attachments().size() > Message.MAX_ATTACHMENTS)
             return new Rejected(Reason.TOO_MANY_ATTACHMENTS);
         MessageProto object = new Message(new MessageKey(sender, draftId), senderName(sender), draft.recipient(),

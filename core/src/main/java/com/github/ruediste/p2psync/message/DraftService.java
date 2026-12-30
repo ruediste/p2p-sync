@@ -8,7 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.NoSuchElementException;
-import java.util.Objects;
 import java.util.function.Function;
 
 import com.github.ruediste.p2psync.device.Device;
@@ -36,9 +35,8 @@ public final class DraftService {
     }
 
     /**
-     * Creates a draft.
+     * Creates a draft. The recipient cannot be changed.
      *
-     * @param recipient {@code null} if there is none yet
      * @return the id of the draft
      */
     public FullGuid create(ProfileId owner, ProfileId recipient, String text) {
@@ -48,22 +46,14 @@ public final class DraftService {
     }
 
     /**
-     * Sets the recipient and the text of a draft. Does nothing if they did not
-     * change.
+     * Sets the text of a draft. Does nothing if it did not change.
      *
      * @throws NoSuchElementException if the draft does not exist
      */
-    public void update(ProfileId owner, FullGuid id, ProfileId recipient, String text) {
+    public void update(ProfileId owner, FullGuid id, String text) {
         Draft draft = read(owner, store -> store.drafts.require(id));
-        boolean recipientChanged = !Objects.equals(draft.recipient(), recipient);
         if (!draft.text().equals(DataPart.of(text.getBytes(StandardCharsets.UTF_8))))
-            record(owner, id, content -> DraftOperations.update(id, recipientChanged, recipient, content), text);
-        else if (recipientChanged)
-            device.modify(() -> {
-                device.profileSyncUnit(owner).messages.drafts.require(id);
-                device.profileSyncUnit(owner).messages.drafts
-                        .record(DraftOperations.update(id, true, recipient, null), null);
-            });
+            record(owner, id, content -> DraftOperations.update(id, content), text);
     }
 
     /**

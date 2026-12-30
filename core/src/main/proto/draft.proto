@@ -8,7 +8,7 @@ import "message.proto";
 
 // Part 0 of a draft, part 1 is the text
 message DraftProto {
-  optional ProfileIdProto recipient       = 1;
+  ProfileIdProto          recipient       = 1;
   int64                   changedAtMillis = 2; // wall clock of the author
   repeated GuidProto      attachmentIds   = 3;
   DataPartProto           text            = 4;
@@ -26,20 +26,16 @@ message DraftAttachmentProto {
 // The text is data part 1 of the operation
 message DraftCreateOperationProto {
   GuidProto               id              = 1;
-  optional ProfileIdProto recipient       = 2;
+  ProfileIdProto          recipient       = 2;
   int64                   changedAtMillis = 3;
   DataPartProto           text            = 4;
 }
 
-// If the text changed, it is data part 1 of the operation
+// The text is data part 1 of the operation
 message DraftUpdateOperationProto {
-  GuidProto id               = 1;
-  bool      recipientChanged = 2;
-  // the new recipient, absent to clear it
-  optional ProfileIdProto recipient       = 3;
-  int64                   changedAtMillis = 4;
-  // absent if it did not change
-  optional DataPartProto text = 5;
+  GuidProto     id              = 1;
+  int64         changedAtMillis = 2;
+  DataPartProto text            = 3;
 }
 
 // The content of a file is data part 1 of the operation
