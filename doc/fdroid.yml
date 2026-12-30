@@ -1,24 +1,28 @@
-# Draft of metadata/io.github.ruediste.p2psync.yml in https://gitlab.com/fdroid/fdroiddata
 Categories:
-  - Internet
+  - Cloud Storage & File Sync
+  - Messaging
 License: Apache-2.0
 SourceCode: https://github.com/ruediste/p2p-sync
 IssueTracker: https://github.com/ruediste/p2p-sync/issues
+Changelog: https://github.com/ruediste/p2p-sync/releases
 
 AutoName: P2P Sync
 
 RepoType: git
 Repo: https://github.com/ruediste/p2p-sync.git
+Binaries: https://github.com/ruediste/p2p-sync/releases/download/v%v/p2p-sync-%v.apk
 
 Builds:
   - versionName: 0.1.0
     versionCode: 1
-    commit: v0.1.0
+    commit: COMMIT_HASH
     subdir: android/app
     gradle:
       - yes
 
+AllowedAPKSigningKeys: CERTIFICATE_SHA256
+
 AutoUpdateMode: Version
-UpdateCheckMode: Tags
+UpdateCheckMode: Tags ^v[0-9.]+$
 CurrentVersion: 0.1.0
 CurrentVersionCode: 1
