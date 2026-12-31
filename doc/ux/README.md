@@ -55,9 +55,16 @@ Severity:
 | 2026-12-30 | The name of the sender is sent with each message, and thus visible to every recipient.                                          |
 | 2026-12-30 | [Conversations](concept.md#conversations) replace inbox, drafts, outbox and sent.                                               |
 | 2026-12-30 | The access key may be transferred over the network to [add a device](concept.md#add-a-device). The existing device shows a PIN, which is entered on the new one, before the key is sent. |
+| 2026-12-30 | Only a few [standard formats](../photos.md#formats) of photos and videos are used in the backup. Other files, such as GIF or RAW, are converted when they are added. |
+| 2026-12-30 | The user can choose to [reduce the size](../photos.md#reducing-the-size) of the photos in the backup, without a significant visible loss. |
+| 2026-12-30 | Photos are shared in albums as they are, including the location.                                                                |
+| 2026-12-30 | The [implementation of the photos](../photos.md#decisions) follows the proposal, including a recycle bin of 30 days for the library and the albums. |
+| 2026-12-31 | A photo is backed up if two devices store it. The app never relies on the files in the gallery, but always has its own copy. |
+| 2026-12-31 | The phone either [passes photos on](../photos.md#passing-on-to-other-devices) to two other devices, or [keeps them](../photos.md#keeping-on-this-phone). In both cases, the originals can be removed from the gallery. |
+| 2026-12-31 | Users can choose that [one other device](../photos.md#one-other-device) is enough for passing photos on. They are warned that this is not a backup. |
 
 ## Open Questions
 
 - Without [relays](../relays.md), devices only reach each other in the same network. Is this acceptable for family and friends?
-- Does the synchronization suffice as backup, or is a recycle bin needed against accidental deletion?
+- Does the synchronization suffice as backup, or is a recycle bin needed against accidental deletion? Decided only for photos.
 - What happens if a device is stolen? Removing it does not take back the data and the private key on it.
