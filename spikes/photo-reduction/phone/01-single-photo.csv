@@ -1,0 +1,6 @@
+photo,format,width,height,original_bytes,outcome,quality,score,bytes,search_steps,verify_steps,decode_ms,search_ms,verify_ms,max_memory_mb,metadata
+H001.jpg,avif420,4208,3120,3575108,NOT_WORTH_IT,96,NaN,3311289,7,1,130,33624,8056,441,true
+H001.jpg,mozjpeg420,4208,3120,3575108,NOT_WORTH_IT,98,NaN,4203056,2,1,102,5916,2792,423,true
+H001.jpg,mozjpeg444,4208,3120,3575108,NOT_WORTH_IT,93,NaN,3273230,4,1,87,12535,2771,476,true
+H001.jpg,jpegli420,4208,3120,3575108,NOT_WORTH_IT,98,NaN,4094265,2,1,79,4253,183,367,true
+H001.jpg,jpeg420,4208,3120,3575108,NOT_WORTH_IT,98,NaN,4294042,2,1,79,4201,168,385,true

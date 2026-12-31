@@ -7,6 +7,7 @@ int64_t encoders_jpegli(const uint8_t*, int32_t, int32_t, int32_t, int32_t, int3
 int64_t encoders_mozjpeg(const uint8_t*, int32_t, int32_t, int32_t, int32_t, int32_t, uint8_t**);
 int64_t encoders_avif(const uint8_t*, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, const uint8_t*, int32_t,
                       const uint8_t*, int32_t, const uint8_t*, int32_t, uint8_t**);
+int32_t encoders_decode_avif(const uint8_t*, int64_t, uint8_t*, int32_t, int32_t);
 void encoders_free(uint8_t*);
 
 static jbyteArray result(JNIEnv* env, int64_t size, uint8_t* data) {
@@ -58,4 +59,20 @@ JNIEXPORT jbyteArray JNICALL Java_io_github_ruediste_p2psync_photo_PhotoEncoders
         if (metadata[i]) (*env)->ReleaseByteArrayElements(env, arrays[i], metadata[i], JNI_ABORT);
     AndroidBitmap_unlockPixels(env, bitmap);
     return result(env, size, data);
+}
+
+/* Returns whether the photo was decoded into the bitmap, which has to be of the same size */
+JNIEXPORT jboolean JNICALL Java_io_github_ruediste_p2psync_photo_PhotoEncoders_decodeAvif(JNIEnv* env, jobject self, jbyteArray data,
+                                                                                         jobject bitmap) {
+    AndroidBitmapInfo info;
+    void* pixels;
+    int32_t failed = 1;
+    if (!lock(env, bitmap, &info, &pixels)) return JNI_FALSE;
+    jbyte* bytes = info.stride == info.width * 4 ? (*env)->GetByteArrayElements(env, data, NULL) : NULL;
+    if (bytes) {
+        failed = encoders_decode_avif((uint8_t*)bytes, (*env)->GetArrayLength(env, data), pixels, info.width, info.height);
+        (*env)->ReleaseByteArrayElements(env, data, bytes, JNI_ABORT);
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return !failed;
 }

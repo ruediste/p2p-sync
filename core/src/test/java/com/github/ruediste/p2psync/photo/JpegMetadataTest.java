@@ -74,6 +74,17 @@ class JpegMetadataTest {
         assertTrue(JpegMetadata.read(file(EXIF, segment(0xe2, "MPF\0index"), SCAN, picture)).orElseThrow().hasGainMap());
     }
 
+    /**
+     * Detects that the end of a photo is missing, also if it contains a complete preview: the end of the preview, here
+     * as part of EXIF, is not taken for the one of the photo.
+     */
+    @Test
+    void truncatedPhotosAreDetected() {
+        var exif = segment(0xe1, "Exif\0\0preview\u00ff\u00d9");
+        assertTrue(JpegMetadata.read(file(exif, SCAN)).orElseThrow().isComplete());
+        assertFalse(JpegMetadata.read(file(exif, SCAN.substring(0, SCAN.length() - 2))).orElseThrow().isComplete());
+    }
+
     /** Other and incomplete files are rejected, instead of losing metadata. */
     @Test
     void invalidFilesAreRejected() {

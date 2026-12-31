@@ -43,6 +43,8 @@ public final class PhotoReducer {
         REDUCED,
         /** The information for HDR displays would be lost. */
         HDR,
+        /** The end of the file is missing. */
+        INCOMPLETE,
         /** The photo is too small for the metric. */
         TOO_SMALL,
         /** The format does not allow an image of this size. */
@@ -88,6 +90,8 @@ public final class PhotoReducer {
     public Result reduce(PhotoImage photo, JpegMetadata metadata, long originalSize, PhotoCodec codec) throws IOException {
         if (metadata != null && metadata.hasGainMap())
             return Result.none(Outcome.HDR);
+        if (metadata != null && !metadata.isComplete())
+            return Result.none(Outcome.INCOMPLETE);
         if (photo.width() < MIN_SIZE || photo.height() < MIN_SIZE)
             return Result.none(Outcome.TOO_SMALL);
         if (!codec.supports(photo.width(), photo.height()))

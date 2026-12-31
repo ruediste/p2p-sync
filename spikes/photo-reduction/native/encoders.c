@@ -102,7 +102,7 @@ int64_t encoders_avif(const uint8_t* rgba, int32_t width, int32_t height, int32_
     return (int64_t)data.size;
 }
 
-/* rgba has to be of the size of the image. Only used by the desktop, Android has a decoder. Returns 0 if successful */
+/* rgba has to be of the size of the image. The decoder of Android rounds differently, see report.md. Returns 0 if successful */
 int32_t encoders_decode_avif(const uint8_t* data, int64_t size, uint8_t* rgba, int32_t width, int32_t height) {
     avifDecoder* decoder = avifDecoderCreate();
     avifImage* image = avifImageCreateEmpty();

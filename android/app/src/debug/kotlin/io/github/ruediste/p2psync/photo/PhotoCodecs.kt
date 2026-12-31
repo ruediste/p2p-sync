@@ -88,6 +88,8 @@ object PhotoEncoders {
         bitmap: Bitmap, quality: Int, fullColor: Boolean, speed: Int, threads: Int,
         exif: ByteArray?, xmp: ByteArray?, colorProfile: ByteArray?
     ): ByteArray?
+
+    external fun decodeAvif(data: ByteArray, bitmap: Bitmap): Boolean
 }
 
 class NativeJpegCodec(private val mozjpeg: Boolean, private val fullColor: Boolean) :
@@ -100,7 +102,8 @@ class NativeJpegCodec(private val mozjpeg: Boolean, private val fullColor: Boole
 }
 
 /** Android guarantees to decode 4:2:0 only. The software decoder of Android 14 also accepts 4:4:4. */
-class AvifCodec(private val fullColor: Boolean) : BitmapCodec(if (fullColor) "avif444" else "avif420", 40..98, 90) {
+open class AvifCodec(private val fullColor: Boolean, name: String = if (fullColor) "avif444" else "avif420") :
+    BitmapCodec(name, 40..98, 90) {
     /** Larger images are divided into cells, which requires an even size for 4:2:0. */
     override fun supports(width: Int, height: Int) = fullColor || width % 2 == 0 && height % 2 == 0
 
@@ -115,12 +118,28 @@ class AvifCodec(private val fullColor: Boolean) : BitmapCodec(if (fullColor) "av
     }
 }
 
+/**
+ * Calculates the score using the decoder of the library, as on the computer. The one of Android rounds the colors less
+ * precisely, which is not visible, but reduces the score close to the target.
+ */
+class AvifLibraryCodec : AvifCodec(false, "avif420lib") {
+    override fun decode(data: ByteArray, source: PhotoImage): PhotoImage {
+        val original = (source as BitmapPhoto).bitmap
+        val bitmap = Bitmap.createBitmap(original.width, original.height, Bitmap.Config.ARGB_8888, false, original.colorSpace!!)
+        if (!PhotoEncoders.decodeAvif(data, bitmap)) {
+            bitmap.recycle()
+            throw IOException("The AVIF file cannot be decoded")
+        }
+        return BitmapPhoto(bitmap)
+    }
+}
+
 /** The codecs which can be chosen, by name. */
 val photoCodecs: Map<String, PhotoCodec> = (listOf(
     AndroidCodec(Bitmap.CompressFormat.JPEG, "jpeg420", 50..98, 95),
     AndroidCodec(Bitmap.CompressFormat.WEBP_LOSSY, "webp", 40..100, 97),
 ) + if (PhotoEncoders.available) listOf(
     NativeJpegCodec(true, false), NativeJpegCodec(true, true), NativeJpegCodec(false, false), NativeJpegCodec(false, true),
-    AvifCodec(false), AvifCodec(true)
+    AvifCodec(false), AvifLibraryCodec(), AvifCodec(true)
 ) else emptyList())
     .associateBy { it.name() }

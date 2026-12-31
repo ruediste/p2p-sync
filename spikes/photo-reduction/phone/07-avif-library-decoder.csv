@@ -1,0 +1,6 @@
+photo,format,width,height,original_bytes,outcome,quality,score,bytes,search_steps,verify_steps,decode_ms,search_ms,verify_ms,max_memory_mb,metadata
+F001.jpg,avif420lib,8000,6000,13166769,REDUCED,95,91.948,9723449,6,1,257,23482,46148,875,true
+H001.jpg,avif420lib,4208,3120,3575108,NOT_WORTH_IT,98,NaN,3632748,2,1,121,8921,6512,550,true
+H002.jpg,avif420lib,4032,3024,3924954,REDUCED,91,90.341,2911020,2,2,125,8396,23015,592,true
+H003.jpg,avif420lib,4048,3036,5199268,NOT_WORTH_IT,94,NaN,4310927,3,3,141,13237,28579,627,true
+H004.jpg,avif420lib,4032,3024,4991764,NOT_WORTH_IT,92,NaN,4098293,3,1,148,13282,3917,552,true

@@ -72,7 +72,7 @@ The formats are `jpeg420` (encoder of the JDK), `mozjpeg420`, `mozjpeg444`, `jpe
    adb push work/photos/{H001,H002,F001}.jpg /sdcard/Android/data/io.github.ruediste.p2psync.debug/files/photos/
    ```
 
-4. Choose the formats on the page and start, or use the command below. The screen can be switched off.
+4. Choose the formats on the page and start, or use the command below. The screen can be switched off. `avif420lib` calculates the score with the decoder of the library, `avif420` with the one of Android, see the [report](report.md#avif-and-the-decoder-of-android).
 
    ```bash
    adb shell am start -n io.github.ruediste.p2psync.debug/io.github.ruediste.p2psync.photo.PhotoTestActivity \

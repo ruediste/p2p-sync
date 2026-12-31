@@ -42,10 +42,12 @@ public final class JpegMetadata {
 
     private final List<Segment> segments;
     private final boolean gainMap;
+    private final boolean complete;
 
-    private JpegMetadata(List<Segment> segments, boolean gainMap) {
+    private JpegMetadata(List<Segment> segments, boolean gainMap, boolean complete) {
         this.segments = segments;
         this.gainMap = gainMap;
+        this.complete = complete;
     }
 
     /** @return empty if this is not a valid JPEG file */
@@ -58,7 +60,16 @@ public final class JpegMetadata {
         // Samsung and Google declare the gain map in the main picture, Apple only in the one of the gain map
         boolean gainMap = segments.stream().anyMatch(s -> GAIN_MAPS.stream().anyMatch(name -> indexOf(s.data, name, 0) >= 0))
                 || multiPicture && GAIN_MAPS.stream().anyMatch(name -> indexOf(file, name, end) >= 0);
-        return Optional.of(new JpegMetadata(segments.stream().filter(Segment::isMetadata).toList(), gainMap));
+        return Optional.of(new JpegMetadata(segments.stream().filter(Segment::isMetadata).toList(), gainMap,
+                indexOf(file, new byte[] { (byte) 0xff, (byte) END_OF_IMAGE }, end) >= 0));
+    }
+
+    /**
+     * Whether the end of the photo is present. Android decodes a truncated file without an error, and fills the
+     * missing part with gray.
+     */
+    public boolean isComplete() {
+        return complete;
     }
 
     /**
