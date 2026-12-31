@@ -122,8 +122,16 @@ public class JoinServiceTest {
         assertTrue(target.network().sync.retrieveAll(connect(target, source), () -> false));
     }
 
+    /**
+     * The content must only be read while holding the device lock: the network threads,
+     * such as the one delivering messages, can change it at any time.
+     */
     private ProfileSyncUnit unit(Device device) {
-        return device.findAnyProfileSyncUnit(alice);
+        return device.read(() -> device.findAnyProfileSyncUnit(alice));
+    }
+
+    private int activeParticipants(Device device) {
+        return device.read(() -> unit(device).participantStore.active().size());
     }
 
     private JoinStateProto joinState(Device device) {
@@ -175,17 +183,17 @@ public class JoinServiceTest {
         sync(b, a);
         assertTrue(b.hasProfileSyncUnit(alice));
         // only the one adding the device
-        assertEquals(1, TestSyncUnits.operations(unit(b)).size());
+        assertEquals(1, b.read(() -> TestSyncUnits.operations(unit(b))).size());
         Device c = startJoining("c");
         sync(c, b);
         assertTrue(c.hasProfileSyncUnit(alice));
         sync(a, c);
-        assertEquals(3, unit(a).participantStore.active().size());
+        assertEquals(3, activeParticipants(a));
         for (Device device : List.of(b, c)) {
             assertEquals(List.of("0", "1", "2"), contacts(device));
             assertEquals(1, device.read(() -> TestMessages.outbox(unit(device).messages, null, 10)).size());
             assertEquals(1, device.read(() -> unit(device).messages.inbox(null, 10)).size());
-            assertEquals(1, unit(device).messages.unreadCount());
+            assertEquals(1, device.read(() -> unit(device).messages.unreadCount()));
             device.read(() -> {
                 TestMessages.checkConversations(unit(device).messages);
                 return null;
@@ -193,7 +201,8 @@ public class JoinServiceTest {
             assertEquals(1000, device.read(
                     () -> unit(device).messages.contentLength(MessageBox.INBOX, received.key(), 2)));
         }
-        assertEquals(TestSyncUnits.describeDevices(unit(a)), TestSyncUnits.describeDevices(unit(c)));
+        assertEquals(a.read(() -> TestSyncUnits.describeDevices(unit(a))),
+                c.read(() -> TestSyncUnits.describeDevices(unit(c))));
 
         TestMessages.send(c, alice, draft);
         createContact(b, "3");
@@ -404,7 +413,7 @@ public class JoinServiceTest {
                 profiles -> Set.of(), responses::add);
         assertEquals(List.of(
                 JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_NOT_PROVEN).build()), responses);
-        assertEquals(1, unit(a).participantStore.active().size());
+        assertEquals(1, activeParticipants(a));
     }
 
     /**
