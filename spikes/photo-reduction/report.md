@@ -180,21 +180,16 @@ HEIC and photos sent by a messenger are hardly worth trying at this target.
 
 The first measurements decoded AVIF with Pillow. Like the decoder of Android, it rounds differently from the included library: 11 to 21% of the values differ, mostly by 1. Near 90, this lowers the score by up to 3.5 points, below 60 by at most 0.2. At a target of 90, the files of AVIF were too large by a median of 5%, and it seemed to save 13% instead of 24%. AVIF was therefore measured again, using the included library.
 
-### Ideas for a Faster Search
+### Faster Reduction
 
-`PhotoReducer` interpolates between the scores, which takes 2 to 4 steps for JPEG and 2 to 7 for AVIF on the phone, with 16 tiles each. None of these ideas is implemented or measured yet.
+`PhotoReducer` was improved after the measurements on the phone, so the times there are those of the version before.
 
-1. **Fewer tiles after the first step.** The worst tiles mostly stay the worst if the quality changes little. For 67 photos with at least 40 tiles:
+1. **The metric takes half of the time**: 34 instead of 71 ms per tile and thread on a computer, with the same score to four decimals. It ignores color components with a weight close to zero. These are two of three components in full resolution, where most of the time was spent. It also uses half of the memory, so twice the number of threads fit into the heap of a phone.
+2. **Only the 8 worst of the 16 tiles are compared after the first step**, and their originals are prepared once. If the quality changes by 8 or more since they were chosen, all 16 are compared again, as other tiles can be the worst then. The montage always contains all 16: AVIF distributes the quality depending on the other tiles, and with a montage of only 8, it found another quality for 3 of 9 photos.
+3. **Give up early.** If a quality misses the target, and the montage suggests that the file gets too large already, the whole photo is encoded to confirm this. So no photo is given up wrongly because of the estimate.
+4. **The first quality depends on the target.** It is the typical one for 90, and lower for a lower target.
+5. **The tiles likely to be the worst are verified first**, the others only if those reach the target.
 
-   | Tiles kept | Contain the worst tile, from 85 to 90 | Error of the score, 90% of the photos | Contain the worst tile, from 60 to 85 |
-   | --- | --- | --- | --- |
-   | 1 | 37 to 43% | up to 1.6 | 15 to 37% |
-   | 4 | 67 to 76% | up to 0.6 | 27 to 57% |
-   | 8 | 84 to 91% | up to 0.1 | 37 to 75% |
+**Comparison** with the version before, using the 9 photos of 12 megapixels measured on the phone, with `avif420` and `mozjpeg420` on the computer: the outcome is the same for all, and also quality, score and size of all reduced photos.
 
-   So score 16 tiles once, and only the 4 to 8 worst ones afterwards. If the quality changes much, score all 16 again. The verification with all tiles finds the remaining errors.
-2. **A start which depends on the target.** The current one suits 90. The median quality found is 96, 91, 58 and 38 for mozjpeg 4:2:0 at the targets 90, 85, 60 and 45, and 92, 82, 49 and 40 for AVIF. It could also be estimated per photo, from its details or the results of similar photos.
-3. **Give up early.** At 90, 54% of the photos do not save enough with mozjpeg 4:2:0, and 33% with AVIF, including camera RAW. This is only noticed after the search. If a quality misses the target and its file is already too large, the search can stop.
-4. **Verify the tiles likely to be the worst first**, and stop at the first one missing the target.
-
-Estimate for AVIF and 12 megapixels on the phone: 6 to 8 instead of 13 seconds for the search. The verification of a reduced photo remains at about 11 seconds, unless the metric becomes faster or fewer tiles are verified.
+On a computer with four cores this saves only about 5 to 15% of the total time, because encoding takes most of it there. On the phone, the metric took most of the time, about 0.5 seconds per tile and thread. **Estimate, not measured yet:** about 15 instead of 26 seconds for AVIF and 12 megapixels.

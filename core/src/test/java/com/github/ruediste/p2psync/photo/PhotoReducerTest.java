@@ -123,6 +123,38 @@ class PhotoReducerTest {
         assertNotNull(reducer.reduce(PHOTO, null, size * 13 / 10, new RoundingCodec(40)).data());
     }
 
+    /**
+     * A photo which cannot get small enough is noticed after the first quality missing the target: counts the images
+     * encoded, one with some of the tiles and one with the whole photo.
+     */
+    @Test
+    void searchStopsIfNotWorthIt() throws Exception {
+        var codec = new RoundingCodec(40);
+        var result = new PhotoReducer(PARAMETERS).reduce(PHOTO, null, 1000, codec);
+        assertEquals(Outcome.NOT_WORTH_IT, result.outcome());
+        assertEquals(1, result.searchSteps());
+        assertEquals(2, codec.encoded.size());
+    }
+
+    /**
+     * The search continues with the worst tiles only, and still finds the lowest quality for which all tiles reach the
+     * target. This is checked by calculating the scores of the whole photo for the result and the quality below.
+     */
+    @Test
+    void searchWithTheWorstTilesFindsTheLowestQuality() throws Exception {
+        PhotoImage photo = new MemoryImage(Ssimulacra2Test.original(2100, 2100));
+        var codec = new RoundingCodec(40);
+        var result = new PhotoReducer(new Parameters(85, 16, 0.2, 2)).reduce(photo, null, 1_000_000, codec);
+        assertEquals(Outcome.REDUCED, result.outcome());
+        var metric = new Ssimulacra2(512, 512);
+        for (int quality : new int[] { result.quality(), result.quality() - 1 }) {
+            var reduced = codec.decode(codec.encode(photo, quality, null), photo);
+            double worst = PhotoTiles.all(2100, 2100).stream()
+                    .mapToDouble(tile -> metric.score(photo.read(tile), reduced.read(tile))).min().getAsDouble();
+            assertEquals(quality == result.quality(), worst >= 85, "score " + worst + " for quality " + quality);
+        }
+    }
+
     /** The original is kept if even the highest quality is not good enough. */
     @Test
     void originalIsKeptIfTheTargetIsNotReached() throws Exception {

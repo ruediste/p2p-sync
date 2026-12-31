@@ -21,8 +21,8 @@ import java.util.Arrays;
  *
  * <p>
  * An instance contains the buffers for one size of images, so it can be reused,
- * but only by one thread at a time. A comparison with the size of a tile, 512 x
- * 512 pixels, requires about 40 MB.
+ * but only by one thread at a time. With the size of a tile, 512 x 512 pixels, it
+ * requires about 20 MB, and each prepared image 6 MB.
  */
 public final class Ssimulacra2 {
     private static final int SCALES = 6;
@@ -57,6 +57,19 @@ public final class Ssimulacra2 {
             0.0, 0.0, 0.0, 0.0005130064588990679, 0.0, 0.00010854057858411537,
     };
 
+    /**
+     * If the weights of a color component and scale have a smaller sum, they are ignored. This changes the score by less
+     * than 0.01, but omits two of three components for the full resolution, which takes most of the time.
+     */
+    private static final double NEGLIGIBLE = 0.002;
+
+    private static boolean isUsed(int scale, int component) {
+        double sum = 0;
+        for (int i = 0; i < 6; i++)
+            sum += WEIGHTS[(component * SCALES + scale) * 6 + i];
+        return sum >= NEGLIGIBLE;
+    }
+
     /** The value of sRGB as linear light. */
     private static final float[] LINEAR = new float[256];
     static {
@@ -69,24 +82,25 @@ public final class Ssimulacra2 {
     private static final float OPSIN_BIAS = 0.0037930732552754493f;
     private static final float OPSIN_BIAS_ROOT = (float) Math.cbrt(OPSIN_BIAS);
 
-    /** One scale of an image. */
+    /** One scale of an image. The arrays of components which are not used are null. */
     private static final class Scale {
         final int width;
         final int height;
-        final float[][] linear;
         /** The components of the color space XYB. */
-        final float[][] xyb;
-        final float[][] mean;
+        final float[][] xyb = new float[3][];
+        final float[][] mean = new float[3][];
         /** The blurred square of the components. */
-        final float[][] square;
+        final float[][] square = new float[3][];
 
-        Scale(int width, int height) {
+        Scale(int index, int width, int height) {
             this.width = width;
             this.height = height;
-            linear = new float[3][width * height];
-            xyb = new float[3][width * height];
-            mean = new float[3][width * height];
-            square = new float[3][width * height];
+            for (int c = 0; c < 3; c++)
+                if (isUsed(index, c)) {
+                    xyb[c] = new float[width * height];
+                    mean[c] = new float[width * height];
+                    square[c] = new float[width * height];
+                }
         }
     }
 
@@ -102,7 +116,8 @@ public final class Ssimulacra2 {
             var result = new Scale[SCALES];
             int count = 0;
             for (int w = width, h = height; count < SCALES; w = (w + 1) / 2, h = (h + 1) / 2) {
-                result[count++] = new Scale(w, h);
+                result[count] = new Scale(count, w, h);
+                count++;
                 if (w < MIN_SIZE || h < MIN_SIZE)
                     break;
             }
@@ -112,7 +127,10 @@ public final class Ssimulacra2 {
 
     private final int width;
     private final int height;
+    private final Prepared original;
     private final Prepared candidate;
+    /** Linear light. Halved in place for each scale. */
+    private final float[][] linear;
     private final float[] product;
     private final float[] productBlurred;
     private final GaussianBlur blur;
@@ -122,7 +140,9 @@ public final class Ssimulacra2 {
             throw new IllegalArgumentException("The image is too small: " + width + " x " + height);
         this.width = width;
         this.height = height;
+        original = new Prepared(width, height);
         candidate = new Prepared(width, height);
+        linear = new float[3][width * height];
         product = new float[width * height];
         productBlurred = new float[width * height];
         blur = new GaussianBlur(width, height);
@@ -136,7 +156,8 @@ public final class Ssimulacra2 {
     }
 
     public double score(PixelImage original, PixelImage image) {
-        return score(prepare(original), image);
+        prepare(original, this.original);
+        return score(this.original, image);
     }
 
     public double score(Prepared original, PixelImage image) {
@@ -146,7 +167,8 @@ public final class Ssimulacra2 {
         double sum = 0;
         for (int i = 0; i < original.scales.length; i++)
             for (int c = 0; c < 3; c++)
-                sum += compare(original.scales[i], candidate.scales[i], c, (c * SCALES + i) * 6);
+                if (original.scales[i].xyb[c] != null)
+                    sum += compare(original.scales[i], candidate.scales[i], c, (c * SCALES + i) * 6);
 
         sum *= 0.9562382616834844;
         sum = 2.326765642916932 * sum - 0.020884521182843837 * sum * sum + 6.248496625763138e-05 * sum * sum * sum;
@@ -156,8 +178,7 @@ public final class Ssimulacra2 {
     private void prepare(PixelImage image, Prepared result) {
         if (image.width() != width || image.height() != height)
             throw new IllegalArgumentException("Expected an image of " + width + " x " + height + " pixels");
-        var first = result.scales[0];
-        float[] red = first.linear[0], green = first.linear[1], blue = first.linear[2];
+        float[] red = linear[0], green = linear[1], blue = linear[2];
         int[] pixels = image.pixels();
         for (int i = 0; i < pixels.length; i++) {
             int pixel = pixels[i];
@@ -168,10 +189,12 @@ public final class Ssimulacra2 {
         for (int i = 0; i < result.scales.length; i++) {
             var scale = result.scales[i];
             if (i > 0)
-                for (int c = 0; c < 3; c++)
-                    halve(result.scales[i - 1], scale, c);
-            toXyb(scale);
+                for (float[] component : linear)
+                    halve(component, result.scales[i - 1], scale);
+            toXyb(linear, scale);
             for (int c = 0; c < 3; c++) {
+                if (scale.xyb[c] == null)
+                    continue;
                 blur.apply(scale.xyb[c], scale.mean[c], scale.width, scale.height);
                 multiply(scale.xyb[c], scale.xyb[c], scale.width * scale.height);
                 blur.apply(product, scale.square[c], scale.width, scale.height);
@@ -184,31 +207,44 @@ public final class Ssimulacra2 {
             product[i] = a[i] * b[i];
     }
 
-    private static void halve(Scale from, Scale to, int c) {
-        float[] in = from.linear[c], out = to.linear[c];
+    /** In place, as the values written are never read afterwards. */
+    private static void halve(float[] values, Scale from, Scale to) {
         for (int y = 0; y < to.height; y++) {
             int row1 = 2 * y * from.width, row2 = Math.min(2 * y + 1, from.height - 1) * from.width;
             for (int x = 0; x < to.width; x++) {
                 int x1 = 2 * x, x2 = Math.min(2 * x + 1, from.width - 1);
-                out[y * to.width + x] = (in[row1 + x1] + in[row1 + x2] + in[row2 + x1] + in[row2 + x2]) * 0.25f;
+                values[y * to.width + x] = (values[row1 + x1] + values[row1 + x2] + values[row2 + x1] + values[row2 + x2]) * 0.25f;
             }
         }
     }
 
     /** To the color space XYB, moved to the range 0 to 1. */
-    private static void toXyb(Scale scale) {
-        float[] red = scale.linear[0], green = scale.linear[1], blue = scale.linear[2];
+    private static void toXyb(float[][] linear, Scale scale) {
+        float[] red = linear[0], green = linear[1], blue = linear[2];
         float[] outX = scale.xyb[0], outY = scale.xyb[1], outB = scale.xyb[2];
-        for (int i = 0; i < outX.length; i++) {
+        int count = scale.width * scale.height;
+        if (outX == null && outB == null) {
+            for (int i = 0; outY != null && i < count; i++) {
+                float r = red[i], g = green[i], b = blue[i];
+                float l = cubeRoot(0.30f * r + 0.622f * g + 0.078f * b + OPSIN_BIAS) - OPSIN_BIAS_ROOT;
+                float m = cubeRoot(0.23f * r + 0.692f * g + 0.078f * b + OPSIN_BIAS) - OPSIN_BIAS_ROOT;
+                outY[i] = 0.5f * (l + m) + 0.01f;
+            }
+            return;
+        }
+        for (int i = 0; i < count; i++) {
             float r = red[i], g = green[i], b = blue[i];
             float l = cubeRoot(0.30f * r + 0.622f * g + 0.078f * b + OPSIN_BIAS) - OPSIN_BIAS_ROOT;
             float m = cubeRoot(0.23f * r + 0.692f * g + 0.078f * b + OPSIN_BIAS) - OPSIN_BIAS_ROOT;
             float s = cubeRoot(0.24342268924547819f * r + 0.20476744424496821f * g + 0.55180986650955360f * b + OPSIN_BIAS)
                     - OPSIN_BIAS_ROOT;
             float x = 0.5f * (l - m), y = 0.5f * (l + m);
-            outX[i] = x * 14f + 0.42f;
-            outY[i] = y + 0.01f;
-            outB[i] = s - y + 0.55f;
+            if (outX != null)
+                outX[i] = x * 14f + 0.42f;
+            if (outY != null)
+                outY[i] = y + 0.01f;
+            if (outB != null)
+                outB[i] = s - y + 0.55f;
         }
     }
 
