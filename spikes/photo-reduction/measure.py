@@ -15,7 +15,7 @@ import os
 import sys
 import time
 import zlib
-from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 
 import numpy as np
 from PIL import Image, ImageCms
@@ -34,7 +34,8 @@ JPEG_QUALITIES = (60, 75, 84, 90, 94, 96, 98)
 FACTORS = (.84, .71, .59, .5)
 SCALED_CODECS = ('mozjpeg420', 'webp', 'avif420')
 CROP = 1024
-TARGET = int(os.environ.get('TARGET') or 90)
+TARGET = float(os.environ.get('TARGET') or 90)
+TARGET = int(TARGET) if TARGET.is_integer() else TARGET  # 90 instead of 90.0 in names of directories
 # the results for another target are kept apart
 SEARCH, EXPERIMENTS = ('search', 'experiments') if TARGET == 90 else (f'search-{TARGET}', f'experiments-{TARGET}')
 SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'mozjpeg420', 'mozjpeg444', 'webp', 'avif420')
@@ -207,11 +208,11 @@ def run(arguments):
 
 
 def processes(memory=1.3e9):
-    """One per core, if there is enough memory in bytes for each of them"""
+    """One per core or as many as PROCESSES, if there is enough memory in bytes for each of them"""
     available = os.sysconf('SC_AVPHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
     with open('/proc/meminfo') as file:
         available = next((int(line.split()[1]) * 1024 for line in file if line.startswith('MemAvailable')), available)
-    return max(1, min(os.cpu_count(), int(available / memory)))
+    return max(1, min(int(os.environ.get('PROCESSES') or os.cpu_count()), int(available / memory)))
 
 
 def main():
@@ -226,8 +227,9 @@ def main():
     # few large photos at the same time, because of the memory
     for group, count in ((lambda p: size(p) < LARGE, processes()), (lambda p: size(p) >= LARGE, min(2, processes(4e9)))):
         part = [p for p in work if group(p)]
-        with ProcessPoolExecutor(count, max_tasks_per_child=4) as pool:
-            for i, message in enumerate(pool.map(run, [(action, p) for p in part])):
+        # new processes from time to time, to release memory. ProcessPoolExecutor can hang when replacing them
+        with get_context('spawn').Pool(count, maxtasksperchild=4) as pool:
+            for i, message in enumerate(pool.imap(run, [(action, p) for p in part])):
                 print(f'{i + 1}/{len(part)}', message, flush=True)
 
 

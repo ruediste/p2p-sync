@@ -11,13 +11,19 @@ The measurements for [issue 14](https://github.com/ruediste/p2p-sync/issues/14).
 
 ## Measurements on the Computer
 
-Requires Linux on x86-64, Python 3.13, a C++ compiler, CMake, Ninja, nasm and about 25 GB of disk space.
+Requires Linux on x86-64, Python 3.12 or later, a C++ compiler, CMake, Ninja, nasm and about 25 GB of disk space.
 
 ```bash
 ./run.sh
 ```
 
-It takes some hours, and continues where it was interrupted. The tables are written to `work/results-90.md`, and the diagrams to `diagrams`. `PHOTOS=100` limits the number of photos, `METRICS=0` omits the comparison of the metrics, and `TARGET=85` uses another target. The number of processes depends on the cores and the free memory.
+It takes some hours, and continues where it was interrupted. The tables are written to `work/results-90.md`, and the diagrams to `diagrams`. `PHOTOS=100` limits the number of photos, `METRICS=0` omits the comparison of the metrics, and `TARGET=85` uses another target. The number of processes depends on the cores and the free memory, and can be limited by `PROCESSES=15`. Each run replaces the diagrams, so do the one with the target 90 last.
+
+`results.tar.gz` contains the results so far, without photos. To continue on another computer, extract it first. Completed photos are not measured again:
+
+```bash
+mkdir -p work && tar xzf results.tar.gz -C work
+```
 
 | Script | Purpose |
 | --- | --- |
@@ -30,6 +36,7 @@ It takes some hours, and continues where it was interrupted. The tables are writ
 | `measure.py grid` | Formats, qualities and resolutions for a crop of some photos |
 | `experiments.py` | Repeated compression, enlarging, noise, digital zoom, speed, screenshots |
 | `evaluate.py` | Tables and diagrams |
+| `compare_targets.py` | Compares the sizes of the same photos for different targets |
 
 Wikimedia Commons refuses original files after a few of them, so its photos are only downloaded when `COMMONS=1` is set. The script waits as long as the server asks for, which can take days.
 

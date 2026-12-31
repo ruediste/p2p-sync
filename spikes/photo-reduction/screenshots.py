@@ -57,7 +57,8 @@ def pages():
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path='/opt/pw-browsers/chromium' if Path('/opt/pw-browsers/chromium').exists() else None)
-    tab = browser.new_page(viewport=dict(width=411, height=891), device_scale_factor=2.625)
+    # exactly 1092 x 2352 pixels. AVIF with 4:2:0 requires even sizes
+    tab = browser.new_page(viewport=dict(width=416, height=896), device_scale_factor=2.625)
     for i, html in enumerate(pages()):
         tab.set_content(html)
         tab.screenshot(path=PHOTOS / f'S{i + 1:03}.png')

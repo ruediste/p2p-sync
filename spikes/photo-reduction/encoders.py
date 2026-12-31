@@ -66,17 +66,17 @@ def _avif(full_color, speed=6):
     return encode
 
 
-# name: (encoder, lowest and highest quality of the search)
+# name: (encoder, lowest and highest quality of the search). The lowest ones are only needed for targets like 45
 CODECS = {
-    'jpeg420': (_pillow('JPEG', subsampling='4:2:0'), 50, 98),   # libjpeg-turbo, as Bitmap.compress. ImageIO is similar
-    'jpeg444': (_pillow('JPEG', subsampling='4:4:4'), 50, 98),
-    'jpegli420': (_native_jpeg('jpegli', 420), 50, 98),
-    'jpegli444': (_native_jpeg('jpegli', 444), 50, 98),
-    'mozjpeg420': (_native_jpeg('mozjpeg', 420), 50, 98),
-    'mozjpeg444': (_native_jpeg('mozjpeg', 444), 50, 98),
-    'webp': (_pillow('WEBP', method=4), 40, 100),
-    'avif420': (_avif(0), 40, 98),
-    'avif444': (_avif(1), 40, 98),
+    'jpeg420': (_pillow('JPEG', subsampling='4:2:0'), 5, 98),   # libjpeg-turbo, as Bitmap.compress. ImageIO is similar
+    'jpeg444': (_pillow('JPEG', subsampling='4:4:4'), 5, 98),
+    'jpegli420': (_native_jpeg('jpegli', 420), 5, 98),
+    'jpegli444': (_native_jpeg('jpegli', 444), 5, 98),
+    'mozjpeg420': (_native_jpeg('mozjpeg', 420), 5, 98),
+    'mozjpeg444': (_native_jpeg('mozjpeg', 444), 5, 98),
+    'webp': (_pillow('WEBP', method=4), 1, 100),
+    'avif420': (_avif(0), 5, 98),
+    'avif444': (_avif(1), 5, 98),
 }
 
 
@@ -84,5 +84,20 @@ def encode(codec, rgb, quality):
     return CODECS[codec][0](rgb, quality)
 
 
+def _decode_avif(data, width, height):
+    """By the included library, as the desktop and avif420lib of the app. Pillow rounds differently, which is invisible but
+    lowers the score by up to 3.5 points near 90"""
+    library = ctypes.CDLL(str(WORK / 'lib' / 'libphotoencoders.so'))
+    bytes_pointer = ctypes.POINTER(ctypes.c_uint8)
+    library.encoders_decode_avif.restype = ctypes.c_int32
+    library.encoders_decode_avif.argtypes = [bytes_pointer, ctypes.c_int64, bytes_pointer, ctypes.c_int32, ctypes.c_int32]
+    rgba = np.empty((height, width, 4), np.uint8)
+    if library.encoders_decode_avif(_pointer(np.frombuffer(data, np.uint8)), len(data), _pointer(rgba), width, height):
+        raise IOError('AVIF decoding failed')
+    return np.ascontiguousarray(rgba[:, :, :3])
+
+
 def decode(data):
+    if data[4:12] == b'ftypavif':
+        return _decode_avif(data, *Image.open(io.BytesIO(data)).size)
     return np.asarray(Image.open(io.BytesIO(data)).convert('RGB'))

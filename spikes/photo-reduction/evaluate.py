@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 
 from download import path_of, photos
 from encoders import HERE, WORK
-from measure import EXPERIMENTS, FACTORS, SEARCH, SEARCH_CODECS, TARGET
+from measure import EXPERIMENTS, FACTORS, RELAXED_CODECS, SCALED_CODECS, SEARCH, SEARCH_CODECS, TARGET
 
 # "clearly visible" according to the other metrics, and worth a closer look
 VISIBLE, CLOSER = dict(cvvdp=9.6, butteraugli3=1.4), dict(cvvdp=9.7, butteraugli3=1.0)
@@ -19,7 +19,7 @@ MINIMAL_SAVING = .2
 NAMES = dict(jpeg420='JPEG libjpeg-turbo 4:2:0', jpeg444='JPEG libjpeg-turbo 4:4:4', jpegli420='JPEG jpegli 4:2:0', jpegli444='JPEG jpegli 4:4:4',
              mozjpeg420='JPEG mozjpeg 4:2:0', mozjpeg444='JPEG mozjpeg 4:4:4', webp='WebP', avif420='AVIF 4:2:0', avif444='AVIF 4:4:4',
              jpegli='JPEG jpegli, the smaller one', original='unchanged')
-COLORS = dict(jpeg420='#257de0', jpegli='#f47230', jpegli420='#f47230', webp='#00b894', avif420='#6a4ce2')
+COLORS = dict(jpeg420='#257de0', jpegli='#f47230', jpegli420='#f47230', mozjpeg420='#c2255c', webp='#00b894', avif420='#6a4ce2')
 KINDS = ['phone', 'phone 48+ MP', 'phone low light', 'older phone', 'phone HEIC', 'messenger', 'camera', 'camera RAW']
 infos = {p['id']: p for p in photos()}
 
@@ -66,7 +66,7 @@ def relative(result, codec):
 
 def savings(results):
     print('## Savings')
-    codecs = ('jpeg420', 'jpegli420', 'jpegli', 'webp', 'avif420')
+    codecs = ('jpeg420', 'jpegli420', 'jpegli', 'mozjpeg420', 'mozjpeg444', 'webp', 'avif420')
     groups = defaultdict(list)
     for id, result in results.items():
         groups[kind_of(id, result)].append(result)
@@ -89,11 +89,14 @@ def savings(results):
     for codec in searched(results):
         pairs = [(final(r, codec), final(r, 'jpegli')) for r in results.values() if codec in r['codecs']]
         ratios = [a[0] / b[0] for a, b in pairs if a[1] and b[1]]
+        if not ratios:
+            continue
         rows.append([NAMES[codec], percent(np.median(ratios)), f'{percent(np.percentile(ratios, 10))} – {percent(np.percentile(ratios, 90))}',
                      percent(np.mean([a[1] for a, _ in pairs])), percent(np.mean([r < 1 for r in ratios]))])
     table(['format', 'median', '10 – 90% of the photos', 'target reached', 'smaller than the best JPEG'], rows)
 
     qualities = [(c, [r['codecs'][c]['steps'][-1]['quality'] for r in results.values() if c in r['codecs'] and r['codecs'][c]['reached']]) for c in searched(results)]
+    qualities = [(c, q) for c, q in qualities if q]
     print('Quality settings used')
     table(['format', 'lowest', '5%', 'median', '95%', 'highest'], [[NAMES[c]] + [round(v) for v in np.percentile(q, (0, 5, 50, 95, 100))] for c, q in qualities])
 
@@ -113,6 +116,8 @@ def tile_choice(results):
     rows = []
     for codec in searched(results):
         entries = [r['codecs'][codec] for r in results.values() if codec in r['codecs'] and r['tile_count'] > 16 and r['codecs'][codec]['reached']]
+        if not entries:
+            continue
         increase = np.array([e['steps'][-1]['quality'] - e['searched'] for e in entries])
         first = [min(e['steps'][0]['tiles']) for e in entries]
         rows.append([NAMES[codec], percent(np.mean(increase > 0)), max(increase), f'{np.median(first):.1f}', f'{min(first):.1f}',
@@ -120,9 +125,11 @@ def tile_choice(results):
     print('Quality found with 16 tiles, then verified with all')
     table(['format', 'increase necessary', 'largest increase', 'median score of the worst tile', 'lowest', 'encodings of the whole photo'], rows)
     rows = []
-    for codec in ('jpegli420', 'avif420', 'avif444'):
+    for codec in RELAXED_CODECS:
         entries = [e for r in results.values() if (e := r['codecs'].get(codec)) and e.get('relaxed') and e['reached']]
-        entries = [e for e in entries if 84 < np.percentile(e['relaxed']['tiles'], 10) < 86.5]
+        entries = [e for e in entries if TARGET - 1 < np.percentile(e['relaxed']['tiles'], 10) < TARGET + 1.5]
+        if not entries:
+            continue
         rows.append([NAMES[codec], len(entries), percent(np.median([e['relaxed']['bytes'] / e['steps'][-1]['bytes'] for e in entries])),
                      f'{np.median([min(e["relaxed"]["tiles"]) for e in entries]):.1f}', f'{min(min(e["relaxed"]["tiles"]) for e in entries):.1f}'])
     print('If a tenth of the tiles was allowed to miss the target')
@@ -134,6 +141,8 @@ def disagreement(results):
     rows, examples = [], []
     for codec in searched(results):
         checks = [(id, o) for id, r in results.items() if codec in r['codecs'] and r['codecs'][codec]['reached'] for o in r['codecs'][codec]['others']]
+        if not checks:
+            continue
         cvvdp, butteraugli = np.array([o['cvvdp'] for _, o in checks]), np.array([o['butteraugli3'] for _, o in checks])
         rows.append([NAMES[codec], len(checks), f'{np.median(cvvdp):.2f}', f'{cvvdp.min():.2f}', (cvvdp < CLOSER['cvvdp']).sum(), (cvvdp < VISIBLE['cvvdp']).sum(),
                      f'{np.median(butteraugli):.2f}', f'{butteraugli.max():.2f}', (butteraugli > CLOSER['butteraugli3']).sum(), (butteraugli > VISIBLE['butteraugli3']).sum()])
@@ -205,7 +214,7 @@ def grid_tables(grid):
 
     print(f'Size at a score of {TARGET} for a lower resolution, compared to the full one')
     rows = []
-    for codec in ('jpegli420', 'webp', 'avif420'):
+    for codec in SCALED_CODECS:
         for factor in FACTORS:
             ratios = np.array([size_at(r, codec, factor=factor) / size_at(r, codec) for r in results.values()])
             possible = np.isfinite([size_at(r, codec, factor=factor) for r in results.values()])
@@ -248,18 +257,18 @@ def experiments(data):
         table(['format and target', 'SSIMULACRA 2', 'enlarged', 'CVVDP', 'enlarged', 'Butteraugli', 'enlarged'], rows)
         print('Noise added: size at the target, median compared to no noise')
         table(['format', '2', '4', '8'], [[NAMES[c]] + [percent(np.median([d['noise'][f'added {s}'][c] / d['noise']['added 0'][c] for d in crops])) for s in (2, 4, 8)]
-                                          for c in ('jpegli420', 'avif420')])
+                                          for c in ('mozjpeg420', 'avif420')])
         print('Slightly blurred: score, median', {k: round(float(np.median([d['noise'][k] for d in crops])), 1) for k in crops[0]['noise'] if k.startswith('removed')})
         print('\nEnlarged photos: score of the scaling alone, and size compared to full resolution')
         rows = []
         for key in crops[0]['zoom']:
             base = key.split()[0] + ' 1'
             row = [key, f'{np.median([d["zoom"][key]["limit"] for d in crops]):.1f}']
-            for c in ('jpegli420', 'avif420'):
+            for c in ('mozjpeg420', 'avif420'):
                 ratios = [d['zoom'][key][c]['exact'] / d['zoom'][base][c]['exact'] for d in crops if d['zoom'][key][c] and d['zoom'][base][c]]
                 row.append(f'{percent(np.median(ratios))} ({len(ratios)})' if ratios else '–')
             rows.append(row)
-        table(['photo and resolution', 'score', NAMES['jpegli420'], NAMES['avif420']], rows)
+        table(['photo and resolution', 'score', NAMES['mozjpeg420'], NAMES['avif420']], rows)
         print('Speed of libaom: size compared to 6, and time')
         table(['speed', 'size', 'seconds per megapixel'], [[s, percent(np.median([d['speed'][s]['exact'] / d['speed']['6']['exact'] for d in crops])),
               f'{np.median([d["speed"][s]["seconds"] for d in crops]) / 1.048576:.2f}'] for s in crops[0]['speed']])
@@ -288,9 +297,10 @@ def diagram_scores(results):
     """The geometric mean of the size over all crops for each score"""
     figure, axes = plt.subplots(figsize=(8, 4.6), dpi=150)
     scores = np.arange(65, 91.1, .5)
-    for codec in ('jpeg420', 'jpegli420', 'webp', 'avif420'):
+    codecs = ('jpeg420', 'jpegli420', 'mozjpeg420', 'webp', 'avif420')
+    for codec in codecs:
         sizes = np.array([[size_at(r, codec, s) for s in scores] for r in results.values()]) * 8 / 1024 ** 2
-        others = np.array([[size_at(r, c, s) for s in scores] for r in results.values() for c in ('jpeg420', 'jpegli420', 'webp', 'avif420')]).reshape(len(results), 4, -1)
+        others = np.array([[size_at(r, c, s) for s in scores] for r in results.values() for c in codecs]).reshape(len(results), len(codecs), -1)
         common = np.isfinite(others).all(axis=1)  # the same photos for all formats
         values = np.array([np.exp(np.log(sizes[common[:, i], i]).mean()) if common[:, i].sum() >= len(results) / 2 else np.nan for i in range(len(scores))])
         axes.plot(scores, values, color=COLORS[codec], linewidth=2, label=NAMES[codec])
@@ -307,7 +317,7 @@ def diagram_savings(results):
     """For each format: the photos ordered by the size of the result"""
     figure, axes = plt.subplots(figsize=(8, 4.6), dpi=150)
     group = [r for id, r in results.items() if infos[id]['kind'] not in ('camera RAW', 'phone HEIC', 'messenger')]
-    for codec in ('jpeg420', 'jpegli', 'webp', 'avif420'):
+    for codec in ('jpeg420', 'jpegli', 'mozjpeg420', 'webp', 'avif420'):
         sizes = sorted(final(r, codec)[0] / r['bytes'] if final(r, codec)[1] else 9 for r in group)
         axes.plot(np.linspace(0, 100, len(sizes)), np.array(sizes) * 100, color=COLORS[codec], linewidth=2, label=NAMES[codec])
     axes.axhline(80, color='#666666', linewidth=1, linestyle=(0, (4, 3)))

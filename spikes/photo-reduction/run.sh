@@ -6,8 +6,9 @@
 #   PHOTOS=100 ./run.sh   only uses the first 100 photos of a random order. Later, more can be added with a higher number
 #   TARGET=85 ./run.sh    uses another target than 90. The results are kept apart
 #   METRICS=0 ./run.sh    does not compare the metrics with the ratings of people, which requires a download of 2.6 GB
+#   PROCESSES=8 ./run.sh  limits the number of processes. Otherwise, it depends on the cores and the free memory
 #   COMMONS=1 ./run.sh    also uses the photos of Wikimedia Commons, which limits the number of files
-set -e
+set -eo pipefail
 cd "$(dirname "$0")"
 step() { echo "== $(date +%H:%M) $*"; }
 for tool in python3 curl unzip gcc g++ cmake ninja nasm; do

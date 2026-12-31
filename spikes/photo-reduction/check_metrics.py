@@ -14,6 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 from encoders import WORK
+from measure import processes
 
 CID22 = WORK / 'data' / 'cid22' / 'CID22_validation_set'
 AIC4 = WORK / 'data' / 'aic4' / 'JPEG_AIC-4_Sample_Dataset'
@@ -46,7 +47,7 @@ def scores():
     for row in csv.DictReader(open(CID22 / 'CID22_validation_set.csv')):
         if row['encoder'] != 'Reference':
             groups.setdefault(row['reference_img'], []).append(row)
-    with ProcessPoolExecutor(os.cpu_count()) as pool, open(SCORES, 'w', newline='') as file:
+    with ProcessPoolExecutor(processes()) as pool, open(SCORES, 'w', newline='') as file:
         writer = None
         for result in pool.map(score, groups.values()):
             writer = writer or csv.DictWriter(file, result[0].keys())
@@ -95,7 +96,7 @@ def jnd_row(row):
 
 def jnd():
     from scipy.stats import spearmanr
-    with ProcessPoolExecutor(os.cpu_count()) as pool:
+    with ProcessPoolExecutor(processes()) as pool:
         rows = list(pool.map(jnd_row, csv.DictReader(open(WORK / 'data/JPEG-AIC_metric_scores.csv'))))
     with open(WORK / 'aic4-scores.csv', 'w', newline='') as file:
         writer = csv.DictWriter(file, rows[0].keys())
