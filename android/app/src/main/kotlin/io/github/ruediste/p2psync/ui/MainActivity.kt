@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -43,6 +44,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.github.ruediste.p2psync.folder.SharedUnitType
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.photo.PhotoHash
@@ -93,7 +95,7 @@ class MainActivity : ComponentActivity() {
         }
         // another app could otherwise make this one send its own database
         shared.value = SharedContent(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
-            files.filter { it.scheme == "content" })
+            files.filter { it.scheme == "content" }, intent.component?.className == ALBUM_TARGET)
     }
 
     override fun onStart() {
@@ -111,6 +113,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PROFILE = "profile"
 
+        /** The name in the manifest of the target for sharing with an album. */
+        const val ALBUM_TARGET = "io.github.ruediste.p2psync.ui.AddToAlbum"
+
         /** Whether the user is looking at the app. */
         @Volatile
         var isVisible = false
@@ -118,7 +123,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-data class SharedContent(val text: String, val files: List<Uri>)
+/** @param album whether the files should be added to an album instead of a message */
+data class SharedContent(val text: String, val files: List<Uri>, val album: Boolean = false)
 
 /** Shown if the device cannot be used anymore. */
 @Composable
@@ -179,7 +185,7 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         if (shared != null) {
             pending = shared
             onSharedHandled()
-            navigation.navigate("newMessage?shared=true")
+            navigation.navigate(if (shared.album) "addToAlbum" else "newMessage?shared=true")
         }
     }
     val back: () -> Unit = { navigation.popBackStack() }
@@ -216,16 +222,32 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         }
         composable("addContact") { AddContactScreen(navigation) }
         composable("files/{folder}") { FilesScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), back) }
-        composable("photo/{photo}") { PhotoScreen(PhotoHash.fromHex(it.arguments!!.getString("photo")), back) }
-        composable("addPhotos") { AddPhotosScreen(back) }
+        composable("photo/{photo}?album={album}", ALBUM) {
+            PhotoScreen(PhotoHash.fromHex(it.arguments!!.getString("photo")), album(it), back)
+        }
+        composable("addPhotos?album={album}", ALBUM) { AddPhotosScreen(album(it), back) }
+        composable("album/{album}") { AlbumScreen(album(it)!!, navigation, back) }
+        composable("albumMembers/{album}") { MembersScreen(album(it)!!, SharedUnitType.ALBUM, back) }
+        composable("addToAlbum") {
+            // remains the same while this screen is visible
+            val files = remember { pending?.files.orEmpty() }
+            AddSharedToAlbumScreen(files, navigation) { pending = null }
+        }
         composable("photoBackup") { PhotoBackupScreen(navigation, back) }
         composable("photoSettings") { PhotoSettingsScreen(navigation, back) }
         composable("freeUpSpace") { FreeUpSpaceScreen(back) }
-        composable("recycleBin") { RecycleBinScreen(back) }
+        composable("recycleBin?album={album}", ALBUM) { RecycleBinScreen(album(it), back) }
         composable("photoFailures") { PhotoFailuresScreen(back) }
-        composable("members/{folder}") { MembersScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), back) }
+        composable("members/{folder}") { 
+            MembersScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), SharedUnitType.FOLDER, back)
+        }
     }
 }
+
+/** The photo library is shown if there is none. */
+private val ALBUM = listOf(navArgument("album") { type = NavType.StringType; nullable = true })
+
+private fun album(entry: NavBackStackEntry): FullGuid? = entry.arguments?.getString("album")?.let(FullGuid::fromHex)
 
 /** One of the main screens, with the navigation at the bottom. */
 @Composable

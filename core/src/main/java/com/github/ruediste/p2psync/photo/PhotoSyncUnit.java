@@ -6,7 +6,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
+import com.github.ruediste.p2psync.folder.SharedFolderMemberStore;
+import com.github.ruediste.p2psync.folder.SharedFolderProfiles;
+import com.github.ruediste.p2psync.folder.SharedFolderRole;
+import com.github.ruediste.p2psync.folder.SharedSyncUnit;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -16,6 +21,7 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoAddOperationProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoAddProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoDeleteOperationProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoDeviceProto;
+import com.github.ruediste.p2psync.proto.Photo.PhotoEntryProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoHoldOperationProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoLostOperationProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoOperationProto;
@@ -25,6 +31,9 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoPurgeProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoRestoreOperationProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoSettingsProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoStorageProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberRemoveOperationProto;
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberSetOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.CommonOperationProto;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.BlockType;
@@ -39,12 +48,13 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
- * The sync unit of the photo library of a profile, see {@code doc/photos.md}. The state
- * describes the photos and which devices store the full files. These are not part of
+ * The sync unit of the photo library of a profile, or of an album, see
+ * {@code doc/photos.md}. They only differ in who may do what: a library belongs to a
+ * single profile, and an album has members. The state describes the photos and which devices store the full files. These are not part of
  * the unit, but in the {@link PhotoContentStore}. Must only be accessed while holding
  * the device lock, as all device state.
  */
-public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.StateBlock> {
+public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock> {
     /** The number of photos which can be added by a single operation. */
     public static final int MAX_ADDED_PHOTOS = 50;
     /** Limits the size of the other operations, which contain a hash per photo. */
@@ -53,19 +63,18 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
     private static final BlobPartMap.Config<Long> THUMBNAILS_CONFIG = new BlobPartMap.Config<>(Area.META,
             KeyType.longs());
 
-    /** The profile owning the library. */
-    public final ProfileId owner;
+    /** The profile owning the library, {@code null} for an album. */
+    private final ProfileId owner;
     public final PhotoStore photos;
     public final PhotoHoldingStore holdings;
 
     private final DataStorage storage;
-    private final PrivKey accessKey;
 
-    private PhotoSyncUnit(DataStorage storage, ProfileId owner, ParticipantId participantId, PrivKey accessKey) {
-        super(SyncUnitType.PHOTO_LIBRARY, storage, StateBlock.STATE_TYPE, libraryId(owner), participantId);
+    private PhotoSyncUnit(SyncUnitType type, DataStorage storage, FullGuid id, ParticipantId participantId,
+            SharedFolderProfiles profiles) {
+        super(type, storage, StateBlock.STATE_TYPE, id, participantId, profiles);
         this.storage = storage;
-        this.owner = Objects.requireNonNull(owner, "owner");
-        this.accessKey = Objects.requireNonNull(accessKey, "accessKey");
+        owner = type == SyncUnitType.PHOTO_LIBRARY ? owner(id) : null;
         holdings = new PhotoHoldingStore(storage, this);
         photos = new PhotoStore(storage, this, holdings);
     }
@@ -91,51 +100,142 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
      */
     public static PhotoSyncUnit create(DataStorage storage, ProfileId owner, PrivKey accessKey, boolean joining,
             String deviceName) {
-        var unit = new PhotoSyncUnit(storage, owner, ParticipantId.generate(), accessKey);
+        return create(SyncUnitType.PHOTO_LIBRARY, storage, libraryId(owner), new LibraryProfiles(owner, accessKey),
+                joining, deviceName);
+    }
+
+    /**
+     * Creates an empty album with a new participant id.
+     *
+     * @param joining    whether the album exists on other devices already
+     * @param deviceName the name of this device shown to the user
+     */
+    public static PhotoSyncUnit createAlbum(DataStorage storage, FullGuid id, SharedFolderProfiles profiles,
+            boolean joining, String deviceName) {
+        return create(SyncUnitType.PHOTO_ALBUM, storage, id, profiles, joining, deviceName);
+    }
+
+    private static PhotoSyncUnit create(SyncUnitType type, DataStorage storage, FullGuid id,
+            SharedFolderProfiles profiles, boolean joining, String deviceName) {
+        var unit = new PhotoSyncUnit(type, storage, id, ParticipantId.generate(), profiles);
+        if (!joining)
+            unit.members.initialize(creator(id));
         unit.initialize(joining, deviceName);
         return unit;
     }
 
-    /** Loads a sync unit saved by {@link #save}. */
+    /** Loads a library saved by {@link #save}. */
     public static PhotoSyncUnit load(DataStorage storage, ProfileId owner, PrivKey accessKey, long rootBlockOffset) {
+        return load(SyncUnitType.PHOTO_LIBRARY, storage, libraryId(owner), new LibraryProfiles(owner, accessKey),
+                rootBlockOffset);
+    }
+
+    /** Loads an album saved by {@link #save}. */
+    public static PhotoSyncUnit loadAlbum(DataStorage storage, FullGuid id, SharedFolderProfiles profiles,
+            long rootBlockOffset) {
+        return load(SyncUnitType.PHOTO_ALBUM, storage, id, profiles, rootBlockOffset);
+    }
+
+    private static PhotoSyncUnit load(SyncUnitType type, DataStorage storage, FullGuid id,
+            SharedFolderProfiles profiles, long rootBlockOffset) {
         RootBlock rootBlock = storage.readBlock(rootBlockOffset, RootBlock.TYPE);
-        var unit = new PhotoSyncUnit(storage, owner, participantId(rootBlock.common), accessKey);
+        var unit = new PhotoSyncUnit(type, storage, id, participantId(rootBlock.common), profiles);
         unit.load(rootBlock.common);
         return unit;
     }
 
     // ------------------------------------------------------------------
-    // Profile
+    // Profiles
     // ------------------------------------------------------------------
+
+    /** The owner is the only member of a library. */
+    private record LibraryProfiles(ProfileId owner, PrivKey accessKey) implements SharedFolderProfiles {
+        private LibraryProfiles {
+            Objects.requireNonNull(accessKey, "accessKey");
+        }
+
+        @Override
+        public PrivKey accessKey(ProfileId profile) {
+            return profile.equals(owner) ? accessKey : null;
+        }
+
+        @Override
+        public Set<ProfileId> localProfiles(FullGuid id) {
+            return Set.of(owner);
+        }
+
+        @Override
+        public Set<ProfileId> invitingMembers(FullGuid id) {
+            return Set.of();
+        }
+    }
+
+    /** Whether this is a library, and not an album. */
+    public boolean isLibrary() {
+        return owner != null;
+    }
 
     @Override
     public Set<ProfileId> accessProfiles() {
-        return Set.of(owner);
+        return isLibrary() ? Set.of(owner) : super.accessProfiles();
+    }
+
+    @Override
+    protected boolean isEffective(ParticipantId author, ProfileId profile, CommonOperationProto operation) {
+        return isLibrary() || super.isEffective(author, profile, operation);
     }
 
     @Override
     protected boolean acceptsOperationsOf(ProfileId profile) {
-        return profile.equals(owner);
+        return isLibrary() ? profile.equals(owner) : super.acceptsOperationsOf(profile);
     }
 
     @Override
     protected ProfileId defaultProfile() {
-        return owner;
-    }
-
-    @Override
-    protected PrivKey accessKey(ProfileId profile) {
-        return profile.equals(owner) ? accessKey : null;
+        return isLibrary() ? owner : super.defaultProfile();
     }
 
     @Override
     public PhotoSyncUnit createSuccessor(String deviceName) {
-        return create(storage, owner, accessKey, true, deviceName);
+        return create(type, storage, id, profiles, true, deviceName);
     }
 
     /** Whether this device can make changes at the moment. */
     public boolean canRecord() {
-        return !isJoining() && !hasLeft() && !isExcluded() && !isRemoved();
+        return isActive() && (isLibrary() || deviceProfile() != null);
+    }
+
+    /**
+     * The profile signing what this device stores. {@code null} if no profile takes part in
+     * the album yet, or anymore.
+     */
+    private ProfileId deviceProfile() {
+        return isLibrary() ? owner : participatingProfiles().stream().sorted().findFirst().orElse(null);
+    }
+
+    /** The profiles of this device which are members at the moment. */
+    Set<ProfileId> participatingProfiles() {
+        return participantProfiles(participantId).stream()
+                .filter(profile -> members.role(profile) != null && accessKey(profile) != null)
+                .collect(Collectors.toSet());
+    }
+
+    /** Whether a profile may delete, restore and purge a photo. */
+    boolean mayModify(PhotoEntryProto photo, ProfileId profile) {
+        var role = members.role(profile);
+        return isLibrary() || role == SharedFolderRole.MANAGER
+                || role == SharedFolderRole.EDITOR && profile.toProto().equals(photo.getAddedBy());
+    }
+
+    /**
+     * Whether the full files stored by a device ensure that a photo is not lost. In an
+     * album, only the devices of the user who has added it do.
+     */
+    boolean isCounted(PhotoEntryProto photo, ParticipantId device) {
+        if (isLibrary())
+            return true;
+        var addedBy = ProfileId.fromProto(photo.getAddedBy());
+        return members.role(addedBy) == null || participantProfiles(device).contains(addedBy);
     }
 
     // ------------------------------------------------------------------
@@ -149,7 +249,9 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
 
     /** Whether two devices store the full file of a photo. */
     public boolean isBackedUp(PhotoEntry photo) {
-        return holdings.holders(photo.fullHash(), false).size() >= PhotoHoldingStore.REQUIRED_COPIES;
+        var entry = photos.entry(photo.id());
+        return entry != null && holdings.holders(photo.fullHash(), false).stream()
+                .filter(device -> isCounted(entry, device)).count() >= PhotoHoldingStore.REQUIRED_COPIES;
     }
 
     @Override
@@ -180,6 +282,11 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
 
     /** What happens if a device, possibly this one, is removed. */
     public Remaining remainingWithout(ParticipantId removed) {
+        return remainingWithout(removed, null);
+    }
+
+    /** @param other the photos in this unit are not counted, can be {@code null} */
+    Remaining remainingWithout(ParticipantId removed, PhotoSyncUnit other) {
         int lost = 0;
         int single = 0;
         PhotoHash position = null;
@@ -190,7 +297,8 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
                     var used = PhotoHash.fromProto(entry.getPhoto().getFullHash());
                     var holders = holdings.holders(used, false);
                     // otherwise, the photo is counted for the other full file
-                    if (!used.equals(fullHash) && holders.contains(removed))
+                    if (!used.equals(fullHash) && holders.contains(removed)
+                            || other != null && !other.photos.entriesOf(used).isEmpty())
                         continue;
                     long others = holders.stream().filter(device -> !device.equals(removed)).count();
                     if (others == 0)
@@ -246,7 +354,7 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
      * @param backup whether to ignore photos which were deleted. Otherwise, they are
      *               restored
      */
-    void add(List<Addition> photos, boolean backup) {
+    void add(ProfileId profile, List<Addition> photos, boolean backup) {
         if (photos.isEmpty() || photos.size() > MAX_ADDED_PHOTOS)
             throw new IllegalArgumentException("Invalid number of photos " + photos.size());
         var operation = PhotoAddOperationProto.newBuilder().setBackup(backup);
@@ -260,33 +368,33 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
         var thumbnails = new BlobPartMap<Long>(storage, THUMBNAILS_CONFIG);
         for (int i = 0; i < photos.size(); i++)
             thumbnails.write(0L, i + 1, 0, photos.get(i).thumbnail);
-        record(PhotoOperationProto.newBuilder().setAdd(operation).build().toByteString(), owner, thumbnails, 0L);
+        record(PhotoOperationProto.newBuilder().setAdd(operation).build().toByteString(), profile, thumbnails, 0L);
         thumbnails.remove(0L);
     }
 
     /** Moves photos to the recycle bin. */
-    void delete(List<PhotoHash> originals, long now) {
-        record(PhotoOperationProto.newBuilder().setDelete(PhotoDeleteOperationProto.newBuilder()
+    void delete(ProfileId profile, List<PhotoHash> originals, long now) {
+        record(profile, PhotoOperationProto.newBuilder().setDelete(PhotoDeleteOperationProto.newBuilder()
                 .addAllOriginalHashes(toProto(originals)).setDeletedAt(now)));
     }
 
-    void restore(List<PhotoHash> originals) {
-        record(PhotoOperationProto.newBuilder().setRestore(PhotoRestoreOperationProto.newBuilder()
+    void restore(ProfileId profile, List<PhotoHash> originals) {
+        record(profile, PhotoOperationProto.newBuilder().setRestore(PhotoRestoreOperationProto.newBuilder()
                 .addAllOriginalHashes(toProto(originals))));
     }
 
     /** Removes photos from the recycle bin for good. Those which are not there are ignored. */
-    void purge(List<PhotoHash> originals) {
+    void purge(ProfileId profile, List<PhotoHash> originals) {
         checkCount(originals);
         var operation = PhotoPurgeOperationProto.newBuilder();
         for (var original : originals) {
             var entry = photos.entry(original);
-            if (entry != null && entry.hasDeletion())
+            if (entry != null && entry.hasDeletion() && mayModify(entry, profile))
                 operation.addPhotos(PhotoPurgeProto.newBuilder().setOriginalHash(original.toProto())
                         .setDeletedBy(entry.getDeletion().getOperation()));
         }
         if (operation.getPhotosCount() > 0)
-            record(PhotoOperationProto.newBuilder().setPurge(operation));
+            record(profile, PhotoOperationProto.newBuilder().setPurge(operation));
     }
 
     /** Records that this device stores full files. */
@@ -320,7 +428,21 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
     }
 
     private void record(PhotoOperationProto.Builder operation) {
-        record(operation.build().toByteString(), owner);
+        record(deviceProfile(), operation);
+    }
+
+    private void record(ProfileId profile, PhotoOperationProto.Builder operation) {
+        record(operation.build().toByteString(), profile);
+    }
+
+    @Override
+    protected void recordSetMember(ProfileId profile, SharedFolderMemberSetOperationProto operation) {
+        record(profile, PhotoOperationProto.newBuilder().setMemberSet(operation));
+    }
+
+    @Override
+    protected void recordRemoveMember(ProfileId profile, SharedFolderMemberRemoveOperationProto operation) {
+        record(profile, PhotoOperationProto.newBuilder().setMemberRemove(operation));
     }
 
     private static List<ByteString> toProto(List<PhotoHash> hashes) {
@@ -352,19 +474,34 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
     protected void applyOperation(TimestampP2P timestamp, ProfileId profile, ByteString data) {
         var author = timestamp.participantId();
         try {
+            // the signature only proves that the profile has made the change
+            if (!isLibrary() && (members.role(profile) == null || !participantProfiles(author).contains(profile)))
+                return;
             var operation = PhotoOperationProto.parseFrom(data);
             switch (operation.getOperationCase()) {
                 case ADD -> {
-                    if (operation.getAdd().getPhotosCount() <= MAX_ADDED_PHOTOS)
+                    if (operation.getAdd().getPhotosCount() <= MAX_ADDED_PHOTOS
+                            && (isLibrary() || members.canWrite(profile)))
                         photos.applyAdd(timestamp, profile, operation.getAdd());
                 }
-                case DELETE -> photos.applyDelete(timestamp, operation.getDelete());
-                case RESTORE -> photos.applyRestore(operation.getRestore().getOriginalHashesList());
-                case PURGE -> photos.applyPurge(timestamp, operation.getPurge().getPhotosList());
+                case DELETE -> photos.applyDelete(timestamp, profile, operation.getDelete());
+                case RESTORE -> photos.applyRestore(profile, operation.getRestore().getOriginalHashesList());
+                case PURGE -> photos.applyPurge(timestamp, profile, operation.getPurge().getPhotosList());
                 case HOLD -> photos.applyHold(author, operation.getHold().getFullHashesList(),
                         operation.getHold().getKeep());
                 case LOST -> photos.applyLost(author, operation.getLost().getFullHashesList());
-                case SETTINGS -> photos.applySettings(operation.getSettings());
+                case SETTINGS -> {
+                    if (isLibrary() || members.role(profile) == SharedFolderRole.MANAGER)
+                        photos.applySettings(operation.getSettings());
+                }
+                case MEMBERSET -> {
+                    if (!isLibrary())
+                        applySetMember(profile, operation.getMemberSet());
+                }
+                case MEMBERREMOVE -> {
+                    if (!isLibrary())
+                        applyRemoveMember(timestamp, profile, operation.getMemberRemove());
+                }
                 case DEVICE -> {
                     PhotoKeep.fromProto(operation.getDevice().getKeep());
                     holdings.setDevice(author, operation.getDevice());
@@ -390,6 +527,7 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
     @Override
     protected StateBlock createStateBlock() {
         var state = new StateBlock();
+        members.save(state.members);
         photos.save(state.photos);
         holdings.save(state.holdings);
         return state;
@@ -397,12 +535,14 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
 
     @Override
     protected void loadState(StateBlock state) {
+        members.load(state.members);
         photos.load(state.photos);
         holdings.load(state.holdings);
     }
 
     @Override
     protected void addChecks(List<StateCheck<?>> checks) {
+        members.addChecks(checks);
         photos.addChecks(checks);
         holdings.addChecks(checks, photos::isUsed);
     }
@@ -440,6 +580,7 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
         static final SlotBlockType<StateBlock> TYPE = new SlotBlockType<>(Area.DATA, false, StateBlock::new);
         static final StateType<StateBlock> STATE_TYPE = new StateType<>(TYPE);
 
+        final SharedFolderMemberStore.Slots members = new SharedFolderMemberStore.Slots(this);
         final PhotoStore.Slots photos = new PhotoStore.Slots(this);
         final PhotoHoldingStore.Slots holdings = new PhotoHoldingStore.Slots(this);
 

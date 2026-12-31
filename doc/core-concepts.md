@@ -9,11 +9,12 @@ A **device** is one process with its own device key pair and one `device.db` fil
 A **sync unit** is an independently replicated, identified collection of data
 shared by a set of profiles. Data is typically synchronized between devices using an operation log, but other forms of data synchronization are possible as well. Each unit defines it's own content and authorization rules.
 
-A device has the `PROFILE` SyncUnit of each of its profiles, and the units these profiles take part in. There are two types:
+A device has the `PROFILE` SyncUnit of each of its profiles, and the units these profiles take part in. There are these types:
 
 - `PROFILE`: the data of a single profile, see below.
 - `SHARED_FOLDER`: files shared by several profiles with different roles, see [Shared Folders](shared-folder-storage.md).
 - `PHOTO_LIBRARY`: the photos of a profile, see [Photos](photos.md). The large files are stored outside of the unit. Every profile has exactly one. Its id is derived like the one of the `PROFILE` SyncUnit, but the counter is 1.
+- `PHOTO_ALBUM`: photos shared by several profiles with different roles, see [Albums](photos.md#albums).
 
 ### Profile SyncUnits
 

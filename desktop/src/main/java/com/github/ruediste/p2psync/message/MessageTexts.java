@@ -60,14 +60,22 @@ final class MessageTexts {
 
     /** @param person the name of the recipient */
     static String describeSent(SharedFolderInvite invite, String person) {
-        return "Invitation to the folder " + invite.safeLabel() + ". " + person + " " + invite.role().description()
-                + ".";
+        return "Invitation to the " + noun(invite) + " " + invite.safeLabel() + ". " + person + " "
+                + invite.role().description(invite.type()) + ".";
     }
 
     /** @param person the name of the sender */
     static String describeReceived(SharedFolderInvite invite, String person) {
-        return person + " invites you to the folder " + invite.safeLabel() + ". You " + invite.role().description()
-                + ".";
+        return person + " invites you to the " + noun(invite) + " " + invite.safeLabel() + ". You "
+                + invite.role().description(invite.type()) + ".";
+    }
+
+    /** Such as "folder". */
+    static String noun(SharedFolderInvite invite) {
+        return switch (invite.type()) {
+            case FOLDER -> "folder";
+            case ALBUM -> "album";
+        };
     }
 
     /** A line with the description and the buttons of an attachment. */

@@ -16,6 +16,7 @@ import java.util.TreeSet;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.folder.SharedFolderInvite;
 import com.github.ruediste.p2psync.folder.SharedFolderRole;
+import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
@@ -36,7 +37,7 @@ public final class TestMessages {
         var profile = ProfileId.fromBytes(new byte[ProfileId.LENGTH]);
         return new InviteAttachment(
                 new SharedFolderInvite(ProfileSyncUnit.syncUnitId(profile), label, SharedFolderRole.EDITOR,
-                        Set.of(profile)));
+                        Set.of(profile), SharedUnitType.FOLDER));
     }
 
     public static Message send(Device device, ProfileId sender, ProfileId recipient, String text) {

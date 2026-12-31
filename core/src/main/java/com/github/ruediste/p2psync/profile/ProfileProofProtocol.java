@@ -126,6 +126,7 @@ public final class ProfileProofProtocol extends RequestProtocol<ProfileProofRequ
                         hosted.notHosted.put(profileId, System.nanoTime());
                 }
             }
+            forgetNotHosted(peer.id(), proven);
         }
         synchronized (hosted) {
             var result = new HashSet<>(profileIds);
@@ -179,6 +180,20 @@ public final class ProfileProofProtocol extends RequestProtocol<ProfileProofRequ
         HostedProfiles hosted = knownProfiles(connection);
         synchronized (hosted) {
             hosted.proven.remove(profileId);
+        }
+    }
+
+    /**
+     * There can be several connections to the same peer. If it has imported a profile, the
+     * others would not be used for it otherwise.
+     */
+    private void forgetNotHosted(PeerId peer, Set<ProfileId> profileIds) {
+        for (HostedProfiles hosted : hostedProfiles.values()) {
+            if (hosted.peer.equals(peer)) {
+                synchronized (hosted) {
+                    hosted.notHosted.keySet().removeAll(profileIds);
+                }
+            }
         }
     }
 

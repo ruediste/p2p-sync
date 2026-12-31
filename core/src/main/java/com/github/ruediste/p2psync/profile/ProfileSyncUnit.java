@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 
 import com.github.ruediste.p2psync.contact.ContactStore;
 import com.github.ruediste.p2psync.folder.SharedFolderListStore;
+import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
@@ -56,6 +57,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     public final MessageStore messages;
     /** The shared folders the owner takes part in. */
     public final SharedFolderListStore folders;
+    /** The albums the owner takes part in. */
+    public final SharedFolderListStore albums;
 
     private final DataStorage storage;
 
@@ -69,7 +72,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         this.accessKey = Objects.requireNonNull(accessKey, "accessKey");
         contacts = new ContactStore(storage, this);
         messages = new MessageStore(storage, this);
-        folders = new SharedFolderListStore(storage, this);
+        folders = new SharedFolderListStore(storage, this, SharedUnitType.FOLDER);
+        albums = new SharedFolderListStore(storage, this, SharedUnitType.ALBUM);
     }
 
     /**
@@ -141,6 +145,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         contacts.save(state.contacts);
         messages.save(state.messages);
         folders.save(state.folders);
+        albums.save(state.albums);
         return state;
     }
 
@@ -149,6 +154,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         contacts.load(state.contacts);
         messages.load(state.messages);
         folders.load(state.folders);
+        albums.load(state.albums);
     }
 
     @Override
@@ -156,6 +162,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         contacts.addChecks(checks);
         messages.addChecks(checks);
         folders.addChecks(checks);
+        albums.addChecks(checks);
     }
 
     @Override
@@ -238,7 +245,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     private void apply(TimestampP2P timestamp, ProfileSyncUnitOperationProto operation) {
         try {
             // an operation handled by no store is unknown and ignored
-            if (!contacts.apply(operation) && !folders.apply(operation))
+            if (!contacts.apply(operation) && !folders.apply(operation) && !albums.apply(operation))
                 messages.apply(timestamp, operation);
         } catch (IllegalArgumentException e) {
             // malformed (e.g. ids of the wrong length): ignore. Thrown before changing the
@@ -275,6 +282,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         final ContactStore.Slots contacts = new ContactStore.Slots(this);
         final MessageStore.Slots messages = new MessageStore.Slots(this);
         final SharedFolderListStore.Slots folders = new SharedFolderListStore.Slots(this);
+        final SharedFolderListStore.Slots albums = new SharedFolderListStore.Slots(this);
 
         @Override
         public BlockType<StateBlock> getBlockType() {

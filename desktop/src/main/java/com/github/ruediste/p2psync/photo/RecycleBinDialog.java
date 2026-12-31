@@ -17,7 +17,6 @@ import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoService.DeletedPhoto;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.ui.Background;
@@ -28,7 +27,7 @@ final class RecycleBinDialog extends JDialog {
     private static final long serialVersionUID = 1L;
 
     private final transient ProfileActions actions;
-    private final transient ProfileId profile;
+    private final transient PhotoCollection collection;
     private final PhotoList list = new PhotoList();
     private final JLabel state = Theme.muted("");
     private final JButton restore = Theme.secondaryButton("Restore");
@@ -36,16 +35,16 @@ final class RecycleBinDialog extends JDialog {
     private transient List<DeletedPhoto> photos = List.of();
     private final transient Consumer<Device> changedListener = ignored -> SwingUtilities.invokeLater(this::refresh);
 
-    RecycleBinDialog(ProfileActions actions, ProfileId profile) {
+    RecycleBinDialog(ProfileActions actions, PhotoCollection collection) {
         super(actions.frame(), "Recycle bin", true);
         this.actions = actions;
-        this.profile = profile;
+        this.collection = collection;
         setName("recycleBin");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         list.setName("recycleBinList");
         state.setName("recycleBinState");
         restore.setName("restorePhotos");
-        restore.addActionListener(event -> perform("restore", () -> actions.device.photos.restore(profile, selected())));
+        restore.addActionListener(event -> perform("restore", () -> actions.device.photos.restore(collection, selected())));
         remove.setName("purgePhotos");
         remove.addActionListener(event -> purge());
         list.addListSelectionListener(event -> update());
@@ -77,10 +76,10 @@ final class RecycleBinDialog extends JDialog {
     }
 
     private void refresh() {
-        Background.run(() -> actions.device.photos.bin(profile), result -> {
+        Background.run(() -> actions.device.photos.bin(collection), result -> {
             photos = result;
-            list.show(profile, result.stream().map(photo -> new PhotoStore.Position(photo.deletedAt(),
-                    photo.original())).toList(), photo -> actions.device.photos.thumbnail(profile, photo), Set.of());
+            list.show(collection, result.stream().map(photo -> new PhotoStore.Position(photo.deletedAt(),
+                    photo.original())).toList(), photo -> actions.device.photos.thumbnail(collection, photo), Set.of());
             update();
         }, error -> {
             // closed, or shown by the banner
@@ -116,7 +115,7 @@ final class RecycleBinDialog extends JDialog {
                 + " for good?</b><br><br>" + (selected.size() == 1 ? "It" : "They")
                 + " cannot be restored afterwards.</html>", "Delete now", JOptionPane.DEFAULT_OPTION,
                 JOptionPane.WARNING_MESSAGE, null, options, options[1]) == 0)
-            perform("delete", () -> actions.device.photos.purge(profile, selected));
+            perform("delete", () -> actions.device.photos.purge(collection, selected));
     }
 
     private void perform(String name, Runnable action) {

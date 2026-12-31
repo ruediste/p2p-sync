@@ -16,7 +16,6 @@ import javax.swing.JFileChooser;
 import javax.swing.JOptionPane;
 import javax.swing.Timer;
 
-import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoService.AddObserver;
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult;
 import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile;
@@ -86,7 +85,7 @@ final class PhotoImporter {
         }
     }
 
-    void importFiles(ProfileId profile) {
+    void importFiles(PhotoCollection photos) {
         var chooser = new JFileChooser();
         chooser.setDialogTitle("Import photos and videos");
         chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
@@ -104,7 +103,7 @@ final class PhotoImporter {
         Background.run(() -> {
             var files = find(selected);
             var missing = new TreeSet<String>();
-            var results = actions.device.photos.add(profile, files, true, new AddObserver() {
+            var results = actions.device.photos.add(photos, files, true, new AddObserver() {
                 @Override
                 public void progress(int added, boolean waiting) {
                     dialog.show(waiting ? added + " of " + files(files.size()) + ". Waiting for another device to store them …"
@@ -126,7 +125,7 @@ final class PhotoImporter {
             cancelConversion.stop();
             dialog.dispose();
             if (!dialog.isCancelled())
-                report(result);
+                report(result, photos.isLibrary() ? "library" : "album");
         }, error -> {
             cancelConversion.stop();
             dialog.dispose();
@@ -139,7 +138,7 @@ final class PhotoImporter {
         return count == 1 ? "1 file" : count + " files";
     }
 
-    private void report(Imported imported) {
+    private void report(Imported imported, String place) {
         var lines = new ArrayList<String>();
         int added = imported.count(AddResult.ADDED);
         int present = imported.count(AddResult.PRESENT);
@@ -149,7 +148,7 @@ final class PhotoImporter {
         int noSpace = imported.count(AddResult.NO_SPACE);
         lines.add("<b>" + files(added) + " imported.</b>");
         if (present > 0)
-            lines.add(files(present) + (present == 1 ? " was" : " were") + " already in the library.");
+            lines.add(files(present) + (present == 1 ? " was" : " were") + " already in the " + place + ".");
         if (missing > 0) {
             lines.add(files(missing) + " could not be imported, as something is not installed on this computer:");
             for (String library : imported.missingLibraries)

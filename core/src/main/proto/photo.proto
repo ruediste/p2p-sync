@@ -4,9 +4,10 @@ syntax = "proto3";
 package com.github.ruediste.p2psync.proto;
 
 import "common.proto";
+import "shared_folder.proto";
 import "unit.proto";
 
-// The operations of a PHOTO_LIBRARY sync unit. All hashes are SHA-256 (32 bytes). All times are
+// The operations of a PHOTO_LIBRARY or PHOTO_ALBUM sync unit. All hashes are SHA-256 (32 bytes). All times are
 // in milliseconds since 1970-01-01
 message PhotoOperationProto {
   oneof operation {
@@ -20,6 +21,9 @@ message PhotoOperationProto {
     PhotoLostOperationProto     lost     = 7;
     PhotoSettingsProto          settings = 8;
     PhotoDeviceProto            device   = 9;
+    // only for albums
+    SharedFolderMemberSetOperationProto    memberSet    = 10;
+    SharedFolderMemberRemoveOperationProto memberRemove = 11;
   }
 }
 

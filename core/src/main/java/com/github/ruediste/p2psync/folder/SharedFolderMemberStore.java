@@ -15,18 +15,18 @@ import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.sync.StateCheck;
 
 /**
- * The members in the current state of a {@link SharedFolderSyncUnit} with their
- * roles. In the initial state, the creator of the folder is the only one.
+ * The members in the current state of a {@link SharedSyncUnit} with their
+ * roles. In the initial state, the creator of the unit is the only one.
  */
 public final class SharedFolderMemberStore {
     private static final BTreeConfig<ProfileId, SharedFolderMemberProto> CONFIG = BTreeConfig.create(Area.META,
             ProfileId.KEY_TYPE, SharedFolderMemberProto.parser());
 
     /** The slots of a block referencing the members. */
-    static final class Slots {
+    public static final class Slots {
         private final RefSlot members;
 
-        Slots(SlotBlock<?> block) {
+        public Slots(SlotBlock<?> block) {
             members = block.refSlot(CONFIG);
         }
     }
@@ -37,22 +37,22 @@ public final class SharedFolderMemberStore {
         members = new BTree<>(storage, CONFIG, 0);
     }
 
-    void load(Slots slots) {
+    public void load(Slots slots) {
         members.rootOffset = slots.members.blockOffset;
     }
 
-    void save(Slots slots) {
+    public void save(Slots slots) {
         slots.members.blockOffset = members.rootOffset;
     }
 
-    /** See {@link SharedFolderSyncUnit#addChecks}. */
-    void addChecks(List<StateCheck<?>> checks) {
+    /** See {@link SharedSyncUnit#addChecks}. */
+    public void addChecks(List<StateCheck<?>> checks) {
         checks.add(new StateCheck<>(members, profile -> SharedFolderRole.fromProto(members.get(profile)
                 .getRole()) != null));
     }
 
     /** Creates the initial state. */
-    void initialize(ProfileId creator) {
+    public void initialize(ProfileId creator) {
         setRole(creator, SharedFolderRole.MANAGER);
     }
 
@@ -84,7 +84,7 @@ public final class SharedFolderMemberStore {
 
     /**
      * Whether a profile may remove a member. Everybody can leave. There also has to be
-     * a device of another member, see {@link SharedFolderSyncUnit#canRemoveMember}.
+     * a device of another member, see {@link SharedSyncUnit#canRemoveMember}.
      */
     boolean canRemove(ProfileId profile, ProfileId member) {
         return (role(profile) == SharedFolderRole.MANAGER || profile.equals(member)) && role(member) != null
@@ -95,7 +95,7 @@ public final class SharedFolderMemberStore {
         members.remove(profile);
     }
 
-    boolean canWrite(ProfileId profile) {
+    public boolean canWrite(ProfileId profile) {
         var role = role(profile);
         return role != null && role.canWrite();
     }

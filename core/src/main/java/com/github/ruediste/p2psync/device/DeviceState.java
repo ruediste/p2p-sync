@@ -7,8 +7,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.github.ruediste.p2psync.folder.SharedFolderListStore;
 import com.github.ruediste.p2psync.folder.SharedFolderProfiles;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
 import com.github.ruediste.p2psync.identity.DeviceId;
@@ -74,28 +76,32 @@ public class DeviceState {
     private List<LocalProfile> localProfiles;
 
     /** Passed to the folders. */
-    final SharedFolderProfiles folderProfiles = new SharedFolderProfiles() {
-        @Override
-        public PrivKey accessKey(ProfileId profile) {
-            return DeviceState.this.accessKey(profile);
-        }
+    final SharedFolderProfiles folderProfiles = profiles(unit -> unit.folders);
+    final SharedFolderProfiles albumProfiles = profiles(unit -> unit.albums);
 
-        @Override
-        public Set<ProfileId> localProfiles(FullGuid folderId) {
-            return DeviceState.this.localProfiles().stream().map(LocalProfile::id)
-                    .filter(profile -> syncUnits.get(ProfileSyncUnit.syncUnitId(
-                            profile)) instanceof ProfileSyncUnit unit
-                            && unit.folders.get(folderId) != null)
-                    .collect(Collectors.toSet());
-        }
+    private SharedFolderProfiles profiles(Function<ProfileSyncUnit, SharedFolderListStore> list) {
+        return new SharedFolderProfiles() {
+            @Override
+            public PrivKey accessKey(ProfileId profile) {
+                return DeviceState.this.accessKey(profile);
+            }
 
-        @Override
-        public Set<ProfileId> invitingMembers(FullGuid folderId) {
-            return localProfiles(folderId).stream()
-                    .map(profile -> (ProfileSyncUnit) syncUnits.get(ProfileSyncUnit.syncUnitId(profile)))
-                    .flatMap(unit -> unit.folders.get(folderId).members().stream()).collect(Collectors.toSet());
-        }
-    };
+            @Override
+            public Set<ProfileId> localProfiles(FullGuid id) {
+                return DeviceState.this.localProfiles().stream().map(LocalProfile::id)
+                        .filter(profile -> syncUnits.get(ProfileSyncUnit.syncUnitId(
+                                profile)) instanceof ProfileSyncUnit unit && list.apply(unit).get(id) != null)
+                        .collect(Collectors.toSet());
+            }
+
+            @Override
+            public Set<ProfileId> invitingMembers(FullGuid id) {
+                return localProfiles(id).stream()
+                        .map(profile -> (ProfileSyncUnit) syncUnits.get(ProfileSyncUnit.syncUnitId(profile)))
+                        .flatMap(unit -> list.apply(unit).get(id).members().stream()).collect(Collectors.toSet());
+            }
+        };
+    }
 
     public RootRefHandle<?> deviceProfileConfigurationsRef;
     public RootRefHandle<NodeBlock> syncUnitMapRef;
@@ -184,6 +190,8 @@ public class DeviceState {
                     syncUnits.put(entry.key, PhotoSyncUnit.load(storage, owner,
                             requireAccessKey(owner, entry.value.type), entry.value.rootBlockOffset()));
                 }
+                case PHOTO_ALBUM -> syncUnits.put(entry.key,
+                        PhotoSyncUnit.loadAlbum(storage, entry.key, albumProfiles, entry.value.rootBlockOffset()));
                 case SHARED_FOLDER -> syncUnits.put(entry.key,
                         SharedFolderSyncUnit.load(storage, entry.key, folderProfiles, entry.value.rootBlockOffset()));
             }
@@ -282,7 +290,7 @@ public class DeviceState {
                     switch (value.type) {
                         case PROFILE:
                             return List.of(new BlockRef(value.rootBlockOffset, ProfileSyncUnit.rootBlockType()));
-                        case PHOTO_LIBRARY:
+                        case PHOTO_LIBRARY, PHOTO_ALBUM:
                             return List.of(new BlockRef(value.rootBlockOffset, PhotoSyncUnit.rootBlockType()));
                         case SHARED_FOLDER:
                             return List.of(

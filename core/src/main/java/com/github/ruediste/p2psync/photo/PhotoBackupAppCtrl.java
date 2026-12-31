@@ -417,7 +417,7 @@ public final class PhotoBackupAppCtrl {
 
         /** Returns whether all files have been examined. */
         private boolean importFiles(List<GalleryFile> files) throws InterruptedException {
-            try (var batch = imports.start(profile, true, contents.windowLimit.isUnlimited())) {
+            try (var batch = imports.start(PhotoCollection.library(profile), true, contents.windowLimit.isUnlimited())) {
                 long groupStart = System.nanoTime();
                 long lastUpdate = groupStart - UPDATE_NANOS;
                 var hashes = new HashSet<PhotoHash>();

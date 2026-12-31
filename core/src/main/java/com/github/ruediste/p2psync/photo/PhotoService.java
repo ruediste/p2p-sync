@@ -19,7 +19,11 @@ import com.github.ruediste.p2psync.photo.PhotoTransferService.TransferObserver;
 import com.github.ruediste.p2psync.proto.Photo.PhotoBinEntryProto;
 import com.github.ruediste.p2psync.sync.DataPart;
 
-/** The photo libraries of the profiles of this device, see {@code doc/photos.md}. */
+/**
+ * The photo libraries of the profiles of this device, and the photos of the
+ * {@link PhotoAlbumService albums}, see {@code doc/photos.md}. The methods with a profile
+ * concern its library.
+ */
 public final class PhotoService {
     private static final long WAIT_MILLIS = 500;
     private static final long RETENTION_MILLIS = Duration.ofDays(30).toMillis();
@@ -48,7 +52,7 @@ public final class PhotoService {
 
     private final Device device;
     private final PhotoContentService contents;
-    private final PhotoImportService imports;
+    final PhotoImportService imports;
     private volatile PhotoKeep defaultKeep = PhotoKeep.ALL;
 
     public PhotoService(Device device, PhotoContentService contents) {
@@ -215,38 +219,84 @@ public final class PhotoService {
     // Reading
     // ------------------------------------------------------------------
 
-    /** Reads from the library of a profile, also while it is excluded. */
-    private <T> T read(ProfileId profile, T missing, Function<PhotoSyncUnit, T> reader) {
+    /**
+     * The device lock has to be held. {@code null} if it is not available on this device. It
+     * can be excluded.
+     */
+    private PhotoSyncUnit findUnit(PhotoCollection collection) {
+        if (collection.isLibrary())
+            return device.findLibrary(collection.profile());
+        var unit = device.findAlbum(collection.album());
+        return unit != null && unit.canRead(collection.profile())
+                && device.albumLocalProfiles(unit.id).contains(collection.profile()) ? unit : null;
+    }
+
+    /**
+     * For making changes. The device lock has to be held.
+     *
+     * @param write whether photos have to be added
+     * @throws IllegalStateException if this is not possible
+     */
+    PhotoSyncUnit requireUnit(PhotoCollection collection, boolean write) {
+        var unit = findUnit(collection);
+        if (unit == null || !unit.canRecord())
+            throw new IllegalStateException(collection.isLibrary() ? "The photo library is not available"
+                    : "The album is not available");
+        if (!collection.isLibrary() && !(write ? unit.canWrite(collection.profile())
+                : unit.isParticipating(collection.profile())))
+            throw new IllegalStateException("You can only view this album");
+        return unit;
+    }
+
+    /** Reads from a library or an album, also while it is excluded. */
+    private <T> T read(PhotoCollection collection, T missing, Function<PhotoSyncUnit, T> reader) {
         return device.read(() -> {
-            var unit = device.findLibrary(profile);
+            var unit = findUnit(collection);
             return unit == null ? missing : reader.apply(unit);
         });
     }
 
     /** All photos which are not in the recycle bin, the latest first. */
+    public List<PhotoStore.Position> timeline(PhotoCollection photos) {
+        return read(photos, List.of(), unit -> unit.photos.timeline(null, Integer.MAX_VALUE));
+    }
+
     public List<PhotoStore.Position> timeline(ProfileId profile) {
-        return read(profile, List.of(), unit -> unit.photos.timeline(null, Integer.MAX_VALUE));
+        return timeline(PhotoCollection.library(profile));
     }
 
     /** {@code null} if the photo has been purged. */
+    public PhotoEntry get(PhotoCollection photos, PhotoHash original) {
+        return read(photos, null, unit -> unit.photos.get(original));
+    }
+
     public PhotoEntry get(ProfileId profile, PhotoHash original) {
-        return read(profile, null, unit -> unit.photos.get(original));
+        return get(PhotoCollection.library(profile), original);
     }
 
     /** A JPEG file, {@code null} if the photo has been purged. */
+    public byte[] thumbnail(PhotoCollection photos, PhotoHash original) {
+        return read(photos, null, unit -> unit.photos.get(original) == null ? null : unit.photos.thumbnail(original));
+    }
+
     public byte[] thumbnail(ProfileId profile, PhotoHash original) {
-        return read(profile, null, unit -> unit.photos.get(original) == null ? null : unit.photos.thumbnail(original));
+        return thumbnail(PhotoCollection.library(profile), original);
     }
 
     /**
      * The display preview of a photo as JPEG file. Requests it from another device if
      * necessary, so this can take long. {@code null} if no reachable device can supply it.
      */
-    public byte[] displayPreview(ProfileId profile, PhotoEntry photo) {
+    public byte[] displayPreview(PhotoCollection photos, PhotoEntry photo) {
         var network = device.network();
-        return network == null || network.photos == null
+        var unit = device.read(() -> findUnit(photos));
+        return unit == null || network == null || network.photos == null
                 ? contents.displayPreview(photo.format(), photo.fullHash(), null)
-                : network.photos.displayPreview(profile, photo);
+                : network.photos.displayPreview(unit, photo);
+    }
+
+    public byte[] displayPreview(ProfileId profile, PhotoEntry photo) {
+        return displayPreview(PhotoCollection.library(profile), photo);
     }
 
     /**
@@ -255,13 +305,13 @@ public final class PhotoService {
      *
      * @throws IOException if there is not enough space for it
      */
-    public PhotoFullFile fullFile(ProfileId profile, PhotoEntry photo, TransferObserver observer)
+    public PhotoFullFile fullFile(PhotoCollection photos, PhotoEntry photo, TransferObserver observer)
             throws IOException {
         var local = contents.fullFile(photo.fullHash());
         if (local != null)
             return new PhotoFullFile(local, () -> {
             });
-        var unit = device.read(() -> device.findLibrary(profile));
+        var unit = device.read(() -> findUnit(photos));
         var network = device.network();
         if (unit == null || network == null || network.photos == null)
             return null;
@@ -277,12 +327,17 @@ public final class PhotoService {
      *         available
      * @throws UnreadablePhotoException if this device cannot decode it
      */
-    public byte[] fullImage(ProfileId profile, PhotoEntry photo, TransferObserver observer)
+    public byte[] fullImage(PhotoCollection photos, PhotoEntry photo, TransferObserver observer)
             throws IOException, UnreadablePhotoException {
-        try (var file = fullFile(profile, photo, observer)) {
+        try (var file = fullFile(photos, photo, observer)) {
             return file == null ? null
                     : contents.source().createPreview(photo.format(), file.data, PhotoSource.ALL_PIXELS);
         }
+    }
+
+    public byte[] fullImage(ProfileId profile, PhotoEntry photo, TransferObserver observer)
+            throws IOException, UnreadablePhotoException {
+        return fullImage(PhotoCollection.library(profile), photo, observer);
     }
 
     /** Whether the full file is on this device. */
@@ -296,9 +351,9 @@ public final class PhotoService {
      * @return whether it was available and not damaged. Otherwise, what has been written has
      *         to be discarded
      */
-    public boolean export(ProfileId profile, PhotoEntry photo, OutputStream target, TransferObserver observer)
+    public boolean export(PhotoCollection photos, PhotoEntry photo, OutputStream target, TransferObserver observer)
             throws IOException {
-        try (var file = fullFile(profile, photo, observer)) {
+        try (var file = fullFile(photos, photo, observer)) {
             if (file == null)
                 return false;
             // the content could be damaged, or removed from the cache meanwhile
@@ -313,14 +368,22 @@ public final class PhotoService {
         }
     }
 
+    public boolean export(ProfileId profile, PhotoEntry photo, OutputStream target, TransferObserver observer) throws IOException {
+        return export(PhotoCollection.library(profile), photo, target, observer);
+    }
+
     /** The photos of {@link LibraryInfo#onlyHere}. */
     public List<PhotoHash> onlyHere(ProfileId profile) {
-        return read(profile, List.of(), PhotoSyncUnit::onlyCopies);
+        return read(PhotoCollection.library(profile), List.of(), PhotoSyncUnit::onlyCopies);
     }
 
     /** Whether two devices store the photo. */
+    public boolean isBackedUp(PhotoCollection photos, PhotoEntry photo) {
+        return read(photos, false, unit -> unit.isBackedUp(photo));
+    }
+
     public boolean isBackedUp(ProfileId profile, PhotoEntry photo) {
-        return read(profile, false, unit -> unit.isBackedUp(photo));
+        return isBackedUp(PhotoCollection.library(profile), photo);
     }
 
     // ------------------------------------------------------------------
@@ -386,13 +449,17 @@ public final class PhotoService {
     };
 
     /**
-     * Copies files into the library. Blocks until this has been completed. Photos in the
+     * Copies files into the library or the album. Blocks until this has been completed. Photos in the
      * recycle bin are restored.
      *
      * @return the results in the order of the files
      */
+    public List<AddResult> add(PhotoCollection photos, List<? extends PhotoFile> files) {
+        return add(photos, files, false, NO_OBSERVER);
+    }
+
     public List<AddResult> add(ProfileId profile, List<? extends PhotoFile> files) {
-        return add(profile, files, false, NO_OBSERVER);
+        return add(PhotoCollection.library(profile), files);
     }
 
     /**
@@ -402,10 +469,10 @@ public final class PhotoService {
      *                photos, so only a small part of them is on it at the same time
      * @return the results of the files before adding them was cancelled
      */
-    public List<AddResult> add(ProfileId profile, List<? extends PhotoFile> files, boolean limited,
+    public List<AddResult> add(PhotoCollection photos, List<? extends PhotoFile> files, boolean limited,
             AddObserver observer) {
         var results = new ArrayList<AddResult>();
-        try (var batch = imports.start(profile, false, true)) {
+        try (var batch = imports.start(photos, false, true)) {
             for (var file : files) {
                 while (limited && !observer.isCancelled() && !batch.fits(file.size())) {
                     batch.flush();
@@ -426,28 +493,45 @@ public final class PhotoService {
         return results;
     }
 
+    public List<AddResult> add(ProfileId profile, List<? extends PhotoFile> files, boolean limited,
+            AddObserver observer) {
+        return add(PhotoCollection.library(profile), files, limited, observer);
+    }
+
     // ------------------------------------------------------------------
     // Deleting
     // ------------------------------------------------------------------
 
     /** Moves photos to the recycle bin. */
+    public void delete(PhotoCollection photos, List<PhotoHash> originals) {
+        inParts(originals, part -> requireUnit(photos, false).delete(photos.profile(), part, contents.now()));
+    }
+
     public void delete(ProfileId profile, List<PhotoHash> originals) {
-        inParts(originals, part -> requireLibrary(profile).delete(part, contents.now()));
+        delete(PhotoCollection.library(profile), originals);
+    }
+
+    public void restore(PhotoCollection photos, List<PhotoHash> originals) {
+        inParts(originals, part -> requireUnit(photos, false).restore(photos.profile(), part));
     }
 
     public void restore(ProfileId profile, List<PhotoHash> originals) {
-        inParts(originals, part -> requireLibrary(profile).restore(part));
+        restore(PhotoCollection.library(profile), originals);
     }
 
     /**
      * Removes photos from the recycle bin for good. The files are removed once all devices
      * know it.
      */
-    public void purge(ProfileId profile, List<PhotoHash> originals) {
-        inParts(originals, part -> requireLibrary(profile).purge(part));
-        var unit = device.read(() -> device.findLibrary(profile));
+    public void purge(PhotoCollection photos, List<PhotoHash> originals) {
+        inParts(originals, part -> requireUnit(photos, false).purge(photos.profile(), part));
+        var unit = device.read(() -> findUnit(photos));
         if (unit != null)
             contents.compare(unit);
+    }
+
+    public void purge(ProfileId profile, List<PhotoHash> originals) {
+        purge(PhotoCollection.library(profile), originals);
     }
 
     /**
@@ -458,14 +542,33 @@ public final class PhotoService {
     public record DeletedPhoto(PhotoHash original, long deletedAt, long purgeAt) {
     }
 
-    /** The recycle bin, the last ones deleted first. */
-    public List<DeletedPhoto> bin(ProfileId profile) {
+    /** Whether the profile can add photos. */
+    public boolean canAdd(PhotoCollection photos) {
+        return read(photos, false, unit -> unit.canRecord() && (unit.isLibrary() || unit.canWrite(photos.profile())));
+    }
+
+    /** Whether the profile may delete and restore a photo. Otherwise, somebody else has added it. */
+    public boolean mayModify(PhotoCollection photos, PhotoHash original) {
+        return read(photos, false, unit -> {
+            var entry = unit.photos.entry(original);
+            return unit.canRecord() && entry != null && unit.mayModify(entry, photos.profile());
+        });
+    }
+
+    /** The recycle bin, the last ones deleted first. Only contains what the profile may restore. */
+    public List<DeletedPhoto> bin(PhotoCollection photos) {
         long now = contents.now();
-        return read(profile, List.of(), unit -> unit.photos.bin(null, Integer.MAX_VALUE).stream().map(position -> {
+        return read(photos, List.of(), unit -> unit.photos.bin(null, Integer.MAX_VALUE).stream()
+                .filter(position -> unit.mayModify(unit.photos.entry(position.original()), photos.profile()))
+                .map(position -> {
             Long seenAt = seenAt(unit, position.original());
             return new DeletedPhoto(position.original(), position.time(),
                     (seenAt == null ? now : seenAt) + RETENTION_MILLIS);
         }).toList());
+    }
+
+    public List<DeletedPhoto> bin(ProfileId profile) {
+        return bin(PhotoCollection.library(profile));
     }
 
     /** {@code null} if this device has not noticed it before. */
@@ -481,13 +584,7 @@ public final class PhotoService {
      * device with a wrong clock cannot cause photos to be removed too early.
      */
     void maintainBin() {
-        for (var profile : device.read(() -> device.localProfiles().stream().map(LocalProfile::id).toList())) {
-            var unit = device.read(() -> {
-                var library = device.findLibrary(profile);
-                return library != null && library.canRecord() ? library : null;
-            });
-            if (unit == null)
-                continue;
+        for (var unit : device.read(() -> device.allPhotoUnits().filter(PhotoSyncUnit::canRecord).toList())) {
             var originals = device.read(() -> unit.photos.bin(null, Integer.MAX_VALUE).stream()
                     .map(PhotoStore.Position::original).toList());
             var present = Set.copyOf(originals);
@@ -511,8 +608,16 @@ public final class PhotoService {
                 Long seenAt = entry == null || !entry.hasDeletion() ? null : seenAt(unit, original);
                 return seenAt != null && seenAt <= limit;
             }).toList());
-            if (!expired.isEmpty())
-                purge(profile, expired);
+            // in an album, the devices of the others remove the remaining ones
+            for (var profile : device.read(unit::participatingProfiles)) {
+                var permitted = device.read(() -> expired.stream().filter(original -> {
+                    var entry = unit.photos.entry(original);
+                    return entry != null && entry.hasDeletion() && unit.mayModify(entry, profile);
+                }).toList());
+                if (!permitted.isEmpty())
+                    purge(unit.isLibrary() ? PhotoCollection.library(profile)
+                            : PhotoCollection.album(profile, unit.id), permitted);
+            }
         }
     }
 

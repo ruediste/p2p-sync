@@ -3,7 +3,6 @@ package com.github.ruediste.p2psync.folder;
 import java.util.List;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Common.GuidProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.FileCreateOperationProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.FileDeleteOperationProto;
@@ -11,8 +10,6 @@ import com.github.ruediste.p2psync.proto.SharedFolder.FileModifyOperationProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.FileMoveOperationProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.FileRangeProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.FileWriteOperationProto;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberRemoveOperationProto;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberSetOperationProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderOperationProto;
 import com.github.ruediste.p2psync.storage.FileTree;
 import com.github.ruediste.p2psync.sync.DataPart;
@@ -93,17 +90,6 @@ final class SharedFolderOperations {
         var result = move(id, parent, name, timeNanos).toBuilder();
         result.getMoveBuilder().setReplacedId(replaced.toProto());
         return result.build();
-    }
-
-    static SharedFolderOperationProto setMember(ProfileId profile, SharedFolderRole role) {
-        return SharedFolderOperationProto.newBuilder().setMemberSet(SharedFolderMemberSetOperationProto.newBuilder()
-                .setProfileId(profile.toProto()).setRole(role.toProto())).build();
-    }
-
-    static SharedFolderOperationProto removeMember(ProfileId profile) {
-        return SharedFolderOperationProto.newBuilder()
-                .setMemberRemove(SharedFolderMemberRemoveOperationProto.newBuilder().setProfileId(profile.toProto()))
-                .build();
     }
 
     static SharedFolderOperationProto delete(FullGuid id, long timeNanos) {

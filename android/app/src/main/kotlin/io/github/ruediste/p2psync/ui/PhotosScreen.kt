@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -56,24 +58,44 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavController
 import com.github.ruediste.p2psync.device.DeviceBlockedException
+import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.photo.PhotoCollection
 import com.github.ruediste.p2psync.photo.PhotoEntry
 import com.github.ruediste.p2psync.photo.PhotoHash
 import com.github.ruediste.p2psync.photo.PhotoOriginalsService.Removal
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult
 import com.github.ruediste.p2psync.photo.PhotoService.LibraryInfo
+import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile
 import com.github.ruediste.p2psync.photo.PhotoService.State
 import com.github.ruediste.p2psync.photo.PhotoStore
+import com.github.ruediste.p2psync.profile.PersonNames
+import com.github.ruediste.p2psync.profile.PersonNames.PersonName
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.platform.Gallery
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
 val CELL_SIZE = 110.dp
 private const val THUMBNAIL_CACHE_BYTES = 32 * 1024 * 1024
 
-private class PhotoList(val profile: ProfileId, val info: LibraryInfo, val photos: List<PhotoStore.Position>)
+private class PhotoList(val profile: ProfileId, val info: LibraryInfo, val photos: List<PhotoStore.Position>) {
+    val library = PhotoCollection.library(profile)!!
+}
+
+/** The library of the current profile, or its albums. */
+@Composable
+fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
+    var albums by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.padding(padding).fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
+            FilterChip(!albums, { albums = false }, { Text(stringResource(R.string.all_photos)) })
+            FilterChip(albums, { albums = true }, { Text(stringResource(R.string.albums)) }, Modifier.testTag("albums"))
+        }
+        if (albums) AlbumList(navigation) else Library(navigation)
+    }
+}
 
 /** `null` while loading, and if there is no image. */
 @Composable
@@ -100,10 +122,10 @@ fun rememberCache() = remember {
 }
 
 @Composable
-fun thumbnail(cache: LruCache<Any, Bitmap>, profile: ProfileId, photo: PhotoHash): Bitmap? {
+fun thumbnail(cache: LruCache<Any, Bitmap>, collection: PhotoCollection, photo: PhotoHash): Bitmap? {
     val ui = LocalUi.current
     return cache[photo] ?: loadedImage(photo) {
-        ui.device.photos.thumbnail(profile, photo)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        ui.device.photos.thumbnail(collection, photo)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
             ?.also { cache.put(photo, it) }
     }
 }
@@ -124,7 +146,7 @@ fun Thumbnail(image: Bitmap?, description: String, modifier: Modifier) =
 /** The library of the current profile. Pressing a photo for some time starts selecting several of them. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
+private fun Library(navigation: NavController) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val cache = rememberCache()
@@ -143,19 +165,21 @@ fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
     val galleryRemoval = rememberGalleryRemoval()
     var selection by remember { mutableStateOf(setOf<PhotoHash>()) }
     var deleting by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
     BackHandler(selection.isNotEmpty()) { selection = emptySet() }
     val current = state ?: return
     // others could have been deleted on another device
     val selected = remember(current, selection) {
         if (selection.isEmpty()) selection else current.photos.map { it.original() }.filter { it in selection }.toSet()
     }
-    Column(Modifier.padding(padding).fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
         if (selected.isNotEmpty())
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(pluralStringResource(R.plurals.photos_selected, selected.size, selected.size))
                 FlowRowButtons {
+                    Button(onClick = { adding = true }) { Text(stringResource(R.string.add_to_album)) }
                     OutlinedButton(onClick = {
-                        saveToGallery(ui, current.profile, selected)
+                        saveToGallery(ui, current.library, selected)
                         selection = emptySet()
                     }) { Text(stringResource(R.string.save_to_gallery)) }
                     if (current.info.state() == State.AVAILABLE)
@@ -183,7 +207,7 @@ fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
                             Text(stringResource(R.string.photos_replaceable, onlyHere(ui, current)))
                             Button(onClick = {
                                 ui.run(R.string.action_failed) {
-                                    saveToGallery(ui, current.profile, ui.device.photos.onlyHere(current.profile))
+                                    saveToGallery(ui, current.library, ui.device.photos.onlyHere(current.profile))
                                 }
                             }) { Text(stringResource(R.string.save_to_gallery)) }
                             OutlinedButton(onClick = { replacing = true }) { Text(stringResource(R.string.replace_photos)) }
@@ -192,7 +216,7 @@ fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
                 }
             }
             items(current.photos, key = { it.original().toString() }) { photo ->
-                val image = thumbnail(cache, current.profile, photo.original())
+                val image = thumbnail(cache, current.library, photo.original())
                 val badge = backup?.overview?.let {
                     when (photo.original()) {
                         in it.notBackedUp -> "↑" to R.string.photo_not_backed_up
@@ -222,6 +246,11 @@ fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
     }
     if (deleting)
         DeleteEverywhereDialog(current.profile, selected, galleryRemoval, { deleting = false }) { selection = emptySet() }
+    if (adding)
+        AddToAlbumDialog(current.profile, selected.size, { adding = false }) { album, label ->
+            addToAlbum(ui, current.profile, album, label, selected.toList())
+            selection = emptySet()
+        }
     if (replacing)
         ConfirmDialog(stringResource(R.string.replace_photos_title),
             stringResource(R.string.replace_photos_text, onlyHere(ui, current)),
@@ -235,16 +264,17 @@ private fun onlyHere(ui: Ui, list: PhotoList) = list.info.onlyHere()
 
 /** A single photo. The thumbnail is shown until the preview is available. */
 @Composable
-fun PhotoScreen(original: PhotoHash, onBack: () -> Unit) {
+fun PhotoScreen(original: PhotoHash, album: FullGuid?, onBack: () -> Unit) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val profile = remember { ui.currentProfile() } ?: return
+    val collection = PhotoCollection(profile, album)
     var attempt by rememberSaveable { mutableIntStateOf(0) }
     val photo by produceState<PhotoEntry?>(null) {
-        value = withContext(Dispatchers.IO) { ui.device.photos.get(profile, original) }
+        value = withContext(Dispatchers.IO) { ui.device.photos.get(collection, original) }
     }
     val thumbnail = loadedImage(original) {
-        ui.device.photos.thumbnail(profile, original)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        ui.device.photos.thumbnail(collection, original)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
     }
     // false while loading
     val preview by produceState<Pair<Boolean, Bitmap?>>(false to null, photo, attempt) {
@@ -252,15 +282,30 @@ fun PhotoScreen(original: PhotoHash, onBack: () -> Unit) {
         value = false to null
         value = true to withContext(Dispatchers.IO) {
             try {
-                ui.device.photos.displayPreview(profile, entry)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                ui.device.photos.displayPreview(collection, entry)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
             } catch (e: DeviceBlockedException) {
                 null
             }
         }
     }
+    // who added it to the album, and whether the current profile may delete it
+    val added by produceState<Pair<PersonName, Boolean>?>(null, photo) {
+        val entry = photo
+        if (album != null && entry != null)
+            value = withContext(Dispatchers.IO) {
+                try {
+                    ui.read(profile) { PersonNames(it).get(entry.addedBy()) } to
+                            ui.device.photos.mayModify(collection, original)
+                } catch (e: DeviceBlockedException) {
+                    null
+                }
+            }
+    }
     var deleting by rememberSaveable { mutableStateOf(false) }
     DetailScreen(photo?.let { dateTime(context, it.takenAt()) }.orEmpty(), onBack) { padding ->
-        if (deleting)
+        if (deleting && album != null)
+            DeleteFromAlbumDialog(collection, setOf(original), { deleting = false }, onBack)
+        else if (deleting)
             // the original is removed by the page "Photos", as this one is closed
             DeleteEverywhereDialog(profile, setOf(original), null, { deleting = false }, onBack)
         Column(Modifier.padding(padding).fillMaxSize()) {
@@ -273,16 +318,29 @@ fun PhotoScreen(original: PhotoHash, onBack: () -> Unit) {
             }
             if (preview.first && preview.second == null)
                 Column(Modifier.padding(16.dp)) {
-                    Muted(stringResource(R.string.photo_not_available))
+                    val person = added?.first
+                    Muted(if (person == null || person.kind() == PersonNames.Kind.MYSELF)
+                        stringResource(R.string.photo_not_available)
+                    else stringResource(R.string.photo_of_other_not_available, person.name()))
                     TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.try_again)) }
                 }
+            added?.first?.let {
+                Muted(stringResource(R.string.added_by, ui.describe(it)), Modifier.padding(16.dp, 8.dp))
+            }
             if (photo != null)
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     FlowRowButtons {
-                        OutlinedButton(onClick = { saveToGallery(ui, profile, listOf(original)) }) {
+                        if (album != null)
+                            Button(onClick = { saveToLibrary(ui, profile, album, listOf(original)) }) {
+                                Text(stringResource(R.string.save_to_my_photos))
+                            }
+                        OutlinedButton(onClick = { saveToGallery(ui, collection, listOf(original)) }) {
                             Text(stringResource(R.string.save_to_gallery))
                         }
-                        OutlinedButton(onClick = { deleting = true }) { Text(stringResource(R.string.delete_photos_everywhere)) }
+                        if (album == null)
+                            OutlinedButton(onClick = { deleting = true }) { Text(stringResource(R.string.delete_photos_everywhere)) }
+                        else if (added?.second == true)
+                            OutlinedButton(onClick = { deleting = true }) { Text(stringResource(R.string.delete)) }
                     }
                 }
         }
@@ -291,9 +349,9 @@ fun PhotoScreen(original: PhotoHash, onBack: () -> Unit) {
 
 private const val MAX_GALLERY_ITEMS = 2000
 
-/** Selects photos of the gallery, and copies them to the library. */
+/** Selects photos of the gallery, and copies them to the library or an album. */
 @Composable
-fun AddPhotosScreen(onBack: () -> Unit) {
+fun AddPhotosScreen(album: FullGuid?, onBack: () -> Unit) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val cache = rememberCache()
@@ -308,7 +366,8 @@ fun AddPhotosScreen(onBack: () -> Unit) {
     DetailScreen(stringResource(R.string.add_photos), onBack, actions = {
         if (permitted)
             TextButton(enabled = selected.isNotEmpty(), onClick = {
-                addPhotos(ui, profile, photos.orEmpty().filter { it in selected })
+                addPhotos(ui, PhotoCollection(profile, album),
+                    photos.orEmpty().filter { it in selected }.map { ui.phone.gallery.file(it) })
                 onBack()
             }) { Text(stringResource(R.string.add_count, selected.size)) }
     }) { padding ->
@@ -344,10 +403,10 @@ fun openAppSettings(context: android.content.Context) = context.startActivity(
     android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
         android.net.Uri.fromParts("package", context.packageName, null)))
 
-private fun addPhotos(ui: Ui, profile: ProfileId, items: List<Gallery.Item>) {
+fun addPhotos(ui: Ui, collection: PhotoCollection, files: List<PhotoFile>) {
     ui.message(ui.text(R.string.adding_photos))
     ui.run(R.string.add_photos_failed) {
-        val results = ui.device.photos.add(profile, items.map { ui.phone.gallery.file(it) })
+        val results = ui.device.photos.add(collection, files)
         val lines = AddResult.entries.mapNotNull { result ->
             val count = results.count { it == result }
             val text = when (result) {

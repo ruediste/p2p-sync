@@ -234,7 +234,12 @@ fun EmptyState(text: String, modifier: Modifier = Modifier) =
 /** Asks before doing something which cannot be undone. */
 @Composable
 fun ConfirmDialog(title: String, text: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) =
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = { Text(text) },
+    ConfirmDialog(title, { Text(text) }, confirm, onDismiss, onConfirm)
+
+@Composable
+fun ConfirmDialog(title: String, content: @Composable () -> Unit, confirm: String, onDismiss: () -> Unit,
+    onConfirm: () -> Unit) =
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = content,
         confirmButton = {
             TextButton(onClick = { onDismiss(); onConfirm() },
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(confirm) }

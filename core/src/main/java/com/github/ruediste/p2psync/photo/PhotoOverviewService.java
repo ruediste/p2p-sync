@@ -156,11 +156,24 @@ public final class PhotoOverviewService {
 
     private static final Remaining NOTHING = new Remaining(0, 0);
 
-    /** What happens to the photos if a profile is removed from this device. */
+    private static Remaining plus(Remaining first, Remaining second) {
+        return new Remaining(first.lost() + second.lost(), first.single() + second.single());
+    }
+
+    /**
+     * What happens to the photos in the library and the albums if a profile is removed from
+     * this device.
+     */
     public Remaining withoutThisDevice(ProfileId profile) {
         return device.read(() -> {
-            var unit = device.findLibrary(profile);
-            return unit == null || unit.isJoining() ? NOTHING : unit.remainingWithout(unit.participantId);
+            var library = device.findLibrary(profile);
+            var result = library == null || library.isJoining() ? NOTHING
+                    : library.remainingWithout(library.participantId);
+            for (var unit : device.sharedUnitsOnlyOf(profile).toList()) {
+                if (unit instanceof PhotoSyncUnit album && !album.isJoining())
+                    result = plus(result, album.remainingWithout(album.participantId, library));
+            }
+            return result;
         });
     }
 
@@ -177,10 +190,17 @@ public final class PhotoOverviewService {
                 var unit = device.findLibrary(local.id());
                 if (profileUnit == null || unit == null || !profileUnit.id.equals(unitId))
                     continue;
-                for (var other : unit.participants()) {
-                    if (participant.equals(unit.holdings.profileParticipant(other.id())))
-                        return unit.remainingWithout(other.id());
+                var result = NOTHING;
+                for (var photos : device.allPhotoUnits().toList()) {
+                    if (photos != unit && !(photos.isActive() && !photos.isLibrary()
+                            && photos.isParticipating(local.id())))
+                        continue;
+                    for (var other : photos.participants()) {
+                        if (participant.equals(photos.holdings.profileParticipant(other.id())))
+                            result = plus(result, photos.remainingWithout(other.id(), photos == unit ? null : unit));
+                    }
                 }
+                return result;
             }
             return NOTHING;
         });

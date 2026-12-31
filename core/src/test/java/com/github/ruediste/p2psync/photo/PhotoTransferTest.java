@@ -178,7 +178,7 @@ class PhotoTransferTest {
 
         b.photos.setKeep(alice, PhotoKeep.NONE);
         a.modify(() -> a.photoContentStore().removeCached(hash(before), Kind.DISPLAY));
-        assertNotNull(b.network().photos.displayPreview(alice, b.photos.get(alice, hash(before))));
+        assertNotNull(b.network().photos.displayPreview(unit(b), b.photos.get(alice, hash(before))));
 
         // retrieved again for exporting it
         b.photos.setSettings(alice, settings -> settings.withOneOtherDevice(true));

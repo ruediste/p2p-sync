@@ -285,6 +285,7 @@ public class DataStorage implements Closeable {
     private HashMap<Integer, RootLongHandle> rootLongHandles = new HashMap<>();
 
     RandomAccessFile file;
+    private volatile Object requiredLock;
 
     SuperBlock superBlock;
     RootBlock rootBlock;
@@ -1083,7 +1084,21 @@ public class DataStorage implements Closeable {
         };
     }
 
+    /**
+     * Fails if a block is accessed without holding this lock. The position of the file is
+     * shared, so accessing it by several threads at the same time returns wrong data.
+     */
+    public void requireLock(Object lock) {
+        requiredLock = lock;
+    }
+
+    private void checkLock() {
+        if (requiredLock != null && !Thread.holdsLock(requiredLock))
+            throw new IllegalStateException("The storage is accessed without holding the lock");
+    }
+
     public byte[] readBlock(long blockOffset, Area area) {
+        checkLock();
         var existing = modifiedBlocks.get(blockOffset);
         if (existing != null && existing.data() != null)
             return existing.data().clone();
@@ -1213,6 +1228,7 @@ public class DataStorage implements Closeable {
 
     private <T extends BlockInstance<T>> ModifiedBlock serializeAndWrite(long blockOffset, T data, boolean direct,
             List<BlockRef> references) {
+        checkLock();
         changeCount++;
         byte[] bytes = serializeBlock(data);
         var existing = modifiedBlocks.put(blockOffset, new ModifiedBlock(direct ? null : bytes, references));

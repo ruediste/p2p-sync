@@ -143,6 +143,32 @@ class AppTest {
     }
 
     /**
+     * Another app shares a photo with "Add to album". Verifies that it is added to the chosen album,
+     * and not to the library.
+     */
+    @Test
+    fun sharedPhotoIsAddedToAlbum() {
+        compose.waitUntil(10_000) { device.photos.isAvailable(profile) }
+        val album = device.albums.create(profile, "Trip")
+        val image = java.io.ByteArrayOutputStream()
+        android.graphics.Bitmap.createBitmap(400, 300, android.graphics.Bitmap.Config.ARGB_8888)
+            .compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, image)
+        val folder = device.folders.create(profile, "Source")
+        val file = device.folders.addFile(profile, folder, SharedFolderStore.ROOT, "photo.jpg", false, 0,
+            ByteArrayInputStream(image.toByteArray()))
+        val uri: Uri = android.provider.DocumentsContract.buildDocumentUri(SharedFolderDocumentsProvider.AUTHORITY,
+            DocumentId(profile, folder, file).toString())
+        launch(Intent().setClassName(app, MainActivity.ALBUM_TARGET).setAction(Intent.ACTION_SEND)
+            .setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri))
+        compose.waitUntilAtLeastOneExists(hasTestTag("targetAlbum"), 10_000)
+        compose.onNodeWithTag("targetAlbum").press()
+        val photos = com.github.ruediste.p2psync.photo.PhotoCollection.album(profile, album)
+        compose.waitUntil(15_000) { device.photos.timeline(photos).size == 1 }
+        assertEquals("photo.jpg", device.photos.get(photos, device.photos.timeline(photos).single().original()).name())
+        assertEquals(0, device.photos.timeline(profile).size)
+    }
+
+    /**
      * Opens the form for adding a device from "My devices". Verifies that it is told that the data is
      * only on this phone, that the search is running while the form is open, and that it ends
      * afterwards.

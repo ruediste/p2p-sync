@@ -71,6 +71,8 @@ The code contains the unencrypted private key, like the file. Everybody who phot
 
 ## Folders in Other Apps
 
+Other apps can share files with this one. `MainActivity` attaches them to a message. The alias `.ui.AddToAlbum` in the manifest is offered for photos and videos in addition, and adds them to an [album](photos.md#albums).
+
 `SharedFolderDocumentsProvider` shows the downloaded folders in the file picker. Files are read and written directly, using the same `SharedFolderFileSystem` as FUSE on the desktop. The document IDs consist of the IDs of the profile, the folder and the file, so they survive renaming.
 
 By default, only selected folders are downloaded to a phone.

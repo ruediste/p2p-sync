@@ -131,7 +131,7 @@ abstract class PhotoReplicas {
                 device.photoContentStore().append(writer, full);
                 device.photoContentStore().completeIncoming(writer, hash(full), unit().id, 1);
                 device.photoSources().addImported(original);
-                unit().add(List.of(new Addition(converted(original, full), TestPhotos.jpeg(320, 200, 500, 1),
+                unit().add(alice, List.of(new Addition(converted(original, full), TestPhotos.jpeg(320, 200, 500, 1),
                         PhotoStorageProto.PHOTO_KEPT)), backup);
             });
         }

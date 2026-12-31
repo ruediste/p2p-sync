@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberSetOperationProto;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
@@ -187,8 +188,8 @@ class SharedFolderMembersTest {
         c.modify(() -> c.findFolder(folder)
                 .record(SharedFolderOperations.create(new FullGuid(c.findFolder(folder).participantId, 1),
                         SharedFolderStore.ROOT, "forged", true, false, 1, null, null), carol, null));
-        c.modify(() -> c.findFolder(folder).record(SharedFolderOperations.setMember(carol, SharedFolderRole.MANAGER),
-                carol, null));
+        c.modify(() -> c.findFolder(folder).recordSetMember(carol, SharedFolderMemberSetOperationProto
+                .newBuilder().setProfileId(carol.toProto()).setRole(SharedFolderRole.MANAGER.toProto()).build()));
         assertEquals(List.of("1", "2"), names(c));
         // otherwise, the changes above could get a later timestamp than the new role
         var clocks = c.read(() -> c.findFolder(folder).receivedClocks());

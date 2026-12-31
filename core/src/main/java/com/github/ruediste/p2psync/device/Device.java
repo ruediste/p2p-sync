@@ -5,6 +5,7 @@ import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -18,7 +19,10 @@ import com.github.ruediste.p2psync.adddevice.AddDeviceAppCtrl;
 import com.github.ruediste.p2psync.adddevice.NewDeviceAppCtrl;
 import com.github.ruediste.p2psync.device.DeviceState.LocalProfile;
 import com.github.ruediste.p2psync.folder.SharedFolderService;
+import com.github.ruediste.p2psync.folder.SharedUnitService;
+import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
+import com.github.ruediste.p2psync.folder.SharedSyncUnit;
 import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -28,6 +32,7 @@ import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageReceptionService;
 import com.github.ruediste.p2psync.message.MessageService;
 import com.github.ruediste.p2psync.message.PartialMessageService;
+import com.github.ruediste.p2psync.photo.PhotoAlbumService;
 import com.github.ruediste.p2psync.photo.PhotoContentService;
 import com.github.ruediste.p2psync.photo.PhotoContentStore;
 import com.github.ruediste.p2psync.photo.PhotoOriginalsService;
@@ -95,6 +100,8 @@ public class Device implements AutoCloseable {
     public final PhotoContentService photoContents = new PhotoContentService(this);
     /** The photo libraries of the profiles. */
     public final PhotoService photos = new PhotoService(this, photoContents);
+    /** The albums of the profiles. */
+    public final PhotoAlbumService albums = new PhotoAlbumService(this, photos);
     /** Which photos are backed up. */
     public final PhotoOverviewService photoOverview = new PhotoOverviewService(this);
     public final PhotoOriginalsService photoOriginals = new PhotoOriginalsService(this);
@@ -113,12 +120,13 @@ public class Device implements AutoCloseable {
     public final AddDeviceAppCtrl addDevice = new AddDeviceAppCtrl(this, Duration.ofMinutes(5));
     /** Adds this device to a profile of another one. */
     public final NewDeviceAppCtrl newDevice = new NewDeviceAppCtrl(this);
-    /** Triggered after this device has started to join or leave folders. */
+    /** Triggered after this device has started to join or leave folders or albums. */
     public final Event<Device> foldersChanged = new Event<>();
 
     {
         changed.addListener(ignored -> {
             folders.update();
+            albums.update();
             photos.update();
         });
     }
@@ -250,14 +258,13 @@ public class Device implements AutoCloseable {
 
     /**
      * Like {@link #removeProfile}, but has to be called within
-     * {@link #modify(Supplier)}. The folders no other profile takes part in are
+     * {@link #modify(Supplier)}. The folders and albums no other profile takes part in are
      * removed
      * too.
      */
     public void removeProfileData(ProfileId profileId) {
         int index = profileIndex(profileId);
-        allFolders().filter(unit -> folderLocalProfiles(unit.id).equals(Set.of(profileId))).map(unit -> unit.id)
-                .toList().forEach(this::removeUnitData);
+        sharedUnitsOnlyOf(profileId).map(unit -> unit.id).toList().forEach(this::removeUnitData);
         for (var id : List.of(ProfileSyncUnit.syncUnitId(profileId), PhotoSyncUnit.libraryId(profileId))) {
             if (deviceState.syncUnits.remove(id) != null)
                 deviceState.removedSyncUnits.add(id);
@@ -548,6 +555,18 @@ public class Device implements AutoCloseable {
         return deviceState.folderProfiles.localProfiles(id);
     }
 
+    /** The profiles of this device which have the album in their list. */
+    public Set<ProfileId> albumLocalProfiles(FullGuid id) {
+        return deviceState.albumProfiles.localProfiles(id);
+    }
+
+    /** The folders and albums on this device no other profile of it takes part in. */
+    public Stream<SharedSyncUnit<?>> sharedUnitsOnlyOf(ProfileId profile) {
+        var only = Set.of(profile);
+        return Stream.concat(allFolders().filter(unit -> folderLocalProfiles(unit.id).equals(only)),
+                allAlbums().filter(unit -> albumLocalProfiles(unit.id).equals(only)));
+    }
+
     /**
      * The sync units of the folders on this device, also those which are being joined
      * or which this device has left.
@@ -573,7 +592,7 @@ public class Device implements AutoCloseable {
      */
     public SharedFolderSyncUnit createFolder(ProfileId creator) {
         checkProfileExists(creator);
-        return addFolder(SharedFolderSyncUnit.newId(creator), false);
+        return addFolder(SharedSyncUnit.newId(creator), false);
     }
 
     /**
@@ -655,6 +674,52 @@ public class Device implements AutoCloseable {
     }
 
     /**
+     * The sync units of the albums on this device, also those which are being joined or
+     * which this device has left.
+     */
+    public Stream<PhotoSyncUnit> allAlbums() {
+        return allPhotoUnits().filter(unit -> !unit.isLibrary());
+    }
+
+    /** All libraries, followed by all albums. */
+    public Stream<PhotoSyncUnit> allPhotoUnits() {
+        return deviceState.syncUnits.values().stream().filter(PhotoSyncUnit.class::isInstance)
+                .map(PhotoSyncUnit.class::cast).sorted(Comparator.comparing(unit -> !unit.isLibrary()));
+    }
+
+    /** The operations on the shared folders or the albums. */
+    public SharedUnitService<?> sharedUnits(SharedUnitType type) {
+        return switch (type) {
+            case FOLDER -> folders;
+            case ALBUM -> albums;
+        };
+    }
+
+    /** Like {@link #findLibrary}, for an album. */
+    public PhotoSyncUnit findAlbum(FullGuid id) {
+        return findAnyUnit(id) instanceof PhotoSyncUnit unit && !unit.isLibrary() && isAvailable(unit) ? unit : null;
+    }
+
+    /** Like {@link #createFolder}, for an album. */
+    public PhotoSyncUnit createAlbum(ProfileId creator) {
+        checkProfileExists(creator);
+        return addAlbum(SharedSyncUnit.newId(creator), false);
+    }
+
+    /** Like {@link #joinFolder}, for an album. */
+    public void joinAlbum(FullGuid id) {
+        if (findAnyUnit(id) == null)
+            addAlbum(id, true);
+    }
+
+    private PhotoSyncUnit addAlbum(FullGuid id, boolean joining) {
+        var unit = PhotoSyncUnit.createAlbum(storage, id, deviceState.albumProfiles, joining, name);
+        deviceState.removedSyncUnits.remove(id);
+        deviceState.syncUnits.put(id, unit);
+        return unit;
+    }
+
+    /**
      * The full files and previews of the photos. Access them within
      * {@link #read(Supplier)} or {@link #modify(Supplier)} only.
      */
@@ -695,6 +760,8 @@ public class Device implements AutoCloseable {
                     throw new IllegalStateException("The device is not running");
                 checkNotBlocked();
                 key = deviceState.devicePrivateKey;
+                // from now on, the threads of the network use the device as well
+                storage.requireLock(this);
             }
             var starting = new DeviceNetwork(this, key, config);
             starting.start();

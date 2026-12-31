@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +43,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.github.ruediste.p2psync.device.DeviceBlockedException
+import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.photo.PhotoAlbumService.Containing
+import com.github.ruediste.p2psync.photo.PhotoCollection
 import com.github.ruediste.p2psync.photo.PhotoHash
 import com.github.ruediste.p2psync.photo.PhotoKeep
 import com.github.ruediste.p2psync.photo.PhotoOriginalsService.Original
@@ -53,6 +57,8 @@ import com.github.ruediste.p2psync.photo.PhotoSettings.Originals
 import com.github.ruediste.p2psync.photo.PhotoTransferService.TransferObserver
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.platform.Gallery
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -60,8 +66,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /** How many files are compared before the progress is updated. */
 private const val VERIFIED_FILES = 20
@@ -260,14 +264,14 @@ fun FreeUpSpaceScreen(onBack: () -> Unit) {
 // ----------------------------------------------------------------------
 
 /** Copies the full files to the gallery. Continues if the user leaves the screen. */
-fun saveToGallery(ui: Ui, profile: ProfileId, photos: Collection<PhotoHash>) {
+fun saveToGallery(ui: Ui, collection: PhotoCollection, photos: Collection<PhotoHash>) {
     ui.message(ui.text(R.string.saving_photos))
     ui.run(R.string.saving_failed) {
         var saved = 0
         for (photo in photos) {
-            val entry = ui.device.photos.get(profile, photo) ?: continue
+            val entry = ui.device.photos.get(collection, photo) ?: continue
             val complete = ui.phone.gallery.save(entry.fileName(), entry.format()) { target ->
-                ui.device.photos.export(profile, entry, target, object : TransferObserver {
+                ui.device.photos.export(collection, entry, target, object : TransferObserver {
                     override fun isStopped() = false
                     override fun received(bytes: Long) = Unit
                 })
@@ -292,14 +296,39 @@ fun saveToGallery(ui: Ui, profile: ProfileId, photos: Collection<PhotoHash>) {
 fun DeleteEverywhereDialog(profile: ProfileId, photos: Set<PhotoHash>, removal: GalleryRemoval?, onDismiss: () -> Unit,
     onDeleted: () -> Unit) {
     val ui = LocalUi.current
-    ConfirmDialog(pluralStringResource(R.plurals.delete_everywhere_title, photos.size, photos.size),
-        stringResource(R.string.delete_everywhere_text), stringResource(R.string.delete_photos_everywhere), onDismiss) {
+    var fromAlbums by rememberSaveable { mutableStateOf(false) }
+    // null while loading
+    val albums by produceState<List<Containing>?>(null, photos) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                ui.device.albums.containing(profile, photos.toList())
+            } catch (e: DeviceBlockedException) {
+                null
+            }
+        }
+    }
+    val containing = albums ?: return
+    val (deletable, others) = containing.partition { it.mayDelete() }
+    fun names(list: List<Containing>) = list.joinToString { it.album().label() }
+    ConfirmDialog(pluralStringResource(R.plurals.delete_everywhere_title, photos.size, photos.size), {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.delete_everywhere_text))
+            if (deletable.isNotEmpty())
+                SettingSwitch(stringResource(R.string.delete_from_albums, names(deletable)), fromAlbums) { fromAlbums = it }
+            if (others.isNotEmpty())
+                Text(stringResource(R.string.remains_in_albums, names(others)))
+        }
+    }, stringResource(R.string.delete_photos_everywhere), onDismiss) {
         var originals = emptyList<Original>()
         ui.run(R.string.action_failed, onSuccess = {
             removal?.start(profile, originals)
             onDeleted()
         }) {
             val before = readRemoval(ui, profile)?.deleted().orEmpty().map { it.file().id() }.toSet()
+            if (fromAlbums)
+                deletable.forEach {
+                    ui.device.photos.delete(PhotoCollection.album(profile, it.album().id()), it.photos())
+                }
             ui.device.photos.delete(profile, photos.toList())
             // those deleted on other devices are not mentioned here
             originals = readRemoval(ui, profile)?.deleted().orEmpty().filter { it.file().id() !in before }
@@ -307,19 +336,19 @@ fun DeleteEverywhereDialog(profile: ProfileId, photos: Set<PhotoHash>, removal: 
     }
 }
 
-/** The deleted photos of the library. */
+/** The deleted photos of the library, or of an album. */
 @Composable
-fun RecycleBinScreen(onBack: () -> Unit) {
+fun RecycleBinScreen(album: FullGuid?, onBack: () -> Unit) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val cache = rememberCache()
     var selected by remember { mutableStateOf(setOf<PhotoHash>()) }
     var purging by remember { mutableStateOf(false) }
-    val state by deviceValue<Pair<ProfileId, List<DeletedPhoto>>?>(initial = null) {
-        currentProfile()?.let { it to device.photos.bin(it) }
+    val state by deviceValue<Pair<PhotoCollection, List<DeletedPhoto>>?>(initial = null) {
+        currentProfile()?.let { PhotoCollection(it, album) }?.let { it to device.photos.bin(it) }
     }
     DetailScreen(stringResource(R.string.recycle_bin), onBack) { padding: PaddingValues ->
-        val (profile, photos) = state ?: return@DetailScreen
+        val (collection, photos) = state ?: return@DetailScreen
         if (photos.isEmpty()) {
             EmptyState(stringResource(R.string.recycle_bin_empty), Modifier.padding(padding))
             return@DetailScreen
@@ -330,7 +359,7 @@ fun RecycleBinScreen(onBack: () -> Unit) {
                 Muted(stringResource(R.string.recycle_bin_help))
                 FlowRowButtons {
                     Button(enabled = chosen.isNotEmpty(), modifier = Modifier.testTag("restorePhotos"), onClick = {
-                        ui.run(R.string.action_failed) { ui.device.photos.restore(profile, chosen) }
+                        ui.run(R.string.action_failed) { ui.device.photos.restore(collection, chosen) }
                         selected = emptySet()
                     }) { Text(stringResource(R.string.restore)) }
                     OutlinedButton(enabled = chosen.isNotEmpty(), onClick = { purging = true }) {
@@ -341,7 +370,7 @@ fun RecycleBinScreen(onBack: () -> Unit) {
             LazyVerticalGrid(GridCells.Adaptive(CELL_SIZE), Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(photos, key = { it.original().toString() }) { photo ->
-                    val image: Bitmap? = thumbnail(cache, profile, photo.original())
+                    val image: Bitmap? = thumbnail(cache, collection, photo.original())
                     val days = TimeUnit.MILLISECONDS.toDays(photo.purgeAt() - System.currentTimeMillis()).toInt()
                         .coerceAtLeast(0) + 1
                     val left = pluralStringResource(R.plurals.days_left, days, days)
@@ -359,7 +388,7 @@ fun RecycleBinScreen(onBack: () -> Unit) {
         if (purging)
             ConfirmDialog(pluralStringResource(R.plurals.purge_title, chosen.size, chosen.size),
                 stringResource(R.string.purge_text), stringResource(R.string.delete_now), { purging = false }) {
-                ui.run(R.string.action_failed) { ui.device.photos.purge(profile, chosen) }
+                ui.run(R.string.action_failed) { ui.device.photos.purge(collection, chosen) }
                 selected = emptySet()
             }
     }

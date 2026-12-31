@@ -401,9 +401,13 @@ public final class PhotoStore {
         } else {
             var current = PhotoHash.fromProto(entry.getPhoto().getFullHash());
             var changed = entry.toBuilder();
-            boolean replaced = !fullHash.equals(current) && holdings.holders(current, false).isEmpty();
+            // somebody else has deleted it, so it is added like a new one
+            boolean takenOver = !backup && entry.hasDeletion() && !unit.mayModify(entry, profile);
+            // nobody can replace the photos of others
+            boolean replaced = takenOver || !fullHash.equals(current) && holdings.holders(current, false).isEmpty()
+                    && profile.toProto().equals(entry.getAddedBy());
             if (replaced)
-                changed.setPhoto(photo);
+                changed.setPhoto(photo).setAddedBy(profile.toProto());
             var others = fullHashes(entry);
             others.add(fullHash);
             var used = PhotoHash.fromProto(changed.getPhoto().getFullHash());
@@ -440,34 +444,35 @@ public final class PhotoStore {
         fullHashes(entry).forEach(hash -> contents.put(new ContentKey(hash, original), Empty.getDefaultInstance()));
     }
 
-    void applyDelete(TimestampP2P timestamp, PhotoDeleteOperationProto operation) {
-        forEachEntry(operation.getOriginalHashesList(), entry -> {
+    void applyDelete(TimestampP2P timestamp, ProfileId profile, PhotoDeleteOperationProto operation) {
+        forEachEntry(profile, operation.getOriginalHashesList(), entry -> {
             if (!entry.hasDeletion())
                 write(entry.toBuilder().setDeletion(PhotoDeletionProto.newBuilder().setOperation(timestamp.toProto())
                         .setDeletedAt(operation.getDeletedAt())).build(), entry, null, 0);
         });
     }
 
-    void applyRestore(List<ByteString> originals) {
-        forEachEntry(originals, entry -> write(entry.toBuilder().clearDeletion().build(), entry, null, 0));
+    void applyRestore(ProfileId profile, List<ByteString> originals) {
+        forEachEntry(profile, originals, entry -> write(entry.toBuilder().clearDeletion().build(), entry, null, 0));
     }
 
-    private void forEachEntry(List<ByteString> originals, Consumer<PhotoEntryProto> action) {
+    /** Ignores the photos the profile may not modify. */
+    private void forEachEntry(ProfileId profile, List<ByteString> originals, Consumer<PhotoEntryProto> action) {
         // malformed hashes must not be noticed after the first change
         for (var original : originals.stream().map(PhotoHash::fromProto).toList()) {
             var entry = entries.readObject(original);
-            if (entry != null)
+            if (entry != null && unit.mayModify(entry, profile))
                 action.accept(entry);
         }
     }
 
-    void applyPurge(TimestampP2P timestamp, List<PhotoPurgeProto> photos) {
+    void applyPurge(TimestampP2P timestamp, ProfileId profile, List<PhotoPurgeProto> photos) {
         for (var photo : photos) {
             if (photo.getOriginalHash().size() != PhotoHash.LENGTH)
                 continue;
             var original = PhotoHash.fromProto(photo.getOriginalHash());
             var entry = entries.readObject(original);
-            if (entry == null || !entry.hasDeletion()
+            if (entry == null || !entry.hasDeletion() || !unit.mayModify(entry, profile)
                     || !entry.getDeletion().getOperation().equals(photo.getDeletedBy()))
                 continue;
             bin.remove(timeKey(entry));

@@ -79,7 +79,7 @@ public final class PhotoContentAppCtrl {
 
     /** Also examines all libraries, as the application could have been closed before. */
     public void start() {
-        libraries().forEach(unit -> merged(unit.id));
+        units().forEach(unit -> merged(unit.id));
         device.changed.addListener(changedListener);
         thread.start();
     }
@@ -142,13 +142,10 @@ public final class PhotoContentAppCtrl {
      * The display preview of a photo as JPEG file, from this device or another one. Blocks
      * until it is available. {@code null} if no device can supply it.
      */
-    public byte[] displayPreview(ProfileId profile, PhotoEntry photo) {
+    byte[] displayPreview(PhotoSyncUnit unit, PhotoEntry photo) {
         byte[] local = device.photoContents.displayPreview(photo.format(), photo.fullHash(), null);
         if (local != null)
             return local;
-        var unit = device.read(() -> device.findLibrary(profile));
-        if (unit == null)
-            return null;
         for (var peer : network.peers()) {
             if (isSkipped(peer))
                 continue;
@@ -254,9 +251,9 @@ public final class PhotoContentAppCtrl {
         return result;
     }
 
-    private List<PhotoSyncUnit> libraries() {
-        return device.read(() -> device.allUnits().filter(PhotoSyncUnit.class::isInstance)
-                .map(PhotoSyncUnit.class::cast).toList());
+    /** The libraries come first, so they take precedence. */
+    private List<PhotoSyncUnit> units() {
+        return device.read(() -> device.allPhotoUnits().toList());
     }
 
     /** What decides which files are needed. */
@@ -266,14 +263,14 @@ public final class PhotoContentAppCtrl {
     private final Map<PhotoSyncUnit, Needs> examined = new HashMap<>();
 
     private Needs needs(PhotoSyncUnit unit) {
-        var settings = device.photoSources().settings(unit.id);
-        return new Needs(unit.keep(), settings.oneOtherDevice(), settings.previews());
+        return new Needs(unit.keep(), device.photoContents.isOneOtherDevice(unit), 
+                device.photoSources().settings(unit.id).previews());
     }
 
     /** Returns whether other full files could be needed. */
     private boolean compare() {
         device.photoContents.releaseRemovedUnits();
-        var units = libraries();
+        var units = units();
         examined.keySet().retainAll(units);
         boolean result = false;
         for (var unit : units) {
@@ -322,9 +319,9 @@ public final class PhotoContentAppCtrl {
     };
 
     private void retrieve() {
-        for (var unit : libraries()) {
+        for (var unit : units()) {
             var missing = new ArrayList<>(adopt(unit, device.photoContents.missing(unit)));
-            var tooLarge = missing.stream().filter(item -> !device.photoContents.hasSpaceFor(item.size())).toList();
+            var tooLarge = missing.stream().filter(item -> !device.photoContents.hasSpaceFor(unit, item.size())).toList();
             device.photoContents.setNoSpace(unit, !tooLarge.isEmpty());
             missing.removeAll(tooLarge);
             for (var peer : network.peers()) {
@@ -335,7 +332,7 @@ public final class PhotoContentAppCtrl {
             }
         }
         // only when all full files are available
-        for (var unit : libraries())
+        for (var unit : units())
             retrievePreviews(unit);
     }
 
@@ -385,7 +382,7 @@ public final class PhotoContentAppCtrl {
             if (!hosts(connection, unit))
                 return missing;
             while (position < missing.size() && !observer.isStopped()) {
-                var items = nextItems(missing.subList(position, missing.size()));
+                var items = nextItems(unit, missing.subList(position, missing.size()));
                 if (items.isEmpty())
                     break; // no space, or the limit of the window
                 remaining.addAll(transfers.retrieve(connection, protocol, unit, items, observer));
@@ -413,7 +410,7 @@ public final class PhotoContentAppCtrl {
     }
 
     /** Limited by the free space, and what can still be transferred in this window. */
-    private List<Missing> nextItems(List<Missing> missing) {
+    private List<Missing> nextItems(PhotoSyncUnit unit, List<Missing> missing) {
         long bytes = 0;
         long limit = device.photoContents.windowLimit.remaining();
         for (int i = 0; i < missing.size() && i < PhotoTransferService.MAX_ITEMS; i++) {
@@ -421,7 +418,7 @@ public final class PhotoContentAppCtrl {
             if (bytes >= limit)
                 return missing.subList(0, i);
             bytes += missing.get(i).size();
-            if (!device.photoContents.hasSpaceFor(bytes))
+            if (!device.photoContents.hasSpaceFor(unit, bytes))
                 return missing.subList(0, i);
         }
         return missing.subList(0, Math.min(missing.size(), PhotoTransferService.MAX_ITEMS));
