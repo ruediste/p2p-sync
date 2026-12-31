@@ -24,7 +24,7 @@ from pillow_heif import register_heif_opener
 import encoders
 import scaling
 import tiles
-from download import path_of, photos
+from download import path_of, selected
 from encoders import CODECS, WORK
 from metrics import butteraugli_map, cvvdp, norm3, ssimulacra2
 
@@ -34,7 +34,9 @@ JPEG_QUALITIES = (60, 75, 84, 90, 94, 96, 98)
 FACTORS = (.84, .71, .59, .5)
 SCALED_CODECS = ('mozjpeg420', 'webp', 'avif420')
 CROP = 1024
-TARGET = 90
+TARGET = int(os.environ.get('TARGET') or 90)
+# the results for another target are kept apart
+SEARCH, EXPERIMENTS = ('search', 'experiments') if TARGET == 90 else (f'search-{TARGET}', f'experiments-{TARGET}')
 SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'mozjpeg420', 'mozjpeg444', 'webp', 'avif420')
 RELAXED_CODECS = ('mozjpeg420', 'avif420')
 START = dict(jpeg420=95, jpeg444=93, jpegli420=95, jpegli444=93, mozjpeg420=95, mozjpeg444=93, webp=97, avif420=90, avif444=89)
@@ -125,7 +127,7 @@ def lowest_quality(codec, worst_score):
 
 def missing(photo):
     """The formats which are not in the result yet"""
-    path = WORK / 'search' / f"{photo['id']}.json"
+    path = WORK / SEARCH / f"{photo['id']}.json"
     if not path.exists():
         return list(SEARCH_CODECS)
     codecs = json.loads(path.read_text()).get('codecs')
@@ -145,7 +147,7 @@ def search(photo):
     original_size = path_of(photo).stat().st_size
     result = dict(bytes=original_size, width=rgb.shape[1], height=rgb.shape[0], tile_count=len(positions),
                   activity=[round(tiles.activity(tiles.cut(rgb, t)), 2) for t in positions], codecs={})
-    path = WORK / 'search' / f"{photo['id']}.json"
+    path = WORK / SEARCH / f"{photo['id']}.json"
     if path.exists():
         result['codecs'] = json.loads(path.read_text())['codecs']
     for codec in missing(photo):
@@ -193,7 +195,7 @@ def search(photo):
 
 def run(arguments):
     action, photo = arguments
-    path = WORK / action / f"{photo['id']}.json"
+    path = WORK / (SEARCH if action == 'search' else action) / f"{photo['id']}.json"
     try:
         path.parent.mkdir(exist_ok=True)
         result = globals()[action](photo)
@@ -204,9 +206,17 @@ def run(arguments):
         return f"FAILED {photo['id']} {type(e).__name__}: {e}"
 
 
+def processes(memory=1.3e9):
+    """One per core, if there is enough memory in bytes for each of them"""
+    available = os.sysconf('SC_AVPHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
+    with open('/proc/meminfo') as file:
+        available = next((int(line.split()[1]) * 1024 for line in file if line.startswith('MemAvailable')), available)
+    return max(1, min(os.cpu_count(), int(available / memory)))
+
+
 def main():
     action, ids = sys.argv[1], sys.argv[2:]
-    work = [p for p in photos() if (not ids or p['id'] in ids) and path_of(p).exists()
+    work = [p for p in selected() if (not ids or p['id'] in ids) and path_of(p).exists()
             and (missing(p) if action == 'search' else not (WORK / action / f"{p['id']}.json").exists())]
     work.sort(key=lambda p: zlib.crc32(p['id'].encode()))
     if action == 'grid' and not ids:
@@ -214,9 +224,9 @@ def main():
         work = work[:max(0, GRID_PHOTOS - len(list((WORK / 'grid').glob('*.json'))))]
     size = lambda p: 12e6 if path_of(p).suffix == '.dng' else np.prod(Image.open(path_of(p)).size)
     # few large photos at the same time, because of the memory
-    for group, processes in ((lambda p: size(p) < LARGE, os.cpu_count()), (lambda p: size(p) >= LARGE, 2)):
+    for group, count in ((lambda p: size(p) < LARGE, processes()), (lambda p: size(p) >= LARGE, min(2, processes(4e9)))):
         part = [p for p in work if group(p)]
-        with ProcessPoolExecutor(processes, max_tasks_per_child=4) as pool:
+        with ProcessPoolExecutor(count, max_tasks_per_child=4) as pool:
             for i, message in enumerate(pool.map(run, [(action, p) for p in part])):
                 print(f'{i + 1}/{len(part)}', message, flush=True)
 

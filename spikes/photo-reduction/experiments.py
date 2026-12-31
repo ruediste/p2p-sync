@@ -148,7 +148,7 @@ EXPERIMENTS = (repeated, enlarged, noise, zoom, speed, encoder)
 
 
 def run(photo):
-    path = WORK / 'experiments' / f"{photo['id']}.json"
+    path = WORK / measure.EXPERIMENTS / f"{photo['id']}.json"
     result = json.loads(path.read_text()) if path.exists() else {}
     if 'screenshot' in result or all(f.__name__ in result for f in EXPERIMENTS):
         return photo['id']
@@ -172,13 +172,13 @@ def run(photo):
 
 
 def main():
-    (WORK / 'experiments').mkdir(exist_ok=True)
+    (WORK / measure.EXPERIMENTS).mkdir(exist_ok=True)
     available = [p for p in photos() if p['id'][0] in 'FHK' and path_of(p).exists()]
     available.sort(key=lambda p: zlib.crc32(('experiment' + p['id']).encode()))
     # equal numbers of each source
     chosen = [p for i in range(COUNT) for source in 'FHK' for p in [q for q in available if q['id'][0] == source][i:i + 1]][:COUNT]
     chosen += [dict(id=p.stem, url=p.name) for p in sorted((WORK / 'photos').glob('S*.png'))]
-    with ProcessPoolExecutor(int(sys.argv[1]) if len(sys.argv) > 1 else os.cpu_count()) as pool:
+    with ProcessPoolExecutor(int(sys.argv[1]) if len(sys.argv) > 1 else measure.processes()) as pool:
         for message in pool.map(run, chosen):
             print(message, flush=True)
 

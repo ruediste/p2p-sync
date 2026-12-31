@@ -17,7 +17,7 @@ Requires Linux on x86-64, Python 3.13, a C++ compiler, CMake, Ninja, nasm and ab
 ./run.sh
 ```
 
-It takes some hours, and continues where it was interrupted. The tables are written to `work/results.md`, and the diagrams to `diagrams`.
+It takes some hours, and continues where it was interrupted. The tables are written to `work/results-90.md`, and the diagrams to `diagrams`. `PHOTOS=100` limits the number of photos, `METRICS=0` omits the comparison of the metrics, and `TARGET=85` uses another target. The number of processes depends on the cores and the free memory.
 
 | Script | Purpose |
 | --- | --- |

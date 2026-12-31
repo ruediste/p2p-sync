@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 
 from download import path_of, photos
 from encoders import HERE, WORK
-from measure import FACTORS, SEARCH_CODECS, TARGET
+from measure import EXPERIMENTS, FACTORS, SEARCH, SEARCH_CODECS, TARGET
 
 # "clearly visible" according to the other metrics, and worth a closer look
 VISIBLE, CLOSER = dict(cvvdp=9.6, butteraugli3=1.4), dict(cvvdp=9.7, butteraugli3=1.0)
@@ -177,13 +177,13 @@ def grid_tables(grid):
             ratios = [size_at(r, codec, target) / size_at(r, 'jpegli444', target) for r in results.values()]
             row.append(percent(np.nanmedian(ratios)) if np.isfinite(ratios).sum() > len(ratios) / 3 else '–')
         rows.append(row + [percent(np.mean([curve(r, codec)[0][-1] >= TARGET for r in results.values()]))])
-    table(['format', 'score 70', '80', '85', '90', '85 is possible'], rows)
+    table(['format', 'score 70', '80', '85', '90', f'{TARGET} is possible'], rows)
 
     print('Size at a score of 90 compared to 85')
     ratios = {c: np.array([size_at(r, c, 90) / size_at(r, c) for r in results.values()]) for c in codecs}
     table(['format', 'photos', 'median'], [[NAMES[c], np.isfinite(v).sum(), percent(np.nanmedian(v))] for c, v in ratios.items() if np.isfinite(v).any()])
 
-    print('Butteraugli 3-norm of the worst tile at a score of 85, median')
+    print(f'Butteraugli 3-norm of the worst tile at a score of {TARGET}, median')
     rows = []
     for codec in codecs:
         values = []
@@ -203,7 +203,7 @@ def grid_tables(grid):
         rows.append(row)
     table(['resolution', 'bilinear', 'bicubic', 'Lanczos'], rows)
 
-    print('Size at a score of 85 for a lower resolution, compared to the full one')
+    print(f'Size at a score of {TARGET} for a lower resolution, compared to the full one')
     rows = []
     for codec in ('jpegli420', 'webp', 'avif420'):
         for factor in FACTORS:
@@ -321,7 +321,7 @@ def diagram_savings(results):
 
 def main():
     (HERE / 'diagrams').mkdir(exist_ok=True)
-    all_results = read('search')
+    all_results = read(SEARCH)
     results = {id: r for id, r in all_results.items() if r.get('codecs')}
     print(len(results), 'photos,', len(all_results) - len(results), 'too small or transparent')
     print({k: sum(kind_of(i, r) == k for i, r in results.items()) for k in KINDS})
@@ -329,7 +329,7 @@ def main():
         part(results)
     diagram_savings(results)
     diagram_scores(grid_tables(read('grid')))
-    experiments(read('experiments'))
+    experiments(read(EXPERIMENTS))
 
 
 if __name__ == '__main__':
