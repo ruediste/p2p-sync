@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import com.github.ruediste.p2psync.contact.BlockedStore;
 import com.github.ruediste.p2psync.contact.ContactStore;
 import com.github.ruediste.p2psync.folder.SharedFolderListStore;
 import com.github.ruediste.p2psync.folder.SharedUnitType;
@@ -36,6 +37,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * <ul>
  * <li>list of sync units the profile participates in (not yet implemented)</li>
  * <li>contact list, see {@link ContactStore}</li>
+ * <li>people whose messages are not accepted, see {@link BlockedStore}</li>
  * <li>drafts, outbox, sent messages and inbox for direct messages, see
  * {@link MessageStore}</li>
  * </ul>
@@ -54,6 +56,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     public final ProfileId owner;
 
     public final ContactStore contacts;
+    public final BlockedStore blocked;
     public final MessageStore messages;
     /** The shared folders the owner takes part in. */
     public final SharedFolderListStore folders;
@@ -71,6 +74,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         this.owner = Objects.requireNonNull(owner, "owner");
         this.accessKey = Objects.requireNonNull(accessKey, "accessKey");
         contacts = new ContactStore(storage, this);
+        blocked = new BlockedStore(storage, this);
         messages = new MessageStore(storage, this);
         folders = new SharedFolderListStore(storage, this, SharedUnitType.FOLDER);
         albums = new SharedFolderListStore(storage, this, SharedUnitType.ALBUM);
@@ -146,6 +150,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         messages.save(state.messages);
         folders.save(state.folders);
         albums.save(state.albums);
+        blocked.save(state.blocked);
         return state;
     }
 
@@ -155,6 +160,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         messages.load(state.messages);
         folders.load(state.folders);
         albums.load(state.albums);
+        blocked.load(state.blocked);
     }
 
     @Override
@@ -163,6 +169,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         messages.addChecks(checks);
         folders.addChecks(checks);
         albums.addChecks(checks);
+        blocked.addChecks(checks);
     }
 
     @Override
@@ -245,7 +252,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     private void apply(TimestampP2P timestamp, ProfileSyncUnitOperationProto operation) {
         try {
             // an operation handled by no store is unknown and ignored
-            if (!contacts.apply(operation) && !folders.apply(operation) && !albums.apply(operation))
+            if (!contacts.apply(operation) && !folders.apply(operation) && !albums.apply(operation)
+                    && !blocked.apply(operation))
                 messages.apply(timestamp, operation);
         } catch (IllegalArgumentException e) {
             // malformed (e.g. ids of the wrong length): ignore. Thrown before changing the
@@ -283,6 +291,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         final MessageStore.Slots messages = new MessageStore.Slots(this);
         final SharedFolderListStore.Slots folders = new SharedFolderListStore.Slots(this);
         final SharedFolderListStore.Slots albums = new SharedFolderListStore.Slots(this);
+        final BlockedStore.Slots blocked = new BlockedStore.Slots(this);
 
         @Override
         public BlockType<StateBlock> getBlockType() {

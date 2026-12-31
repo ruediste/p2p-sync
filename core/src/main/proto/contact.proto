@@ -46,3 +46,17 @@ message ContactUpdateOperationProto {
 message ContactDeleteOperationProto {
   GuidProto id = 1;
 }
+
+// Messages of the person are not accepted. The state contains the entries by the profile ID
+message BlockedEntryProto {
+  string name = 1; // when blocking
+}
+
+message BlockOperationProto {
+  ProfileIdProto person = 1;
+  string         name   = 2;
+}
+
+message UnblockOperationProto {
+  ProfileIdProto person = 1;
+}

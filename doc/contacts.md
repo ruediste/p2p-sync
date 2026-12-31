@@ -128,6 +128,17 @@ the same contact concurrently.
 Snapshots are represented as B-Trees, using the `ShortGuid` of the contact as key,
 and the protobuf serialized contact as value.
 
+## Blocked People
+
+The profile also contains the people whose [messages are not accepted](messages.md#blocked-people)
+(`BlockedStore`). They are identified by their profile ID and do not have to be contacts. The name
+at the time of blocking is stored too, as the contact and the messages can be deleted afterwards.
+
+- `BLOCK`: adds a person with the name. The owner cannot be blocked.
+- `UNBLOCK`: removes the person.
+
+If two devices change the same person at the same time, the later operation wins.
+
 ## Conflict Resolution
 
 Operations are applied in the existing total order: Lamport clock first, then
@@ -162,3 +173,6 @@ contact" shows the own contact code and a field to paste the one of the contact.
 details can also be entered by hand. Both record a `CONTACT_CREATE` and select the new
 contact. On Android, the code of the contact can be scanned, and the own one is sent using
 other apps.
+
+A person is blocked and unblocked in the conversation, or in the contact if it has a profile ID.
+Once somebody is blocked, the contacts offer the list of the blocked people.

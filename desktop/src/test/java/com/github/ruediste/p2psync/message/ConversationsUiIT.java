@@ -137,6 +137,38 @@ public class ConversationsUiIT {
     }
 
     /**
+     * Blocks a sender who is not in the contacts. Verifies that the next message does not
+     * arrive and that the sender only sees it waiting, and that it arrives after
+     * unblocking and another attempt.
+     */
+    @Test
+    void unknownSenderIsBlocked() throws Exception {
+        connect();
+        other.messages.sendDraft(bob, other.drafts.create(bob, alice, "Buy this"));
+        ui.waitForText("conversations", "Bob (not in contacts) (1)");
+        ui.select("conversations", "Buy this");
+        ui.click("blockPerson");
+        ui.waitForDialog("Block Bob?");
+        ui.clickText("OK");
+        ui.waitForText("personBlocked", "Blocked");
+
+        other.messages.sendDraft(bob, other.drafts.create(bob, alice, "Buy this too"));
+        waitFor(() -> other.read(() -> other.profileSyncUnit(bob).messages.messages(alice, null, 1)).getFirst()
+                .state() == ConversationMessage.State.WAITING
+                && other.messageDelivery().status(other.read(() -> other.profileSyncUnit(bob).messages
+                        .messages(alice, null, 1)).getFirst().message()) != null);
+        assertEquals(List.of("Buy this"), ui.texts("messageText"));
+
+        ui.click("blockPerson");
+        waitFor(() -> ui.query("personBlocked").isEmpty());
+        // connecting causes another attempt
+        other.stopNetwork();
+        other.startNetwork(NetworkConfig.loopback());
+        other.network().peerFound(device.network().self());
+        waitFor(() -> ui.texts("messageText").equals(List.of("Buy this", "Buy this too")));
+    }
+
+    /**
      * Opens a conversation with more messages than fit on a page. Verifies that only the
      * latest ones are shown, that the older ones are shown on request, and that a
      * deleted message disappears.

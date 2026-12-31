@@ -15,7 +15,7 @@ Needed for both:
 
 Also needed for Google Play:
 
-- [ ] **Blocking users** ([#1](https://github.com/ruediste/p2p-sync/issues/1)). The [policy for user-generated content](https://support.google.com/googleplay/android-developer/answer/9876937) requires that users can be blocked in apps with direct messages. The app does not have this yet.
+- [x] **Blocking users** ([#1](https://github.com/ruediste/p2p-sync/issues/1)). The [policy for user-generated content](https://support.google.com/googleplay/android-developer/answer/9876937) requires that users can be blocked in apps with direct messages, see [Blocked People](messages.md#blocked-people).
 - [ ] **Terms of use** ([#4](https://github.com/ruediste/p2p-sync/issues/4)). The same policy requires that users accept terms before they can create content. The app does not have this yet.
 - [ ] **Type of the background service** ([#6](https://github.com/ruediste/p2p-sync/issues/6)). The sync windows use the type `dataSync`, which Google [only allows](https://support.google.com/googleplay/android-developer/answer/13392821) for work started by the user, so a rejection is likely. `connectedDevice` is planned instead, and works technically. The reviewers still decide whether they accept it.
 

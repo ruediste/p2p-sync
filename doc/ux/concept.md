@@ -98,6 +98,7 @@ Conversations replace inbox, drafts, outbox and sent.
 - There is one conversation per person, identified by the profile ID. The latest one is at the top.
 - **State:** each sent message is either waiting or delivered. The reason and the next attempt are in the details of the message.
 - **Name:** it is sent with each message. The name in the contacts takes precedence. For anybody else, the name is marked with "not in contacts", as everybody can choose any name. "Add to contacts" is offered in the conversation.
+- **Blocking:** "Block" is in the conversation, also for people who are not in the contacts. The person is not told. A blocked person is marked, and "Unblock" is offered there.
 - **Drafts:** a conversation has at most one draft, which is shown in the input field.
 - **Invitations** to folders appear in the conversation, with "Join folder" and "Not now".
 - The conversations and their messages are loaded in pages, never completely.

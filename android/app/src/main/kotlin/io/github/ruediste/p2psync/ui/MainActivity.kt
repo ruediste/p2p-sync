@@ -220,6 +220,9 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         composable("contact?id={id}", listOf(navArgument("id") { type = NavType.StringType; nullable = true })) {
             ContactScreen(it.arguments?.getString("id")?.let(FullGuid::fromHex), navigation)
         }
+        composable("blocked") {
+            DetailScreen(stringResource(R.string.blocked_people), back) { BlockedScreen(it) }
+        }
         composable("addContact") { AddContactScreen(navigation) }
         composable("files/{folder}") { FilesScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), back) }
         composable("photo/{photo}?album={album}", ALBUM) {

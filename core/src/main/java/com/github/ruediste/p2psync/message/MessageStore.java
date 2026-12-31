@@ -513,6 +513,12 @@ public final class MessageStore {
     }
 
     /**
+     * The answer to a blocked sender. It is the one of a device which is still being set up,
+     * so the sender does not learn that they are blocked, and tries it again later.
+     */
+    static final ReceiveResult.Rejected BLOCKED = new ReceiveResult.Rejected(DeliveryRejectionProto.UNIT_UNAVAILABLE);
+
+    /**
      * Receives a message for the owner by authoring a {@code MESSAGE_RECEIVE}
      * operation. The text and the files are taken over from the partial message,
      * whose signature and data have to be verified before. Does nothing if the
@@ -520,12 +526,14 @@ public final class MessageStore {
      * been received before.
      *
      * @param operation see {@link #receiveOperation(MessageProto, long)}
-     * @return the receipt, or a rejection if the message is not addressed to the
+     * @return the receipt, or a rejection if the sender is blocked, the message is not addressed to the
      *         owner, sent by the owner, or does not match its parts. Nothing is
      *         changed in the latter case.
      */
     ReceiveResult receive(MessageKey key, ByteString operation) {
         if (receipt(key) == null) {
+            if (unit.blocked.contains(key.sender()))
+                return BLOCKED;
             Message message = Message.parse(parse(operation).getMessageReceive().getMessage()).orElse(null);
             if (message == null || !message.key().equals(key) || !message.recipient().equals(owner)
                     || message.toOneself() || !DataPart.areStored(message.dataParts(), partialMessages.messages, key))

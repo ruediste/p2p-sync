@@ -373,7 +373,8 @@ responses are protobuf messages, each preceded by its length (4 bytes, big endia
    the PROFILE SyncUnit. The receiving device returns one of the following:
    - the receipt, if the message has been received before
    - a reason for rejection, for example if the PROFILE SyncUnit of the recipient is not
-     available. In this case nothing is transferred.
+     available. In this case nothing is transferred. If the recipient has
+     [blocked](#blocked-people) the sender, the same reason is returned.
    - the position (part number, offset) to start from. This is the start of part 0, the
      message object, unless a part of the message has been received before.
 
@@ -420,13 +421,34 @@ message remains in the outbox until a valid receipt has been received.
 
 - The limitations of the [Profile Proofs](core-concepts.md#profile-proofs) apply: each device
   which is challenged learns which profiles the sending device has pending messages for.
-- There is no protection against unwanted messages. As the size of a message is not
-  limited, anybody can fill the storage of a reachable device hosting a known profile.
+- Anybody who knows the profile ID can send messages until being [blocked](#blocked-people),
+  and use another profile afterwards. As the size of a message is not limited, they can fill
+  the storage of a reachable device.
 - An offer is not signed. Everybody who knows the sender, the recipient and the id of a
   message can thus find out whether it was received, and obtain the receipt.
 - A device delivers one message after the other. A large message, or a slow recipient,
   delays the messages to other recipients.
 - Messages are encrypted in transit, but stored unencrypted on the devices.
+
+### Blocked People
+
+The profile contains a list of [blocked people](contacts.md#blocked-people). Their messages,
+including invitations, are not accepted:
+
+- `MessageReceptionService` rejects the offer, so nothing is transferred. If the person was
+  blocked during the transfer, the message is rejected at the end.
+- The reason is the same as if the device was still being set up. The sender is not told, but
+  could notice that messages to this person remain waiting.
+- A message received before still gets its receipt, and remains in the inbox.
+- Between two profiles on the same device, the message remains in the outbox as well.
+
+The message stays in the outbox of the sender. After unblocking, it is delivered with the next
+[attempt](#delivery), which can take up to one hour if the devices remain connected.
+
+A device which has not received the list yet still accepts messages. They appear on all devices
+of the profile, as the sender already has the receipt. Blocking somebody does not concern shared
+folders and albums: other members continue to have access, see
+[Shared Folders](shared-folder-storage.md).
 
 ## Delivery
 

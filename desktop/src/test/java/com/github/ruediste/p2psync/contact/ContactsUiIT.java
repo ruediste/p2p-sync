@@ -146,6 +146,38 @@ public class ContactsUiIT {
     }
 
     /**
+     * Blocks a contact and deletes it afterwards. Verifies that the button is only
+     * offered for a contact with a profile, that the person remains in the list of the
+     * blocked people, and can be unblocked there.
+     */
+    @Test
+    void contactIsBlockedAndUnblocked() {
+        assertEquals(0, ui.query("blockContact").size());
+        var carol = DeviceProfileConfigs.generate("Carol");
+        ProfileId carolId = DeviceProfileConfigs.profileId(carol);
+        device.modify(() -> device.profileSyncUnit(alice).contacts.add(ContactCode.of(carol)));
+        ui.waitForText("contactList", "Carol");
+        ui.select("contactList", "Carol");
+        ui.click("blockContact");
+        ui.waitForDialog("Block Carol?");
+        ui.clickText("OK");
+        ui.waitForText("blockContact", "Unblock");
+        assertTrue(device.read(() -> device.profileSyncUnit(alice).blocked.contains(carolId)));
+
+        device.modify(() -> {
+            var contacts = device.profileSyncUnit(alice).contacts;
+            contacts.delete(contacts.find(carolId).id());
+        });
+        ui.waitForNoText("contactList", "Carol");
+        ui.click("showBlocked");
+        ui.waitForText("blockedPerson", "Carol");
+        ui.click("unblockListed");
+        ui.waitForNoText("blockedPerson", "Carol");
+        ui.clickText("OK");
+        assertEquals(List.of(), device.read(() -> device.profileSyncUnit(alice).blocked.list()));
+    }
+
+    /**
      * Pastes texts into the form for adding a contact: an incomplete code, the access key
      * of a profile, the own code and finally a message with the code of Carol. Verifies
      * that the first three are refused with an explanation, and that Carol is added with

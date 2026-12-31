@@ -54,6 +54,9 @@ fun ContactsScreen(padding: PaddingValues, navigation: NavController) {
         currentProfile()?.let { profile -> if (device.hasProfileSyncUnit(profile)) read(profile) { it.contacts.list() } else null }
     }
     val available by deviceValue(initial = true) { currentProfile()?.let { device.hasProfileSyncUnit(it) } ?: false }
+    val blocked by deviceValue(initial = 0) {
+        currentProfile()?.let { profile -> if (device.hasProfileSyncUnit(profile)) read(profile) { it.blocked.list().size } else 0 } ?: 0
+    }
     Box(Modifier.padding(padding).fillMaxSize()) {
         val list = contacts
         if (!available)
@@ -70,6 +73,12 @@ fun ContactsScreen(padding: PaddingValues, navigation: NavController) {
                         modifier = Modifier.clickable { navigation.navigate("contact?id=${contact.id().hex()}") })
                     HorizontalDivider()
                 }
+                if (blocked > 0)
+                    item {
+                        TextButton(onClick = { navigation.navigate("blocked") }, Modifier.padding(horizontal = 4.dp)) {
+                            Text(stringResource(R.string.show_blocked, blocked))
+                        }
+                    }
             }
             ExtendedFloatingActionButton(onClick = { navigation.navigate("addContact") },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
@@ -230,10 +239,19 @@ fun ContactScreen(id: FullGuid?, navigation: NavController) {
             }
             Button(onClick = { save() }, enabled = !saving) { Text(stringResource(R.string.save)) }
             val linked = stored.second?.profileId()
-            if (linked != null)
+            if (linked != null) {
                 OutlinedButton(onClick = { navigation.navigate(conversationRoute(linked)) }) {
                     Text(stringResource(R.string.send_message))
                 }
+                val name = stored.second?.displayName().orEmpty()
+                val blocked by deviceValue<Boolean?>(linked, initial = null) { read(profile) { it.blocked.contains(linked) } }
+                val block = blockPerson(profile, linked, name)
+                if (blocked == true) {
+                    Text(stringResource(R.string.person_blocked), color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                    UnblockButton(profile, linked, name)
+                } else if (blocked == false)
+                    OutlinedButton(onClick = block) { Text(stringResource(R.string.block)) }
+            }
         }
     }
     if (confirmDelete)

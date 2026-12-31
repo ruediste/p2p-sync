@@ -83,7 +83,7 @@ fun conversationRoute(person: ProfileId) = "conversation/${person.hex()}"
 private class ShownMessage(val message: ConversationMessage, val text: String, val isShortened: Boolean, val expanded: Boolean)
 
 /** @param messages the latest first */
-private class MessagesPage(val messages: List<ShownMessage>, val hasOlder: Boolean, val name: PersonName)
+private class MessagesPage(val messages: List<ShownMessage>, val hasOlder: Boolean, val name: PersonName, val blocked: Boolean)
 
 private fun Ui.load(profile: ProfileId, person: ProfileId, before: ConversationMessage?, expanded: Set<MessageKey>) =
     read(profile) { unit ->
@@ -95,7 +95,7 @@ private fun Ui.load(profile: ProfileId, person: ProfileId, before: ConversationM
                 if (isExpanded) MAX_SHOWN_TEXT_BYTES else PREVIEW_BYTES)
             val isShortened = it.message().text().length() > bytes.size
             ShownMessage(it, String(bytes, StandardCharsets.UTF_8) + if (isShortened) "…" else "", isShortened, isExpanded)
-        }, messages.size > PAGE_SIZE, PersonNames(unit).get(person))
+        }, messages.size > PAGE_SIZE, PersonNames(unit).get(person), unit.blocked.contains(person))
     }
 
 /** The messages exchanged with a person, the latest at the bottom, and the field for writing another one. */
@@ -133,10 +133,16 @@ fun ConversationScreen(person: ProfileId, navigation: NavController) {
             scroll.animateScrollToItem(0)
     }
 
+    val block = blockPerson(profile, person, page?.name?.name().orEmpty())
     DetailScreen(page?.name?.name()?.let { if (page?.name?.kind() == Kind.MYSELF) stringResource(R.string.myself) else it }
-        .orEmpty(), { navigation.popBackStack() }) { padding ->
+        .orEmpty(), { navigation.popBackStack() }, actions = {
+            if (page?.blocked == false && page?.name?.kind() != Kind.MYSELF)
+                TextButton(onClick = block) { Text(stringResource(R.string.block)) }
+        }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             val current = page
+            if (current?.blocked == true)
+                BlockedNotice(profile, person, current.name.name())
             if (current?.name?.kind() == Kind.NOT_IN_CONTACTS)
                 NotInContacts(profile, person)
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), scroll, reverseLayout = true,

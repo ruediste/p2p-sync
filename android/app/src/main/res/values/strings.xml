@@ -204,6 +204,15 @@
     <string name="not_in_contacts">%1$s (not in contacts)</string>
     <string name="not_in_contacts_help">Not in your contacts. Everybody can choose any name.</string>
     <string name="add_to_contacts">Add to contacts</string>
+    <string name="block">Block</string>
+    <string name="unblock">Unblock</string>
+    <string name="unblocked">Unblocked %1$s. New messages arrive again.</string>
+    <string name="block_title">Block %1$s?</string>
+    <string name="block_text">New messages and invitations of this person do not arrive anymore, on all your devices. The person is not told. Existing messages and shared folders remain.</string>
+    <string name="person_blocked">Blocked. New messages of this person do not arrive.</string>
+    <string name="blocked_people">Blocked people</string>
+    <string name="show_blocked">Blocked people (%1$d)</string>
+    <string name="nobody_blocked">You have not blocked anybody.</string>
     <string name="contact_added">Added to your contacts</string>
     <string name="no_messages">No messages yet</string>
     <string name="show_newer">Show newer messages</string>
