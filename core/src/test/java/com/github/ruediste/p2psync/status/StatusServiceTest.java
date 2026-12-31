@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -13,8 +14,11 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.contact.ContactCode;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.device.TestDevices;
+import com.github.ruediste.p2psync.message.TestMessages;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 
 class StatusServiceTest {
@@ -49,6 +53,37 @@ class StatusServiceTest {
             joining.start(tempDir.resolve("joining.db").toString());
             joining.importAccessKey(device.exportAccessKey(alice));
             assertEquals(Optional.empty(), new StatusService(joining).hint(alice, true, true, 0));
+        }
+    }
+
+    /**
+     * Connects a device with another one of the user, with the one of a contact and with
+     * the one of a stranger. Verifies that the first is described by the name of the device,
+     * the contact by its name once a message is delivered, and that the stranger is omitted.
+     */
+    @Test
+    void connectedDevicesAreNamed() throws Exception {
+        try (Device device = new Device(); Device computer = new Device(); Device friend = new Device();
+                Device stranger = new Device()) {
+            device.start(tempDir.resolve("device.db").toString(), "Phone");
+            computer.start(tempDir.resolve("computer.db").toString(), "Computer at home");
+            friend.start(tempDir.resolve("friend.db").toString(), "Phone of Bob");
+            stranger.start(tempDir.resolve("stranger.db").toString(), "Unknown");
+            stranger.createProfile("Mallory");
+            var alice = device.createProfile("Alice");
+            var bob = friend.createProfile("Bob");
+            var status = new StatusService(device);
+            assertEquals(List.of(), status.connected());
+            TestDevices.importAndJoin(computer, device.exportAccessKey(alice), device);
+            device.modify(() -> device.profileSyncUnit(alice).contacts.add(new ContactCode(bob, "Bob")));
+            for (Device started : List.of(device, computer, friend, stranger))
+                started.startNetwork(NetworkConfig.loopback());
+            for (Device other : List.of(computer, friend, stranger))
+                device.network().peerFound(other.network().self());
+            waitFor(() -> device.network().connections().size() >= 3);
+            waitFor(() -> status.connected().equals(List.of("Computer at home")));
+            TestMessages.send(device, alice, bob, "Hi");
+            waitFor(() -> status.connected().equals(List.of("Bob", "Computer at home")));
         }
     }
 

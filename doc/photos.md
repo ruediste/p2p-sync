@@ -428,7 +428,7 @@ A photo missing in the gallery has been deleted by the user, or its original was
 
 ### Large Backups and Sync Windows
 
-A window lasts at most 10 minutes, and all of them together 5 hours per day. At about 10 MB/s, a window transfers about 6 GB. New photos therefore fit easily, and a first backup of 50 GB takes about one and a half hours. When passing photos on, both other devices have to be reachable during this time, and it takes longer, as the import waits for the holdings after every 100 MB. How much longer has to be measured. To not drain the battery:
+If the user has agreed to synchronize in the background, a window lasts at most 10 minutes, and all of them together 5 hours per day. At about 10 MB/s, a window transfers about 6 GB. New photos therefore fit easily, and a first backup of 50 GB takes about one and a half hours. When passing photos on, both other devices have to be reachable during this time, and it takes longer, as the import waits for the holdings after every 100 MB. How much longer has to be measured. To not drain the battery:
 
 - **App open, or charging:** no limit for the amount of data. While charging, a window should last up to 2 hours, within the limit per day. This needs another mechanism of Android than the current one, see [Known gaps](#open-questions). Until then, the 10 minutes apply.
 - **Importing keeps the window open**, also while a photo is hashed or converted and nothing is transferred. Without this, it would end after 30 seconds.

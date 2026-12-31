@@ -23,7 +23,7 @@ public final class SyncWindowRules {
     /** A window ends if no data has been exchanged for this time. */
     public static final Duration IDLE = Duration.ofSeconds(30);
     public static final Duration MAX_DURATION = Duration.ofMinutes(10);
-    /** Android allows 6 hours. */
+    /** Protects the battery, for example if another device sends something all the time. */
     public static final Duration MAX_PER_DAY = Duration.ofHours(5);
 
     /** A window in the past. */

@@ -49,14 +49,18 @@ The database is created using a temporary name and renamed afterwards, as Androi
 
 ## Sync Windows
 
-Phones do not have their network running all the time. For two phones to meet, all of them connect at the same times. The rules are defined by `SyncWindowRules`:
+Phones do not have their network running all the time. **The user decides** whether they connect in the background. Once there is a profile, the app explains it and asks (`BackgroundQuestion`). Without an agreement, nothing is scheduled, and messages only arrive while the app is open. This can be changed on the page _Access and permissions_.
+
+For two phones to meet, all of them connect at the same times. The rules are defined by `SyncWindowRules`:
 
 - **Times:** every 30 minutes, 1, 2 or 4 hours, counted from midnight UTC. The windows of a longer interval are also windows of the shorter ones.
 - **Duration:** 90 seconds, and longer as long as data is exchanged. A window ends if there was no open stream for 30 seconds, but after 10 minutes at the latest. It also stays open while photos are being [imported](photos.md#large-backups-and-sync-windows). Without charging, at most 200 MB of photos are transferred per window.
-- **Limit:** 5 hours per day in total, as Android stops the service after 6 hours.
+- **Limit:** 5 hours per day in total. Android does not require it, but it protects the battery, for example if another device sends something all the time.
 - **Skipped** if the battery saver is on, or if there is no suitable network.
 
 At the end, received changes are acknowledged immediately, so the other devices do not have to wait for the next window.
+
+The window is a foreground service of the type `connectedDevice` (`SyncWindowService`). Its notification names the connected devices, using the name of the contact for those of other people, and contains a button which ends the window. The type `dataSync` is not suitable, see [Publishing the Android App](android-release.md#answers-for-google-play).
 
 An exact alarm starts the window. The user has to allow exact alarms, and exempt the app from the battery optimization, as Android otherwise blocks the network while the phone is not used. The page _Access and permissions_ shows what is missing, and the last windows. If exact alarms are not allowed, a periodic job is used instead. Another job opens a window while the phone is charging.
 
@@ -88,7 +92,7 @@ adb shell am broadcast -n io.github.ruediste.p2psync.debug/io.github.ruediste.p2
   -a io.github.ruediste.p2psync.ADD_PEER --es id 12D3Koo... --es address /ip4/10.0.2.2/tcp/34735
 ```
 
-To test the windows, set the clock to shortly before one, and let the phone sleep:
+To test the windows, agree to synchronize in the background, set the clock to shortly before one, and let the phone sleep:
 
 ```bash
 P=io.github.ruediste.p2psync.debug

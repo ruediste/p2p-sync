@@ -2,11 +2,18 @@ package com.github.ruediste.p2psync.status;
 
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 
 import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.sync.Participant;
 
 /** Tells whether the data of a profile is safe and up to date on the devices of the user. */
@@ -36,6 +43,44 @@ public final class StatusService {
      */
     public static boolean hasData(Participant participant) {
         return participant.local() || participant.acknowledgedMillis() != 0;
+    }
+
+    /**
+     * The devices of the user this one is connected to, and the other people whose devices
+     * it is connected to. Those which are not known are omitted, such as the devices of
+     * strangers in the same network. The network does not have to be running.
+     */
+    public List<String> connected() {
+        var network = device.network();
+        if (network == null || network.syncCtrl == null)
+            return List.of();
+        var result = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (Connection connection : network.connections()) {
+            var participants = network.syncCtrl.participants(connection.secureSession().getRemoteId());
+            // the device lock must not be requested while holding another one
+            Set<String> names = device.read(() -> names(connection, participants));
+            result.addAll(names);
+        }
+        return List.copyOf(result);
+    }
+
+    private Set<String> names(Connection connection, Map<FullGuid, ParticipantId> participants) {
+        var units = device.profileSyncUnits().filter(unit -> !unit.isJoining()).toList();
+        for (var unit : units) {
+            var own = unit.participants().stream().filter(other -> other.id().equals(participants.get(unit.id)))
+                    .findFirst();
+            if (own.isPresent())
+                return Set.of(own.get().name());
+        }
+        var proofs = device.network() == null ? null : device.network().profileProofs;
+        var names = new HashSet<String>();
+        for (var unit : units) {
+            for (var contact : unit.contacts.list()) {
+                if (proofs != null && contact.profileId() != null && proofs.isProven(connection, contact.profileId()))
+                    names.add(contact.displayName());
+            }
+        }
+        return names;
     }
 
     /**

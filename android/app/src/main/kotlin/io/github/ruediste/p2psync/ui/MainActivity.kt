@@ -171,7 +171,14 @@ private fun Main(app: P2pSyncApp, phone: PhoneDevice, shared: SharedContent?, on
         when (hasProfile) {
             null -> {}
             false -> SetupScreen()
-            true -> Navigation(shared, onSharedHandled)
+            true -> {
+                val decided by deviceValue<Boolean?>(initial = null) { app.settings.isSyncIntervalDecided }
+                when (decided) {
+                    null -> {}
+                    false -> BackgroundQuestion()
+                    true -> Navigation(shared, onSharedHandled)
+                }
+            }
         }
     }
 }

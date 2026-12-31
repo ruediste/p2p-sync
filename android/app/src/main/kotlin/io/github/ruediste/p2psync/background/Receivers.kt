@@ -13,12 +13,13 @@ import io.github.ruediste.p2psync.ui.MainActivity
 class SyncAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         SyncScheduler.schedule(context)
-        if (MainActivity.isVisible)
-            return // the network is running already
+        // could have been switched off in the meantime. The network is running already if the app is visible
+        if (P2pSyncApp.of(context).settings.syncInterval == null || MainActivity.isVisible)
+            return
         try {
             context.startForegroundService(Intent(context, SyncWindowService::class.java))
         } catch (e: ForegroundServiceStartNotAllowedException) {
-            // the time allowed per day has been used up
+            // for example, the permission for exact alarms was revoked
             Log.w(P2pSyncApp.TAG, "No sync window can be opened", e)
         }
     }

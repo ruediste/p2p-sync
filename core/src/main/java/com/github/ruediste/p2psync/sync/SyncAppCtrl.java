@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.DeviceNetwork;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
@@ -62,6 +63,8 @@ public final class SyncAppCtrl {
         final Set<FullGuid> hosted = new HashSet<>();
         /** Why the peer did not send the operations of a unit. */
         final Map<FullGuid, String> rejections = new HashMap<>();
+        /** Which participants of the units the peer is, as far as it has told so. */
+        final Map<FullGuid, ParticipantId> participants = new HashMap<>();
     }
 
     private final DeviceNetwork network;
@@ -249,6 +252,12 @@ public final class SyncAppCtrl {
                 supplier.map(value -> lostSupplier(unit, value)).orElse(null));
     }
 
+    /** Which participants of the units a peer is. Empty if it is not known (yet). */
+    public synchronized Map<FullGuid, ParticipantId> participants(PeerId peer) {
+        PeerState state = peerStates.get(peer);
+        return state == null ? Map.of() : Map.copyOf(state.participants);
+    }
+
     /**
      * Returns {@code null} if the supplier can be used, or has not been tried yet.
      */
@@ -293,7 +302,19 @@ public final class SyncAppCtrl {
             synchronized (SyncAppCtrl.this) {
                 var state = new PeerState();
                 state.hosted.addAll(units);
-                peerStates.put(peer, state);
+                PeerState previous = peerStates.put(peer, state);
+                if (previous != null)
+                    state.participants.putAll(previous.participants);
+                state.participants.keySet().retainAll(units);
+            }
+        }
+
+        @Override
+        public void participant(FullGuid unit, ParticipantId participant) {
+            synchronized (SyncAppCtrl.this) {
+                PeerState state = peerStates.get(peer);
+                if (state != null)
+                    state.participants.put(unit, participant);
             }
         }
 

@@ -635,6 +635,11 @@
     <string name="network_metered">The Wi-Fi has limited data and is not used</string>
     <string name="network_not_permitted">The access to the local network is not allowed</string>
     <string name="background">In the background</string>
+    <string name="background_question">Synchronize in the background?</string>
+    <string name="background_question_text">There is no server which stores your messages. They only arrive if both devices are connected at the same time. The app can therefore connect every 30 minutes for a short time while you are not using it, and show a notification meanwhile. This uses some battery.\n\nOtherwise, messages, folders and photos are only synchronized while the app is open.</string>
+    <string name="background_question_change">You can change this at any time in “My devices”, “Access and permissions”.</string>
+    <string name="background_accept">Synchronize in the background</string>
+    <string name="background_decline">Only while the app is open</string>
     <string name="background_help">All phones connect at the same times, so they can find each other. The more often, the more battery is used.</string>
     <string name="never">Never</string>
     <string name="minutes">%1$d min</string>
@@ -661,6 +666,9 @@
     <string name="window_no_device">The data could not be opened</string>
     <string name="channel_sync">Synchronization</string>
     <string name="sync_running">Synchronizing</string>
+    <string name="sync_searching">Looking for other devices</string>
+    <string name="sync_connected">Connected to %1$s</string>
+    <string name="sync_end">Stop</string>
     <string name="about">About</string>
     <string name="version">Version %1$s</string>
     <string name="privacy">Privacy policy</string>

@@ -99,8 +99,12 @@ object SyncScheduler {
         }
     }
 
-    /** Opens a window and waits until it is over. Records the result, also if it is skipped. */
-    suspend fun runWindow(app: P2pSyncApp) {
+    /**
+     * Opens a window and waits until it is over. Records the result, also if it is skipped.
+     *
+     * @param isCancelled whether the user has ended the window before it was opened
+     */
+    suspend fun runWindow(app: P2pSyncApp, isCancelled: () -> Boolean = { false }) {
         if (MainActivity.isVisible)
             return // the network is running already
         val obstacle = obstacle(app)
@@ -110,6 +114,8 @@ object SyncScheduler {
             app.settings.addWindow(Settings.Window(now, now, 0, obstacle))
             return
         }
+        if (isCancelled())
+            return
         val history = app.settings.windows().map { SyncWindowRules.Period(it.start, it.end) }
         // null if one is open already, or the time per day has been used up
         val result = phone.syncWindow.run(history) ?: return

@@ -15,6 +15,7 @@ import com.github.ruediste.p2psync.profile.PersonNames.Kind
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.PhoneDevice
 import io.github.ruediste.p2psync.R
+import io.github.ruediste.p2psync.background.SyncWindowService
 import io.github.ruediste.p2psync.reading
 import io.github.ruediste.p2psync.ui.MainActivity
 import kotlinx.coroutines.Dispatchers
@@ -37,10 +38,22 @@ object Notifications {
         )
     }
 
-    /** Shown during a sync window, as required by Android. */
-    fun sync(context: Context): Notification = NotificationCompat.Builder(context, SYNC)
+    /**
+     * Shown during a sync window, as required by Android.
+     *
+     * @param connected see [com.github.ruediste.p2psync.status.StatusService.connected]
+     */
+    fun sync(context: Context, connected: List<String>): Notification = NotificationCompat.Builder(context, SYNC)
         .setSmallIcon(R.drawable.ic_sync)
         .setContentTitle(context.getString(R.string.sync_running))
+        .setContentText(if (connected.isEmpty()) context.getString(R.string.sync_searching)
+            else context.getString(R.string.sync_connected, connected.joinToString(", ")))
+        .addAction(0, context.getString(R.string.sync_end), PendingIntent.getService(context, 0,
+            Intent(context, SyncWindowService::class.java).setAction(SyncWindowService.ACTION_END),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        // Android would delay it otherwise, so it could not be ended
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .setOnlyAlertOnce(true)
         .setContentIntent(open(context, null))
         .setOngoing(true)
         .build()
