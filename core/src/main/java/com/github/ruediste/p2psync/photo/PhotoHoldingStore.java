@@ -2,8 +2,11 @@ package com.github.ruediste.p2psync.photo;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -156,6 +159,57 @@ public final class PhotoHoldingStore {
                 result.add(participant);
         }
         return result;
+    }
+
+    /**
+     * The active devices storing the full files, and those of them keeping them. Reads the
+     * holdings in ascending order, which is much faster than looking up each full file.
+     */
+    static final class Overview {
+        private static final int STEP = 2000;
+
+        private final Map<PhotoHash, Set<ParticipantId>> holders = new HashMap<>();
+        private final Map<PhotoHash, Set<ParticipantId>> keepers = new HashMap<>();
+        private HoldingKey position;
+
+        Set<ParticipantId> holders(PhotoHash fullHash) {
+            return holders.getOrDefault(fullHash, Set.of());
+        }
+
+        Set<ParticipantId> keepers(PhotoHash fullHash) {
+            return keepers.getOrDefault(fullHash, Set.of());
+        }
+
+        private static void add(Map<PhotoHash, Set<ParticipantId>> map, PhotoHash fullHash, ParticipantId device) {
+            map.merge(fullHash, Set.of(device), (previous, added) -> {
+                var result = new HashSet<>(previous);
+                result.addAll(added);
+                return Set.copyOf(result);
+            });
+        }
+    }
+
+    /**
+     * Reads the next holdings. The state can change between the calls.
+     *
+     * @return whether there are more
+     */
+    boolean readNext(Overview overview) {
+        var devices = new HashMap<Integer, Optional<ParticipantId>>();
+        var iterator = overview.position == null ? holdings.iterator()
+                : holdings.floorOrLowestIterator(overview.position);
+        for (int i = 0; i < Overview.STEP && iterator.hasNext(); i++) {
+            var entry = iterator.next();
+            overview.position = entry.key;
+            var device = devices.computeIfAbsent(entry.key.shortParticipantId,
+                    id -> Optional.of(participant(id)).filter(unit.participantStore::isActive));
+            if (device.isEmpty())
+                continue;
+            Overview.add(overview.holders, entry.key.fullHash, device.get());
+            if (entry.value.getKeep())
+                Overview.add(overview.keepers, entry.key.fullHash, device.get());
+        }
+        return iterator.hasNext();
     }
 
     /** The holding of a device, {@code null} if it does not store the full file. */

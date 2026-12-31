@@ -90,6 +90,8 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.camera.camera2)
     implementation(libs.camera.view)
+    // converts videos, and writes all supported codecs to MP4
+    implementation(libs.media3.transformer)
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test)

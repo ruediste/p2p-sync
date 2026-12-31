@@ -20,10 +20,12 @@ import android.util.Size
 import com.github.ruediste.p2psync.photo.PhotoData
 import com.github.ruediste.p2psync.photo.PhotoFormat
 import com.github.ruediste.p2psync.photo.PhotoSource
+import com.github.ruediste.p2psync.photo.PhotoSource.Conversion
 import com.github.ruediste.p2psync.photo.PhotoSource.Metadata
 import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException
 import io.github.ruediste.p2psync.P2pSyncApp
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -32,6 +34,21 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** Lets the media functions of Android read a file which is not accessible by its path. */
+internal class PhotoDataSource(private val data: PhotoData) : MediaDataSource() {
+    override fun getSize() = data.size()
+
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (position >= data.size())
+            return -1
+        val part = data.read(position, size)
+        part.copyInto(buffer, offset)
+        return part.size
+    }
+
+    override fun close() {}
+}
 
 /** Reads photos and videos using the decoders of Android. */
 class AndroidPhotoSource(private val context: Context) : PhotoSource {
@@ -53,6 +70,9 @@ class AndroidPhotoSource(private val context: Context) : PhotoSource {
         if (format == PhotoFormat.MP4) withVideo(data, ::videoMetadata) else photoMetadata(data)
     }
 
+    override fun convert(data: PhotoData, name: String, mayCompress: Boolean, target: OutputStream): Conversion =
+        PhotoConverter(context, this).convert(data, mayCompress, target)
+
     override fun createPreview(format: PhotoFormat, data: PhotoData, maxPixels: Int): ByteArray = reading {
         val bitmap = if (format == PhotoFormat.MP4) withVideo(data) { videoFrame(it, maxPixels) }
             else withDescriptor(data) { decode(it, maxPixels) }
@@ -70,7 +90,7 @@ class AndroidPhotoSource(private val context: Context) : PhotoSource {
     // ------------------------------------------------------------------
 
     /** Lets a function of Android read directly from the storage, whatever the size of the file is. */
-    private fun <T> withDescriptor(data: PhotoData, block: (ParcelFileDescriptor) -> T): T {
+    internal fun <T> withDescriptor(data: PhotoData, block: (ParcelFileDescriptor) -> T): T {
         val thread = HandlerThread("photo").apply { start() }
         try {
             val callback = object : ProxyFileDescriptorCallback() {
@@ -154,21 +174,9 @@ class AndroidPhotoSource(private val context: Context) : PhotoSource {
     // Videos
     // ------------------------------------------------------------------
 
-    private fun <T> withVideo(data: PhotoData, block: (MediaMetadataRetriever) -> T): T =
+    internal fun <T> withVideo(data: PhotoData, block: (MediaMetadataRetriever) -> T): T =
         MediaMetadataRetriever().use { retriever ->
-            retriever.setDataSource(object : MediaDataSource() {
-                override fun getSize() = data.size()
-
-                override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                    if (position >= data.size())
-                        return -1
-                    val part = data.read(position, size)
-                    part.copyInto(buffer, offset)
-                    return part.size
-                }
-
-                override fun close() {}
-            })
+            retriever.setDataSource(PhotoDataSource(data))
             block(retriever)
         }
 

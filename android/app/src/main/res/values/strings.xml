@@ -282,6 +282,102 @@
         <item quantity="one">There is not enough space for %1$d photo.</item>
         <item quantity="other">There is not enough space for %1$d photos.</item>
     </plurals>
+    <plurals name="photos_not_imported">
+        <item quantity="one">%1$d not imported yet</item>
+        <item quantity="other">%1$d not imported yet</item>
+    </plurals>
+    <plurals name="photos_not_backed_up">
+        <item quantity="one">↑ %1$d not backed up yet</item>
+        <item quantity="other">↑ %1$d not backed up yet</item>
+    </plurals>
+    <plurals name="photos_only_other">
+        <item quantity="one">%1$d photo only on %2$s</item>
+        <item quantity="other">%1$d photos only on %2$s</item>
+    </plurals>
+    <string name="photos_only_other_hint">Add another device to have a backup.</string>
+    <string name="photos_all_backed_up">All photos are backed up.</string>
+    <string name="photo_not_backed_up">not backed up</string>
+    <string name="photo_one_copy">only on one other device</string>
+    <string name="backup_no_space">The storage of this phone is almost full. Importing continues when there is more space.</string>
+    <string name="backup_unreadable">The gallery could not be read. The app tries it again later.</string>
+    <string name="backup_no_device">Add another device to have a second copy.</string>
+    <string name="backup_lacks_devices">Not enough of your other devices keep all photos. Change this in their photo settings, or add another device.</string>
+    <string name="backup_device_full">There is not enough space on %1$s.</string>
+    <string name="backup_not_reached">%1$s has not been reached for a week.</string>
+    <string name="backup_charging">Continues while charging, or while the app is open</string>
+    <string name="backup_continues">Continues at home</string>
+    <string name="photos_selected_only">The app may only access some of your photos. New ones are not backed up.</string>
+    <string name="allow_all_photos">Allow all photos</string>
+    <string name="require_two_hint">Several of your devices keep all photos now. They can be kept on this phone until two of them have a copy.</string>
+    <string name="require_two">Require two devices</string>
+    <plurals name="photo_failures">
+        <item quantity="one">%1$d file could not be backed up, and is only on this phone</item>
+        <item quantity="other">%1$d files could not be backed up, and are only on this phone</item>
+    </plurals>
+    <string name="photo_failures_title">Not backed up</string>
+    <string name="photo_failures_help">These files remain in the gallery of this phone only. Save them somewhere else if you need them.</string>
+    <string name="failure_damaged">The file is damaged</string>
+    <string name="failure_unsupported">The format is not supported</string>
+    <string name="back_up_photos">Back up photos</string>
+    <string name="photo_settings">Photo settings</string>
+    <string name="albums_on_phone">Albums on this phone</string>
+    <string name="copies">Copies</string>
+    <string name="pass_on">Pass on to my other devices</string>
+    <string name="pass_on_help">Needs little space here.</string>
+    <string name="pass_on_disabled">Requires another device which keeps all photos.</string>
+    <string name="keep_here">Keep on this phone too</string>
+    <string name="keep_here_help">Needs more space.</string>
+    <string name="keeps_all">This phone keeps all photos.</string>
+    <string name="backup_help">New photos follow automatically. The backup is only on your own devices, and keeps photos which are deleted on this phone.</string>
+    <string name="start_backup">Start backup</string>
+    <string name="stop_backup">Switch off the backup</string>
+    <string name="only_one_copy">Only one copy</string>
+    <string name="only_one_copy_text">Your photos will only be on “%1$s”. If it breaks, they are lost.\n\nAdd another device to have a backup.</string>
+    <string name="add_a_device">Add a device</string>
+    <string name="continue_one_copy">Continue with one copy</string>
+    <string name="this_phone_keeps">This phone keeps</string>
+    <string name="keep_all">All photos</string>
+    <string name="keep_all_help">From all my devices, about %1$s. %2$s are free here.</string>
+    <string name="keep_imported">Photos added here</string>
+    <string name="keep_imported_help">Those of other devices are only shown.</string>
+    <string name="keep_none">None, pass them on to my other devices</string>
+    <string name="keep_all_no_space">Not enough space for all photos</string>
+    <string name="keep_all_no_space_text">%1$s have to be downloaded, but only %2$s are free. As many photos as possible are stored.</string>
+    <string name="keep_less">No other device keeps all photos</string>
+    <plurals name="keep_less_text">
+        <item quantity="one">%1$d photo would not be backed up without this phone. It remains here until two other devices keep it.</item>
+        <item quantity="other">%1$d photos would not be backed up without this phone. They remain here until two other devices keep them.</item>
+    </plurals>
+    <string name="change">Change</string>
+    <string name="change_anyway">Change anyway</string>
+    <string name="backup_of_phone">Backup of this phone</string>
+    <string name="backup_on">The backup is switched on.</string>
+    <string name="backup_off">The backup is switched off.</string>
+    <string name="viewing_offline">Viewing without connection</string>
+    <string name="download_previews">Download previews</string>
+    <string name="previews_off">Off</string>
+    <string name="previews_year">Last 12 months</string>
+    <string name="previews_all">All</string>
+    <string name="space_for_viewed">Space for viewed photos</string>
+    <string name="photos_not_elsewhere">Some photos are not on enough other devices</string>
+    <string name="photos_not_elsewhere_help">Cancel, and wait until the page “Photos” shows that all photos are backed up, or that another device stores them.</string>
+    <string name="continue_anyway">Continue anyway</string>
+    <plurals name="photos_lost_here">
+        <item quantity="one">%1$d photo is only on this phone, and is lost.</item>
+        <item quantity="other">%1$d photos are only on this phone, and are lost.</item>
+    </plurals>
+    <plurals name="photos_lost_there">
+        <item quantity="one">%1$d photo is only on the removed device, and is lost.</item>
+        <item quantity="other">%1$d photos are only on the removed device, and are lost.</item>
+    </plurals>
+    <plurals name="photos_single">
+        <item quantity="one">%1$d photo remains on a single device, and thus is not backed up anymore.</item>
+        <item quantity="other">%1$d photos remain on a single device, and thus are not backed up anymore.</item>
+    </plurals>
+    <plurals name="photos_postponed">
+        <item quantity="one">%1$d has to be converted, and can be added while charging.</item>
+        <item quantity="other">%1$d have to be converted, and can be added while charging.</item>
+    </plurals>
 
     <!-- folders -->
     <string name="folders">Folders</string>

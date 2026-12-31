@@ -1,58 +1,154 @@
 package io.github.ruediste.p2psync.platform
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.content.ContentResolver
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import com.github.ruediste.p2psync.photo.PhotoGallery
+import com.github.ruediste.p2psync.photo.PhotoGallery.GalleryFile
 import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile
+import io.github.ruediste.p2psync.BuildConfig
 import java.io.IOException
 import java.io.InputStream
 
 /** The photos and videos stored on this phone by the camera and other apps. */
-object Gallery {
-    /** Also required for the location stored in the photos, which Android removes otherwise. */
-    val PERMISSIONS = arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
-        Manifest.permission.ACCESS_MEDIA_LOCATION)
+class Gallery(private val context: Context) : PhotoGallery {
+    enum class Access {
+        ALL,
+        /** The user has only allowed some photos. New ones are not included. */
+        SELECTED, NONE
+    }
 
-    data class Item(val uri: Uri, val name: String, val size: Long, val time: Long, val video: Boolean)
+    /**
+     * @param id stays the same when it is renamed
+     * @param camera whether it contains the photos taken by this phone
+     */
+    data class Album(val id: String, val name: String, val count: Int, val camera: Boolean)
 
-    /** Whether all photos can be accessed, not only some chosen by the user. */
-    fun isPermitted(context: Context) =
-        PERMISSIONS.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    data class Item(val id: Long, val generation: Long, val album: String, val uri: Uri, val name: String,
+        val mediaType: String, val size: Long, val time: Long, val video: Boolean)
 
-    /** The latest first. */
-    fun list(context: Context, limit: Int): List<Item> {
+    fun access(): Access {
+        fun isPermitted(permission: String) =
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        return when {
+            // the files would not contain the location
+            !isPermitted(Manifest.permission.ACCESS_MEDIA_LOCATION) -> Access.NONE
+            isPermitted(Manifest.permission.READ_MEDIA_IMAGES) && isPermitted(Manifest.permission.READ_MEDIA_VIDEO) ->
+                Access.ALL
+            isPermitted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) -> Access.SELECTED
+            else -> Access.NONE
+        }
+    }
+
+    override fun isPermitted() = access() != Access.NONE
+
+    /** Calls the function when something in the gallery has changed. */
+    fun observe(onChange: () -> Unit) = context.contentResolver.registerContentObserver(COLLECTION, true,
+        object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) = onChange()
+        })
+
+    // ------------------------------------------------------------------
+    // Reading
+    // ------------------------------------------------------------------
+
+    /** Neither contains files being written nor those in the trash. */
+    private fun query(selection: String = "", selectionArguments: List<String> = emptyList(), limit: Int? = null): List<Item> {
         val arguments = Bundle().apply {
-            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${FileColumns.MEDIA_TYPE} IN (?, ?)")
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${FileColumns.MEDIA_TYPE} IN (?, ?)$selection")
             putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-                arrayOf("${FileColumns.MEDIA_TYPE_IMAGE}", "${FileColumns.MEDIA_TYPE_VIDEO}"))
+                (listOf("${FileColumns.MEDIA_TYPE_IMAGE}", "${FileColumns.MEDIA_TYPE_VIDEO}") + selectionArguments)
+                    .toTypedArray())
             putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(FileColumns.DATE_ADDED, FileColumns._ID))
             putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
-            putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+            if (limit != null)
+                putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
         }
         val columns = arrayOf(FileColumns._ID, FileColumns.MEDIA_TYPE, FileColumns.DISPLAY_NAME, FileColumns.SIZE,
-            FileColumns.DATE_TAKEN, FileColumns.DATE_MODIFIED)
-        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        return context.contentResolver.query(collection, columns, arguments, null)?.use { cursor ->
+            FileColumns.DATE_TAKEN, FileColumns.DATE_MODIFIED, FileColumns.GENERATION_MODIFIED, FileColumns.BUCKET_ID,
+            FileColumns.MIME_TYPE)
+        val cursor = try {
+            context.contentResolver.query(COLLECTION, columns, arguments, null)
+        } catch (e: RuntimeException) {
+            // for example, the permission has been revoked in the meantime
+            throw IOException(e)
+        } ?: throw IOException("The gallery is not available")
+        return cursor.use {
             buildList {
                 while (cursor.moveToNext()) {
                     val video = cursor.getInt(1) == FileColumns.MEDIA_TYPE_VIDEO
                     val base = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
                         else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-                    add(Item(ContentUris.withAppendedId(base, cursor.getLong(0)), cursor.getString(2).orEmpty(),
-                        cursor.getLong(3), if (cursor.isNull(4)) cursor.getLong(5) * 1000 else cursor.getLong(4), video))
+                    add(Item(cursor.getLong(0), cursor.getLong(6), cursor.getString(7).orEmpty(),
+                        ContentUris.withAppendedId(base, cursor.getLong(0)), cursor.getString(2).orEmpty(),
+                        cursor.getString(8).orEmpty(), cursor.getLong(3),
+                        if (cursor.isNull(4)) cursor.getLong(5) * 1000 else cursor.getLong(4), video))
                 }
             }
-        }.orEmpty()
+        }
     }
 
+    /** The latest first. */
+    fun list(limit: Int): List<Item> = query(limit = limit)
+
+    /** The one of the camera first, then the largest ones. */
+    fun albums(): List<Album> {
+        class Counter(val name: String, val path: String, var count: Int)
+        val counters = mutableMapOf<String, Counter>()
+        val columns = arrayOf(FileColumns.BUCKET_ID, FileColumns.BUCKET_DISPLAY_NAME, FileColumns.RELATIVE_PATH)
+        val cursor = try {
+            context.contentResolver.query(COLLECTION, columns, "${FileColumns.MEDIA_TYPE} IN (?, ?)",
+                arrayOf("${FileColumns.MEDIA_TYPE_IMAGE}", "${FileColumns.MEDIA_TYPE_VIDEO}"), null)
+        } catch (e: RuntimeException) {
+            throw IOException(e)
+        } ?: throw IOException("The gallery is not available")
+        cursor.use {
+            while (it.moveToNext())
+                counters.getOrPut(it.getString(0) ?: continue) {
+                    Counter(it.getString(1).orEmpty(), it.getString(2).orEmpty(), 0)
+                }.count++
+        }
+        return counters.map { (id, counter) ->
+            Album(id, counter.name, counter.count, counter.path.trimEnd('/').equals("DCIM/Camera", ignoreCase = true))
+        }.sortedWith(compareByDescending<Album> { it.camera }.thenByDescending { it.count }.thenBy { it.name })
+    }
+
+    private val volumes get() = MediaStore.getExternalVolumeNames(context).sorted()
+
+    override fun version() = volumes.joinToString { "$it:${MediaStore.getVersion(context, it)}" }
+
+    /** The lowest one, so nothing is missed if they are counted separately. */
+    override fun generation() = volumes.minOfOrNull { MediaStore.getGeneration(context, it) } ?: 0L
+
+    /** What can be decoded depends on both. */
+    override fun platform() = "${BuildConfig.VERSION_CODE} ${Build.FINGERPRINT}"
+
+    override fun files(albums: Set<String>, afterGeneration: Long): List<GalleryFile> {
+        if (albums.isEmpty())
+            return emptyList()
+        val inAlbums = " AND ${FileColumns.BUCKET_ID} IN (${albums.joinToString { "?" }})"
+        val items = query("$inAlbums AND ${FileColumns.GENERATION_MODIFIED} > ? AND ${FileColumns.SIZE} > 0",
+            albums.toList() + "$afterGeneration")
+        // cameras can store both
+        val photos = if (items.none { it.mediaType == DNG }) emptySet()
+            else query("$inAlbums AND ${FileColumns.MIME_TYPE} = ?", albums.toList() + "image/jpeg").map(::nameInAlbum).toSet()
+        return items.map { GalleryFile(it.id, it.generation, file(it), it.mediaType == DNG && nameInAlbum(it) in photos) }
+    }
+
+    private fun nameInAlbum(item: Item) = item.album to item.name.substringBefore('.')
+
     /** The unchanged file, including the location. */
-    fun file(context: Context, item: Item): PhotoFile = object : PhotoFile {
+    fun file(item: Item): PhotoFile = object : PhotoFile {
         override fun name() = item.name
 
         override fun size() = item.size
@@ -64,5 +160,14 @@ object Gallery {
         } catch (e: UnsupportedOperationException) {
             throw IOException(e)
         } ?: throw IOException("The file is not available")
+    }
+
+    companion object {
+        private const val DNG = "image/x-adobe-dng"
+        private val COLLECTION: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+
+        /** Android removes the location from the photos if it is not permitted. */
+        val PERMISSIONS = arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION)
     }
 }

@@ -2,7 +2,7 @@
 
 The photos and videos of the phone are backed up on the devices of the user, and selected ones are shared in albums. The behavior and the sketches are part of the [UX concept](ux/concept.md#photos), the tasks to be supported are [6 to 8](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). This document describes how to implement them.
 
-**Status:** the main points are [decided](#decisions). [Step 2](#steps) is implemented: the library, the transfer of the full files, and adding and viewing photos. There is no backup yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
+**Status:** the main points are [decided](#decisions). [Steps 2 and 3](#steps) are implemented: the library, the transfer of the full files, and the backup of the phone. The originals cannot be removed yet, and there are no albums. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
 
 In this document, _photo_ also means video, unless stated otherwise.
 
@@ -148,10 +148,10 @@ Files in other formats are converted when they are added. The device which adds 
 | video with a supported codec in another container, such as WebM or MKV | MP4. The video is copied without compressing it again |
 | video with another codec, such as VP8 or MPEG-2    | MP4 with H.264, in the same resolution                               |
 
-- **Metadata** are copied, including the time taken and the location.
+- **Metadata** are copied, including the time taken and the location. If the time is not known, that of the gallery is used, and never the one of the conversion.
 - **What gets lost:** a conversion to JPEG or H.264 loses some quality, although hardly visible. The possibilities to develop a RAW photo are lost completely.
 - **The original** in the gallery is not changed. After [removing it](#removing-the-originals), **only the converted version remains**. The app says so before removing it.
-- **Sound:** AAC and Opus are copied, everything else is converted to AAC. Not every player supports Opus in MP4. Whether Android can write all combinations of codecs to MP4 has to be tested.
+- **Sound:** AAC and Opus are copied, everything else is converted to AAC. Not every player supports Opus in MP4. The `MediaMuxer` of Android can write neither VP9 nor Opus to MP4, so the app uses the one of [Media3](https://developer.android.com/media/media3/transformer).
 - **Videos** which have to be compressed again are only converted while charging or while the app is open, as this takes long.
 - **RAW and JPEG:** if a camera stores both, only the JPEG is added. The RAW file is treated like one which cannot be converted. The same applies if Android can only read the smaller preview contained in a RAW file, as pixels would be lost.
 
@@ -162,7 +162,7 @@ Neither Android nor the libraries on the computer can decode every format, and f
 - The page _Photos_ tells how many files are concerned: "3 files could not be backed up, and are only on this phone". They can be listed, with the reason.
 - They never count as backed up, and their originals are never removed.
 - They can still be stored in a [shared folder](shared-folder-storage.md), or sent as a message.
-- The failure is remembered with the hash. The file is only tried again after an update of the app or of Android.
+- The failure is remembered with the hash. The file is only tried again after an update of the app or of Android. If there is only a temporary reason, such as missing space, it is tried again by the next scan.
 
 ## Reducing the Size
 
@@ -350,7 +350,7 @@ Happens when the user removes the profile from a device. Using the holdings, the
 
 **Uninstalling the app** or deleting its data removes the `device.db` without the app being able to prevent it. Photos which are only stored there are lost. The page _Photos_ therefore shows how many are not backed up, and Android is told to offer keeping the data when uninstalling (`hasFragileUserData`).
 
-If a lost device is removed by another one, the dialog tells how many photos are only on the lost device.
+If a lost device is removed by another one, the dialog tells how many photos are only on the lost device. The user only removes it from the profile. As the participants of the library have other ids, each device records its participant of the `PROFILE` unit in the library (`profileParticipantId`). The next device which changes the library then removes the lost one from there too, so its holdings do not count anymore.
 
 When leaving an album, the user is asked whether to save the photos to the library.
 
@@ -539,14 +539,18 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoHoldingStore`      | domain model           | which devices store and keep which full files, whether a photo is backed up  |
 | `PhotoContentStore`      | domain model           | full files and display previews on this device, holding counters, and the cache. Not replicated |
 | `PhotoSourceStore`       | domain model           | files of the gallery with their hashes, not replicated. Only for importing and removing originals |
-| `PhotoService`           | service                | adding, deleting, creating albums                                               |
+| `PhotoSettings`          | domain model           | the settings of this device for a library, not replicated                  |
+| `PhotoService`           | service                | adding, deleting, creating albums, the settings                            |
+| `PhotoImportService`     | service                | imports files in batches: copies, converts and adds them                   |
+| `PhotoOverviewService`   | service                | what is backed up, what the backup waits for, and the consequences of removing a device |
 | `PhotoContentService`    | service                | compares the content with the state, determines what to retrieve and what can be removed, the reserve |
 | `PhotoTransferService`   | service                | retrieves content from another device, answers requests                    |
 | `PhotoBackupAppCtrl`     | application controller | when to scan and import, the limit when passing on, and the progress       |
 | `PhotoContentAppCtrl`    | application controller | when to retrieve content and from which device, limits of a window           |
+| `PhotoWindowLimit`       | helper                 | the amount of data per window, if there is a limit                         |
 | `PhotoContentProtocol`   | network protocol       | transfer of content                                                        |
 
-`core` defines the interface `PhotoSource` for reading the metadata of photos and creating previews, later also for converting and reducing them. Android implements it with its own decoders (`AndroidPhotoSource`), and lists the photos of the phone with `MediaStore` (`Gallery`). The desktop implements it in the package `photo` of the module `desktop`. At the moment, `ImageIoPhotoSource` only supports JPEG and PNG, the [libraries](#libraries-on-the-computer) for the others follow with step 5. Recognizing the formats does not depend on the platform and is part of `core` (`PhotoFormats`, a helper class), as is the metric for reducing them (`PhotoQuality`).
+`core` defines the interface `PhotoSource` for reading the metadata of photos, creating previews and converting other formats, later also for reducing them. Android implements it with its own decoders (`AndroidPhotoSource`, `PhotoConverter`). The interface `PhotoGallery` lists the photos of the phone, which Android implements with `MediaStore` (`Gallery`). The desktop implements it in the package `photo` of the module `desktop`. At the moment, `ImageIoPhotoSource` only supports JPEG and PNG, the [libraries](#libraries-on-the-computer) for the others follow with step 5. Recognizing the formats does not depend on the platform and is part of `core` (`PhotoFormats`, a helper class), as is the metric for reducing them (`PhotoQuality`).
 
 `SharedFolderMemberStore` is used by both types of units, and therefore moves to a common place. As for the other units, new `StateCheck`s verify what a joining device receives: each entry has a supported format and a valid thumbnail part, and is contained in the contents, and in either the timeline or the bin.
 
@@ -567,7 +571,7 @@ Each step can be used and tested on its own.
    - the content store including incoming content, the cache and the reserve, and the protocol
    - the setting of what a device keeps, without a page: _all photos_ on computers, _those imported here_ on phones, so nothing is removed yet
    - adding some photos of the supported formats on the phone, with the full permission, and showing thumbnails and display previews on both devices
-3. **Backup:**
+3. **Backup** (implemented):
    - permissions, scan, albums of the gallery, converting other formats, limits of the windows
    - both ways, removing passed on photos from the `device.db`, and one other device
    - the page _Photos_ with the state of each photo, and the photo settings with downloading in advance
@@ -677,12 +681,11 @@ Known gaps, to be closed before the step concerned:
 
 | Step | Gap |
 | --- | --- |
-| 2 | The functions of Android for reading photos, and the screens of the app, have only been compiled. `PhotoTest` has to be run on a phone |
-| 3 | The dialog for removing a profile does not mention photos yet, although they can be lost |
+| 2, 3 | The functions of Android for reading, converting and listing photos, and the screens of the app, have only been compiled. `PhotoTest` has to be run on a phone, and the backup has to be tried with a real gallery |
 | 3 | Windows of more than 10 minutes while charging are not possible with the current job. The mechanism of Android has to be chosen |
-| 3 | The `MediaMuxer` of Android cannot write VP9 and Opus to MP4. Another library is needed |
+| 3 | Animated PNG, WebP and AVIF files are not converted, but listed as not supported. Android has no function to read their single images, so another library is needed |
+| 3 | Determining what is backed up reads all entries: about 1.1 s for 20000 photos on a computer. It has to be measured on a phone. If it is too slow there, the numbers have to be updated with each change instead |
 | 3 | The `device.db` never gets smaller. Releasing unused space at its end, or compacting it, could be added later |
-| 3 | The page has to tell if there is no second device, so nothing is backed up |
 | 4 | Whether `hasFragileUserData` and `MANAGE_MEDIA` work as described on common phones has to be tested |
 | 4 | Android limits how many files can be deleted per request |
 | 5 | The helper process needs a sandbox, as a process of the same user can read the `device.db` |

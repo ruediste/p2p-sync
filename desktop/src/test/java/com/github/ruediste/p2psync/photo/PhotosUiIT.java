@@ -111,4 +111,32 @@ class PhotosUiIT {
         ui.waitForText("photosState", "11 photos");
         assertEquals(11, device.photos.timeline(alice).size());
     }
+
+    /**
+     * Changes the photo settings while no other device exists. Verifies that the page tells
+     * that the photo is not backed up, that not keeping all photos has to be confirmed, that
+     * the settings are stored, and that removing the profile warns about the photo.
+     */
+    @Test
+    void settingsAndWarnings() throws Exception {
+        var image = TestImages.image(600, 400, Color.RED, Color.BLUE);
+        device.photos.add(alice, List.of(TestImages.file("1.jpg", TestImages.encode(image, "jpeg"), 1)));
+        ui.waitForText("photosBackup", "1 photo is not backed up yet. Add another device");
+        ui.click("openPhotoSettings");
+        ui.click("keepNONE");
+        ui.select("photoPreviews", "All photos");
+        ui.click("savePhotoSettings");
+        ui.waitForDialog("No other device keeps all photos");
+        assertEquals(PhotoKeep.ALL, device.photoOverview.overview(alice).keep());
+        ui.clickText("Change anyway");
+        waitFor(() -> device.photoOverview.overview(alice).keep() == PhotoKeep.NONE);
+        waitFor(() -> device.photos.settings(alice).previews() == PhotoPreviews.ALL);
+
+        ui.click("nav-devices");
+        ui.click("devicesDetails");
+        ui.click("removeProfile-0");
+        ui.waitForDialog("1 photo is only on this device, and is lost.");
+        ui.clickText("Cancel");
+        assertEquals(1, device.photos.timeline(alice).size());
+    }
 }

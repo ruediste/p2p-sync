@@ -11,7 +11,6 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
-import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
 import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Remaining;
 
 /**
@@ -88,23 +87,29 @@ public final class PhotoOverviewService {
         var notBackedUp = new HashSet<PhotoHash>();
         var onlyOther = new HashSet<PhotoHash>();
         var storing = new HashSet<ParticipantId>();
+        var holdings = new PhotoHoldingStore.Overview();
+        while (device.read(() -> unit.holdings.readNext(holdings))) {
+            // the device can be used in between
+        }
         PhotoStore.Position position = null;
         do {
             var after = position;
             var step = device.read(() -> unit.photos.timeline(after, STEP));
             count += step.size();
-            for (var photo : device.read(() -> step.stream().map(item -> photo(unit, item.original()))
+            for (var photo : device.read(() -> step.stream().map(item -> unit.photos.get(item.original()))
                     .filter(Objects::nonNull).toList())) {
-                bytes += photo.size;
-                if (!photo.stored)
-                    missingBytes += photo.size;
-                if (photo.holders.size() >= PhotoHoldingStore.REQUIRED_COPIES)
+                var holders = holdings.holders(photo.fullHash());
+                var keepers = holdings.keepers(photo.fullHash());
+                bytes += photo.fullSize();
+                if (!holders.contains(unit.participantId))
+                    missingBytes += photo.fullSize();
+                if (holders.size() >= PhotoHoldingStore.REQUIRED_COPIES)
                     continue;
-                if (oneOther && photo.keepers.size() == 1 && !photo.keepers.contains(unit.participantId)) {
-                    onlyOther.add(photo.original);
-                    storing.addAll(photo.keepers);
+                if (oneOther && keepers.size() == 1 && !keepers.contains(unit.participantId)) {
+                    onlyOther.add(photo.id());
+                    storing.addAll(keepers);
                 } else
-                    notBackedUp.add(photo.original);
+                    notBackedUp.add(photo.id());
             }
             position = step.size() < STEP ? null : step.get(step.size() - 1);
         } while (position != null);
@@ -123,21 +128,6 @@ public final class PhotoOverviewService {
         });
         return new Overview(keep, settings, List.copyOf(others), count, bytes, missingBytes, notBackedUp, onlyOther,
                 names, failures);
-    }
-
-    private record Photo(PhotoHash original, long size, boolean stored, Set<ParticipantId> holders,
-            Set<ParticipantId> keepers) {
-    }
-
-    private Photo photo(PhotoSyncUnit unit, PhotoHash original) {
-        var entry = unit.photos.get(original);
-        if (entry == null)
-            return null;
-        var holders = unit.holdings.holders(entry.fullHash(), false);
-        return new Photo(original, entry.fullSize(),
-                device.photoContentStore().isHeld(unit.id, entry.fullHash(), Kind.FULL), holders,
-                holders.size() >= PhotoHoldingStore.REQUIRED_COPIES ? Set.of()
-                        : unit.holdings.holders(entry.fullHash(), true));
     }
 
     /** The devices the backup waits for, but which have not been reached for a week. */

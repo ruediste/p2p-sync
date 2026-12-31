@@ -1,6 +1,7 @@
 package io.github.ruediste.p2psync.ui
 
 import android.content.Context
+import android.os.SystemClock
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.annotation.DrawableRes
@@ -169,6 +170,7 @@ fun <T> deviceValue(vararg keys: Any?, initial: T, poll: Boolean = false, block:
         val ticks = flow { while (poll) { emit(Unit); delay(1000) } }
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             merge(ui.phone.version, settings, ticks).conflate().collect {
+                val start = SystemClock.elapsedRealtime()
                 try {
                     result.value = withContext(Dispatchers.IO) { current(ui) }
                 } catch (e: CancellationException) {
@@ -179,7 +181,8 @@ fun <T> deviceValue(vararg keys: Any?, initial: T, poll: Boolean = false, block:
                     // for example, the profile has just been removed
                     android.util.Log.d(P2pSyncApp.TAG, "Could not refresh a screen", e)
                 }
-                delay(100)
+                // while a lot changes, reading must not use most of the time
+                delay(maxOf(100, 4 * (SystemClock.elapsedRealtime() - start)))
             }
         }
     }

@@ -131,10 +131,22 @@ class PhotoTransferTest {
         });
     }
 
-    private static void waitFor(String description, BooleanSupplier condition) throws InterruptedException {
+    /** Why the synchronization is not complete, as a failed attempt is only repeated after a minute. */
+    private String status() {
+        var result = new StringBuilder();
+        devices.forEach((name, device) -> {
+            var sync = device.network().syncCtrl;
+            if (sync != null)
+                result.append("\n").append(name).append(": profile ").append(sync.status(alice)).append(", library ")
+                        .append(sync.status(PhotoSyncUnit.libraryId(alice)));
+        });
+        return result.toString();
+    }
+
+    private void waitFor(String description, BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + 15_000_000_000L;
         while (!condition.getAsBoolean()) {
-            assertTrue(System.nanoTime() < deadline, "Timeout: " + description);
+            assertTrue(System.nanoTime() < deadline, () -> "Timeout: " + description + status());
             Thread.sleep(5);
         }
     }

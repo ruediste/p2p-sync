@@ -31,8 +31,10 @@ import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
+import javax.swing.Timer;
 
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.photo.PhotoOverviewService.Overview;
 import com.github.ruediste.p2psync.photo.PhotoService.LibraryInfo;
 import com.github.ruediste.p2psync.photo.PhotoService.State;
 import com.github.ruediste.p2psync.profile.ProfileActions;
@@ -48,7 +50,8 @@ public final class PhotosPage extends Page {
     private static final int MAX_CACHED_THUMBNAILS = 500;
 
     /** What is read in the background. */
-    private record Content(ProfileId profile, LibraryInfo info, List<PhotoStore.Position> photos) {
+    /** @param overview {@code null} if the library is not available */
+    private record Content(ProfileId profile, LibraryInfo info, List<PhotoStore.Position> photos, Overview overview) {
     }
 
     private static final class PhotoListModel extends AbstractListModel<PhotoStore.Position> {
@@ -78,6 +81,8 @@ public final class PhotosPage extends Page {
     private final ProfileActions actions;
     private final JLabel state = Theme.muted("");
     private final JButton replace = Theme.secondaryButton("Replace photos");
+    private final JLabel backup = Theme.muted("");
+    private final JButton settings = Theme.secondaryButton("Photo settings");
     private final PhotoListModel model = new PhotoListModel();
     private final JList<PhotoStore.Position> list = new JList<>(model) {
         private static final long serialVersionUID = 1L;
@@ -108,6 +113,12 @@ public final class PhotosPage extends Page {
         state.setName("photosState");
         replace.setName("replacePhotos");
         replace.addActionListener(event -> replace());
+        backup.setName("photosBackup");
+        settings.setName("openPhotoSettings");
+        settings.addActionListener(event -> {
+            if (shown != null && shown.overview != null)
+                new PhotoSettingsDialog(actions, shown.profile, shown.overview).setVisible(true);
+        });
         list.setName("photoList");
         list.setLayoutOrientation(JList.HORIZONTAL_WRAP);
         list.setVisibleRowCount(-1);
@@ -134,7 +145,10 @@ public final class PhotosPage extends Page {
         });
         JPanel top = Theme.column();
         top.add(left(state));
+        top.add(left(backup));
         top.add(left(replace));
+        top.add(Box.createVerticalStrut(8));
+        top.add(left(settings));
         top.add(Box.createVerticalStrut(8));
         JPanel panel = new JPanel(new BorderLayout());
         panel.setOpaque(false);
@@ -162,25 +176,38 @@ public final class PhotosPage extends Page {
             return;
         }
         refreshing = true;
+        long start = System.nanoTime();
         var photos = actions.device.photos;
-        Background.run(() -> new Content(profile, photos.info(profile), photos.timeline(profile)), result -> {
+        Background.run(() -> new Content(profile, photos.info(profile), photos.timeline(profile),
+                actions.device.photoOverview.overview(profile)), result -> {
             show(result);
-            refreshed();
-        }, error -> refreshed()); // closed, or shown by the banner
+            refreshed(start);
+        }, error -> refreshed(start)); // closed, or shown by the banner
     }
 
-    private void refreshed() {
-        refreshing = false;
-        if (refreshAgain) {
+    private void refreshed(long start) {
+        if (!refreshAgain) {
+            refreshing = false;
+            return;
+        }
+        // while a lot changes, reading must not use most of the time
+        long millis = (System.nanoTime() - start) / 1_000_000;
+        var timer = new Timer((int) Math.min(4 * millis, 60_000), event -> {
+            refreshing = false;
             refreshAgain = false;
             refresh();
-        }
+        });
+        timer.setRepeats(false);
+        timer.start();
     }
 
     private void show(Content current) {
         var previous = shown;
         shown = current;
         state.setText(current == null ? "" : text(current));
+        var overview = current == null ? null : current.overview;
+        backup.setText(overview == null ? "" : PhotoTexts.backup(overview));
+        settings.setVisible(overview != null);
         replace.setVisible(current != null && current.info.state() == State.REPLACEABLE);
         if (previous != null && current != null && previous.equals(current))
             return;
@@ -282,6 +309,7 @@ public final class PhotosPage extends Page {
         private static final long serialVersionUID = 1L;
         private transient PhotoHash photo;
         private boolean selected;
+        private boolean notBackedUp;
 
         ThumbnailRenderer() {
             setPreferredSize(new Dimension(CELL_PIXELS, CELL_PIXELS));
@@ -292,8 +320,10 @@ public final class PhotosPage extends Page {
                 PhotoStore.Position value, int index, boolean isSelected, boolean cellHasFocus) {
             photo = value.original();
             selected = isSelected;
+            notBackedUp = shown != null && shown.overview != null && shown.overview.notBackedUp().contains(photo);
             getAccessibleContext().setAccessibleName("Photo of "
-                    + DateFormat.getDateTimeInstance().format(new Date(value.time())));
+                    + DateFormat.getDateTimeInstance().format(new Date(value.time()))
+                    + (notBackedUp ? ", not backed up" : ""));
             return this;
         }
 
@@ -308,6 +338,25 @@ public final class PhotosPage extends Page {
                 graphics.fillRect(4, 4, getWidth() - 8, getHeight() - 8);
             } else
                 paintImage(graphics, image, this, 4);
+            if (notBackedUp)
+                paintNotBackedUp((java.awt.Graphics2D) graphics);
+        }
+
+        /** An arrow in the lower right corner. */
+        private void paintNotBackedUp(java.awt.Graphics2D graphics) {
+            int size = 24;
+            int x = getWidth() - size - 8;
+            int y = getHeight() - size - 8;
+            graphics.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
+                    java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            graphics.setColor(Theme.INK);
+            graphics.fillOval(x, y, size, size);
+            graphics.setColor(Theme.CARD);
+            graphics.setStroke(new java.awt.BasicStroke(2));
+            int center = x + size / 2;
+            graphics.drawLine(center, y + 6, center, y + size - 6);
+            graphics.drawLine(center, y + 6, center - 5, y + 11);
+            graphics.drawLine(center, y + 6, center + 5, y + 11);
         }
 
         @Override

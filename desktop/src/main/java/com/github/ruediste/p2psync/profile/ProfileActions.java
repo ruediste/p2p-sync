@@ -27,6 +27,7 @@ import com.github.ruediste.p2psync.folder.ProfileRemoval;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
+import com.github.ruediste.p2psync.photo.PhotoTexts;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.Participant;
 import com.github.ruediste.p2psync.ui.QrCodeComponent;
@@ -126,6 +127,11 @@ public final class ProfileActions {
 
     public void removeProfile(ProfileId profileId, DeviceProfileConfigurationProto config) {
         String name = displayName(config);
+        String photos = PhotoTexts.consequence(device.photoOverview.withoutThisDevice(profileId), "this device");
+        if (photos != null && showRemovalDialog("<html><b>Some photos are not on enough other devices</b><br><br>" + photos
+                + "<br><br>Cancel, and wait until the page \"Photos\" shows that all photos are backed up, or<br>"
+                + "that another device stores them.</html>", "Continue anyway", "Cancel") != 0)
+            return;
         ProfileRemoval removal = device.folders.removal(profileId);
         String title = "<html><b>Remove profile \"" + Theme.escape(name) + "\" from this device?</b><br><br>";
         String lostFiles = removal.losesFiles()
@@ -234,10 +240,13 @@ public final class ProfileActions {
      * @param type of the data of the unit, such as "profile"
      */
     public void removeDevice(FullGuid unitId, String type, Participant unitDevice) {
+        String photos = PhotoTexts.consequence(device.photoOverview.withoutDevice(unitId, unitDevice.id()),
+                "the removed one");
         int answer = JOptionPane.showConfirmDialog(frame.get(),
                 "<html><b>Remove the device \"" + Theme.escape(unitDevice.name()) + "\"?</b><br><br>"
                         + "Only do this if the device is lost or not used anymore. Changes it has not passed<br>"
                         + "on to another device are lost, even if it returns.<br><br>"
+                        + (photos == null ? "" : photos + "<br><br>")
                         + "If the device is still available, remove the " + type + " there instead.</html>",
                 "Remove device", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
         if (answer == JOptionPane.OK_OPTION)

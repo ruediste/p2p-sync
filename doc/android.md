@@ -52,7 +52,7 @@ The database is created using a temporary name and renamed afterwards, as Androi
 Phones do not have their network running all the time. For two phones to meet, all of them connect at the same times. The rules are defined by `SyncWindowRules`:
 
 - **Times:** every 30 minutes, 1, 2 or 4 hours, counted from midnight UTC. The windows of a longer interval are also windows of the shorter ones.
-- **Duration:** 90 seconds, and longer as long as data is exchanged. A window ends if there was no open stream for 30 seconds, but after 10 minutes at the latest.
+- **Duration:** 90 seconds, and longer as long as data is exchanged. A window ends if there was no open stream for 30 seconds, but after 10 minutes at the latest. It also stays open while photos are being [imported](photos.md#large-backups-and-sync-windows). Without charging, at most 200 MB of photos are transferred per window.
 - **Limit:** 5 hours per day in total, as Android stops the service after 6 hours.
 - **Skipped** if the battery saver is on, or if there is no suitable network.
 

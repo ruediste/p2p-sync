@@ -4,8 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import android.util.Size
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,7 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -113,6 +111,8 @@ fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
     val state by deviceValue<PhotoList?>(initial = null) {
         currentProfile()?.let { PhotoList(it, device.photos.info(it), device.photos.timeline(it)) }
     }
+    // takes longer than the list
+    val backup by deviceValue<PhotoBackupState?>(initial = null) { readPhotoBackup(this) }
     val current = state ?: return
     LazyVerticalGrid(GridCells.Adaptive(CELL_SIZE), Modifier.padding(padding).fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -121,7 +121,7 @@ fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
                 when (current.info.state()!!) {
                     State.AVAILABLE -> {
                         Muted(stringResource(R.string.photos_help))
-                        Button(onClick = { navigation.navigate("addPhotos") }) { Text(stringResource(R.string.add_photos)) }
+                        backup?.let { PhotoBackupStatus(it, navigation) }
                     }
                     State.JOINING -> Muted(stringResource(R.string.photos_joining))
                     State.LEAVING -> Muted(stringResource(R.string.photos_leaving))
@@ -138,8 +138,23 @@ fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
                 ui.device.photos.thumbnail(current.profile, photo.original())
                     ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.also { cache.put(photo.original(), it) }
             }
-            Thumbnail(image, stringResource(R.string.photo_of, dateTime(context, photo.time())), Modifier.testTag("photo")
-                .clickable { navigation.navigate("photo/${photo.original()}") })
+            val badge = backup?.overview?.let {
+                when (photo.original()) {
+                    in it.notBackedUp -> "↑" to R.string.photo_not_backed_up
+                    in it.onlyOther -> "1" to R.string.photo_one_copy
+                    else -> null
+                }
+            }
+            val description = stringResource(R.string.photo_of, dateTime(context, photo.time())) +
+                    badge?.let { ", " + stringResource(it.second) }.orEmpty()
+            Box {
+                Thumbnail(image, description, Modifier.testTag("photo")
+                    .clickable { navigation.navigate("photo/${photo.original()}") })
+                if (badge != null)
+                    Text(badge.first, Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                        .background(MaterialTheme.colorScheme.inverseSurface, CircleShape).padding(horizontal = 7.dp),
+                        MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
     if (replacing)
@@ -205,14 +220,11 @@ fun AddPhotosScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val cache = rememberCache()
     val profile = remember { ui.currentProfile() } ?: return
-    var permitted by remember { mutableStateOf(Gallery.isPermitted(context)) }
+    var permitted by remember { mutableStateOf(ui.phone.gallery.isPermitted()) }
     // could have been changed in the settings
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { permitted = Gallery.isPermitted(context) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        permitted = Gallery.isPermitted(context)
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { permitted = ui.phone.gallery.isPermitted() }
     val photos by produceState<List<Gallery.Item>?>(null, permitted) {
-        value = if (permitted) withContext(Dispatchers.IO) { Gallery.list(context, MAX_GALLERY_ITEMS) } else null
+        value = if (permitted) withContext(Dispatchers.IO) { ui.phone.gallery.list(MAX_GALLERY_ITEMS) } else null
     }
     var selected by remember { mutableStateOf(setOf<Gallery.Item>()) }
     DetailScreen(stringResource(R.string.add_photos), onBack, actions = {
@@ -225,11 +237,7 @@ fun AddPhotosScreen(onBack: () -> Unit) {
         val items = photos
         if (!permitted)
             ScrollColumn(padding) {
-                Section(stringResource(R.string.photo_permission)) {
-                    Text(stringResource(R.string.photo_permission_text))
-                    Button(onClick = { launcher.launch(Gallery.PERMISSIONS) }) { Text(stringResource(R.string.allow)) }
-                    TextButton(onClick = { openAppSettings(context) }) { Text(stringResource(R.string.open_app_settings)) }
-                }
+                PhotoPermission { permitted = ui.phone.gallery.isPermitted() }
             }
         else if (items == null)
             Box(Modifier.padding(padding).fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
@@ -254,14 +262,14 @@ fun AddPhotosScreen(onBack: () -> Unit) {
     }
 }
 
-private fun openAppSettings(context: android.content.Context) = context.startActivity(
+fun openAppSettings(context: android.content.Context) = context.startActivity(
     android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
         android.net.Uri.fromParts("package", context.packageName, null)))
 
 private fun addPhotos(ui: Ui, profile: ProfileId, items: List<Gallery.Item>) {
     ui.message(ui.text(R.string.adding_photos))
     ui.run(R.string.add_photos_failed) {
-        val results = ui.device.photos.add(profile, items.map { Gallery.file(ui.app, it) })
+        val results = ui.device.photos.add(profile, items.map { ui.phone.gallery.file(it) })
         val lines = AddResult.entries.mapNotNull { result ->
             val count = results.count { it == result }
             val text = when (result) {
@@ -269,6 +277,7 @@ private fun addPhotos(ui: Ui, profile: ProfileId, items: List<Gallery.Item>) {
                 AddResult.PRESENT -> R.plurals.photos_present
                 AddResult.UNSUPPORTED -> R.plurals.photos_unsupported
                 AddResult.UNREADABLE, AddResult.FAILED -> R.plurals.photos_unreadable
+                AddResult.POSTPONED -> R.plurals.photos_postponed
                 AddResult.NO_SPACE -> R.plurals.photos_no_space
             }
             if (count == 0) null else ui.app.resources.getQuantityString(text, count, count)

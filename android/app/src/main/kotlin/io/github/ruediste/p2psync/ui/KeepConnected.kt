@@ -16,13 +16,24 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.github.ruediste.p2psync.platform.WifiMonitor
 import kotlinx.coroutines.awaitCancellation
 
-/** Runs the network while the app is visible and in a suitable network. */
+/** Runs the backup of the photos while the app is visible, and the network if there is a suitable one. */
 @Composable
 fun KeepConnected() {
     val ui = LocalUi.current
     val owner = LocalLifecycleOwner.current
     // the permission could have been changed in the settings
     LifecycleEventEffect(Lifecycle.Event.ON_START) { ui.phone.wifi.update() }
+    // also without a network
+    LaunchedEffect(ui) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            ui.phone.photoBackup.request(VISIBLE)
+            try {
+                awaitCancellation()
+            } finally {
+                ui.phone.photoBackup.release(VISIBLE)
+            }
+        }
+    }
     val status by ui.phone.wifi.status.collectAsState()
     LaunchedEffect(ui, status) {
         if (status == WifiMonitor.Status.AVAILABLE)
