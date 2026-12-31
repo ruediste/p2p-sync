@@ -1,0 +1,155 @@
+name,kind,camera,license,url,page
+000.jpg,phone,Samsung_GalaxyNote8,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D07_Samsung_GalaxyNote8/Nat/jpeg-h264/L1/S6/D07_L1S6C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+001.jpg,phone,Samsung_GalaxyNote8,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D07_Samsung_GalaxyNote8/Nat/jpeg-h264/L5/S5/D07_L5S5C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+002.jpg,phone,Samsung_GalaxyNote8,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D07_Samsung_GalaxyNote8/Nat/jpeg-h264/L7/S5/D07_L7S5C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+003.jpg,phone,Samsung_GalaxyNote8,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D07_Samsung_GalaxyNote8/Nat/jpeg-h264/L7/S3/D07_L7S3C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+004.jpg,smooth,Samsung_GalaxyNote8,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D07_Samsung_GalaxyNote8/Flat/jpeg-h264/D07_I005.jpg,https://lesc.dinfo.unifi.it/FloreView/
+005.jpg,phone,Apple_iPhone13mini,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D14_Apple_iPhone13mini/Nat/jpeg-h264/L2/S5/D14_L2S5C3.JPG,https://lesc.dinfo.unifi.it/FloreView/
+006.jpg,phone,Apple_iPhone13mini,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D14_Apple_iPhone13mini/Nat/jpeg-h264/L1/S6/D14_L1S6C1.JPG,https://lesc.dinfo.unifi.it/FloreView/
+007.jpg,phone,Apple_iPhone13mini,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D14_Apple_iPhone13mini/Nat/jpeg-h264/L5/S1/D14_L5S1C1.JPG,https://lesc.dinfo.unifi.it/FloreView/
+008.jpg,phone,Apple_iPhone13mini,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D14_Apple_iPhone13mini/Nat/jpeg-h264/L7/S2/D14_L7S2C2.JPG,https://lesc.dinfo.unifi.it/FloreView/
+009.jpg,smooth,Apple_iPhone13mini,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D14_Apple_iPhone13mini/Flat/jpeg-h264/D14_I029.JPG,https://lesc.dinfo.unifi.it/FloreView/
+010.jpg,phone,Samsung_GalaxyA12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D16_Samsung_GalaxyA12/Nat/jpeg-h264/L4/S5/D16_L4S5C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+011.jpg,phone,Samsung_GalaxyA12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D16_Samsung_GalaxyA12/Nat/jpeg-h264/L6/S2/D16_L6S2C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+012.jpg,phone,Samsung_GalaxyA12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D16_Samsung_GalaxyA12/Nat/jpeg-h264/L4/S1/D16_L4S1C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+013.jpg,phone,Samsung_GalaxyA12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D16_Samsung_GalaxyA12/Nat/jpeg-h264/L7/S3/D16_L7S3C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+014.jpg,smooth,Samsung_GalaxyA12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D16_Samsung_GalaxyA12/Flat/jpeg-h264/D16_I014.jpg,https://lesc.dinfo.unifi.it/FloreView/
+015.jpg,phone,Samsung_GalaxyS21+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D17_Samsung_GalaxyS21+/Nat/jpeg-h264/L1/S5/D17_L1S5C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+016.jpg,phone,Samsung_GalaxyS21+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D17_Samsung_GalaxyS21+/Nat/jpeg-h264/L5/S1/D17_L5S1C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+017.jpg,phone,Samsung_GalaxyS21+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D17_Samsung_GalaxyS21+/Nat/jpeg-h264/L1/S2/D17_L1S2C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+018.jpg,phone,Samsung_GalaxyS21+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D17_Samsung_GalaxyS21+/Nat/jpeg-h264/L4/S2/D17_L4S2C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+019.jpg,smooth,Samsung_GalaxyS21+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D17_Samsung_GalaxyS21+/Flat/jpeg-h264/D17_I028.jpg,https://lesc.dinfo.unifi.it/FloreView/
+020.jpg,phone,Google_Pixel3a,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D19_Google_Pixel3a/Nat/jpeg-h264/L5/S5/D19_L5S5C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+021.jpg,phone,Google_Pixel3a,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D19_Google_Pixel3a/Nat/jpeg-h264/L7/S2/D19_L7S2C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+022.jpg,phone,Google_Pixel3a,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D19_Google_Pixel3a/Nat/jpeg-h264/L7/S2/D19_L7S2C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+023.jpg,phone,Google_Pixel3a,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D19_Google_Pixel3a/Nat/jpeg-h264/L1/S1/D19_L1S1C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+024.jpg,smooth,Google_Pixel3a,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D19_Google_Pixel3a/Flat/jpeg-h264/D19_I029.jpg,https://lesc.dinfo.unifi.it/FloreView/
+025.jpg,phone,OnePlus_6T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D21_OnePlus_6T/Nat/jpeg-h264/L3/S1/D21_L3S1C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+026.jpg,phone,OnePlus_6T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D21_OnePlus_6T/Nat/jpeg-h264/L6/S5/D21_L6S5C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+027.jpg,phone,OnePlus_6T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D21_OnePlus_6T/Nat/jpeg-h264/L7/S4/D21_L7S4C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+028.jpg,phone,OnePlus_6T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D21_OnePlus_6T/Nat/jpeg-h264/L2/S4/D21_L2S4C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+029.jpg,smooth,OnePlus_6T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D21_OnePlus_6T/Flat/jpeg-h264/D21_I038.jpg,https://lesc.dinfo.unifi.it/FloreView/
+030.jpg,phone,Samsung_GalaxyS20+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D25_Samsung_GalaxyS20+/Nat/jpeg-h264/L1/S5/D25_L1S5C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+031.jpg,phone,Samsung_GalaxyS20+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D25_Samsung_GalaxyS20+/Nat/jpeg-h264/L3/S3/D25_L3S3C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+032.jpg,phone,Samsung_GalaxyS20+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D25_Samsung_GalaxyS20+/Nat/jpeg-h264/L1/S2/D25_L1S2C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+033.jpg,phone,Samsung_GalaxyS20+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D25_Samsung_GalaxyS20+/Nat/jpeg-h264/L1/S1/D25_L1S1C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+034.jpg,smooth,Samsung_GalaxyS20+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D25_Samsung_GalaxyS20+/Flat/jpeg-h264/D25_I002.jpg,https://lesc.dinfo.unifi.it/FloreView/
+035.jpg,phone,Huawei_Nova5T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D26_Huawei_Nova5T/Nat/jpeg-h264/L6/S2/D26_L6S2C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+036.jpg,phone,Huawei_Nova5T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D26_Huawei_Nova5T/Nat/jpeg-h264/L5/S3/D26_L5S3C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+037.jpg,phone,Huawei_Nova5T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D26_Huawei_Nova5T/Nat/jpeg-h264/L1/S1/D26_L1S1C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+038.jpg,phone,Huawei_Nova5T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D26_Huawei_Nova5T/Nat/jpeg-h264/L4/S1/D26_L4S1C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+039.jpg,smooth,Huawei_Nova5T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D26_Huawei_Nova5T/Flat/jpeg-h264/D26_I014.jpg,https://lesc.dinfo.unifi.it/FloreView/
+040.jpg,phone,DOOGEE_S96Pro,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D27_DOOGEE_S96Pro/Nat/jpeg-h264/L4/S3/D27_L4S3C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+041.jpg,phone,DOOGEE_S96Pro,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D27_DOOGEE_S96Pro/Nat/jpeg-h264/L6/S5/D27_L6S5C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+042.jpg,phone,DOOGEE_S96Pro,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D27_DOOGEE_S96Pro/Nat/jpeg-h264/L1/S2/D27_L1S2C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+043.jpg,phone,DOOGEE_S96Pro,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D27_DOOGEE_S96Pro/Nat/jpeg-h264/L5/S2/D27_L5S2C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+044.jpg,smooth,DOOGEE_S96Pro,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D27_DOOGEE_S96Pro/Flat/jpeg-h264/D27_I015.jpg,https://lesc.dinfo.unifi.it/FloreView/
+045.jpg,phone,Samsung_GalaxyS10+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D30_Samsung_GalaxyS10+/Nat/jpeg-h264/L7/S2/D30_L7S2C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+046.jpg,phone,Samsung_GalaxyS10+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D30_Samsung_GalaxyS10+/Nat/jpeg-h264/L4/S4/D30_L4S4C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+047.jpg,phone,Samsung_GalaxyS10+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D30_Samsung_GalaxyS10+/Nat/jpeg-h264/L5/S1/D30_L5S1C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+048.jpg,phone,Samsung_GalaxyS10+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D30_Samsung_GalaxyS10+/Nat/jpeg-h264/L5/S3/D30_L5S3C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+049.jpg,smooth,Samsung_GalaxyS10+,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D30_Samsung_GalaxyS10+/Flat/jpeg-h264/D30_I015.jpg,https://lesc.dinfo.unifi.it/FloreView/
+050.jpg,phone,Samsung_GalaxyA52s,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D32_Samsung_GalaxyA52s/Nat/jpeg-h264/L3/S4/D32_L3S4C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+051.jpg,phone,Samsung_GalaxyA52s,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D32_Samsung_GalaxyA52s/Nat/jpeg-h264/L2/S4/D32_L2S4C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+052.jpg,phone,Samsung_GalaxyA52s,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D32_Samsung_GalaxyA52s/Nat/jpeg-h264/L6/S3/D32_L6S3C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+053.jpg,phone,Samsung_GalaxyA52s,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D32_Samsung_GalaxyA52s/Nat/jpeg-h264/L2/S4/D32_L2S4C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+054.jpg,smooth,Samsung_GalaxyA52s,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D32_Samsung_GalaxyA52s/Flat/jpeg-h264/D32_I030.jpg,https://lesc.dinfo.unifi.it/FloreView/
+055.jpg,phone,Google_Pixel5,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D34_Google_Pixel5/Nat/jpeg-h264/L3/S2/D34_L3S2C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+056.jpg,phone,Google_Pixel5,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D34_Google_Pixel5/Nat/jpeg-h264/L1/S1/D34_L1S1C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+057.jpg,phone,Google_Pixel5,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D34_Google_Pixel5/Nat/jpeg-h264/L4/S2/D34_L4S2C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+058.jpg,phone,Google_Pixel5,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D34_Google_Pixel5/Nat/jpeg-h264/L5/S3/D34_L5S3C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+059.jpg,smooth,Google_Pixel5,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D34_Google_Pixel5/Flat/jpeg-h264/D34_I007.jpg,https://lesc.dinfo.unifi.it/FloreView/
+060.jpeg,phone,Apple_iPhoneSE,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D35_Apple_iPhoneSE/Nat/jpeg-h264/L2/S2/D35_L2S2C3.jpeg,https://lesc.dinfo.unifi.it/FloreView/
+061.jpeg,phone,Apple_iPhoneSE,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D35_Apple_iPhoneSE/Nat/jpeg-h264/L6/S1/D35_L6S1C3.jpeg,https://lesc.dinfo.unifi.it/FloreView/
+062.jpeg,phone,Apple_iPhoneSE,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D35_Apple_iPhoneSE/Nat/jpeg-h264/L6/S5/D35_L6S5C3.jpeg,https://lesc.dinfo.unifi.it/FloreView/
+063.jpeg,phone,Apple_iPhoneSE,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D35_Apple_iPhoneSE/Nat/jpeg-h264/L3/S2/D35_L3S2C2.jpeg,https://lesc.dinfo.unifi.it/FloreView/
+064.jpeg,smooth,Apple_iPhoneSE,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D35_Apple_iPhoneSE/Flat/jpeg-h264/D35_I008.jpeg,https://lesc.dinfo.unifi.it/FloreView/
+065.jpg,phone,Xiaomi_RedmiNote9,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D36_Xiaomi_RedmiNote9/Nat/jpeg-h264/L7/S2/D36_L7S2C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+066.jpg,phone,Xiaomi_RedmiNote9,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D36_Xiaomi_RedmiNote9/Nat/jpeg-h264/L3/S4/D36_L3S4C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+067.jpg,phone,Xiaomi_RedmiNote9,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D36_Xiaomi_RedmiNote9/Nat/jpeg-h264/L7/S1/D36_L7S1C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+068.jpg,phone,Xiaomi_RedmiNote9,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D36_Xiaomi_RedmiNote9/Nat/jpeg-h264/L6/S5/D36_L6S5C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+069.jpg,smooth,Xiaomi_RedmiNote9,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D36_Xiaomi_RedmiNote9/Flat/jpeg-h264/D36_I033.jpg,https://lesc.dinfo.unifi.it/FloreView/
+070.jpg,phone,Apple_iPhone12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D37_Apple_iPhone12/Nat/jpeg-h264/L4/S3/D37_L4S3C1.JPG,https://lesc.dinfo.unifi.it/FloreView/
+071.jpg,phone,Apple_iPhone12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D37_Apple_iPhone12/Nat/jpeg-h264/L5/S1/D37_L5S1C2.JPG,https://lesc.dinfo.unifi.it/FloreView/
+072.jpg,phone,Apple_iPhone12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D37_Apple_iPhone12/Nat/jpeg-h264/L7/S5/D37_L7S5C3.JPG,https://lesc.dinfo.unifi.it/FloreView/
+073.jpg,phone,Apple_iPhone12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D37_Apple_iPhone12/Nat/jpeg-h264/L6/S3/D37_L6S3C2.JPG,https://lesc.dinfo.unifi.it/FloreView/
+074.jpg,smooth,Apple_iPhone12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D37_Apple_iPhone12/Flat/jpeg-h264/D37_I013.JPG,https://lesc.dinfo.unifi.it/FloreView/
+075.jpg,phone,Motorola_MotoG9Plus,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D40_Motorola_MotoG9Plus/Nat/jpeg-h264/L3/S2/D40_L3S2C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+076.jpg,phone,Motorola_MotoG9Plus,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D40_Motorola_MotoG9Plus/Nat/jpeg-h264/L3/S2/D40_L3S2C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+077.jpg,phone,Motorola_MotoG9Plus,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D40_Motorola_MotoG9Plus/Nat/jpeg-h264/L5/S5/D40_L5S5C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+078.jpg,phone,Motorola_MotoG9Plus,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D40_Motorola_MotoG9Plus/Nat/jpeg-h264/L5/S1/D40_L5S1C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+079.jpg,smooth,Motorola_MotoG9Plus,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D40_Motorola_MotoG9Plus/Flat/jpeg-h264/D40_I033.jpg,https://lesc.dinfo.unifi.it/FloreView/
+080.jpg,phone,LG_V50ThinQ,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D41_LG_V50ThinQ/Nat/jpeg-h264/L4/S1/D41_L4S1C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+081.jpg,phone,LG_V50ThinQ,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D41_LG_V50ThinQ/Nat/jpeg-h264/L5/S5/D41_L5S5C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+082.jpg,phone,LG_V50ThinQ,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D41_LG_V50ThinQ/Nat/jpeg-h264/L1/S2/D41_L1S2C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+083.jpg,phone,LG_V50ThinQ,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D41_LG_V50ThinQ/Nat/jpeg-h264/L4/S5/D41_L4S5C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+084.jpg,smooth,LG_V50ThinQ,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D41_LG_V50ThinQ/Flat/jpeg-h264/D41_I016.jpg,https://lesc.dinfo.unifi.it/FloreView/
+085.jpg,phone,OnePlus_8T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D43_OnePlus_8T/Nat/jpeg-h264/L7/S1/D43_L7S1C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+086.jpg,phone,OnePlus_8T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D43_OnePlus_8T/Nat/jpeg-h264/L7/S4/D43_L7S4C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+087.jpg,phone,OnePlus_8T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D43_OnePlus_8T/Nat/jpeg-h264/L4/S2/D43_L4S2C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+088.jpg,phone,OnePlus_8T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D43_OnePlus_8T/Nat/jpeg-h264/L4/S2/D43_L4S2C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+089.jpg,smooth,OnePlus_8T,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D43_OnePlus_8T/Flat/jpeg-h264/D43_I012.jpg,https://lesc.dinfo.unifi.it/FloreView/
+090.jpg,phone,Samsung_GalaxyS10,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D44_Samsung_GalaxyS10/Nat/jpeg-h264/L3/S5/D44_L3S5C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+091.jpg,phone,Samsung_GalaxyS10,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D44_Samsung_GalaxyS10/Nat/jpeg-h264/L5/S3/D44_L5S3C2.jpg,https://lesc.dinfo.unifi.it/FloreView/
+092.jpg,phone,Samsung_GalaxyS10,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D44_Samsung_GalaxyS10/Nat/jpeg-h264/L6/S4/D44_L6S4C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+093.jpg,phone,Samsung_GalaxyS10,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D44_Samsung_GalaxyS10/Nat/jpeg-h264/L7/S3/D44_L7S3C1.jpg,https://lesc.dinfo.unifi.it/FloreView/
+094.jpg,smooth,Samsung_GalaxyS10,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D44_Samsung_GalaxyS10/Flat/jpeg-h264/D44_I044.jpg,https://lesc.dinfo.unifi.it/FloreView/
+095.jpg,phone,Xiaomi_MiMix3,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D46_Xiaomi_MiMix3/Nat/jpeg-h264/L7/S2/D46_L7S2C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+096.jpg,phone,Xiaomi_MiMix3,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D46_Xiaomi_MiMix3/Nat/jpeg-h264/L4/S1/D46_L4S1C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+097.jpg,phone,Xiaomi_MiMix3,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D46_Xiaomi_MiMix3/Nat/jpeg-h264/L1/S4/D46_L1S4C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+098.jpg,phone,Xiaomi_MiMix3,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D46_Xiaomi_MiMix3/Nat/jpeg-h264/L4/S4/D46_L4S4C3.jpg,https://lesc.dinfo.unifi.it/FloreView/
+099.jpg,smooth,Xiaomi_MiMix3,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D46_Xiaomi_MiMix3/Flat/jpeg-h264/D46_I033.jpg,https://lesc.dinfo.unifi.it/FloreView/
+100.heic,"phone, HEIC",Apple_iPhoneX,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D02_Apple_iPhoneX/Nat/heic-h265/L4/S3/D02_L4S3C2.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+101.heic,"phone, HEIC",Apple_iPhone12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D37_Apple_iPhone12/Nat/heic-h265/L1/S5/D37_L1S5C3.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+102.heic,"phone, HEIC",Apple_iPhoneX,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D02_Apple_iPhoneX/Nat/heic-h265/L6/S3/D02_L6S3C1.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+103.heic,"phone, HEIC",Apple_iPadAir,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D24_Apple_iPadAir/Nat/heic-h265/L7/S2/D24_L7S2C3.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+104.heic,"phone, HEIC",Apple_iPhone12,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D37_Apple_iPhone12/Nat/heic-h265/L3/S5/D37_L3S5C2.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+105.heic,"phone, HEIC",Apple_iPadAir,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D24_Apple_iPadAir/Nat/heic-h265/L3/S1/D24_L3S1C1.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+106.heic,"phone, HEIC",Apple_iPadAir,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D24_Apple_iPadAir/Nat/heic-h265/L2/S1/D24_L2S1C3.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+107.heic,"phone, HEIC",Apple_iPadAir,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D24_Apple_iPadAir/Nat/heic-h265/L6/S2/D24_L6S2C2.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+108.heic,"phone, HEIC",Apple_iPhoneSE,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D35_Apple_iPhoneSE/Nat/heic-h265/L7/S3/D35_L7S3C1.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+109.heic,"phone, HEIC",Apple_iPhoneX,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D02_Apple_iPhoneX/Nat/heic-h265/L1/S6/D02_L1S6C1.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+110.heic,"phone, HEIC",Apple_iPadAir,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D24_Apple_iPadAir/Nat/heic-h265/L5/S4/D24_L5S4C1.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+111.heic,"phone, HEIC",Apple_iPhoneX,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/FloreView/Dataset/D02_Apple_iPhoneX/Nat/heic-h265/L2/S2/D02_L2S2C2.HEIC,https://lesc.dinfo.unifi.it/FloreView/
+112.jpg,messenger,Sony_XperiaZ1Compact,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D12_Sony_XperiaZ1Compact/images/natWA/D12_I_natWA_0186.jpg,https://lesc.dinfo.unifi.it/VISION/
+113.jpg,messenger,Samsung_GalaxyS5,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D27_Samsung_GalaxyS5/images/natWA/D27_I_natWA_0178.jpg,https://lesc.dinfo.unifi.it/VISION/
+114.jpg,messenger,OnePlus_A3003,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D32_OnePlus_A3003/images/natWA/D32_I_natWA_0134.jpg,https://lesc.dinfo.unifi.it/VISION/
+115.jpg,messenger,Xiaomi_RedmiNote3,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D24_Xiaomi_RedmiNote3/images/natWA/D24_I_natWA_0201.jpg,https://lesc.dinfo.unifi.it/VISION/
+116.jpg,messenger,Xiaomi_RedmiNote3,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D24_Xiaomi_RedmiNote3/images/natWA/D24_I_natWA_0024.jpg,https://lesc.dinfo.unifi.it/VISION/
+117.jpg,messenger,Asus_Zenfone2Laser,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D23_Asus_Zenfone2Laser/images/natWA/D23_I_natWA_0111.jpg,https://lesc.dinfo.unifi.it/VISION/
+118.jpg,messenger,Huawei_P9Lite,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D16_Huawei_P9Lite/images/natWA/D16_I_natWA_0060.jpg,https://lesc.dinfo.unifi.it/VISION/
+119.jpg,messenger,OnePlus_A3000,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D25_OnePlus_A3000/images/natWA/D25_I_natWA_0154.jpg,https://lesc.dinfo.unifi.it/VISION/
+120.jpg,messenger,Lenovo_P70A,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D07_Lenovo_P70A/images/natWA/D07_I_natWA_0041.jpg,https://lesc.dinfo.unifi.it/VISION/
+121.jpg,messenger,Lenovo_P70A,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D07_Lenovo_P70A/images/natWA/D07_I_natWA_0027.jpg,https://lesc.dinfo.unifi.it/VISION/
+122.jpg,messenger,Apple_iPadMini,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D20_Apple_iPadMini/images/natWA/D20_I_natWA_0064.jpg,https://lesc.dinfo.unifi.it/VISION/
+123.jpg,messenger,Apple_iPhone4,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D09_Apple_iPhone4/images/natWA/D09_I_natWA_0120.jpg,https://lesc.dinfo.unifi.it/VISION/
+124.jpg,old phone,Samsung_GalaxyS3Mini,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D01_Samsung_GalaxyS3Mini/images/nat/D01_I_nat_0101.jpg,https://lesc.dinfo.unifi.it/VISION/
+125.jpg,old phone,Apple_iPhone5,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D29_Apple_iPhone5/images/nat/D29_I_nat_0208.jpg,https://lesc.dinfo.unifi.it/VISION/
+126.jpg,old phone,Samsung_GalaxyTab3,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D08_Samsung_GalaxyTab3/images/nat/D08_I_nat_0063.jpg,https://lesc.dinfo.unifi.it/VISION/
+127.jpg,old phone,Wiko_Ridge4G,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D21_Wiko_Ridge4G/images/nat/D21_I_nat_0211.jpg,https://lesc.dinfo.unifi.it/VISION/
+128.jpg,old phone,Samsung_GalaxyTabA,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D35_Samsung_GalaxyTabA/images/nat/D35_I_nat_0127.jpg,https://lesc.dinfo.unifi.it/VISION/
+129.jpg,old phone,OnePlus_A3003,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D32_OnePlus_A3003/images/nat/D32_I_nat_0232.jpg,https://lesc.dinfo.unifi.it/VISION/
+130.jpg,old phone,Samsung_GalaxyTrendPlus,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D22_Samsung_GalaxyTrendPlus/images/nat/D22_I_nat_0029.jpg,https://lesc.dinfo.unifi.it/VISION/
+131.jpg,old phone,Apple_iPhone4,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D09_Apple_iPhone4/images/nat/D09_I_nat_0162.jpg,https://lesc.dinfo.unifi.it/VISION/
+132.jpg,old phone,Huawei_P9Lite,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D16_Huawei_P9Lite/images/nat/D16_I_nat_0149.jpg,https://lesc.dinfo.unifi.it/VISION/
+133.jpg,old phone,Apple_iPadMini,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D20_Apple_iPadMini/images/nat/D20_I_nat_0158.jpg,https://lesc.dinfo.unifi.it/VISION/
+134.jpg,old phone,Apple_iPhone5c,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D14_Apple_iPhone5c/images/nat/D14_I_nat_0088.jpg,https://lesc.dinfo.unifi.it/VISION/
+135.jpg,old phone,OnePlus_A3003,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D32_OnePlus_A3003/images/nat/D32_I_nat_0127.jpg,https://lesc.dinfo.unifi.it/VISION/
+136.jpg,old phone,Asus_Zenfone2Laser,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D23_Asus_Zenfone2Laser/images/nat/D23_I_nat_0108.jpg,https://lesc.dinfo.unifi.it/VISION/
+137.jpg,old phone,Apple_iPhone5c,CC BY-SA 4.0,https://lesc.dinfo.unifi.it/VISION/dataset/D14_Apple_iPhone5c/images/nat/D14_I_nat_0166.jpg,https://lesc.dinfo.unifi.it/VISION/
+138.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/6G7M_20150321_151956_104/final.jpg,https://hdrplusdata.org/dataset.html
+139.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/4742_20150918_185419_875/final.jpg,https://hdrplusdata.org/dataset.html
+140.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/c1b1_20141007_235657_307/final.jpg,https://hdrplusdata.org/dataset.html
+141.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/0006_20160727_185921_651/final.jpg,https://hdrplusdata.org/dataset.html
+142.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/5a9e_20141010_173648_475/final.jpg,https://hdrplusdata.org/dataset.html
+143.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/6G7M_20150415_185322_439/final.jpg,https://hdrplusdata.org/dataset.html
+144.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/0543_20150918_185854_904/final.jpg,https://hdrplusdata.org/dataset.html
+145.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/6G7M_20150417_063859_191/final.jpg,https://hdrplusdata.org/dataset.html
+146.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/c1b1_20150226_144326_422/final.jpg,https://hdrplusdata.org/dataset.html
+147.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/33TJ_20150615_190619_266/final.jpg,https://hdrplusdata.org/dataset.html
+148.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/6FHF_20150307_215759_906/final.jpg,https://hdrplusdata.org/dataset.html
+149.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/0047_20160609_133132_746/final.jpg,https://hdrplusdata.org/dataset.html
+150.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/6G7M_20150403_175442_492/final.jpg,https://hdrplusdata.org/dataset.html
+151.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/5a9e_20141005_140124_873/final.jpg,https://hdrplusdata.org/dataset.html
+152.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/c1b1_20150408_183259_217/final.jpg,https://hdrplusdata.org/dataset.html
+153.jpg,low light and people,HDR+,CC BY-SA,https://storage.googleapis.com/hdrplusdata/20171106_subset/results_20171023/c1b1_20150109_171200_810/final.jpg,https://hdrplusdata.org/dataset.html
