@@ -79,7 +79,8 @@ final class ConversationPanel extends JPanel {
 
     private final JLabel heading = Theme.subheading("");
     private final JLabel notInContacts = Theme.muted("Not in your contacts");
-    private final JLabel blocked = Theme.muted("Blocked. New messages of this person do not arrive.");
+    private final JLabel blocked = Theme.muted("<html><div>Blocked. New messages of this person do "
+            + "not arrive.</div></html>");
     private final JButton addToContacts = Theme.secondaryButton("Add to contacts");
     private final JButton block = Theme.ghostButton("");
     private final JPanel messages = new MessagesColumn();
@@ -126,10 +127,10 @@ final class ConversationPanel extends JPanel {
         JPanel names = Theme.column();
         names.add(heading);
         names.add(notInContacts);
-        names.add(blocked);
         top.add(names, BorderLayout.CENTER);
         JPanel buttons = ProfileActions.row(addToContacts, block);
         top.add(buttons, BorderLayout.EAST);
+        top.add(blocked, BorderLayout.SOUTH);
         add(top, BorderLayout.NORTH);
 
         messages.setName("messages");

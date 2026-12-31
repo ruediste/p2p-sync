@@ -204,7 +204,9 @@ public final class ContactsPage extends Page {
         delete.addActionListener(event -> deleteSelected());
         block.setName("blockContact");
         block.addActionListener(event -> blockSelected());
-        card.add(ProfileActions.row(save, sendMessage, block, delete));
+        card.add(ProfileActions.row(save, sendMessage));
+        card.add(Box.createVerticalStrut(8));
+        card.add(ProfileActions.row(block, delete));
         return card;
     }
 
