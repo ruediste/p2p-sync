@@ -1,6 +1,79 @@
 # Smaller Photos Without Visible Loss
 
-**Target: 85.** At first, 90 was used, also for the measurements on the phone. But it saves only half as much space with AVIF, and about a quarter with mozjpeg, see [Target and Size](#target-and-size). At 85, neither CVVDP nor Butteraugli rate a difference as clearly visible in any of the 99 photos. At 77 they do for about 30% of them. Nobody has compared photos reduced with 85 by eye yet.
+The result of the spike for [issue 14](https://github.com/ruediste/p2p-sync/issues/14). How to repeat the measurements is described in the [README](README.md).
+
+## Recommendation
+
+Reducing photos works, and saves about half of the space for photos of phones.
+
+| Parameter | Value |
+| --- | --- |
+| Format and encoder | JPEG by mozjpeg, chroma subsampling 4:2:0, the same library on the phone and the computer |
+| Metric | SSIMULACRA 2, the Java version in `core` |
+| Target | 85 in the worst tile, see [Limits](#limits-of-the-target) |
+| Resolution | always the original one. So no filters for scaling are needed |
+| Range of qualities | 50 to 98, starting at 91 |
+| Tiles | 512 x 512 pixels. 16 for the search, then only the worst 8 of them. The result is verified with all tiles |
+| Kept as it is | saving less than 20%, HDR, transparency, incomplete files, more than about 50 megapixels on a phone, HEIC, AVIF, and JPEG with less than 1 bit per pixel |
+| Repeated reduction | must be prevented: mark reduced photos |
+
+**Why JPEG and not AVIF?** AVIF saves a bit more: 52% instead of 45% of all files together. But every device and program can open a JPEG, and the reduced file is the only one left. mozjpeg also needs about half of the time of AVIF on the phone, and makes the app 0.3 MB larger, all three encoders together 4.4 MB. AVIF is a good choice if the space matters more. It would then need a grid of cells, 4:2:0, and its own decoder for the score.
+
+## Limits of the Target
+
+At first the target was 90, also for the measurements on the phone. It was changed to 85, because 90 saves only 24% with AVIF and 12% with mozjpeg, see [Target and Size](#target-and-size).
+
+- **At the original size, 85 is well supported.** Neither CVVDP nor Butteraugli rate a difference as clearly visible in any of the 97 photos reaching the target. In published ratings, JPEG images with this score are rated only slightly lower than those with 90 (median 84.8 instead of 87.2), see [metrics.md](metrics.md).
+- **Enlarged to twice the size, differences can be visible.** CVVDP rates 8 of 15 crops as clearly visible for mozjpeg, and 9 of 15 for AVIF. At 90, there are none. The crops contain many photos taken in low light and camera RAW, so they are more difficult than usual.
+- **Nobody has compared photos reduced with 85 by eye yet.** This should be done before it is used, also enlarged.
+
+## Answers
+
+1. **Format.** Size at the target compared to jpegli, median: AVIF 80%, mozjpeg 91%, libjpeg-turbo (`Bitmap.compress`) 112%, WebP 116%. A choice per photo is not worth it, as AVIF is the smallest for 97% of the photos. Screenshots are different: JPEG hardly helps (97% of the PNG with jpegli), while lossless WebP needs 25% without any loss. So use that for PNG, or keep it. This was only tried with 8 generated screenshots, and is not part of the prototype.
+2. **Metric.** SSIMULACRA 2 agrees best with the ratings of CID22 (rank correlation 0.68 for the best images, CVVDP 0.66, Butteraugli 0.58), and well with those of JPEG AIC-4 up to one just noticeable difference (0.94, CVVDP 0.93, Butteraugli 0.85). CVVDP and Butteraugli are used to check it. The comparison with sources is in [metrics.md](metrics.md).
+3. **Targets.** 85 for the compression. No target is needed for the resolution, as it is not reduced. For enlarged photos see above.
+4. **Tiles.** With 16 tiles only, 27% of the photos (mozjpeg) and 33% (AVIF) would miss the target in another tile. Therefore all are verified. Allowing a tenth of the tiles to miss the target saves another 12% with mozjpeg and 6% with AVIF, but the worst tile then has a score down to 82.5. As this could be a face, it is not recommended.
+5. **Resolution.** Does not help. At 84% of the width and height, only a third of the photos can reach the target at all, and their files are 21% larger with mozjpeg, because the quality has to be higher. This is also the case for photos enlarged digitally.
+6. **Noise.** Costs space: weak noise (standard deviation 2 of 255) makes the files 14% larger, strong noise (8) 150%. It is treated as detail, which is safe. Removing it before is not an option: even a blur of 0.6 pixels lowers the score to 82. Photos taken in low light still save 39%.
+7. **Scaling.** Not needed. If it was: enlarging with Lanczos instead of bilinear raises the score by about 7 points, so the simple filter of viewers has to be used for the score.
+8. **Encoder.** mozjpeg 4:2:0. 4:4:4 needs 5% more, also with jpegli. `Bitmap.compress` needs 23% more than mozjpeg, but no library. For AVIF, libaom with speed 6: 5 is seven times slower and saves 5%, 8 needs 3% more. Android only guarantees to open AVIF with 4:2:0 and up to 8.9 megapixels per coded image, therefore the grid of cells.
+9. **Repeated compression.** Every repetition loses 5 to 7 points, as only the previous file is known: 85, 80, 75, 70 with mozjpeg. The second result is still acceptable (CVVDP at least 9.62), the third is not (9.38). Photos below 1 bit per pixel were never reduced, and none of the 3 HEIC photos. Photos sent by a messenger save 10%.
+10. **Savings and time.** See the diagram and the tables below. On the phone, 12 megapixels took 14 seconds with mozjpeg before the search became [faster](#faster-reduction). Ten seconds seem possible, but this has not been measured yet.
+
+![Size of the result for each format](diagrams/savings.png)
+
+![File size and score for each format](diagrams/size-score.png)
+
+**Savings at the target 85** for all files together, and in brackets the part of the photos which are reduced:
+
+| Kind | Photos | libjpeg-turbo 4:2:0 | jpegli 4:2:0 | mozjpeg 4:2:0 | WebP | AVIF 4:2:0 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Phone | 34 | 39% (100%) | 41% (94%) | 48% (100%) | 32% (71%) | 56% (100%) |
+| Phone, 48 megapixels or more | 1 | 41% (100%) | 42% (100%) | 55% (100%) | 37% (100%) | 59% (100%) |
+| Phone, low light | 25 | 7% (28%) | 30% (92%) | 39% (100%) | 14% (48%) | 47% (96%) |
+| Older phone | 13 | 41% (100%) | 45% (100%) | 55% (100%) | 41% (85%) | 58% (100%) |
+| Phone, HEIC | 3 | 0% (0%) | 0% (0%) | 0% (0%) | 0% (0%) | 0% (0%) |
+| Sent by a messenger | 13 | 1% (8%) | 11% (46%) | 10% (38%) | 14% (54%) | 24% (69%) |
+| All | 89 | 27% (63%) | 37% (84%) | 45% (88%) | 26% (62%) | 52% (91%) |
+
+**The worst cases** at 85, according to the other metrics. CVVDP below 9.6 or Butteraugli above 1.4 is considered as clearly visible:
+
+| Photo | Kind | Format | Score | CVVDP | Butteraugli |
+| --- | --- | --- | --- | --- | --- |
+| V018 | messenger | mozjpeg 4:2:0 | 85.9 | 9.73 | 0.74 |
+| V020 | messenger | mozjpeg 4:2:0 | 86.0 | 9.75 | 0.79 |
+| F004 | phone | mozjpeg 4:2:0 | 86.8 | 9.91 | 0.84 |
+| K007 | camera RAW | AVIF 4:2:0 | 85.3 | 9.72 | 0.75 |
+| V020 | messenger | AVIF 4:2:0 | 85.3 | 9.72 | 0.82 |
+
+Two of the 99 photos, both made from camera RAW with much noise, do not reach the target with 4:2:0 at any quality. They are kept.
+
+## What Is Missing
+
+- Photos compared by eye at the target 85, and the time of the faster version on a phone: [issue 18](https://github.com/ruediste/p2p-sync/issues/18).
+- Some kinds of photos: only one with 48 megapixels at 85 (two at 90), three HEIC, no JPEG of good cameras, and no real screenshots or transparent photos. Wikimedia Commons, which has them, limits the downloads.
+- Smooth gradients such as a sky are a known weakness of all these metrics, see [metrics.md](metrics.md#4-known-weaknesses). They were not checked separately.
+- In the prototype, metadata is only preserved from JPEG to JPEG or AVIF.
 
 ## Real Phone
 
@@ -133,35 +206,35 @@ No crash occurred, and Android did not end the app.
 
 ## Measurements on the Computer
 
-**Preliminary**, as of 31 December 2026. The search is complete for the targets 90 (247 photos), 85, 60 and 45 (the first 99 of these photos), and partly for 77. The grid, the experiments and the comparison of the metrics with the ratings of people are missing. The raw data is in `results.tar.gz`.
+The search was done for the targets 90 (247 photos), 85, 77, 60 and 45 (the first 99 of these photos). The grid uses crops of 60 photos, and the experiments those of 15. The raw data is in `results.tar.gz`.
 
 ### Target and Size
 
-The same 89 photos for all targets, without camera RAW. The columns for 77 are from the first 40 of them, so they are not exactly comparable.
+The same 89 photos for all targets, without camera RAW.
 
 Space saved in all files together, if photos saving less than 20% are kept. In brackets the part of the photos which are reduced:
 
-| Format | 45 | 60 | 77 (40 photos) | 85 | 90 |
+| Format | 45 | 60 | 77 | 85 | 90 |
 | --- | --- | --- | --- | --- | --- |
-| AVIF 4:2:0 | 90% (100%) | 85% (100%) | 67% (100%) | 52% (91%) | 24% (65%) |
-| mozjpeg 4:2:0 | 86% (100%) | 81% (100%) | 64% (95%) | 45% (88%) | 12% (38%) |
-| mozjpeg 4:4:4 | 85% (100%) | 79% (100%) | 61% (90%) | 42% (85%) | 11% (29%) |
-| jpegli 4:2:0 | 85% (100%) | 80% (100%) | 60% (95%) | 37% (84%) | 9% (26%) |
-| libjpeg-turbo 4:2:0 | 81% (100%) | 76% (97%) | 57% (85%) | 27% (63%) | 3% (11%) |
-| WebP | 85% (100%) | 79% (100%) | 57% (90%) | 26% (62%) | 2% (3%) |
+| AVIF 4:2:0 | 90% (100%) | 85% (100%) | 69% (100%) | 52% (91%) | 24% (65%) |
+| mozjpeg 4:2:0 | 86% (100%) | 81% (100%) | 65% (97%) | 45% (88%) | 12% (38%) |
+| mozjpeg 4:4:4 | 85% (100%) | 79% (100%) | 63% (94%) | 42% (85%) | 11% (29%) |
+| jpegli 4:2:0 | 85% (100%) | 80% (100%) | 62% (97%) | 37% (84%) | 9% (26%) |
+| libjpeg-turbo 4:2:0 | 81% (100%) | 76% (97%) | 59% (90%) | 27% (63%) | 3% (11%) |
+| WebP | 85% (100%) | 79% (100%) | 59% (94%) | 26% (62%) | 2% (3%) |
 
 Size of the reduced photo compared to the original, median of the photos reaching all targets:
 
-| Format | 45 | 60 | 77 (40 photos) | 85 | 90 |
+| Format | 45 | 60 | 77 | 85 | 90 |
 | --- | --- | --- | --- | --- | --- |
 | AVIF 4:2:0 | 10% | 15% | 30% | 49% | 74% |
 | mozjpeg 4:2:0 | 14% | 20% | 34% | 54% | 85% |
-| jpegli 4:2:0 | 16% | 20% | 39% | 62% | 88% |
+| jpegli 4:2:0 | 16% | 20% | 37% | 62% | 88% |
 | libjpeg-turbo 4:2:0 | 20% | 25% | 40% | 74% | 92% |
 
 - **The target matters more than the format.** From 90 to 85, the space saved doubles with AVIF, and almost quadruples with mozjpeg 4:2:0.
 - **At 90, AVIF is clearly better than mozjpeg.** At 85 and below, it only saves 3 to 7 percentage points more.
-- 45 and 60 are below what is considered invisible, see [Comparison of Metrics](metrics.md#3-which-score-is-not-noticeable). 77 is slightly below the 80 which the authors of the metric state for a comparison side by side. Nobody has looked at results of these targets yet.
+- **77 and below are visible** according to CVVDP or Butteraugli: at 77 for 23% of the photos with mozjpeg and 30% with AVIF, at 60 and 45 for all of them.
 
 ### Target 90, All Photos
 

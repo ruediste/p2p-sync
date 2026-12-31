@@ -296,19 +296,19 @@ def style(axes, title, x, y):
 def diagram_scores(results):
     """The geometric mean of the size over all crops for each score"""
     figure, axes = plt.subplots(figsize=(8, 4.6), dpi=150)
-    scores = np.arange(65, 91.1, .5)
+    scores = np.arange(78, 90.1, .5)
     codecs = ('jpeg420', 'jpegli420', 'mozjpeg420', 'webp', 'avif420')
-    for codec in codecs:
-        sizes = np.array([[size_at(r, codec, s) for s in scores] for r in results.values()]) * 8 / 1024 ** 2
-        others = np.array([[size_at(r, c, s) for s in scores] for r in results.values() for c in codecs]).reshape(len(results), len(codecs), -1)
-        common = np.isfinite(others).all(axis=1)  # the same photos for all formats
-        values = np.array([np.exp(np.log(sizes[common[:, i], i]).mean()) if common[:, i].sum() >= len(results) / 2 else np.nan for i in range(len(scores))])
-        axes.plot(scores, values, color=COLORS[codec], linewidth=2, label=NAMES[codec])
+    sizes = np.array([[[size_at(r, c, s) for s in scores] for c in codecs] for r in results.values()]) * 8 / 1024 ** 2
+    sizes = sizes[np.isfinite(sizes).all(axis=(1, 2))]  # the same photos for all formats and scores
+    if not len(sizes):
+        return
+    for i, codec in enumerate(codecs):
+        axes.plot(scores, np.exp(np.log(sizes[:, i]).mean(axis=0)), color=COLORS[codec], linewidth=2, label=NAMES[codec])
     axes.axvline(TARGET, color='#666666', linewidth=1, linestyle=(0, (4, 3)))
     axes.annotate('target', (TARGET, axes.get_ylim()[1]), xytext=(-4, -4), textcoords='offset points', ha='right', va='top', color='#666666')
     axes.set_ylim(bottom=0)
     axes.legend(frameon=False, labelcolor='#191919', loc='upper left')
-    style(axes, 'File size and score of the worst tile', 'SSIMULACRA 2', 'bits per pixel, geometric mean')
+    style(axes, f'File size and score of the worst tile, for crops of {len(sizes)} photos', 'SSIMULACRA 2', 'bits per pixel, geometric mean')
     figure.tight_layout()
     figure.savefig(HERE / 'diagrams' / 'size-score.png')
 
@@ -323,7 +323,7 @@ def diagram_savings(results):
     axes.axhline(80, color='#666666', linewidth=1, linestyle=(0, (4, 3)))
     axes.annotate('above: the original is kept', (0, 80), xytext=(4, 4), textcoords='offset points', color='#666666')
     axes.set_ylim(0, 160)
-    axes.legend(frameon=False, labelcolor='#191919', loc='lower right')
+    axes.legend(frameon=False, labelcolor='#191919', loc='upper left')
     style(axes, f'Size of the result for {len(group)} JPEG photos of phones and cameras', '% of the photos, ordered for each format', '% of the original')
     figure.tight_layout()
     figure.savefig(HERE / 'diagrams' / 'savings.png')
