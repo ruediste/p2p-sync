@@ -174,6 +174,10 @@ def grid_tables(grid):
         rows.append(row + [percent(np.mean([curve(r, codec)[0][-1] >= TARGET for r in results.values()]))])
     table(['format', 'score 70', '80', '85', '90', '85 is possible'], rows)
 
+    print('Size at a score of 90 compared to 85')
+    table(['format', 'photos', 'median'], [[NAMES[c], len(v), percent(np.median(v))] for c in codecs
+                                           for v in [[x for r in results.values() if np.isfinite(x := size_at(r, c, 90) / size_at(r, c))]] if v])
+
     print('Butteraugli 3-norm of the worst tile at a score of 85, median')
     rows = []
     for codec in codecs:
@@ -220,6 +224,14 @@ def experiments(data):
                              percent(np.median([s[i]['bytes'] / s[0]['bytes'] for s in steps])), f'{min(s[i]["others"]["cvvdp"] for s in steps):.2f}',
                              f'{max(s[i]["others"]["butteraugli3"] for s in steps):.2f}'])
         table(['format', 'times', 'score, median', 'lowest', 'size', 'CVVDP', 'Butteraugli'], rows)
+        print('Encoders at the target: size compared to jpegli 4:2:0, and median and worst of the other metrics')
+        rows = []
+        for codec in crops[0]['encoder']:
+            entries = [d['encoder'][codec] for d in crops]
+            ratios = [e['exact'] / d['encoder']['jpegli420']['exact'] for e, d in zip(entries, crops) if e['score'] >= TARGET <= d['encoder']['jpegli420']['score']]
+            cvvdp, butteraugli = [e['others']['cvvdp'] for e in entries], [e['others']['butteraugli3'] for e in entries]
+            rows.append([NAMES[codec], percent(np.median(ratios)), f'{np.median(cvvdp):.2f} ({min(cvvdp):.2f})', f'{np.median(butteraugli):.2f} ({max(butteraugli):.2f})'])
+        table(['format', 'size', 'CVVDP', 'Butteraugli'], rows)
         print('Enlarged to twice the size')
         rows = []
         for key in crops[0]['enlarged']:

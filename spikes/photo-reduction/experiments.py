@@ -4,6 +4,7 @@ repeated:   reducing a photo again and again
 enlarged:   the scores when both the original and the result are shown with twice the size
 noise:      how much space added noise costs, and what the metric says about removing it
 zoom:       photos enlarged by the camera, simulated by enlarging a crop
+encoder:    size and scores of all encoders at the target
 speed:      size and time for the speeds of libaom
 screenshot: lossless and lossy formats for work/photos/S*.png (screenshots.py)
 """
@@ -122,6 +123,15 @@ def speed(crop):
     return result
 
 
+def encoder(crop):
+    """The scores of the other metrics, for different encoders at the same score"""
+    result = {}
+    for codec in ('jpeg420', 'jpeg444', 'jpegli420', 'jpegli444', 'mozjpeg420', 'mozjpeg444', 'webp', 'avif420', 'avif444'):
+        step, image = at_target(codec, crop)
+        result[codec] = step | {'others': others(crop, image)}
+    return result
+
+
 def screenshot(path):
     rgb = np.asarray(Image.open(path).convert('RGB'))
     result = dict(png=path.stat().st_size)
@@ -134,12 +144,13 @@ def screenshot(path):
     return result
 
 
-EXPERIMENTS = (repeated, enlarged, noise, zoom, speed)
+EXPERIMENTS = (repeated, enlarged, noise, zoom, speed, encoder)
 
 
 def run(photo):
     path = WORK / 'experiments' / f"{photo['id']}.json"
-    if path.exists():
+    result = json.loads(path.read_text()) if path.exists() else {}
+    if 'screenshot' in result or all(f.__name__ in result for f in EXPERIMENTS):
         return photo['id']
     try:
         if photo['id'][0] == 'S':
@@ -150,7 +161,7 @@ def run(photo):
             y, x = (int(rng.integers(0, length - 1024 + 1)) for length in rgb.shape[:2])
             crop = np.ascontiguousarray(rgb[y:y + 1024, x:x + 1024])
             del rgb
-            result = {f.__name__: f(crop) for f in EXPERIMENTS}
+            result |= {f.__name__: f(crop) for f in EXPERIMENTS if f.__name__ not in result}
         path.write_text(json.dumps(result))
         return photo['id']
     except Exception as e:

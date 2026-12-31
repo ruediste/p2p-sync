@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.ruediste.p2psync.ui.P2pSyncTheme
+import com.github.ruediste.p2psync.photo.PhotoReducer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -94,7 +95,7 @@ class PhotoTestActivity : ComponentActivity() {
         PhotoTestService.start(
             this, PhotoTestOptions(
                 formats, intent.getFloatExtra("target", 85f).toDouble(), intent.getIntExtra("tiles", 16),
-                intent.getIntExtra("threads", Runtime.getRuntime().availableProcessors())
+                intent.getIntExtra("threads", PhotoReducer.Parameters.defaultThreads())
             )
         )
     }
@@ -157,7 +158,7 @@ private fun PhotoTestPage() {
                 else {
                     val options = target.toDoubleOrNull()?.let { score ->
                         tiles.toIntOrNull()?.takeIf { it >= 4 }
-                            ?.let { PhotoTestOptions(codecs, score, it, Runtime.getRuntime().availableProcessors()) }
+                            ?.let { PhotoTestOptions(codecs, score, it, PhotoReducer.Parameters.defaultThreads()) }
                     }
                     Button({ PhotoTestService.start(context, options!!) }, enabled = options != null && codecs.isNotEmpty() && photoCount > 0) {
                         Text("Start")

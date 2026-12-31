@@ -30,7 +30,13 @@ public final class PhotoReducer {
      * @param threads       how many tiles are compared at the same time
      */
     public record Parameters(double target, int searchedTiles, double minimalSaving, int threads) {
-        public static final Parameters DEFAULT = new Parameters(85, 16, 0.2, Runtime.getRuntime().availableProcessors());
+        public static final Parameters DEFAULT = new Parameters(85, 16, 0.2, defaultThreads());
+
+        /** One per core, but uses at most half of the memory for the metric. The heap of an app on Android is small. */
+        public static int defaultThreads() {
+            var runtime = Runtime.getRuntime();
+            return (int) Math.max(1, Math.min(runtime.availableProcessors(), runtime.maxMemory() / 2 / METRIC_MEMORY));
+        }
     }
 
     public enum Outcome {
@@ -63,6 +69,8 @@ public final class PhotoReducer {
         }
     }
 
+    /** The memory used by {@link Ssimulacra2} to compare a tile, per thread. */
+    private static final long METRIC_MEMORY = 40 << 20;
     private static final int MIN_SIZE = 256;
     /** How much the score typically changes for one step of the quality. */
     private static final double SCORE_PER_QUALITY = 1.2;
