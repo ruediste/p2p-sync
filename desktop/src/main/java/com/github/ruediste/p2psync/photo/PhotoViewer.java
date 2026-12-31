@@ -34,7 +34,9 @@ import javax.swing.KeyStroke;
 import javax.swing.Scrollable;
 import javax.swing.border.EmptyBorder;
 
-import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.profile.PersonNames;
+import com.github.ruediste.p2psync.profile.PersonNames.Kind;
+import com.github.ruediste.p2psync.profile.PersonNames.PersonName;
 import com.github.ruediste.p2psync.photo.PhotoSource.MissingLibraryException;
 import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException;
 import com.github.ruediste.p2psync.profile.ProfileActions;
@@ -62,7 +64,9 @@ final class PhotoViewer extends JDialog {
     static volatile Opener opener = SYSTEM;
 
     private final transient ProfileActions actions;
-    private final transient ProfileId profile;
+    private final transient PhotoCollection photos;
+    /** Who added the photo to the album, {@code null} in the library. */
+    private final transient PersonName addedBy;
     private final transient PhotoEntry photo;
     private final String description;
     private final Canvas canvas = new Canvas();
@@ -73,12 +77,16 @@ final class PhotoViewer extends JDialog {
     private transient BufferedImage fullImage;
     private volatile boolean closed;
 
-    PhotoViewer(ProfileActions actions, ProfileId profile, PhotoEntry photo, BufferedImage thumbnail) {
+    PhotoViewer(ProfileActions actions, PhotoCollection photos, PhotoEntry photo, BufferedImage thumbnail) {
         super(actions.frame(), photo.name());
         this.actions = actions;
-        this.profile = profile;
+        this.photos = photos;
         this.photo = photo;
-        description = description(photo);
+        addedBy = photos.isLibrary() ? null
+                : actions.device.read(() -> new PersonNames(actions.device.profileSyncUnit(photos.profile()))
+                        .get(photo.addedBy()));
+        description = description(photo) + (addedBy == null ? ""
+                : ", added by " + (addedBy.kind() == Kind.MYSELF ? "you" : addedBy.text()));
         image = thumbnail;
         setName("photoViewer");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
@@ -130,6 +138,12 @@ final class PhotoViewer extends JDialog {
         status.setText("<html>" + Theme.escape(problem == null ? description : description + ". " + problem) + "</html>");
     }
 
+    private String notAvailable(String action) {
+        return addedBy == null || addedBy.kind() == Kind.MYSELF
+                ? "Connect to another device with this photo to " + action + "."
+                : "You can " + action + " once a device of " + addedBy.name() + " can be reached.";
+    }
+
     private static String problem(Exception error) {
         return error instanceof MissingLibraryException missing
                 ? "Install " + missing.library + " to see it in full quality."
@@ -143,21 +157,21 @@ final class PhotoViewer extends JDialog {
 
     private void loadPreview() {
         Background.run(() -> {
-            var result = PhotosPage.decode(actions.device.photos.displayPreview(profile, photo));
+            var result = PhotosPage.decode(actions.device.photos.displayPreview(photos, photo));
             // finds out why it could not be created
             return result == null && actions.device.photos.isStoredHere(photo) ? loadFull() : result;
         }, result -> {
             if (result != null && canvas.fit)
                 image = result;
             showStatus(result != null ? null
-                    : "Connect to another device with this photo to see it in full quality.");
+                    : notAvailable("see it in full quality"));
             canvas.repaint();
         }, error -> showStatus(problem(error)));
     }
 
     /** {@code null} if it is not available. */
     private BufferedImage loadFull() throws IOException, UnreadablePhotoException {
-        return PhotosPage.decode(actions.device.photos.fullImage(profile, photo, PhotoActions.observer(() -> closed)));
+        return PhotosPage.decode(actions.device.photos.fullImage(photos, photo, PhotoActions.observer(() -> closed)));
     }
 
     private void changeSize() {
@@ -174,7 +188,7 @@ final class PhotoViewer extends JDialog {
         Background.run(this::loadFull, result -> {
             size.setEnabled(true);
             if (result == null) {
-                showStatus("Connect to another device with this photo to see its actual size.");
+                showStatus(notAvailable("see its actual size"));
                 return;
             }
             showStatus(null);
@@ -202,7 +216,7 @@ final class PhotoViewer extends JDialog {
             return file != null;
         }, available -> {
             open.setEnabled(true);
-            showStatus(available ? null : "Connect to another device with this photo to open it.");
+            showStatus(available ? null : notAvailable("open it"));
         }, error -> {
             open.setEnabled(true);
             showStatus("It could not be opened: " + error.getMessage());
@@ -222,7 +236,7 @@ final class PhotoViewer extends JDialog {
         boolean completed = false;
         try {
             try (var out = Files.newOutputStream(file)) {
-                completed = actions.device.photos.export(profile, photo, out, PhotoActions.observer(() -> closed));
+                completed = actions.device.photos.export(photos, photo, out, PhotoActions.observer(() -> closed));
             }
             // changes would be lost
             file.toFile().setReadOnly();

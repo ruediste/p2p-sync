@@ -54,6 +54,7 @@ import com.github.ruediste.p2psync.contact.ContactCode
 import com.github.ruediste.p2psync.folder.SharedFolderInfo
 import com.github.ruediste.p2psync.folder.SharedFolderInvite
 import com.github.ruediste.p2psync.folder.SharedFolderStore
+import com.github.ruediste.p2psync.folder.SharedUnitType
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.ConversationMessage
 import com.github.ruediste.p2psync.message.ConversationMessage.State
@@ -65,10 +66,10 @@ import com.github.ruediste.p2psync.profile.PersonNames
 import com.github.ruediste.p2psync.profile.PersonNames.Kind
 import com.github.ruediste.p2psync.profile.PersonNames.PersonName
 import io.github.ruediste.p2psync.R
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 private const val PAGE_SIZE = 30
 
@@ -311,33 +312,35 @@ private fun Invite(profile: ProfileId, invite: SharedFolderInvite, person: Strin
     val ui = LocalUi.current
     var confirm by remember { mutableStateOf(false) }
     var postponed by rememberSaveable { mutableStateOf(false) }
-    Text(stringResource(if (received) R.string.invitation_received else R.string.invitation_sent, person, invite.safeLabel(),
-        invite.role().description()), fontWeight = FontWeight.Bold)
+    val album = invite.type() == SharedUnitType.ALBUM
+    Text(stringResource(if (received) { if (album) R.string.album_invitation_received else R.string.invitation_received }
+        else if (album) R.string.album_invitation_sent else R.string.invitation_sent, person, invite.safeLabel(),
+        invite.role().description(invite.type())), fontWeight = FontWeight.Bold)
     if (!received)
         return
-    val accepted by deviceValue(initial = true) { device.folders.isAccepted(profile, invite) }
-    val replaces by deviceValue(initial = false) { device.folders.needsReplacementConfirmation(invite.folder()) }
-    fun join() = ui.run(R.string.action_failed, { ui.message(ui.text(R.string.joining_folder, invite.safeLabel())) }) {
+    val accepted by deviceValue(initial = true) { device.sharedUnits(invite.type()).isAccepted(profile, invite) }
+    val replaces by deviceValue(initial = false) { device.sharedUnits(invite.type()).needsReplacementConfirmation(invite.folder()) }
+    fun join() = ui.run(R.string.action_failed, { ui.message(ui.text(if (album) R.string.joining_album else R.string.joining_folder, invite.safeLabel())) }) {
         if (replaces)
-            ui.device.folders.replaceCopy(invite.folder())
-        ui.device.folders.accept(profile, invite)
+            ui.device.sharedUnits(invite.type()).replaceCopy(invite.folder())
+        ui.device.sharedUnits(invite.type()).accept(profile, invite)
         // accepting it means that the user wants to have the files here
-        if (ui.device.folders.isOnlySelected)
+        if (!album && ui.device.folders.isOnlySelected)
             ui.device.folders.select(invite.folder(), true)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { if (replaces) confirm = true else join() }, enabled = !accepted) {
-            Text(stringResource(if (accepted) R.string.joined else R.string.join_folder))
+            Text(stringResource(if (accepted) R.string.joined else if (album) R.string.join_album else R.string.join_folder))
         }
         if (!accepted && !postponed)
             OutlinedButton(onClick = {
                 postponed = true
-                ui.message(ui.text(R.string.join_later))
+                ui.message(ui.text(if (album) R.string.join_album_later else R.string.join_later))
             }) { Text(stringResource(R.string.not_now)) }
     }
     if (confirm)
-        ConfirmDialog(stringResource(R.string.replace_copy), stringResource(R.string.replace_copy_text),
-            stringResource(R.string.replace_copy), { confirm = false }) { join() }
+        ConfirmDialog(stringResource(if (album) R.string.replace_album else R.string.replace_copy), stringResource(if (album) R.string.replace_album_text else R.string.replace_copy_text),
+            stringResource(if (album) R.string.replace_album else R.string.replace_copy), { confirm = false }) { join() }
 }
 
 /** The field for writing a message, which contains the draft. */
@@ -358,7 +361,8 @@ private fun DraftField(model: DraftModel) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 val description = when (val content = attachment.content()) {
                     is FileAttachment -> "${content.name()} (${size(ui.app, content.size())})"
-                    is InviteAttachment -> stringResource(R.string.invitation_to, content.invite().safeLabel())
+                    is InviteAttachment -> stringResource(if (content.invite().type() == SharedUnitType.ALBUM)
+                        R.string.album_invitation_to else R.string.invitation_to, content.invite().safeLabel())
                     else -> ""
                 }
                 Text(description, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)

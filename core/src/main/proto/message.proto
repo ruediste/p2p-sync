@@ -45,12 +45,18 @@ message FileAttachmentProto {
 
 // Invites the recipient to a shared folder. The sender has added the recipient to the
 // members already
+enum SharedUnitTypeProto {
+  SHARED_UNIT_FOLDER = 0;
+  SHARED_UNIT_ALBUM  = 1; // of photos
+}
+
 message SharedFolderInviteProto {
   GuidProto             folderId = 1;
   string                label    = 2; // the name the sender uses
   SharedFolderRoleProto role     = 3; // informational
   // some of the members, from whose devices the folder can be joined
   repeated ProfileIdProto members = 4;
+  SharedUnitTypeProto     type    = 5;
 }
 
 message MessageReceiptProto {

@@ -59,6 +59,20 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- photos can also be shared with an album -->
+        <activity-alias
+            android:name=".ui.AddToAlbum"
+            android:exported="true"
+            android:label="@string/album_target"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity-alias>
 
         <service
             android:name=".background.SyncWindowService"

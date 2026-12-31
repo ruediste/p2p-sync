@@ -22,7 +22,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.sync.StateCheck;
 
 /**
- * The shared folders a profile takes part in, in the current state of the
+ * The shared folders, or the albums, a profile takes part in, in the current state of the
  * {@link ProfileSyncUnit}. As it is replicated, all devices of the profile know the
  * folders, also those which are not downloaded.
  */
@@ -44,7 +44,7 @@ public final class SharedFolderListStore {
     /**
      * A folder of a profile.
      *
-     * @param id      of the {@link SharedFolderSyncUnit}
+     * @param id      of the {@link SharedSyncUnit}
      * @param label   the name chosen by the user. Not necessarily unique.
      * @param members the members known from the invitation, empty if there was none
      */
@@ -56,10 +56,12 @@ public final class SharedFolderListStore {
     }
 
     private final ProfileSyncUnit unit;
+    private final SharedUnitType type;
     private final BTree<FullGuid, SharedFolderListEntryProto> folders;
 
-    public SharedFolderListStore(DataStorage storage, ProfileSyncUnit unit) {
+    public SharedFolderListStore(DataStorage storage, ProfileSyncUnit unit, SharedUnitType type) {
         this.unit = unit;
+        this.type = type;
         folders = new BTree<>(storage, CONFIG, 0);
     }
 
@@ -116,21 +118,29 @@ public final class SharedFolderListStore {
      */
     void set(FullGuid id, String label, Set<ProfileId> members) {
         if (!isValidLabel(label))
-            throw new IllegalArgumentException("Invalid folder name");
+            throw new IllegalArgumentException("Invalid name");
         var existing = get(id);
         if (existing == null || !existing.label.equals(label) || !existing.members.containsAll(members))
-            unit.record(ProfileSyncUnitOperationProto.newBuilder()
-                    .setFolderListSet(SharedFolderListSetOperationProto.newBuilder().setFolderId(id.toProto())
-                            .setLabel(label).addAllMembers(members.stream().sorted().map(ProfileId::toProto).toList()))
-                    .build());
+            record(SharedFolderListSetOperationProto.newBuilder().setFolderId(id.toProto()).setLabel(label)
+                    .addAllMembers(members.stream().sorted().map(ProfileId::toProto).toList()).build());
+    }
+
+    private void record(SharedFolderListSetOperationProto set) {
+        var operation = ProfileSyncUnitOperationProto.newBuilder();
+        unit.record((type == SharedUnitType.FOLDER ? operation.setFolderListSet(set) : operation.setAlbumListSet(set))
+                .build());
+    }
+
+    private void record(SharedFolderListRemoveOperationProto remove) {
+        var operation = ProfileSyncUnitOperationProto.newBuilder();
+        unit.record((type == SharedUnitType.FOLDER ? operation.setFolderListRemove(remove)
+                : operation.setAlbumListRemove(remove)).build());
     }
 
     /** Removes a folder from the list. Does nothing if it is missing. */
     public void remove(FullGuid id) {
         if (folders.contains(id))
-            unit.record(ProfileSyncUnitOperationProto.newBuilder()
-                    .setFolderListRemove(SharedFolderListRemoveOperationProto.newBuilder().setFolderId(id.toProto()))
-                    .build());
+            record(SharedFolderListRemoveOperationProto.newBuilder().setFolderId(id.toProto()).build());
     }
 
     /**
@@ -140,23 +150,24 @@ public final class SharedFolderListStore {
      * @throws IllegalArgumentException if the operation is malformed
      */
     public boolean apply(ProfileSyncUnitOperationProto operation) {
-        switch (operation.getOperationCase()) {
-            case FOLDERLISTSET -> {
-                var set = operation.getFolderListSet();
-                var id = FullGuid.fromProto(set.getFolderId());
-                var existing = folders.get(id);
-                var entry = SharedFolderListEntryProto.newBuilder().setLabel(set.getLabel()).addAllMembers(
-                        set.getMembersCount() == 0 && existing != null ? existing.getMembersList()
-                                : set.getMembersList())
-                        .build();
-                if (isValid(entry))
-                    folders.put(id, entry);
-            }
-            case FOLDERLISTREMOVE -> folders.remove(FullGuid.fromProto(operation.getFolderListRemove().getFolderId()));
-            default -> {
-                return false;
-            }
-        }
+        boolean isFolder = type == SharedUnitType.FOLDER;
+        if (isFolder ? operation.hasFolderListSet() : operation.hasAlbumListSet())
+            apply(isFolder ? operation.getFolderListSet() : operation.getAlbumListSet());
+        else if (isFolder ? operation.hasFolderListRemove() : operation.hasAlbumListRemove())
+            folders.remove(FullGuid.fromProto((isFolder ? operation.getFolderListRemove()
+                    : operation.getAlbumListRemove()).getFolderId()));
+        else
+            return false;
         return true;
+    }
+
+    private void apply(SharedFolderListSetOperationProto set) {
+        var id = FullGuid.fromProto(set.getFolderId());
+        var existing = folders.get(id);
+        var entry = SharedFolderListEntryProto.newBuilder().setLabel(set.getLabel()).addAllMembers(
+                set.getMembersCount() == 0 && existing != null ? existing.getMembersList() : set.getMembersList())
+                .build();
+        if (isValid(entry))
+            folders.put(id, entry);
     }
 }

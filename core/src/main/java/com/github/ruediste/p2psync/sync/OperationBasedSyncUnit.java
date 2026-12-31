@@ -101,7 +101,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * slots. All trees referenced are transferred to joining devices, so the order of
      * the slots is part of the protocol, see {@link SnapshotChunkProto}.
      */
-    protected abstract static class StateBlock<T extends StateBlock<T>> extends SlotBlock<T> {
+    public abstract static class StateBlock<T extends StateBlock<T>> extends SlotBlock<T> {
         private final ParticipantStore.Slots participantStore = new ParticipantStore.Slots(this);
     }
 

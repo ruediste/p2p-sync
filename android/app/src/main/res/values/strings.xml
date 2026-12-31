@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name" translatable="false">P2P Sync</string>
     <string name="share_target">Send as message</string>
+    <string name="album_target">Add to album</string>
 
     <!-- general -->
     <string name="ok">OK</string>
@@ -122,7 +123,7 @@
     <string name="remove_profile_title">Remove %1$s from this phone?</string>
     <string name="remove_profile_only">This is your only device. Your messages and your identity will be lost.</string>
     <string name="remove_profile_only_help">Add another device first to keep them. If you have exported the access key, you can restore the identity, but not the messages, contacts and files.</string>
-    <string name="remove_profile_shared">You share folders with other people. You can wait until one of their devices has received your latest changes. If you remove the profile now, changes nobody has received are lost.</string>
+    <string name="remove_profile_shared">You share folders or albums with other people. You can wait until one of their devices has received your latest changes. If you remove the profile now, changes nobody has received are lost.</string>
     <string name="remove_profile_unknown">The data of the profile has not been received yet. If you neither have another device with the profile nor the exported access key, the identity will be lost.</string>
     <string name="remove_profile_reachable">The profile remains on the other devices. The latest changes are passed on to them first.</string>
     <string name="remove_profile_unreachable">None of your other devices can be reached at the moment. You can wait until one has received the latest changes. If you remove the profile now, changes no other device has received are lost, and you have to remove this phone on another device as well.</string>
@@ -532,6 +533,78 @@
     <string name="not_now">Not now</string>
     <string name="join_later">You can join the folder later in this conversation</string>
     <string name="joining_folder">Downloading the folder %1$s</string>
+
+    <!-- albums -->
+    <string name="all_photos">All</string>
+    <string name="albums">Albums</string>
+    <string name="albums_help">An album is a selection of photos you can share with others. They do not see your other photos.</string>
+    <string name="new_album">New album</string>
+    <string name="create_album_failed">Could not create the album</string>
+    <string name="add_to_album">Add to album</string>
+    <plurals name="add_to_album_title">
+        <item quantity="one">Add %1$d photo to an album</item>
+        <item quantity="other">Add %1$d photos to an album</item>
+    </plurals>
+    <string name="add_to_album_help">The members see the photos, including the place where they were taken.</string>
+    <string name="added_to_album">Added to the album %1$s</string>
+    <plurals name="album_photos">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <plurals name="album_members">
+        <item quantity="one">%1$d member</item>
+        <item quantity="other">%1$d members</item>
+    </plurals>
+    <string name="album_not_shared">not shared</string>
+    <string name="album_empty">There are no photos yet.</string>
+    <string name="album_joining">The album is being downloaded from another device.</string>
+    <string name="album_leaving">The album is being removed from this phone.</string>
+    <string name="album_excluded">You are not a member of this album anymore. You can still save what this phone has received.</string>
+    <string name="album_replaceable">This phone was removed from the album, but can join again. Its copy contains changes no other device has received.</string>
+    <string name="replace_album">Replace the copy</string>
+    <string name="replace_album_text">The copy of the album on this phone contains changes no other device has received. They are lost when the current state is downloaded.</string>
+    <string name="album_previews">Download previews in advance</string>
+    <string name="album_options">More options</string>
+    <string name="save_to_my_photos">Save to my photos</string>
+    <string name="saving_to_my_photos">Saving to your photos…</string>
+    <plurals name="saved_to_my_photos">
+        <item quantity="one">%1$d photo is in your photos.</item>
+        <item quantity="other">%1$d photos are in your photos.</item>
+    </plurals>
+    <plurals name="album_photos_not_saved">
+        <item quantity="one">%1$d photo could not be saved. Try again when a device of the member who added it can be reached.</item>
+        <item quantity="other">%1$d photos could not be saved. Try again when the devices of the members who added them can be reached.</item>
+    </plurals>
+    <string name="added_by">Added by %1$s</string>
+    <string name="photo_of_other_not_available">The photo follows as soon as a device of %1$s can be reached.</string>
+    <plurals name="delete_from_album_title">
+        <item quantity="one">Delete %1$d photo from the album?</item>
+        <item quantity="other">Delete %1$d photos from the album?</item>
+    </plurals>
+    <string name="delete_from_album_text">Photos you have added, or all if you can invite others, disappear for all members, but not where somebody has saved them. You can restore them from the recycle bin of the album for 30 days.</string>
+    <string name="nothing_to_delete">Only the member who added a photo, and those who can invite, can delete it.</string>
+    <string name="delete_from_albums">Also delete from: %1$s</string>
+    <string name="remains_in_albums">Remains in the albums where you are not permitted to delete it: %1$s</string>
+    <string name="remove_album">Remove album</string>
+    <string name="remove_album_title">Remove the album %1$s?</string>
+    <string name="remove_album_text">It is removed from all your devices. If there are other members, they keep it, and you are not a member anymore.</string>
+    <plurals name="remove_album_not_saved">
+        <item quantity="one">%1$d photo is not in your own photos.</item>
+        <item quantity="other">%1$d photos are not in your own photos.</item>
+    </plurals>
+    <string name="save_and_remove">Save photos and remove</string>
+    <string name="album_members_help">Members see the photos of this album, but not your other photos. What they have saved cannot be taken back.</string>
+    <string name="role_editor_album">Can add</string>
+    <string name="role_manager_album">Can add and invite</string>
+    <string name="remove_album_member_title">Remove %1$s from the album?</string>
+    <string name="remove_album_member_text">The photos already on the devices of this member remain there, but further changes are not exchanged.</string>
+    <string name="invite_album_text">I would like to share the album “%1$s” with you.</string>
+    <string name="album_invitation_to">Invitation to the album %1$s</string>
+    <string name="album_invitation_received">%1$s invites you to the album %2$s. You %3$s.</string>
+    <string name="album_invitation_sent">Invitation to the album %2$s. %1$s %3$s.</string>
+    <string name="join_album">Join album</string>
+    <string name="join_album_later">You can join the album later in this conversation</string>
+    <string name="joining_album">Downloading the album %1$s</string>
 
     <!-- synchronization -->
     <string name="now">Now</string>

@@ -24,8 +24,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.folder.SharedFolderInfo;
+import com.github.ruediste.p2psync.folder.SharedFolderInvite;
+import com.github.ruediste.p2psync.folder.SharedFolderRole;
+import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult;
+import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.DesktopApp;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
@@ -176,6 +183,7 @@ class PhotosUiIT {
         ui.clickText("Cancel");
         assertEquals(2, device.photos.timeline(alice).size());
         ui.click("deletePhotos");
+        ui.waitForDialog("Delete 2 photos everywhere?");
         ui.clickText("Delete everywhere");
         ui.waitForText("photosState", "There are no photos yet");
 
@@ -355,5 +363,195 @@ class PhotosUiIT {
     private static Container recycleBin() {
         return java.util.Arrays.stream(java.awt.Window.getWindows())
                 .filter(window -> window instanceof RecycleBinDialog && window.isShowing()).findFirst().orElseThrow();
+    }
+
+    private PhotoHash addPhoto(Device target, PhotoCollection photos, Color color) throws java.io.IOException {
+        byte[] file = TestImages.encode(TestImages.image(600, 400, color, Color.BLUE), "jpeg");
+        assertEquals(List.of(AddResult.ADDED), target.photos.add(photos, List.of(TestImages.file("1.jpg", file,
+                1_700_000_000_000L + color.getRGB()))));
+        return PhotoHash.of(new java.io.ByteArrayInputStream(file), () -> false);
+    }
+
+    private static void addContact(Device device, ProfileId owner, String name, ProfileId profile) {
+        device.modify(() -> device.profileSyncUnit(owner).contacts
+                .create(ContactProto.newBuilder().setFirstName(name).setProfileId(profile.toProto()).build()));
+    }
+
+    /** Another device with a profile, connected to the one of the window. */
+    private ProfileId connectBob(Device other) {
+        other.photoContents.setSource(source);
+        other.start(tempDir.resolve("bob.db").toString());
+        var bob = other.createProfile("Bob");
+        addContact(device, alice, "Bob", bob);
+        addContact(other, bob, "Alice", alice);
+        for (Device started : List.of(device, other))
+            started.startNetwork(NetworkConfig.loopback());
+        device.network().peerFound(other.network().self());
+        waitUntil(() -> other.photos.isAvailable(bob));
+        return bob;
+    }
+
+    private static void waitUntil(BooleanSupplier condition) {
+        try {
+            waitFor(condition);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static javax.swing.JComboBox<?> places(Container container) {
+        for (var component : container.getComponents()) {
+            if (component instanceof javax.swing.JComboBox<?> box && "photoPlaces".equals(box.getName()))
+                return box;
+            var result = component instanceof Container child ? places(child) : null;
+            if (result != null)
+                return result;
+        }
+        return null;
+    }
+
+    /** The page is refreshed in the background. */
+    private void openAlbum(String label) throws InterruptedException {
+        waitFor(() -> {
+            var box = places(app.frame().getContentPane());
+            for (int i = 0; i < box.getItemCount(); i++) {
+                if (label.equals(box.getItemAt(i).toString()))
+                    return true;
+            }
+            return false;
+        });
+        ui.select("photoPlaces", label);
+    }
+
+    private static SharedFolderInvite invite(Device device, ProfileId profile) {
+        return device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 10)).stream()
+                .flatMap(message -> message.message().attachments().stream())
+                .filter(InviteAttachment.class::isInstance).map(attachment -> ((InviteAttachment) attachment).invite())
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * Creates an album from one of two photos, invites a contact, who joins and adds another photo.
+     * Then deletes the photo from the library and the album, and removes the member and the album, saving the photo of the
+     * contact. Verifies what the page shows, that deleting offers to delete from the album too, and
+     * which photos finally are in the library.
+     */
+    @Test
+    void albumIsShared() throws Exception {
+        addPhoto(device, PhotoCollection.library(alice), Color.RED);
+        addPhoto(device, PhotoCollection.library(alice), Color.GREEN);
+        ui.waitForText("photosState", "2 photos");
+        selectPhotos(1);
+        var shared = device.photos.timeline(alice).get(0).original();
+        ui.click("addToAlbum");
+        ui.waitForDialog("Name of the album");
+        ui.clickText("Cancel");
+        assertEquals(0, device.albums.list(alice).size());
+        device.albums.create(alice, "Trip");
+        ui.click("addToAlbum");
+        ui.waitForDialog("Add 1 photo to the album");
+        ui.clickText("Add");
+        waitFor(() -> device.albums.albums(alice).get(0).photos() == 1);
+        ui.waitForText("photosState", "2 photos");
+        openAlbum("Trip");
+        ui.waitForText("photosState", "1 photo");
+        var album = device.albums.list(alice).get(0).id();
+        try (var other = new Device()) {
+            var bob = connectBob(other);
+            ui.click("albumMembers");
+            ui.waitForText("member-0", "You");
+            ui.select("inviteContact", "Bob");
+            ui.select("inviteRole", SharedFolderRole.EDITOR.label(SharedUnitType.ALBUM));
+            ui.click("inviteMember");
+            ui.waitForText("memberDevices-1", "Has not accepted");
+            waitFor(() -> invite(other, bob) != null);
+            other.albums.accept(bob, invite(other, bob));
+            ui.waitForText("memberDevices-1", "Devices: ");
+            ui.click("closeAlbumMembers");
+            ui.waitForText("albumMembers", "Members (2)");
+            waitFor(() -> other.photos.canAdd(PhotoCollection.album(bob, album)));
+            var added = addPhoto(other, PhotoCollection.album(bob, album), Color.YELLOW);
+            ui.waitForText("photosState", "2 photos");
+
+            ui.select("photoPlaces", "All photos");
+            waitFor(() -> find(app.frame().getContentPane()).getModel().getElementAt(0)
+                    .equals(device.photos.timeline(alice).get(0)));
+            selectPhotos(1);
+            ui.click("deletePhotos");
+            ui.waitForDialog("Contained in the album \"Trip\"");
+            ui.click("alsoDeleteFromAlbums");
+            ui.clickText("Delete everywhere");
+            ui.waitForText("photosState", "1 photo");
+            openAlbum("Trip");
+            ui.waitForText("albumMembers", "Members (2)");
+            waitFor(() -> device.photos.timeline(PhotoCollection.album(alice, album)).size() == 1);
+            assertEquals(shared, device.photos.bin(PhotoCollection.album(alice, album)).get(0).original());
+
+            ui.click("albumMembers");
+            ui.click("removeMember-1");
+            ui.waitForDialog("Remove Bob from the album");
+            ui.clickText("OK");
+            waitFor(() -> ui.query("member-1").isEmpty());
+            ui.click("closeAlbumMembers");
+            waitFor(() -> other.albums.list(bob).getFirst().state() == SharedFolderInfo.State.EXCLUDED);
+            ui.click("removeAlbum");
+            ui.waitForDialog("1 photo is not in your own photos");
+            ui.clickText("Save photos and remove");
+            waitFor(() -> device.albums.list(alice).isEmpty());
+            assertEquals(2, device.photos.timeline(alice).size());
+            assertEquals(added, device.photos.get(alice, added).id());
+            ui.waitForText("photosState", "2 photos");
+        }
+    }
+
+    /**
+     * Another person invites the profile of the window to an album. Verifies that the conversation
+     * offers to join it, that the photo of the other one cannot be deleted, that it can be saved, and what is shown if the
+     * other device is not connected.
+     */
+    @Test
+    void albumIsJoined() throws Exception {
+        try (var other = new Device()) {
+            var bob = connectBob(other);
+            var album = other.albums.create(bob, "Trip");
+            var first = addPhoto(other, PhotoCollection.album(bob, album), Color.RED);
+            var second = addPhoto(other, PhotoCollection.album(bob, album), Color.GREEN);
+            other.albums.invite(bob, album, alice, SharedFolderRole.EDITOR, "Have a look");
+            ui.click("nav-messages");
+            ui.waitForText("conversations", "Have a look");
+            ui.select("conversations", "Have a look");
+            ui.waitForText("invitation", "Bob invites you to the album Trip. You can view and save the photos");
+            ui.waitForText("joinFolder", "Join album");
+            ui.click("joinFolder");
+            ui.waitForText("joinFolder", "Joined");
+            ui.click("nav-photos");
+            waitFor(() -> device.photos.canAdd(PhotoCollection.album(alice, album)));
+            openAlbum("Trip");
+            ui.waitForText("photosState", "2 photos");
+            ui.click("albumPreviews");
+            waitFor(() -> device.albums.isPreviewsInAdvance(album));
+            ui.click("albumPreviews");
+            waitFor(() -> !device.albums.isPreviewsInAdvance(album));
+            selectPhotos(1);
+            ui.click("deletePhotos");
+            ui.waitForDialog("Only the member who added a photo");
+            ui.clickText("OK");
+            var shown = device.photos.timeline(PhotoCollection.album(alice, album)).get(0).original();
+            ui.click("saveToLibrary");
+            waitFor(() -> device.photos.timeline(alice).size() == 1);
+            assertEquals(shown, device.photos.timeline(alice).get(0).original());
+
+            other.stopNetwork();
+            waitFor(() -> ui.dialogs().isEmpty());
+            var hidden = shown.equals(first) ? second : first;
+            SwingUtilities.invokeAndWait(() -> find(app.frame().getContentPane()).setSelectedIndex(1));
+            assertEquals(hidden, device.photos.timeline(PhotoCollection.album(alice, album)).get(1).original());
+            ui.send("POST", "/ui/key", Map.of("name", "photoList", "key", "ENTER"));
+            ui.waitForText("photoViewerStatus", "added by Bob");
+            if (!device.photos.isStoredHere(device.photos.get(PhotoCollection.album(alice, album), hidden))) {
+                ui.click("photoViewerSize");
+                ui.waitForText("photoViewerStatus", "once a device of Bob can be reached");
+            }
+        }
     }
 }

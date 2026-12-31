@@ -2,7 +2,7 @@
 
 The photos and videos of the phone are backed up on the devices of the user, and selected ones are shared in albums. The behavior and the sketches are part of the [UX concept](ux/concept.md#photos), the tasks to be supported are [6 to 8](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). This document describes how to implement them.
 
-**Status:** the main points are [decided](#decisions). [Steps 2 to 5](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals, the recycle bin, and all formats on the computer. There are no albums yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
+**Status:** the main points are [decided](#decisions). [Steps 2 to 5 and 7](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals, the recycle bin, all formats on the computer, and the albums. The size of photos is not reduced yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
 
 In this document, _photo_ also means video, unless stated otherwise.
 
@@ -99,7 +99,7 @@ Defined in a new `photo.proto`. As in the other units, they are signed with the 
 | `device`        | the author changes what it keeps, or has no space left                  |                           |
 | `memberSet`, `memberRemove` | as in shared folders, only for albums                     |                           |
 
-An `add` tells whether it was made by the backup or by the user. The one of the backup is ignored for photos which are in the recycle bin or have been purged. The one of the user restores the photo, or adds it again. In an album, only the user who added a photo can replace a lost full file, so nobody can replace the photos of others. Like the operations for members, this is only implemented with the albums.
+An `add` tells whether it was made by the backup or by the user. The one of the backup is ignored for photos which are in the recycle bin or have been purged. The one of the user restores the photo, or adds it again. In an album, only the user who added a photo can replace a lost full file, so nobody can replace the photos of others. If somebody else adds a photo which is in the recycle bin of the album, it belongs to the new one from then on, with the full file of the latter.
 
 If a purged photo is added again, there are no holdings at first. A device which still has the full file records a new `hold` after receiving the `add`. Thus nobody relies on files which are already being removed.
 
@@ -497,7 +497,10 @@ An album is created from selected photos. The entries and thumbnails are copied.
 - **Shared as it is:** the full file of the library is shared without further changes. It includes all metadata, such as the location where the photo was taken. Nothing is removed.
 - **Recycle bin:** deleting works as in the [library](#deleting-everywhere), with 30 days to restore a photo. Each member sees the photos in the recycle bin which they may restore. The `purge` is recorded by a device of a manager, or of the member who added the photo. If the same photo is also in the library, it is not affected.
 - **What others have received** cannot be taken back. Deleted photos disappear from the album, but not from the devices where they have been saved.
-- **Sharing from the gallery** offers "Send as message" and "Add to album".
+- **Sharing from the gallery** offers "Send as message" and "Add to album". These are two entries in the list of Android, the second one only for photos and videos. The files are only added to the album, and not to the library.
+- **Not permitted operations:** the operations of an album are checked when they are applied, using the role at this time. An operation of somebody who may not make it has no effect on any device, so a manipulated app cannot change more than the role allows.
+- **What a device keeps** is recorded in the album too. It follows the setting of the library, so there is nothing to be chosen. If several profiles of a device take part, the one keeping the most counts. Devices which keep all photos leave an additional 10 % of the disk free when retrieving the photos of albums, so there is space for the library first.
+- **On a computer**, the page _Photos_ has a list to choose between all photos and the albums. Selected photos of the library can be added to an album, and files be imported into it directly.
 
 ## Photos on the Computer
 
@@ -554,7 +557,9 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoContentStore`      | domain model           | full files and display previews on this device, holding counters, and the cache. Not replicated |
 | `PhotoSourceStore`       | domain model           | files of the gallery with their hashes, not replicated. Only for importing and removing originals |
 | `PhotoSettings`          | domain model           | the settings of this device for a library, not replicated                  |
-| `PhotoService`           | service                | adding, deleting, creating albums, the settings                            |
+| `PhotoCollection`        | value                  | the library or an album, as seen by a profile                              |
+| `PhotoService`           | service                | reading, adding and deleting the photos of a library or album, the settings |
+| `PhotoAlbumService`      | service                | creating, sharing and leaving albums, copying photos between them and the library |
 | `PhotoImportService`     | service                | imports files in batches: copies, converts and adds them                   |
 | `PhotoOriginalsService`  | service                | which files of the gallery can be removed, and comparing them just before  |
 | `PhotoOverviewService`   | service                | what is backed up, what the backup waits for, and the consequences of removing a device |
@@ -567,7 +572,7 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 
 `core` defines the interface `PhotoSource` for reading the metadata of photos, creating previews and converting other formats, later also for reducing them. Android implements it with its own decoders (`AndroidPhotoSource`, `PhotoConverter`). The interface `PhotoGallery` lists the photos of the phone, which Android implements with `MediaStore` (`Gallery`). The desktop implements it in the package `photo` of the module `desktop`. `DesktopPhotoSource` decodes JPEG and PNG itself (`ImageIoPhotoSource`), and uses the [helper process](#helper-process) for everything else. Recognizing the formats does not depend on the platform and is part of `core` (`PhotoFormats`, a helper class), as is the metric for reducing them (`PhotoQuality`).
 
-`SharedFolderMemberStore` is used by both types of units, and therefore moves to a common place. As for the other units, new `StateCheck`s verify what a joining device receives: each entry has a supported format and a valid thumbnail part, and is contained in the contents, and in either the timeline or the bin.
+Members and invitations are the same for folders and albums. `SharedSyncUnit` is the common base of `SharedFolderSyncUnit` and `PhotoSyncUnit`, and `SharedUnitService` the one of `SharedFolderService` and `PhotoAlbumService`. They remain in the slice `folder`, which `photo` uses. As for the other units, new `StateCheck`s verify what a joining device receives: each entry has a supported format and a valid thumbnail part, and is contained in the contents, and in either the timeline or the bin.
 
 ## Privacy
 
@@ -595,7 +600,7 @@ Each step can be used and tested on its own.
 4. **Free up space** (implemented): removing the originals, getting photos back, deleting everywhere with the recycle bin. Completes [task 8](ux/users-and-tasks.md#8-free-up-space-on-the-phone).
 5. **All formats on the computer** (implemented): importing, the libraries with their helper process, converting, and showing all formats in full resolution.
 6. **Reducing the size.** Requires the result of the prototype, see [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14), and is therefore done last. Before many people use the backup, as photos already backed up are not reduced later.
-7. **Albums:** members, invitations, sharing from the gallery. Completes [task 7](ux/users-and-tasks.md#7-share-photos).
+7. **Albums** (implemented): members, invitations, sharing from the gallery. Completes [task 7](ux/users-and-tasks.md#7-share-photos).
 8. **FUSE directory.**
 
 ### Tests

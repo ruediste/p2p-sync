@@ -57,7 +57,7 @@ public final class SharedFoldersPage extends Page {
         this.actions = actions;
         this.folderMount = folderMount;
         browser = new SharedFolderBrowser(actions);
-        membersPanel = new SharedFolderMembersPanel(actions);
+        membersPanel = new SharedFolderMembersPanel(actions, SharedUnitType.FOLDER);
         onlySelected.setName("onlySelectedFolders");
         onlySelected.setFont(Theme.BODY);
         onlySelected.setOpaque(false);

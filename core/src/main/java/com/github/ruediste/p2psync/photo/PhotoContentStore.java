@@ -246,6 +246,12 @@ public final class PhotoContentStore {
         return contents.length(new Key(fullHash, kind), DATA_PART);
     }
 
+    /** The number of units holding the content, 0 if it is only in the cache or missing. */
+    int holdings(PhotoHash fullHash, Kind kind) {
+        var content = contents.readObject(new Key(fullHash, kind));
+        return content == null ? 0 : content.getHoldings();
+    }
+
     /** Returns less data at the end. See {@link #size}. */
     public byte[] read(PhotoHash fullHash, Kind kind, long offset, int length) {
         return contents.read(new Key(fullHash, kind), DATA_PART, offset, length);

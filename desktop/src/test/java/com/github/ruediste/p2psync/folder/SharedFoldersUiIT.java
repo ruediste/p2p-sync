@@ -215,7 +215,7 @@ public class SharedFoldersUiIT {
             ui.click("folderMembers-0");
             ui.waitForText("member-0", "You");
             ui.select("inviteContact", "Bob");
-            ui.select("inviteRole", SharedFolderRole.VIEWER.label());
+            ui.select("inviteRole", SharedFolderRole.VIEWER.label(SharedUnitType.FOLDER));
             ui.click("inviteMember");
             ui.waitForText("memberDevices-1", "Has not accepted");
             waitFor(() -> other.read(() -> other.profileSyncUnit(bob).messages.unreadCount()) == 1);
@@ -225,7 +225,7 @@ public class SharedFoldersUiIT {
             other.folders.accept(bob, invite);
             ui.waitForText("memberDevices-1", "Devices: ");
 
-            ui.select("memberRole-1", SharedFolderRole.EDITOR.label());
+            ui.select("memberRole-1", SharedFolderRole.EDITOR.label(SharedUnitType.FOLDER));
             waitFor(() -> other.read(() -> other.findFolder(folder).canWrite(bob)));
             ui.click("removeMember-1");
             ui.waitForDialog("Remove Bob");

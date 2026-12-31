@@ -111,7 +111,7 @@ The tasks 1 to 11 must be possible for family and friends without help. Task 12 
 - **Starts with:** photos in the gallery of the phone, and two contacts.
 - **Done when:** the others see the photos on their phones and have added some, and only the selected photos are shared.
 - **Has to be understood:** who sees the album, that the backup of all photos remains private, and that photos others have received cannot be taken back.
-- **Currently:** only as a shared folder with files. Sharing from the gallery creates a message, and cannot add photos to a folder.
+- **Currently:** possible, see [Albums](../photos.md#albums). On the phone, photos can be added to an album from the gallery or from the page _Photos_.
 
 ### 8. Free Up Space on the Phone
 

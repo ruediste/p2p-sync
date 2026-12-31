@@ -22,7 +22,7 @@ The steps are repeated until the key tasks can be completed without help.
 | 6. Fix and test again     | the severe problems are fixed, and tested with other people          | open               |
 | 7. Small beta             | feedback from everyday use, on real phones                           | open               |
 
-Of the photo features, the backup of the phone, removing the originals, the recycle bin and importing on the computer exist. There are no albums yet. They are designed in step 3, but not part of the review.
+Of the photo features, the backup of the phone, removing the originals, the recycle bin and importing on the computer exist. Photos can also be shared in albums. All of them are designed in step 3, but not part of the review.
 
 ### Expert Review
 

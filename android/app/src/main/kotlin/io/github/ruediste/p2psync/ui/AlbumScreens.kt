@@ -1,0 +1,434 @@
+package io.github.ruediste.p2psync.ui
+
+import android.net.Uri
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import com.github.ruediste.p2psync.device.DeviceBlockedException
+import com.github.ruediste.p2psync.folder.SharedFolderInfo
+import com.github.ruediste.p2psync.folder.SharedFolderInfo.State
+import com.github.ruediste.p2psync.identity.FullGuid
+import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.photo.PhotoAlbumService.Album
+import com.github.ruediste.p2psync.photo.PhotoCollection
+import com.github.ruediste.p2psync.photo.PhotoHash
+import com.github.ruediste.p2psync.photo.PhotoService.AddObserver
+import com.github.ruediste.p2psync.photo.PhotoService.AddResult
+import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile
+import com.github.ruediste.p2psync.photo.PhotoStore
+import io.github.ruediste.p2psync.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.io.InputStream
+
+// ----------------------------------------------------------------------
+// List
+// ----------------------------------------------------------------------
+
+private fun problem(state: State): Int? = when (state) {
+    State.NOT_DOWNLOADED, State.JOINING -> R.string.album_joining
+    State.LEAVING -> R.string.album_leaving
+    State.EXCLUDED -> R.string.album_excluded
+    State.REPLACEABLE -> R.string.album_replaceable
+    State.AVAILABLE -> null
+}
+
+/** The albums of the current profile. */
+@Composable
+fun AlbumList(navigation: NavController) {
+    val ui = LocalUi.current
+    val cache = rememberCache()
+    var creating by rememberSaveable { mutableStateOf(false) }
+    val state by deviceValue<Pair<ProfileId, List<Album>>?>(initial = null) {
+        currentProfile()?.let { it to device.albums.albums(it) }
+    }
+    val (profile, albums) = state ?: return
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                Muted(stringResource(R.string.albums_help))
+                OutlinedButton(onClick = { creating = true }) { Text(stringResource(R.string.new_album)) }
+            }
+        }
+        items(albums, key = { it.info().id().hex() }) { album ->
+            val info = album.info()
+            val members = info.members()
+            ListItem({ Text(info.label(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                Modifier.clickable { navigation.navigate("album/${info.id().hex()}") }.testTag("album"),
+                supportingContent = {
+                    Text(problem(info.state())?.let { stringResource(it) }
+                        ?: (pluralStringResource(R.plurals.album_photos, album.photos(), album.photos()) + ", " +
+                                if (members > 1) pluralStringResource(R.plurals.album_members, members, members)
+                                else stringResource(R.string.album_not_shared)))
+                },
+                leadingContent = {
+                    val cover = album.cover()
+                    Thumbnail(if (cover == null) null else thumbnail(cache, PhotoCollection.album(profile, info.id()), cover),
+                        "", Modifier.size(56.dp))
+                })
+            HorizontalDivider()
+        }
+    }
+    if (creating)
+        NameDialog(stringResource(R.string.new_album), "", { creating = false }) {
+            ui.run(R.string.create_album_failed) { ui.device.albums.create(profile, it) }
+        }
+}
+
+// ----------------------------------------------------------------------
+// Album
+// ----------------------------------------------------------------------
+
+private class AlbumContent(val collection: PhotoCollection, val info: SharedFolderInfo,
+    val photos: List<PhotoStore.Position>, val canAdd: Boolean, val previews: Boolean)
+
+/** The photos of an album. Pressing one for some time starts selecting several of them. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AlbumScreen(album: FullGuid, navigation: NavController, onBack: () -> Unit) {
+    val ui = LocalUi.current
+    val context = LocalContext.current
+    val cache = rememberCache()
+    val profile = remember { ui.currentProfile() } ?: return
+    val state by deviceValue<Pair<Boolean, AlbumContent?>>(album, initial = false to null) {
+        val collection = PhotoCollection.album(profile, album)
+        true to device.albums.list(profile).find { it.id() == album }?.let {
+            AlbumContent(collection, it, device.photos.timeline(collection), device.photos.canAdd(collection),
+                device.albums.isPreviewsInAdvance(album))
+        }
+    }
+    val (loaded, current) = state
+    LaunchedEffect(loaded, current == null) { if (loaded && current == null) onBack() }
+    var selection by remember { mutableStateOf(setOf<PhotoHash>()) }
+    var menu by remember { mutableStateOf(false) }
+    var dialog by rememberSaveable { mutableStateOf("") }
+    val available = current?.info?.state() == State.AVAILABLE
+    BackHandler(selection.isNotEmpty()) { selection = emptySet() }
+    DetailScreen(current?.info?.label().orEmpty(), onBack, actions = {
+        if (current != null)
+            Box {
+                ActionIcon(R.drawable.ic_more, stringResource(R.string.album_options), { menu = true })
+                DropdownMenu(menu, { menu = false }) {
+                    if (current.canAdd)
+                        DropdownMenuItem({ Text(stringResource(R.string.recycle_bin)) },
+                            { menu = false; navigation.navigate("recycleBin?album=${album.hex()}") })
+                    DropdownMenuItem({ Text(stringResource(R.string.rename)) }, { menu = false; dialog = "rename" })
+                    DropdownMenuItem({ Text(stringResource(R.string.remove_album)) }, { menu = false; dialog = "remove" })
+                }
+            }
+    }) { padding ->
+        if (current == null)
+            return@DetailScreen
+        // others could have been deleted by somebody else
+        val selected = remember(current, selection) {
+            if (selection.isEmpty()) selection else current.photos.map { it.original() }.filter { it in selection }.toSet()
+        }
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            if (selected.isNotEmpty())
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(pluralStringResource(R.plurals.photos_selected, selected.size, selected.size))
+                    FlowRowButtons {
+                        Button(onClick = {
+                            saveToLibrary(ui, profile, album, selected.toList())
+                            selection = emptySet()
+                        }) { Text(stringResource(R.string.save_to_my_photos)) }
+                        OutlinedButton(onClick = {
+                            saveToGallery(ui, current.collection, selected)
+                            selection = emptySet()
+                        }) { Text(stringResource(R.string.save_to_gallery)) }
+                        if (current.canAdd)
+                            OutlinedButton(onClick = { dialog = "delete" }) { Text(stringResource(R.string.delete)) }
+                        TextButton(onClick = { selection = emptySet() }) { Text(stringResource(R.string.cancel)) }
+                    }
+                }
+            LazyVerticalGrid(GridCells.Adaptive(CELL_SIZE), Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        problem(current.info.state())?.let { Text(stringResource(it)) }
+                        if (current.info.state() == State.REPLACEABLE)
+                            OutlinedButton(onClick = { dialog = "replace" }) { Text(stringResource(R.string.replace_album)) }
+                        if (available) {
+                            FlowRowButtons {
+                                if (current.canAdd)
+                                    OutlinedButton(onClick = { navigation.navigate("addPhotos?album=${album.hex()}") }) {
+                                        Text(stringResource(R.string.add_photos))
+                                    }
+                                OutlinedButton(onClick = { navigation.navigate("albumMembers/${album.hex()}") }) {
+                                    Text(stringResource(R.string.members))
+                                }
+                            }
+                            SettingSwitch(stringResource(R.string.album_previews), current.previews) {
+                                ui.run(R.string.action_failed) { ui.device.albums.setPreviewsInAdvance(album, it) }
+                            }
+                            if (current.photos.isEmpty())
+                                Muted(stringResource(R.string.album_empty))
+                        }
+                    }
+                }
+                items(current.photos, key = { it.original().toString() }) { photo ->
+                    val isSelected = photo.original() in selected
+                    fun toggle() {
+                        selection = if (isSelected) selected - photo.original() else selected + photo.original()
+                    }
+                    Box {
+                        Thumbnail(thumbnail(cache, current.collection, photo.original()),
+                            stringResource(R.string.photo_of, dateTime(context, photo.time())), Modifier.testTag("photo")
+                                .semantics { this.selected = isSelected }
+                                .combinedClickable(onLongClickLabel = stringResource(R.string.select), onLongClick = ::toggle) {
+                                    if (selected.isEmpty())
+                                        navigation.navigate("photo/${photo.original()}?album=${album.hex()}")
+                                    else toggle()
+                                })
+                        if (selected.isNotEmpty())
+                            Checkbox(isSelected, null, Modifier.align(Alignment.TopEnd).padding(4.dp))
+                    }
+                }
+            }
+        }
+        val close = { dialog = "" }
+        when (dialog) {
+            "rename" -> NameDialog(stringResource(R.string.rename), current.info.label(), close) {
+                ui.run(R.string.rename_failed) { ui.device.albums.setLabel(profile, album, it) }
+            }
+            "remove" -> RemoveAlbumDialog(profile, current.info, close)
+            "replace" -> ConfirmDialog(stringResource(R.string.replace_album), stringResource(R.string.replace_album_text),
+                stringResource(R.string.replace_album), close) {
+                ui.run(R.string.action_failed) { ui.device.albums.replaceCopy(album) }
+            }
+            "delete" -> DeleteFromAlbumDialog(current.collection, selected, close) { selection = emptySet() }
+        }
+    }
+}
+
+/** Offers to save the photos which are not in the library. */
+@Composable
+private fun RemoveAlbumDialog(profile: ProfileId, album: SharedFolderInfo, onDismiss: () -> Unit) {
+    val ui = LocalUi.current
+    val loaded by produceState<List<PhotoHash>?>(null) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                ui.device.albums.notInLibrary(profile, album.id())
+            } catch (e: DeviceBlockedException) {
+                null
+            }
+        }
+    }
+    val notSaved = loaded ?: return
+    fun remove() = ui.run(R.string.remove_failed) { ui.device.albums.remove(profile, album.id()) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.remove_album_title, album.label())) },
+        text = {
+            Text(stringResource(R.string.remove_album_text) + if (notSaved.isEmpty()) "" else "\n\n" +
+                    pluralStringResource(R.plurals.remove_album_not_saved, notSaved.size, notSaved.size))
+        },
+        confirmButton = {
+            if (notSaved.isNotEmpty())
+                TextButton(onClick = {
+                    onDismiss()
+                    saveToLibrary(ui, profile, album.id(), notSaved, ::remove)
+                }) { Text(stringResource(R.string.save_and_remove)) }
+            TextButton(onClick = { onDismiss(); remove() }) { Text(stringResource(R.string.remove_album)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
+}
+
+/** Only deletes those the profile is permitted to. */
+@Composable
+fun DeleteFromAlbumDialog(album: PhotoCollection, photos: Set<PhotoHash>, onDismiss: () -> Unit, onDeleted: () -> Unit) {
+    val ui = LocalUi.current
+    ConfirmDialog(pluralStringResource(R.plurals.delete_from_album_title, photos.size, photos.size),
+        stringResource(R.string.delete_from_album_text), stringResource(R.string.delete), onDismiss) {
+        ui.run(R.string.action_failed, onSuccess = onDeleted) {
+            val permitted = photos.filter { ui.device.photos.mayModify(album, it) }
+            if (permitted.isEmpty())
+                ui.message(ui.text(R.string.nothing_to_delete))
+            else
+                ui.device.photos.delete(album, permitted)
+        }
+    }
+}
+
+/**
+ * Copies photos of an album to the library. Continues if the user leaves the screen.
+ *
+ * @param onCompleted called if all of them are in the library
+ */
+fun saveToLibrary(ui: Ui, profile: ProfileId, album: FullGuid, photos: List<PhotoHash>, onCompleted: () -> Unit = {}) {
+    ui.message(ui.text(R.string.saving_to_my_photos))
+    var complete = false
+    ui.run(R.string.saving_failed, onSuccess = { if (complete) onCompleted() }) {
+        val results = ui.device.albums.saveToLibrary(profile, album, photos, object : AddObserver {
+            override fun progress(added: Int, waiting: Boolean) = Unit
+            override fun isCancelled() = false
+        })
+        val saved = results.count { it == AddResult.ADDED || it == AddResult.PRESENT }
+        val noSpace = results.count { it == AddResult.NO_SPACE }
+        val failed = photos.size - saved - noSpace
+        complete = saved == photos.size
+        fun text(id: Int, count: Int) =
+            if (count == 0) null else ui.app.resources.getQuantityString(id, count, count)
+        ui.message(listOfNotNull(text(R.plurals.saved_to_my_photos, saved), text(R.plurals.photos_no_space, noSpace),
+            text(R.plurals.album_photos_not_saved, failed)).joinToString(" "))
+    }
+}
+
+// ----------------------------------------------------------------------
+// Adding
+// ----------------------------------------------------------------------
+
+/** The albums photos can be added to, `null` while loading. */
+@Composable
+private fun targets(profile: ProfileId): List<SharedFolderInfo>? {
+    val result by deviceValue<List<SharedFolderInfo>?>(initial = null) {
+        device.albums.list(profile).filter { device.photos.canAdd(PhotoCollection.album(profile, it.id())) }
+    }
+    return result
+}
+
+/** @param onChosen receives the id and the name of an existing or new album */
+@Composable
+private fun AlbumChoice(profile: ProfileId, onChosen: (FullGuid, String) -> Unit) {
+    val ui = LocalUi.current
+    val albums = targets(profile) ?: return
+    var creating by rememberSaveable { mutableStateOf(false) }
+    LazyColumn {
+        item { Muted(stringResource(R.string.add_to_album_help), Modifier.padding(bottom = 8.dp)) }
+        items(albums, key = { it.id().hex() }) { album ->
+            ListItem({ Text(album.label(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                Modifier.clickable { onChosen(album.id(), album.label()) }.testTag("targetAlbum"))
+        }
+        item { OutlinedButton(onClick = { creating = true }) { Text(stringResource(R.string.new_album)) } }
+    }
+    if (creating)
+        NameDialog(stringResource(R.string.new_album), "", { creating = false }) { name ->
+            var id: FullGuid? = null
+            ui.run(R.string.create_album_failed, { onChosen(id!!, name) }) { id = ui.device.albums.create(profile, name) }
+        }
+}
+
+@Composable
+fun AddToAlbumDialog(profile: ProfileId, count: Int, onDismiss: () -> Unit, onChosen: (FullGuid, String) -> Unit) =
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(pluralStringResource(R.plurals.add_to_album_title, count, count)) },
+        text = { AlbumChoice(profile) { id, label -> onDismiss(); onChosen(id, label) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
+
+/** Adds photos of the library. */
+fun addToAlbum(ui: Ui, profile: ProfileId, album: FullGuid, label: String, photos: List<PhotoHash>) =
+    ui.run(R.string.add_photos_failed, { ui.message(ui.text(R.string.added_to_album, label)) }) {
+        ui.device.albums.addFromLibrary(profile, album, photos)
+    }
+
+/** Chooses the album for photos shared by another app. */
+@Composable
+fun AddSharedToAlbumScreen(files: List<Uri>, navigation: NavController, onHandled: () -> Unit) {
+    val ui = LocalUi.current
+    val profile = remember { ui.currentProfile() } ?: return
+    val close = { onHandled(); navigation.popBackStack(); Unit }
+    DetailScreen(stringResource(R.string.add_to_album), close) { padding ->
+        // the access to the files is lost when the app is restarted
+        LaunchedEffect(files) { if (files.isEmpty()) close() }
+        Column(Modifier.padding(padding).fillMaxSize().padding(16.dp)) {
+            AlbumChoice(profile) { album, _ ->
+                addSharedPhotos(ui, PhotoCollection.album(profile, album), files)
+                close()
+                navigation.navigate("album/${album.hex()}")
+            }
+        }
+    }
+}
+
+/** A file of another app. */
+private class SharedPhotoFile(private val ui: Ui, private val uri: Uri, private val name: String, private val size: Long,
+    private val time: Long) : PhotoFile {
+    override fun name() = name
+
+    override fun size() = size
+
+    override fun modifiedAt() = time
+
+    /** Including the location, if this is permitted. */
+    private fun original(): InputStream? = try {
+        if (uri.authority == MediaStore.AUTHORITY && ui.phone.gallery.isPermitted())
+            ui.app.contentResolver.openInputStream(MediaStore.setRequireOriginal(uri))
+        else null
+    } catch (e: UnsupportedOperationException) {
+        null
+    } catch (e: SecurityException) {
+        null
+    }
+
+    override fun open(): InputStream = try {
+        original() ?: ui.app.contentResolver.openInputStream(uri)
+    } catch (e: SecurityException) {
+        throw IOException(e)
+    } ?: throw IOException(ui.text(R.string.file_unavailable))
+}
+
+private fun addSharedPhotos(ui: Ui, album: PhotoCollection, uris: List<Uri>) {
+    ui.message(ui.text(R.string.adding_photos))
+    ui.run(R.string.add_photos_failed) { addPhotos(ui, album, uris.map { sharedFile(ui, it) }) }
+}
+
+private fun sharedFile(ui: Ui, uri: Uri): PhotoFile {
+    var name = uri.lastPathSegment?.substringAfterLast('/') ?: "photo"
+    var size = 0L
+    // used if the file does not contain when the photo was taken
+    var time = System.currentTimeMillis()
+    // other apps can offer any columns
+    ui.app.contentResolver.query(uri, null, null, null, null)?.use {
+        if (it.moveToFirst()) {
+            fun column(id: String) = it.getColumnIndex(id).takeIf { index -> index >= 0 && !it.isNull(index) }
+            column(OpenableColumns.DISPLAY_NAME)?.let { index -> name = it.getString(index) }
+            column(OpenableColumns.SIZE)?.let { index -> size = it.getLong(index) }
+            column(MediaStore.MediaColumns.DATE_MODIFIED)?.let { index -> time = it.getLong(index) * 1000 }
+        }
+    }
+    return SharedPhotoFile(ui, uri, name, size, time)
+}

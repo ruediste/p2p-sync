@@ -158,7 +158,7 @@ public final class ProfileActions {
                         + "can restore the identity, but not the messages, contacts and files." + lostFiles;
                 if (removal.passOn())
                     chooseRemoval(profileId, name, warning + "<br><br>"
-                            + "You share folders with other people.<br>"
+                            + "You share folders or albums with other people.<br>"
                             + "<b>Wait:</b> the profile is removed as soon as one of their devices has received your<br>"
                             + "latest changes.<br>"
                             + "<b>Remove now:</b> changes nobody has received are lost.</html>");

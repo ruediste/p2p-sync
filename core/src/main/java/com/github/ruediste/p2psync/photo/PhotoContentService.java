@@ -4,7 +4,9 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
@@ -13,6 +15,7 @@ import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoContentStore.Key;
 import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
 import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException;
@@ -34,6 +37,8 @@ public final class PhotoContentService {
     private static final long MIN_RESERVE_BYTES = 1_000_000_000;
     /** The part of the storage which has to remain free, if this is more. */
     private static final double RESERVE_PART = 0.05;
+    /** The part of the disk which additionally remains free when retrieving photos of albums. */
+    private static final double ALBUM_RESERVE_PART = 0.1;
 
     /** How much is transferred during a sync window. */
     public final PhotoWindowLimit windowLimit = new PhotoWindowLimit();
@@ -101,6 +106,15 @@ public final class PhotoContentService {
         long usable = usableBytes.getAsLong();
         // determining the unused space takes longer
         return usable >= required || usable + device.unusedDatabaseBytes() >= required;
+    }
+
+    /**
+     * Whether a full file of another device can be stored. An album stops earlier, so other
+     * members cannot use the space needed for the library.
+     */
+    boolean hasSpaceFor(PhotoSyncUnit unit, long bytes) {
+        return hasSpaceFor(unit.isLibrary() ? bytes
+                : bytes + (long) (totalBytes.getAsLong() * ALBUM_RESERVE_PART));
     }
 
     private long reserve() {
@@ -381,7 +395,7 @@ public final class PhotoContentService {
     }
 
     /** Whether this device stores the full file of a photo permanently. */
-    private boolean keeps(PhotoSyncUnit unit, PhotoEntryProto entry) {
+    boolean keeps(PhotoSyncUnit unit, PhotoEntryProto entry) {
         return switch (unit.keep()) {
             case ALL -> true;
             case IMPORTED -> device.photoSources()
@@ -422,7 +436,7 @@ public final class PhotoContentService {
             if (entries.stream().allMatch(entry -> store().isHeld(unit.id, fullHash(entry), Kind.FULL)
                     || isKeptByOthers(unit, fullHash(entry))))
                 return Action.REMOVE;
-            if (entries.stream().anyMatch(entry -> unit.holdings.holders(fullHash(entry), false).isEmpty()))
+            if (entries.stream().anyMatch(entry -> canReplace(unit, entry)))
                 return Action.REPLACE;
         }
         boolean keep = keeps(unit, fullHash);
@@ -434,15 +448,34 @@ public final class PhotoContentService {
         return keep ? Action.KEEP : Action.PASS_ON;
     }
 
+    /** Whether nobody has the full file, and a profile of this device can replace it. */
+    private static boolean canReplace(PhotoSyncUnit unit, PhotoEntryProto entry) {
+        var addedBy = ProfileId.fromProto(entry.getAddedBy());
+        return unit.holdings.holders(fullHash(entry), false).isEmpty()
+                && (unit.isLibrary() || unit.canWrite(addedBy) && unit.participatingProfiles().contains(addedBy));
+    }
+
+    /**
+     * Whether photos are passed on as soon as a single other device keeps them. Decided by
+     * the libraries, also for the albums.
+     */
+    boolean isOneOtherDevice(PhotoSyncUnit unit) {
+        return unit.isLibrary() ? device.photoSources().settings(unit.id).oneOtherDevice()
+                : unit.participatingProfiles().stream().allMatch(profile -> device.photoSources()
+                        .settings(PhotoSyncUnit.libraryId(profile)).oneOtherDevice());
+    }
+
     /** How many other devices have to keep a photo until this one can remove it. */
     private int requiredOthers(PhotoSyncUnit unit) {
-        return unit.keep() == PhotoKeep.NONE && device.photoSources().settings(unit.id).oneOtherDevice() ? 1
-                : PhotoHoldingStore.REQUIRED_COPIES;
+        return unit.keep() == PhotoKeep.NONE && isOneOtherDevice(unit) ? 1 : PhotoHoldingStore.REQUIRED_COPIES;
     }
 
     private boolean isKeptByOthers(PhotoSyncUnit unit, PhotoHash fullHash) {
-        return unit.holdings.holders(fullHash, true).stream().filter(other -> !other.equals(unit.participantId))
-                .count() >= requiredOthers(unit);
+        var others = unit.holdings.holders(fullHash, true).stream().filter(other -> !other.equals(unit.participantId))
+                .toList();
+        int required = requiredOthers(unit);
+        return unit.photos.entriesOf(fullHash).stream().allMatch(entry -> others.stream()
+                .filter(other -> unit.isCounted(entry, other)).count() >= required);
     }
 
     // ------------------------------------------------------------------
@@ -612,8 +645,12 @@ public final class PhotoContentService {
 
     private boolean isRemovedForGood(PhotoSyncUnit unit, PhotoHash fullHash) {
         return unit.photos.isPurged(fullHash) && !unit.photos.isRemovalPending(fullHash)
-                && device.allUnits().noneMatch(other -> other instanceof PhotoSyncUnit photos
-                        && photos.photos.isUsed(fullHash));
+                && !isUsedByOthers(unit, fullHash);
+    }
+
+    /** Whether the library, or another album, contains the photo. */
+    private boolean isUsedByOthers(PhotoSyncUnit unit, PhotoHash fullHash) {
+        return device.allPhotoUnits().anyMatch(other -> other != unit && other.photos.isUsed(fullHash));
     }
 
     /** The photo can be viewed without connection afterwards. */
@@ -635,7 +672,7 @@ public final class PhotoContentService {
         var kept = new ArrayList<PhotoHash>();
         var passedOn = new ArrayList<PhotoHash>();
         var removed = new ArrayList<PhotoHash>();
-        var replacements = new ArrayList<Addition>();
+        var replacements = new HashMap<ProfileId, List<Addition>>();
         for (var fullHash : fullHashes) {
             switch (action(unit, fullHash)) {
                 case NONE -> {
@@ -649,10 +686,12 @@ public final class PhotoContentService {
                 }
                 case DISCARD -> {
                     store().release(unit.id, fullHash, Kind.FULL, true);
-                    store().release(unit.id, fullHash, Kind.DISPLAY, true);
-                    store().removeCached(fullHash, Kind.DISPLAY);
+                    boolean isUsed = isUsedByOthers(unit, fullHash);
+                    store().release(unit.id, fullHash, Kind.DISPLAY, !isUsed);
+                    if (!isUsed)
+                        store().removeCached(fullHash, Kind.DISPLAY);
                 }
-                case REPLACE -> replacements.addAll(replacements(unit, fullHash));
+                case REPLACE -> addReplacements(unit, fullHash, replacements);
             }
         }
         if (!kept.isEmpty())
@@ -661,11 +700,15 @@ public final class PhotoContentService {
             unit.hold(passedOn, false);
         if (!removed.isEmpty())
             unit.lost(removed);
-        for (int i = 0; i < replacements.size(); i += PhotoSyncUnit.MAX_ADDED_PHOTOS)
-            unit.add(replacements.subList(i, Math.min(replacements.size(), i + PhotoSyncUnit.MAX_ADDED_PHOTOS)), true);
+        replacements.forEach((profile, photos) -> {
+            for (int i = 0; i < photos.size(); i += PhotoSyncUnit.MAX_ADDED_PHOTOS)
+                unit.add(profile, photos.subList(i, Math.min(photos.size(), i + PhotoSyncUnit.MAX_ADDED_PHOTOS)), true);
+        });
     }
 
-    private List<Addition> replacements(PhotoSyncUnit unit, PhotoHash fullHash) {
+    /** @param replacements by the profile which has added the photo */
+    private void addReplacements(PhotoSyncUnit unit, PhotoHash fullHash,
+            Map<ProfileId, List<Addition>> replacements) {
         var data = PhotoFormats.detect(new PhotoData() {
             @Override
             public long size() {
@@ -677,16 +720,15 @@ public final class PhotoContentService {
                 return store().read(fullHash, Kind.FULL, offset, limit(length));
             }
         });
-        var result = new ArrayList<Addition>();
         for (var entry : unit.photos.entriesOf(fullHash)) {
-            if (data == null || !unit.holdings.holders(fullHash(entry), false).isEmpty())
+            if (data == null || !canReplace(unit, entry))
                 continue;
             var photo = entry.getPhoto().toBuilder().setFullHash(fullHash.toProto())
                     .setFullSize(store().size(fullHash, Kind.FULL)).setFormat(data.toProto()).build();
-            result.add(new Addition(photo, unit.photos.thumbnail(PhotoHash.fromProto(photo.getOriginalHash())),
+            replacements.computeIfAbsent(ProfileId.fromProto(entry.getAddedBy()), profile -> new ArrayList<>())
+                    .add(new Addition(photo, unit.photos.thumbnail(PhotoHash.fromProto(photo.getOriginalHash())),
                     storage(keeps(unit, entry))));
         }
-        return result;
     }
 
     static PhotoStorageProto storage(boolean keep) {
@@ -811,7 +853,8 @@ public final class PhotoContentService {
         if (entry == null || !keeps(unit, entry) || store().isHeld(unit.id, fullHash(entry), Kind.FULL))
             return;
         var holders = unit.holdings.holders(fullHash(entry), false);
-        if (holders.isEmpty())
+        // an album uses the full file of the library
+        if (holders.isEmpty() && !store().contains(fullHash(entry), Kind.FULL))
             return;
         boolean passedOn = unit.holdings.holders(fullHash(entry), true).size() < holders.size();
         (passedOn ? waiting : others).add(new Missing(fullHash(entry), entry.getPhoto().getFullSize()));

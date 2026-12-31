@@ -13,6 +13,8 @@ The storage is organized into three different areas: system, meta and data. Each
 
 ### Data File and Root Structures
 
+The storage can only be used by one thread at a time, also for reading: the position within the file is shared. A device therefore always holds its lock while accessing the storage (`Device.read()` and `Device.modify()`). Once the network is running, an access without the lock fails, instead of returning wrong data.
+
 All data is stored in a single data file. It starts with the superblock:
 
 ```C

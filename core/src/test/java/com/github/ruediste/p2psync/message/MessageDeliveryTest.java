@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -254,6 +255,46 @@ public class MessageDeliveryTest {
         Connection second = connect(a, b);
         assertThrows(IllegalStateException.class, () -> protocol.deliver(second, message));
         assertEquals(List.of(), inbox(b, bob));
+    }
+
+    /**
+     * Two devices connect to each other at the same time, and one of them imports a profile
+     * afterwards. Verifies that the profile can be used on both connections once it has been
+     * proven on one of them, instead of after some minutes.
+     */
+    @Test
+    void profileIsImportedWhileThereAreTwoConnections() throws Exception {
+        // the devices must not ask each other in the background
+        var config = NetworkConfig.loopback().withSyncInterval(null);
+        Device a = start("a.db");
+        Device b = start("b.db");
+        for (Device device : List.of(a, b)) {
+            device.stopNetwork();
+            device.startNetwork(config);
+        }
+        introduce(a, b);
+        introduce(b, a);
+        for (int i = 0; a.network().connections().size() < 2; i++) {
+            assertTrue(i < 100, "always the same connection");
+            a.network().connections().forEach(Connection::close);
+            waitFor("closed", () -> a.network().connections().isEmpty() && b.network().connections().isEmpty());
+            var other = CompletableFuture.runAsync(() -> connect(b, a));
+            connect(a, b);
+            other.get(10, TimeUnit.SECONDS);
+            waitFor("connected", () -> a.network().connections().size() == b.network().connections().size());
+        }
+        ProfileId alice = a.createProfile("Alice");
+        var proofs = a.network().profileProofs;
+        var connections = a.network().connections();
+        for (Connection connection : connections)
+            assertEquals(Set.of(), proofs.hostedProfiles(connection, Set.of(alice)));
+
+        b.importAccessKey(a.exportAccessKey(alice));
+        // as for a request of this device
+        try (var stream = connections.get(0).muxerSession().createStream(proofs)) {
+            assertEquals(Set.of(alice), proofs.proveInitiator(stream, Set.of(alice)));
+        }
+        assertEquals(Set.of(alice), proofs.hostedProfiles(connections.get(1), Set.of(alice)));
     }
 
     private static SignedMessage message(ProfileId recipient, String text, byte[]... files) {
