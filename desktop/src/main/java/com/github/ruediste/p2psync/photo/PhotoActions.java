@@ -8,21 +8,15 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
-import javax.swing.JButton;
-import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
-import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoTransferService.TransferObserver;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.ui.Background;
-import com.github.ruediste.p2psync.ui.Theme;
 
 /** What can be done with the selected photos. Asks for the details and reports the result. */
 final class PhotoActions {
@@ -72,38 +66,18 @@ final class PhotoActions {
         if (chooser.showDialog(actions.frame(), "Save here") != JFileChooser.APPROVE_OPTION)
             return;
         var directory = chooser.getSelectedFile().toPath();
-        var cancelled = new AtomicBoolean();
-        var dialog = new JDialog(actions.frame(), "Saving photos", true);
-        dialog.setName("savingPhotos");
-        dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
-        var progress = Theme.muted("0 of " + photos(photos.size()));
-        progress.setName("saveProgress");
-        JButton cancel = Theme.secondaryButton("Cancel");
-        cancel.addActionListener(event -> {
-            cancelled.set(true);
-            cancel.setEnabled(false);
-        });
-        JPanel panel = Theme.column();
-        panel.setBorder(new EmptyBorder(16, 24, 16, 24));
-        panel.add(progress);
-        panel.add(javax.swing.Box.createVerticalStrut(12));
-        panel.add(cancel);
-        dialog.setContentPane(panel);
-        dialog.pack();
-        dialog.setMinimumSize(new java.awt.Dimension(320, 120));
-        dialog.setLocationRelativeTo(actions.frame());
+        var dialog = new ProgressDialog(actions.frame(), "Saving photos", "saveProgress", "0 of " + photos(photos.size()));
         Background.run(() -> {
             int saved = 0;
             int unavailable = 0;
             for (var photo : photos) {
-                if (cancelled.get())
+                if (dialog.isCancelled())
                     break;
-                if (save(profile, photo, directory, cancelled))
+                if (save(profile, photo, directory, dialog::isCancelled))
                     saved++;
-                else if (!cancelled.get())
+                else if (!dialog.isCancelled())
                     unavailable++;
-                int current = saved + unavailable;
-                SwingUtilities.invokeLater(() -> progress.setText(current + " of " + photos(photos.size())));
+                dialog.show(saved + unavailable + " of " + photos(photos.size()));
             }
             return new Saved(saved, unavailable);
         }, result -> {
@@ -121,7 +95,7 @@ final class PhotoActions {
     }
 
     /** Returns whether the photo was available. */
-    private boolean save(ProfileId profile, PhotoHash photo, Path directory, AtomicBoolean cancelled)
+    private boolean save(ProfileId profile, PhotoHash photo, Path directory, BooleanSupplier cancelled)
             throws IOException {
         var entry = actions.device.photos.get(profile, photo);
         if (entry == null)
@@ -131,17 +105,7 @@ final class PhotoActions {
         try {
             target = create(directory, entry.fileName());
             try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.WRITE)) {
-                completed = actions.device.photos.export(profile, entry, out, new TransferObserver() {
-                    @Override
-                    public boolean isStopped() {
-                        return cancelled.get();
-                    }
-
-                    @Override
-                    public void received(long bytes) {
-                        // the number of photos is shown
-                    }
-                });
+                completed = actions.device.photos.export(profile, entry, out, observer(cancelled));
             }
             if (completed)
                 Files.setLastModifiedTime(target, FileTime.fromMillis(entry.takenAt()));
@@ -150,6 +114,21 @@ final class PhotoActions {
             if (!completed && target != null)
                 Files.deleteIfExists(target);
         }
+    }
+
+    /** The progress within a file is not shown. */
+    static TransferObserver observer(BooleanSupplier isStopped) {
+        return new TransferObserver() {
+            @Override
+            public boolean isStopped() {
+                return isStopped.getAsBoolean();
+            }
+
+            @Override
+            public void received(long bytes) {
+                // not shown
+            }
+        };
     }
 
     /** Existing files are not replaced. */

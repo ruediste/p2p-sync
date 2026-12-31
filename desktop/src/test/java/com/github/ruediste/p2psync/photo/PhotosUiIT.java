@@ -37,16 +37,19 @@ class PhotosUiIT {
     Path tempDir;
 
     private final Device device = new Device();
+    private DesktopPhotoSource source;
     private ProfileId alice;
     private final CountDownLatch closed = new CountDownLatch(1);
     private DesktopApp app;
     private SwingDriveServer server;
     private SwingDriveClient ui;
+    private final PhotoViewer.Opener opener = PhotoViewer.opener;
 
     @BeforeEach
     void setUp() throws Exception {
         SwingDriveClient.assumeDisplayAvailable();
-        device.photoContents.setSource(new ImageIoPhotoSource());
+        source = new DesktopPhotoSource(tempDir.resolve("work"));
+        device.photoContents.setSource(source);
         device.start(tempDir.resolve("device.db").toString());
         alice = device.createProfile("Alice");
         app = new DesktopApp(device, closed::countDown);
@@ -65,7 +68,9 @@ class PhotosUiIT {
             app.close();
             assertTrue(closed.await(10, TimeUnit.SECONDS));
         }
+        source.close();
         device.close();
+        PhotoViewer.opener = opener;
     }
 
     private static void waitFor(BooleanSupplier condition) throws InterruptedException {
@@ -190,6 +195,161 @@ class PhotosUiIT {
         ui.waitForText("recycleBinState", "There are no deleted photos");
         ui.click("closeRecycleBin");
         assertEquals(1, device.photos.timeline(alice).size());
+    }
+
+    /**
+     * Imports a directory with photos of different formats, a text, a damaged photo and a hidden
+     * file, then one of the files again. Verifies the summary, that the files are unchanged, and the photos
+     * in the library.
+     */
+    @Test
+    void importing() throws Exception {
+        var directory = java.nio.file.Files.createDirectories(tempDir.resolve("pictures/2024"));
+        byte[] jpeg = TestImages.encode(TestImages.image(600, 400, Color.RED, Color.BLUE), "jpeg");
+        var file = java.nio.file.Files.write(directory.resolve("1.jpg"), jpeg);
+        java.nio.file.Files.write(directory.resolve("2.gif"), TestImages.encode(TestImages.image(60, 40, Color.RED,
+                Color.BLUE), "gif"));
+        java.nio.file.Files.writeString(directory.resolve("notes.txt"), "Some text");
+        java.nio.file.Files.write(directory.resolve("damaged.jpg"), java.util.Arrays.copyOf(jpeg, 100));
+        java.nio.file.Files.write(directory.resolve(".hidden.jpg"), jpeg);
+        ui.waitForText("photosState", "There are no photos yet");
+        ui.click("importPhotos");
+        ui.chooseFile(directory.getParent());
+        ui.waitForDialog("2 files imported. 1 file has a format which is not supported. "
+                + "1 file could not be read.");
+        ui.clickText("OK");
+        ui.waitForText("photosState", "2 photos");
+        assertEquals(java.util.Set.of(PhotoFormat.JPEG, PhotoFormat.PNG), device.photos.timeline(alice).stream()
+                .map(photo -> device.photos.get(alice, photo.original()).format())
+                .collect(java.util.stream.Collectors.toSet()));
+        assertArrayEquals(jpeg, java.nio.file.Files.readAllBytes(file));
+
+        ui.click("importPhotos");
+        ui.chooseFile(file);
+        ui.waitForDialog("0 files imported. 1 file was already in the library.");
+        ui.clickText("OK");
+        assertEquals(2, device.photos.timeline(alice).size());
+    }
+
+    /** Fails like a computer without the library for all formats except for JPEG. */
+    private static final class IncompleteSource implements PhotoSource {
+        private final ImageIoPhotoSource source = new ImageIoPhotoSource();
+        boolean installed = true;
+
+        private void check(PhotoFormat format) throws MissingLibraryException {
+            if (!installed && format != PhotoFormat.JPEG)
+                throw new MissingLibraryException("the test library");
+        }
+
+        @Override
+        public boolean canDecode(PhotoFormat format) {
+            return true;
+        }
+
+        @Override
+        public Metadata readMetadata(PhotoFormat format, PhotoData data) throws UnreadablePhotoException {
+            check(format);
+            return source.readMetadata(format, data);
+        }
+
+        @Override
+        public byte[] createPreview(PhotoFormat format, PhotoData data, int maxPixels)
+                throws UnreadablePhotoException {
+            check(format);
+            return source.createPreview(format, data, maxPixels);
+        }
+    }
+
+    /**
+     * Imports files and shows a photo while a library is missing. Verifies that it is named, that
+     * the other file is imported, and that everything works as soon as it is installed.
+     */
+    @Test
+    void missingLibrary() throws Exception {
+        var incomplete = new IncompleteSource();
+        incomplete.installed = false;
+        device.photoContents.setSource(incomplete);
+        var directory = java.nio.file.Files.createDirectory(tempDir.resolve("pictures"));
+        var image = TestImages.image(600, 400, Color.RED, Color.BLUE);
+        java.nio.file.Files.write(directory.resolve("1.jpg"), TestImages.encode(image, "jpeg"));
+        java.nio.file.Files.write(directory.resolve("2.png"), TestImages.encode(image, "png"));
+        ui.waitForText("photosState", "There are no photos yet");
+        ui.click("importPhotos");
+        ui.chooseFile(directory);
+        ui.waitForDialog("1 file imported. 1 file could not be imported, as something is not installed on this "
+                + "computer:");
+        ui.clickText("OK");
+        incomplete.installed = true;
+        ui.click("importPhotos");
+        ui.chooseFile(directory.resolve("2.png"));
+        ui.waitForDialog("1 file imported.");
+        ui.clickText("OK");
+        ui.waitForText("photosState", "2 photos");
+
+        incomplete.installed = false;
+        int index = device.photos.get(alice, device.photos.timeline(alice).get(0).original())
+                .format() == PhotoFormat.PNG ? 0 : 1;
+        SwingUtilities.invokeAndWait(() -> find(app.frame().getContentPane()).setSelectedIndex(index));
+        ui.send("POST", "/ui/key", Map.of("name", "photoList", "key", "ENTER"));
+        ui.waitForText("photoViewerStatus", "Install the test library to see it in full quality.");
+        incomplete.installed = true;
+        ui.click("photoViewerSize");
+        ui.waitForText("photoViewerSize", "Fit to window");
+    }
+
+    /**
+     * Shows a large WebP photo in its actual size, and opens it with another application.
+     * Verifies the number of pixels, and that the copy has the extension of the format.
+     */
+    @Test
+    void viewingAndOpening() throws Exception {
+        byte[] file;
+        try (var in = getClass().getResourceAsStream("/photo/sample.webp")) {
+            file = in.readAllBytes();
+        }
+        // other devices can choose any name
+        var results = device.photos.add(alice, List.of(TestImages.file("1.desktop", file, 1)));
+        org.junit.jupiter.api.Assumptions.assumeTrue(results.get(0) != AddResult.MISSING_LIBRARY);
+        assertEquals(List.of(AddResult.ADDED), results);
+        ui.waitForText("photosState", "1 photo");
+        SwingUtilities.invokeAndWait(() -> find(app.frame().getContentPane()).setSelectedIndex(0));
+        ui.send("POST", "/ui/key", Map.of("name", "photoList", "key", "ENTER"));
+        ui.waitForText("photoViewerStatus", "2024");
+        ui.click("photoViewerSize");
+        ui.waitForText("photoViewerSize", "Fit to window");
+        var opened = new java.util.concurrent.CompletableFuture<java.io.File>();
+        PhotoViewer.opener = opened::complete;
+        ui.click("photoViewerOpen");
+        var copy = opened.get(10, TimeUnit.SECONDS);
+        assertEquals("1.webp", copy.getName());
+        assertArrayEquals(file, java.nio.file.Files.readAllBytes(copy.toPath()));
+        TemporaryDirectory.delete(copy.getParentFile().toPath());
+        ui.waitForText("photoViewerStatus", "2024");
+
+        var entry = device.photos.get(alice, device.photos.timeline(alice).get(0).original());
+        var image = PhotosPage.decode(device.photos.fullImage(alice, entry, PhotoActions.observer(() -> false)));
+        // the orientation is applied
+        assertEquals(200, image.getWidth());
+        assertEquals(400, image.getHeight());
+    }
+
+    /** Selects a month. Verifies that its latest photo is at the top of the visible part. */
+    @Test
+    void months() throws Exception {
+        var files = new ArrayList<PhotoService.PhotoFile>();
+        long day = TimeUnit.DAYS.toMillis(1);
+        for (int i = 0; i < 90; i++)
+            files.add(TestImages.file(i + ".png", TestImages.encode(TestImages.image(40, 30, new Color(i, 0, 0), Color.BLUE),
+                    "png"), 1_709_290_800_000L - i * day)); // 1 March 2024
+        device.photos.add(alice, files);
+        ui.waitForText("photosState", "90 photos");
+        assertEquals(List.of("March 2024", "February 2024", "January 2024", "December 2023"), ui.items("photoMonths"));
+        ui.select("photoMonths", "January 2024");
+        SwingUtilities.invokeAndWait(() -> {
+            var list = find(app.frame().getContentPane());
+            // the photo of January 31
+            assertEquals(list.getCellBounds(30, 30).y, list.getVisibleRect().y);
+        });
     }
 
     private static Container recycleBin() {

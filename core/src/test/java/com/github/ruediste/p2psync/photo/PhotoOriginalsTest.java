@@ -147,8 +147,9 @@ class PhotoOriginalsTest extends PhotoReplicas {
 
     /**
      * The phone passes on the photos. Verifies that originals can only be removed once two
-     * devices store the photo, or a single other one if the user has allowed this, and that no
-     * other device has to be connected for it.
+     * devices store the photo, or a single other one if the user has allowed this, that no
+     * other device has to be connected for it, and that the photo is imported again if this is
+     * not allowed anymore.
      */
     @Test
     void passedOnPhotos() throws Exception {
@@ -171,9 +172,18 @@ class PhotoOriginalsTest extends PhotoReplicas {
         assertEquals(List.of(id), verified(removal.originals()));
 
         // a single other device is not enough anymore after listing them
+        backup.stop();
         phone.device.photos.setSettings(alice, settings -> settings.withOneOtherDevice(false));
         assertEquals(List.of(), verified(removal.originals()));
         assertTrue(isStored(computer.device, hash(photo(1))));
+
+        // the backup imports it again, so there are two copies
+        backup = new PhotoBackupAppCtrl(phone.device, gallery, 0);
+        backup.start();
+        backup.request(this);
+        scan();
+        assertTrue(isStored(phone.device, hash(photo(1))));
+        assertEquals(List.of(id), verified(removal.originals()));
     }
 
     /**

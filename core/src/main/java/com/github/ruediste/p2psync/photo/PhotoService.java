@@ -14,6 +14,7 @@ import java.util.function.UnaryOperator;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState.LocalProfile;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException;
 import com.github.ruediste.p2psync.photo.PhotoTransferService.TransferObserver;
 import com.github.ruediste.p2psync.proto.Photo.PhotoBinEntryProto;
 import com.github.ruediste.p2psync.sync.DataPart;
@@ -270,6 +271,26 @@ public final class PhotoService {
     }
 
     /**
+     * The image in full resolution, or a still image of a video. See {@link #fullFile}.
+     *
+     * @return a JPEG file with the orientation applied, {@code null} if the full file is not
+     *         available
+     * @throws UnreadablePhotoException if this device cannot decode it
+     */
+    public byte[] fullImage(ProfileId profile, PhotoEntry photo, TransferObserver observer)
+            throws IOException, UnreadablePhotoException {
+        try (var file = fullFile(profile, photo, observer)) {
+            return file == null ? null
+                    : contents.source().createPreview(photo.format(), file.data, PhotoSource.ALL_PIXELS);
+        }
+    }
+
+    /** Whether the full file is on this device. */
+    public boolean isStoredHere(PhotoEntry photo) {
+        return contents.fullFile(photo.fullHash()) != null;
+    }
+
+    /**
      * Copies the full file of a photo. See {@link #fullFile}.
      *
      * @return whether it was available and not damaged. Otherwise, what has been written has
@@ -330,7 +351,9 @@ public final class PhotoService {
         /** The file cannot be read anymore. */
         FAILED, NO_SPACE,
         /** Converting takes long, and has to wait until the battery is being charged. */
-        POSTPONED
+        POSTPONED,
+        /** See {@link AddObserver#missingLibraries}. */
+        MISSING_LIBRARY
     }
 
     /** Follows adding several files, and decides whether to continue. */
@@ -344,6 +367,10 @@ public final class PhotoService {
         void progress(int added, boolean waiting);
 
         boolean isCancelled();
+
+        /** What the user has to install to add the files with {@link AddResult#MISSING_LIBRARY}. */
+        default void missingLibraries(Set<String> libraries) {
+        }
     }
 
     private static final AddObserver NO_OBSERVER = new AddObserver() {
@@ -391,6 +418,8 @@ public final class PhotoService {
                 results.add(batch.add(file));
             }
             batch.flush();
+            if (!batch.missingLibraries.isEmpty())
+                observer.missingLibraries(batch.missingLibraries);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

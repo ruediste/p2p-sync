@@ -102,7 +102,7 @@ The tasks 1 to 11 must be possible for family and friends without help. Task 12 
   - Which photos are already backed up, and which are not yet.
   - The backup only continues while both devices can reach each other.
   - Photos deleted on the phone are kept in the backup. Deleting them everywhere is a separate action.
-- **Currently:** possible, see [Photos](../photos.md). Photos cannot be searched, they are ordered by time.
+- **Currently:** possible, see [Photos](../photos.md). On the computer, a month can be selected. Otherwise, photos cannot be searched, they are ordered by time.
 
 ### 7. Share Photos
 

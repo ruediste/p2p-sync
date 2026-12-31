@@ -354,7 +354,7 @@ private fun addPhotos(ui: Ui, profile: ProfileId, items: List<Gallery.Item>) {
                 AddResult.ADDED -> R.plurals.photos_added
                 AddResult.PRESENT -> R.plurals.photos_present
                 AddResult.UNSUPPORTED -> R.plurals.photos_unsupported
-                AddResult.UNREADABLE, AddResult.FAILED -> R.plurals.photos_unreadable
+                AddResult.UNREADABLE, AddResult.FAILED, AddResult.MISSING_LIBRARY -> R.plurals.photos_unreadable
                 AddResult.POSTPONED -> R.plurals.photos_postponed
                 AddResult.NO_SPACE -> R.plurals.photos_no_space
             }

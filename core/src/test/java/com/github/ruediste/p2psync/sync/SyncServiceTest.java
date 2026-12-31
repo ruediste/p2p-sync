@@ -415,10 +415,11 @@ public class SyncServiceTest {
             responses.forEach(response -> MessageFraming.write(stream.getOut(), response));
         });
         b.network().peerFound(SimulatedPeer.info(peer));
-        var before = TestSyncUnits.operations(unit(b));
+        // the device can be changing its data in the background
+        var before = b.read(() -> TestSyncUnits.operations(unit(b)));
         assertEquals(result(Status.INVALID, 0),
                 b.network().sync.retrieve(b.network().connect(peer.peerId()), ProfileSyncUnit.syncUnitId(alice)));
-        assertEquals(before, TestSyncUnits.operations(unit(b)));
+        assertEquals(before, b.read(() -> TestSyncUnits.operations(unit(b))));
         assertNull(b.blockedBy());
     }
 

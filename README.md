@@ -47,6 +47,13 @@ On Linux, folders can be mounted, so other applications can use the files. This 
 `--enable-native-access=ALL-UNNAMED`. When using Maven as above, set
 `MAVEN_OPTS=--enable-native-access=ALL-UNNAMED`. See [Shared Folders](doc/shared-folder-storage.md#access-via-fuse).
 
+JPEG and PNG photos are always supported. The other formats and videos require libraries, which
+the application names when they are missing, see [Photos](doc/photos.md#libraries-on-the-computer). On Ubuntu:
+
+```bash
+sudo apt install libheif1 libheif-plugin-libde265 libheif-plugin-aomdec libwebp7 libwebpdemux2 libraw23t64 ffmpeg
+```
+
 Arguments and options:
 
 - `DEVICE_DB` (optional) is the device database file; it defaults to `device.db` in the

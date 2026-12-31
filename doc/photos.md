@@ -2,7 +2,7 @@
 
 The photos and videos of the phone are backed up on the devices of the user, and selected ones are shared in albums. The behavior and the sketches are part of the [UX concept](ux/concept.md#photos), the tasks to be supported are [6 to 8](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). This document describes how to implement them.
 
-**Status:** the main points are [decided](#decisions). [Steps 2 to 4](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals and the recycle bin. There are no albums yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
+**Status:** the main points are [decided](#decisions). [Steps 2 to 5](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals, the recycle bin, and all formats on the computer. There are no albums yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
 
 In this document, _photo_ also means video, unless stated otherwise.
 
@@ -526,7 +526,21 @@ The JDK only handles a part of the formats. For the others, established librarie
   The result is not remembered, so it works as soon as the package is installed, without restarting the app. A damaged file is reported as such, and not as a missing library.
 - **Access:** the libraries for photos are called by the foreign function API of Java, like FUSE. FFmpeg is started as a program, as its programming interface changes between versions.
 - **Separate process:** photos of others in an album are not trusted, and errors in decoders are a common way to attack an application. The libraries therefore run in a helper process, with limits for memory and time, and without access to the `device.db` or the keys. If it crashes, only this photo cannot be shown.
-- **Platform:** only Linux at first, as for FUSE. On other systems, only the formats of the JDK are available until the libraries have been tested there.
+- **Platform:** only Linux at first, as for FUSE. On other systems, only the formats of the JDK are available until the libraries have been tested there. GIF and BMP files are also converted by the helper process, so they cannot be imported there.
+
+### Helper Process
+
+`PhotoHelper` starts a Java process (`DecoderMain`) when it is needed, and ends it after 30 seconds without requests. Requests and results are exchanged by its standard input and output. There are two of them, one for viewing and one for converting, so photos can be viewed while a long video is being converted.
+
+- **Files:** the process gets a directory of its own in `$XDG_CACHE_HOME/p2p-sync`, usually `~/.cache/p2p-sync`. The current file is copied there, and the result read from there. The directory is deleted when the process ends, and the one of a crashed application at the next start.
+- **Sandbox:** `SandboxMain` restricts itself, and is then replaced by the actual process, which inherits the restrictions, as do the programs of FFmpeg.
+  - [Landlock](https://docs.kernel.org/userspace-api/landlock.html) allows writing only to the own directory. Only the programs and libraries of the system, `/etc`, `/proc` and the classes of the application can be read, but not the home directory.
+  - Seccomp prevents creating sockets. Otherwise, the process could ask other programs to do something, such as the ones for the desktop.
+  - Each process can use at most 4 GB of memory.
+- **No sandbox, no libraries:** Landlock requires Linux 5.13, and has to be enabled by the distribution. If it is not available, this is reported like a missing library.
+- **Time:** decoding a photo can take a minute, and converting a video 6 hours. Then the process is ended, and the file reported as not readable. Cancelling an import also ends it.
+- **Results are not trusted:** `core` recognizes the format of a converted file itself, and previews are JPEG files decoded by Java. "Open" always uses the extension of the format, so a file of another device cannot be started as a program.
+- **Large photos:** viewing in the actual size is limited to 50 million pixels. Larger ones are reduced by a whole number.
 
 ## Classes
 
@@ -551,7 +565,7 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoWindowLimit`       | helper                 | the amount of data per window, if there is a limit                         |
 | `PhotoContentProtocol`   | network protocol       | transfer of content                                                        |
 
-`core` defines the interface `PhotoSource` for reading the metadata of photos, creating previews and converting other formats, later also for reducing them. Android implements it with its own decoders (`AndroidPhotoSource`, `PhotoConverter`). The interface `PhotoGallery` lists the photos of the phone, which Android implements with `MediaStore` (`Gallery`). The desktop implements it in the package `photo` of the module `desktop`. At the moment, `ImageIoPhotoSource` only supports JPEG and PNG, the [libraries](#libraries-on-the-computer) for the others follow with step 5. Recognizing the formats does not depend on the platform and is part of `core` (`PhotoFormats`, a helper class), as is the metric for reducing them (`PhotoQuality`).
+`core` defines the interface `PhotoSource` for reading the metadata of photos, creating previews and converting other formats, later also for reducing them. Android implements it with its own decoders (`AndroidPhotoSource`, `PhotoConverter`). The interface `PhotoGallery` lists the photos of the phone, which Android implements with `MediaStore` (`Gallery`). The desktop implements it in the package `photo` of the module `desktop`. `DesktopPhotoSource` decodes JPEG and PNG itself (`ImageIoPhotoSource`), and uses the [helper process](#helper-process) for everything else. Recognizing the formats does not depend on the platform and is part of `core` (`PhotoFormats`, a helper class), as is the metric for reducing them (`PhotoQuality`).
 
 `SharedFolderMemberStore` is used by both types of units, and therefore moves to a common place. As for the other units, new `StateCheck`s verify what a joining device receives: each entry has a supported format and a valid thumbnail part, and is contained in the contents, and in either the timeline or the bin.
 
@@ -579,7 +593,7 @@ Each step can be used and tested on its own.
    - the warnings when removing the profile or another device, as photos can already be on a single device
    - Completes [task 6](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). **Before the release**, the format of the `device.db` has to be stable, see [ruediste/p2p-sync#12](https://github.com/ruediste/p2p-sync/issues/12): the user can delete photos in the gallery at any time, so it can contain the only copy.
 4. **Free up space** (implemented): removing the originals, getting photos back, deleting everywhere with the recycle bin. Completes [task 8](ux/users-and-tasks.md#8-free-up-space-on-the-phone).
-5. **All formats on the computer:** importing, the libraries with their helper process, converting, and showing all formats in full resolution. Until then, the computer can only show and supply previews of JPEG and PNG photos. For HEIC, which many phones use by default, and for videos, there are only thumbnails once the phone has removed the full file. This step should therefore follow soon.
+5. **All formats on the computer** (implemented): importing, the libraries with their helper process, converting, and showing all formats in full resolution.
 6. **Reducing the size.** Requires the result of the prototype, see [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14), and is therefore done last. Before many people use the backup, as photos already backed up are not reduced later.
 7. **Albums:** members, invitations, sharing from the gallery. Completes [task 7](ux/users-and-tasks.md#7-share-photos).
 8. **FUSE directory.**
@@ -688,7 +702,8 @@ Known gaps, to be closed before the step concerned:
 | 3 | Determining what is backed up reads all entries: about 1.1 s for 20000 photos on a computer. It has to be measured on a phone. If it is too slow there, the numbers have to be updated with each change instead |
 | 3 | The `device.db` never gets smaller. Releasing unused space at its end, or compacting it, could be added later |
 | 4 | Whether `hasFragileUserData` works as described on common phones has to be tested |
-| 5 | The helper process needs a sandbox, as a process of the same user can read the `device.db` |
+| 5 | The helper process has only been tested on Ubuntu 24.04 with x86-64. On other distributions, the libraries can have other names or be in other directories |
+| 5 | Developing RAW files has only been tested with a small artificial DNG file, not with files of cameras |
 | 7 | A member can fill the disk of a computer with large videos. The library has to take precedence |
 | 8 | A computer which does not keep all photos has to retrieve a file when it is opened in the directory, or must not show it |
 

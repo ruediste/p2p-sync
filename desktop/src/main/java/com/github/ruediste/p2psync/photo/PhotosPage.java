@@ -9,13 +9,20 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
 import javax.imageio.ImageIO;
 import javax.swing.AbstractAction;
 import javax.swing.Box;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -49,6 +56,8 @@ public final class PhotosPage extends Page {
     private final JLabel state = Theme.muted("");
     private final JButton replace = Theme.secondaryButton("Replace photos");
     private final JLabel backup = Theme.muted("");
+    private final JButton importFiles = Theme.secondaryButton("Import …");
+    private final JComboBox<Month> months = new JComboBox<>();
     private final JButton save = Theme.secondaryButton("Save …");
     private final JButton delete = Theme.secondaryButton("Delete");
     private final JButton bin = Theme.secondaryButton("Recycle bin");
@@ -56,6 +65,7 @@ public final class PhotosPage extends Page {
     private final JButton settings = Theme.secondaryButton("Photo settings");
     private final PhotoList list = new PhotoList();
     private Content shown;
+    private boolean updatingMonths;
     private boolean refreshing;
     private boolean refreshAgain;
 
@@ -72,6 +82,14 @@ public final class PhotosPage extends Page {
         settings.addActionListener(event -> {
             if (shown != null && shown.overview != null)
                 new PhotoSettingsDialog(actions, shown.profile, shown.overview).setVisible(true);
+        });
+        importFiles.setName("importPhotos");
+        importFiles.addActionListener(event -> new PhotoImporter(actions).importFiles(shown.profile));
+        months.setName("photoMonths");
+        months.setToolTipText("Show the photos of a month");
+        months.addActionListener(event -> {
+            if (!updatingMonths && months.getSelectedItem() instanceof Month month)
+                list.scrollToTop(month.index);
         });
         save.setName("savePhotos");
         save.addActionListener(event -> photoActions.save(shown.profile, selected()));
@@ -118,6 +136,8 @@ public final class PhotosPage extends Page {
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         buttons.setOpaque(false);
         buttons.setBorder(new EmptyBorder(0, -8, 0, 0));
+        buttons.add(importFiles);
+        buttons.add(months);
         buttons.add(save);
         buttons.add(delete);
         buttons.add(bin);
@@ -183,6 +203,7 @@ public final class PhotosPage extends Page {
         backup.setText(overview == null ? "" : PhotoTexts.backup(overview));
         settings.setVisible(overview != null);
         bin.setVisible(overview != null);
+        importFiles.setVisible(current != null && current.info.state() == State.AVAILABLE);
         save.setVisible(current != null);
         delete.setVisible(current != null);
         replace.setVisible(current != null && current.info.state() == State.REPLACEABLE);
@@ -193,7 +214,34 @@ public final class PhotosPage extends Page {
         else
             list.show(current.profile, current.photos, photo -> actions.device.photos.thumbnail(current.profile, photo),
                     overview == null ? Set.of() : overview.notBackedUp());
+        updateMonths();
         updateButtons();
+    }
+
+    /** @param index of its latest photo */
+    private record Month(YearMonth month, int index) {
+        @Override
+        public String toString() {
+            return month.format(DateTimeFormatter.ofPattern("MMMM yyyy"));
+        }
+    }
+
+    private void updateMonths() {
+        var result = new ArrayList<Month>();
+        if (shown != null) {
+            for (int i = 0; i < shown.photos.size(); i++) {
+                var month = YearMonth.from(Instant.ofEpochMilli(shown.photos.get(i).time()).atZone(
+                        ZoneId.systemDefault()));
+                if (result.isEmpty() || !result.get(result.size() - 1).month.equals(month))
+                    result.add(new Month(month, i));
+            }
+        }
+        var selected = months.getSelectedItem() instanceof Month month ? month.month : null;
+        updatingMonths = true;
+        months.setModel(new DefaultComboBoxModel<>(result.toArray(Month[]::new)));
+        result.stream().filter(month -> month.month.equals(selected)).findFirst().ifPresent(months::setSelectedItem);
+        updatingMonths = false;
+        months.setVisible(result.size() > 1);
     }
 
     private void updateButtons() {
@@ -205,7 +253,7 @@ public final class PhotosPage extends Page {
     private static String text(Content content) {
         int count = content.photos.size();
         return switch (content.info.state()) {
-            case AVAILABLE -> count == 0 ? "There are no photos yet. Add some on your phone."
+            case AVAILABLE -> count == 0 ? "There are no photos yet. Import some, or add them on your phone."
                     : count == 1 ? "1 photo" : count + " photos";
             case JOINING -> "The photos are being downloaded from another device.";
             case LEAVING -> "The photos are being removed from this device.";

@@ -497,7 +497,8 @@ public final class PhotoBackupAppCtrl {
                 });
                 case UNSUPPORTED -> setFailure(hash, file, false);
                 case UNREADABLE -> setFailure(hash, file, true);
-                case FAILED -> {
+                // only happens on computers, which have no gallery
+                case FAILED, MISSING_LIBRARY -> {
                     postponed++;
                     waiting = Waiting.UNREADABLE;
                 }

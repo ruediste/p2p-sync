@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +18,7 @@ import com.github.ruediste.p2psync.photo.PhotoContentService.Writer;
 import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult;
 import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile;
+import com.github.ruediste.p2psync.photo.PhotoSource.MissingLibraryException;
 import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException;
 import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Addition;
 import com.github.ruediste.p2psync.proto.Photo.PhotoEntryProto;
@@ -63,6 +65,8 @@ final class PhotoImportService {
         private final boolean mayCompress;
         private final List<Prepared> prepared = new ArrayList<>();
         private long preparedBytes;
+        /** What has to be installed for the files which could not be added. */
+        final Set<String> missingLibraries = new TreeSet<>();
         private final Set<PhotoHash> added = new HashSet<>();
 
         private Batch(ProfileId profile, boolean backup, boolean mayCompress) {
@@ -120,6 +124,9 @@ final class PhotoImportService {
                 return result;
             } catch (NoSpaceException e) {
                 return AddResult.NO_SPACE;
+            } catch (MissingLibraryException e) {
+                missingLibraries.add(e.library);
+                return AddResult.MISSING_LIBRARY;
             } catch (UnreadablePhotoException e) {
                 LOG.info("Could not decode {}: {}", file.name(), e.getMessage());
                 return AddResult.UNREADABLE;
@@ -187,8 +194,10 @@ final class PhotoImportService {
             }
             if (!source.canDecode(format))
                 return AddResult.UNREADABLE;
-            var metadata = source.readMetadata(format, full.data());
-            byte[] thumbnail = source.createPreview(format, full.data(), PhotoSource.THUMBNAIL_PIXELS);
+            // the source can keep a copy while the same one is used
+            var data = full.data();
+            var metadata = source.readMetadata(format, data);
+            byte[] thumbnail = source.createPreview(format, data, PhotoSource.THUMBNAIL_PIXELS);
             var photo = PhotoProto.newBuilder().setOriginalHash(hash.toProto()).setFullHash(fullHash.toProto())
                     .setFullSize(full.size()).setFormat(format.toProto()).setName(limitName(file.name()))
                     .setTakenAt(metadata.takenAt() == null ? file.modifiedAt() : metadata.takenAt())

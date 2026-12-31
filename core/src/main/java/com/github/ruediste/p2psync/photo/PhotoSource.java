@@ -24,6 +24,8 @@ public interface PhotoSource {
     record Metadata(int width, int height, Long takenAt, Integer utcOffsetMinutes, long duration) {
     }
 
+    int ALL_PIXELS = Integer.MAX_VALUE;
+
     /**
      * Whether this platform can decode the format.
      */
@@ -37,7 +39,8 @@ public interface PhotoSource {
      * orientation is applied, and it does not contain any metadata. Smaller images are not
      * enlarged.
      *
-     * @param maxPixels the longer side
+     * @param maxPixels the longer side, {@link #ALL_PIXELS} for the size of the full file. It
+     *                  is only reduced if it is too large for the memory
      * @throws UnreadablePhotoException if the file is damaged or not supported
      */
     byte[] createPreview(PhotoFormat format, PhotoData data, int maxPixels) throws UnreadablePhotoException;
@@ -70,6 +73,18 @@ public interface PhotoSource {
 
         public UnreadablePhotoException(String message, Throwable cause) {
             super(message, cause);
+        }
+    }
+
+    /** A library which can be installed on this device is needed for this file. */
+    class MissingLibraryException extends UnreadablePhotoException {
+        private static final long serialVersionUID = 1L;
+        /** What the user has to install. */
+        public final String library;
+
+        public MissingLibraryException(String library) {
+            super("Missing library: " + library, null);
+            this.library = library;
         }
     }
 }

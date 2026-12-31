@@ -10,7 +10,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 
 /**
- * Reads what is needed from the metadata of a JPEG file, for platforms without a function
+ * Reads what is needed from the Exif metadata of a file, for platforms without a function
  * for this.
  */
 public final class ExifReader {
@@ -31,7 +31,7 @@ public final class ExifReader {
      * @param offset      of this time zone, {@code null} if not known
      */
     public record Exif(int orientation, LocalDateTime takenAt, ZoneOffset offset) {
-        static final Exif NONE = new Exif(1, null, null);
+        public static final Exif NONE = new Exif(1, null, null);
 
         /** Whether the width and height are exchanged. */
         public boolean isTransposed() {
@@ -62,6 +62,19 @@ public final class ExifReader {
             // damaged
         }
         return Exif.NONE;
+    }
+
+    /**
+     * Reads metadata outside of a JPEG file. Damaged metadata is ignored.
+     *
+     * @param tiff starts with the TIFF header
+     */
+    public static Exif read(ByteBuffer tiff) {
+        try {
+            return readTiff(tiff.slice());
+        } catch (IndexOutOfBoundsException | BufferUnderflowException | IllegalArgumentException e) {
+            return Exif.NONE;
+        }
     }
 
     private static Exif readTiff(ByteBuffer tiff) {

@@ -120,6 +120,15 @@ final class PhotoList extends JList<PhotoStore.Position> {
                 .mapToInt(Integer::intValue).toArray());
     }
 
+    /** Scrolls so the row of the photo is the first one. */
+    void scrollToTop(int index) {
+        var bounds = getCellBounds(index, index);
+        if (bounds == null)
+            return;
+        bounds.height = Math.max(bounds.height, getVisibleRect().height);
+        scrollRectToVisible(bounds);
+    }
+
     /** {@code null} if it has not been loaded. */
     BufferedImage loadedThumbnail(PhotoHash photo) {
         return thumbnails.get(photo);
