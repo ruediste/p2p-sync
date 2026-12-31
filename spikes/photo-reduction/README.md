@@ -43,7 +43,7 @@ cd ../.. && mvn -q -pl core,desktop -DskipTests package
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -cp "core/target/classes:desktop/target/classes:$(find ~/.m2 -name 'slf4j-api-2*.jar' | head -1)" \
-  com.github.ruediste.p2psync.photo.PhotoReductionTool avif444 spikes/photo-reduction/work/lib/libphotoencoders.so \
+  com.github.ruediste.p2psync.photo.PhotoReductionTool avif420 spikes/photo-reduction/work/lib/libphotoencoders.so \
   spikes/photo-reduction/work/java spikes/photo-reduction/work/photos/H00*.jpg
 ```
 
@@ -75,7 +75,7 @@ The formats are `jpeg420` (encoder of the JDK), `jpegli420`, `jpegli444`, `avif4
 
    ```bash
    adb shell am start -n io.github.ruediste.p2psync.debug/io.github.ruediste.p2psync.photo.PhotoTestActivity \
-     --es formats jpegli420,jpegli444,avif444 --ef target 85 --ei tiles 16
+     --es formats jpegli420,jpegli444,avif420 --ef target 85 --ei tiles 16
    ```
 
 5. Copy the results to the computer. There is a CSV file per run, with the time of each step in milliseconds and the maximum memory of the app in megabytes.

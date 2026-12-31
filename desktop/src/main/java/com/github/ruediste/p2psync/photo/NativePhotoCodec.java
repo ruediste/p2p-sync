@@ -21,7 +21,7 @@ import java.nio.file.Path;
  */
 final class NativePhotoCodec implements PhotoCodec {
     enum Format {
-        JPEG("jpegli", 50, 98, 91), AVIF("avif", 40, 98, 86);
+        JPEG("jpegli", 50, 98, 91), AVIF("avif", 40, 98, 84);
 
         private final String name;
         private final int lowest;
@@ -69,6 +69,12 @@ final class NativePhotoCodec implements PhotoCodec {
     @Override
     public String name() {
         return format.name + (fullColor ? "444" : "420");
+    }
+
+    /** Larger AVIF files are divided into cells, which requires an even size for 4:2:0. */
+    @Override
+    public boolean supports(int width, int height) {
+        return format != Format.AVIF || fullColor || width % 2 == 0 && height % 2 == 0;
     }
 
     @Override

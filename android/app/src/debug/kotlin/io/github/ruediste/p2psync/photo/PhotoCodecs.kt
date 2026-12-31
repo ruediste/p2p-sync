@@ -98,7 +98,11 @@ class JpegliCodec(private val fullColor: Boolean) : BitmapCodec(if (fullColor) "
     }
 }
 
-class AvifCodec(private val fullColor: Boolean) : BitmapCodec(if (fullColor) "avif444" else "avif420", 40..98, 86) {
+/** Android guarantees to decode 4:2:0 only. The software decoder of Android 14 also accepts 4:4:4. */
+class AvifCodec(private val fullColor: Boolean) : BitmapCodec(if (fullColor) "avif444" else "avif420", 40..98, 84) {
+    /** Larger images are divided into cells, which requires an even size for 4:2:0. */
+    override fun supports(width: Int, height: Int) = fullColor || width % 2 == 0 && height % 2 == 0
+
     override fun encode(image: PhotoImage, quality: Int, metadata: JpegMetadata?): ByteArray =
         PhotoEncoders.avif(
             (image as BitmapPhoto).bitmap, quality, fullColor, SPEED, Runtime.getRuntime().availableProcessors(),

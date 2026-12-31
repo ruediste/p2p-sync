@@ -6,7 +6,8 @@ grid:   encodes a crop of 1024 x 1024 pixels of 60 photos with a grid of formats
 search: searches the parameters for the whole photo, as the application would do it: 16 tiles are used for the
         search, and all tiles to verify the result
 
-The result of each photo is a file in work/grid or work/search. Existing ones are not calculated again.
+The result of each photo is a file in work/grid or work/search. Existing ones are not calculated again,
+only formats added to SEARCH_CODECS.
 """
 import io
 import json
@@ -31,12 +32,12 @@ register_heif_opener()
 QUALITIES = {'webp': (60, 75, 84, 90, 95, 99), 'avif420': (50, 62, 72, 80, 88, 95), 'avif444': (50, 62, 72, 80, 88, 95)}
 JPEG_QUALITIES = (60, 75, 84, 90, 94, 97)
 FACTORS = (.84, .71, .59, .5)
-SCALED_CODECS = ('jpegli420', 'webp', 'avif444')
+SCALED_CODECS = ('jpegli420', 'webp', 'avif420')
 CROP = 1024
 TARGET = 85
-SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'webp', 'avif444')
-RELAXED_CODECS = ('jpegli420', 'avif444')
-START = dict(jpeg420=92, jpegli420=92, jpegli444=90, webp=94, avif420=87, avif444=84)
+SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'webp', 'avif420')
+RELAXED_CODECS = ('jpegli420', 'avif420')
+START = dict(jpeg420=92, jpegli420=92, jpegli444=90, webp=94, avif420=84, avif444=84)
 LARGE = 60e6
 GRID_PHOTOS = 60
 
@@ -122,6 +123,15 @@ def lowest_quality(codec, worst_score):
             quality = min(high, max(low + 1, low + round((TARGET - low_score) / 1.2)))
 
 
+def missing(photo):
+    """The formats which are not in the result yet"""
+    path = WORK / 'search' / f"{photo['id']}.json"
+    if not path.exists():
+        return list(SEARCH_CODECS)
+    codecs = json.loads(path.read_text()).get('codecs')
+    return [c for c in SEARCH_CODECS if codecs is not None and c not in codecs]
+
+
 def search(photo):
     rgb = load(photo)
     if rgb is None:
@@ -135,9 +145,12 @@ def search(photo):
     original_size = path_of(photo).stat().st_size
     result = dict(bytes=original_size, width=rgb.shape[1], height=rgb.shape[0], tile_count=len(positions),
                   activity=[round(tiles.activity(tiles.cut(rgb, t)), 2) for t in positions], codecs={})
-    for codec in SEARCH_CODECS:
-        if codec == 'webp' and max(rgb.shape) > 16383:
-            continue
+    path = WORK / 'search' / f"{photo['id']}.json"
+    if path.exists():
+        result['codecs'] = json.loads(path.read_text())['codecs']
+    for codec in missing(photo):
+        if codec == 'avif420' and (rgb.shape[0] % 2 or rgb.shape[1] % 2):
+            continue  # not possible for a grid
         times = dict(search=0., verify=0.)
 
         def worst(quality):
@@ -193,7 +206,8 @@ def run(arguments):
 
 def main():
     action, ids = sys.argv[1], sys.argv[2:]
-    work = [p for p in photos() if (not ids or p['id'] in ids) and path_of(p).exists() and not (WORK / action / f"{p['id']}.json").exists()]
+    work = [p for p in photos() if (not ids or p['id'] in ids) and path_of(p).exists()
+            and (missing(p) if action == 'search' else not (WORK / action / f"{p['id']}.json").exists())]
     work.sort(key=lambda p: zlib.crc32(p['id'].encode()))
     if action == 'grid' and not ids:
         # enough for the averages, and the search uses all photos

@@ -65,6 +65,49 @@ int64_t encoders_jpeg(const uint8_t* rgba, int32_t width, int32_t height, int32_
     return (int64_t)size;
 }
 
+/*
+ * Larger images are divided into cells of this size, as phones do it for HEIC. The baseline profile of AVIF, the only one
+ * guaranteed by Android, allows 8.9 megapixels per cell, and its software decoder waits one second for each of them.
+ */
+#ifndef CELL_SIZE
+#define CELL_SIZE 1024
+#endif
+#define MIN_CELL_SIZE 64
+
+/* The size of the last cell has to be at least MIN_CELL_SIZE, so the cells are slightly larger if necessary */
+static uint32_t cell_size(uint32_t length) {
+    uint32_t size = CELL_SIZE;
+    while (length > size && length % size > 0 && length % size < MIN_CELL_SIZE) size += MIN_CELL_SIZE;
+    return size;
+}
+
+static avifResult write_cells(avifEncoder* encoder, const avifImage* image, avifRWData* data) {
+    uint32_t cell_width = cell_size(image->width), cell_height = cell_size(image->height);
+    uint32_t columns = (image->width + cell_width - 1) / cell_width, rows = (image->height + cell_height - 1) / cell_height;
+    uint32_t count = columns * rows;
+    if (count == 1) return avifEncoderWrite(encoder, image, data);
+    avifImage** cells = calloc(count, sizeof(avifImage*));
+    avifResult result = cells ? AVIF_RESULT_OK : AVIF_RESULT_OUT_OF_MEMORY;
+    for (uint32_t i = 0; i < count && result == AVIF_RESULT_OK; i++) {
+        avifCropRect part = {i % columns * cell_width, i / columns * cell_height, cell_width, cell_height};
+        if (part.x + part.width > image->width) part.width = image->width - part.x;
+        if (part.y + part.height > image->height) part.height = image->height - part.y;
+        cells[i] = avifImageCreateEmpty();
+        result = cells[i] ? avifImageSetViewRect(cells[i], image, &part) : AVIF_RESULT_OUT_OF_MEMORY;
+        if (result == AVIF_RESULT_OK && image->icc.size) result = avifImageSetProfileICC(cells[i], image->icc.data, image->icc.size);
+    }
+    /* the metadata of the whole image is taken from the first cell */
+    if (result == AVIF_RESULT_OK && image->exif.size) result = avifImageSetMetadataExif(cells[0], image->exif.data, image->exif.size);
+    if (result == AVIF_RESULT_OK && image->xmp.size) result = avifImageSetMetadataXMP(cells[0], image->xmp.data, image->xmp.size);
+    if (result == AVIF_RESULT_OK)
+        result = avifEncoderAddImageGrid(encoder, columns, rows, (const avifImage* const*)cells, AVIF_ADD_IMAGE_FLAG_SINGLE);
+    if (result == AVIF_RESULT_OK) result = avifEncoderFinish(encoder, data);
+    for (uint32_t i = 0; cells && i < count; i++)
+        if (cells[i]) avifImageDestroy(cells[i]);
+    free(cells);
+    return result;
+}
+
 /* The metadata is optional. The orientation in EXIF is also written the way AVIF defines it. */
 int64_t encoders_avif(const uint8_t* rgba, int32_t width, int32_t height, int32_t stride, int32_t quality, int32_t full_color,
                       int32_t speed, int32_t threads, const uint8_t* exif, int32_t exif_size, const uint8_t* xmp, int32_t xmp_size,
@@ -101,7 +144,7 @@ int64_t encoders_avif(const uint8_t* rgba, int32_t width, int32_t height, int32_
         encoder->maxThreads = threads;
         encoder->autoTiling = AVIF_TRUE;
         encoder->codecChoice = AVIF_CODEC_CHOICE_AOM;
-        result = avifEncoderWrite(encoder, image, &data);
+        result = write_cells(encoder, image, &data);
     }
     if (image) avifImageDestroy(image);
     if (encoder) avifEncoderDestroy(encoder);
