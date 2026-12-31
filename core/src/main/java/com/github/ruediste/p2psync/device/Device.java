@@ -28,6 +28,11 @@ import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageReceptionService;
 import com.github.ruediste.p2psync.message.MessageService;
 import com.github.ruediste.p2psync.message.PartialMessageService;
+import com.github.ruediste.p2psync.photo.PhotoContentService;
+import com.github.ruediste.p2psync.photo.PhotoContentStore;
+import com.github.ruediste.p2psync.photo.PhotoService;
+import com.github.ruediste.p2psync.photo.PhotoSourceStore;
+import com.github.ruediste.p2psync.photo.PhotoSyncUnit;
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
@@ -84,6 +89,11 @@ public class Device implements AutoCloseable {
     /** Sending the messages of the profiles. */
     public final MessageService messages = new MessageService(this, partialMessages, messageReception);
 
+    /** The full files and previews of the photos on this device. */
+    public final PhotoContentService photoContents = new PhotoContentService(this);
+    /** The photo libraries of the profiles. */
+    public final PhotoService photos = new PhotoService(this, photoContents);
+
     /** Managing the shared folders of the profiles. */
     public final SharedFolderService folders = new SharedFolderService(this);
     /**
@@ -102,7 +112,10 @@ public class Device implements AutoCloseable {
     public final Event<Device> foldersChanged = new Event<>();
 
     {
-        changed.addListener(ignored -> folders.update());
+        changed.addListener(ignored -> {
+            folders.update();
+            photos.update();
+        });
     }
 
     /**
@@ -129,6 +142,7 @@ public class Device implements AutoCloseable {
         partialMessages.removeAbandoned(true);
         modifySilently(() -> {
             allFolders().forEach(SharedFolderSyncUnit::removeAllPending);
+            deviceState.photoContents.removeUnfinishedImports();
             return null;
         });
     }
@@ -187,6 +201,7 @@ public class Device implements AutoCloseable {
         var profileId = DeviceProfileConfigs.profileId(config);
         return modifySilently(() -> {
             addProfileSyncUnit(profileId, config, false);
+            addLibrary(profileId, DeviceProfileConfigs.privateKey(config.getAccessKey()), false);
             updateProfileConfigurations(deviceState.deviceProfileConfigurations.toBuilder().addConfigs(config).build());
             return profileId;
         });
@@ -209,8 +224,8 @@ public class Device implements AutoCloseable {
     }
 
     /**
-     * Removes the profile with the given id, including its access key and its PROFILE
-     * sync unit, and saves the device. Unless the access key was exported, the profile
+     * Removes the profile with the given id, including its access key, its PROFILE
+     * sync unit and its photo library, and saves the device. Unless the access key was exported, the profile
      * identity is lost.
      *
      * @throws IllegalArgumentException if this device has no such profile
@@ -231,10 +246,11 @@ public class Device implements AutoCloseable {
     public void removeProfileData(ProfileId profileId) {
         int index = profileIndex(profileId);
         allFolders().filter(unit -> folderLocalProfiles(unit.id).equals(Set.of(profileId))).map(unit -> unit.id)
-                .toList().forEach(this::removeFolderUnit);
-        var syncUnitId = ProfileSyncUnit.syncUnitId(profileId);
-        if (deviceState.syncUnits.remove(syncUnitId) != null)
-            deviceState.removedSyncUnits.add(syncUnitId);
+                .toList().forEach(this::removeUnitData);
+        for (var id : List.of(ProfileSyncUnit.syncUnitId(profileId), PhotoSyncUnit.libraryId(profileId))) {
+            if (deviceState.syncUnits.remove(id) != null)
+                deviceState.removedSyncUnits.add(id);
+        }
         updateProfileConfigurations(deviceState.deviceProfileConfigurations.toBuilder().removeConfigs(index).build());
     }
 
@@ -295,6 +311,7 @@ public class Device implements AutoCloseable {
             if (findProfileIndex(profileId) >= 0)
                 throw new IllegalArgumentException("Profile " + profileId + " already exists on this device");
             addProfileSyncUnit(profileId, config, true);
+            addLibrary(profileId, DeviceProfileConfigs.privateKey(config.getAccessKey()), true);
             updateProfileConfigurations(deviceState.deviceProfileConfigurations.toBuilder().addConfigs(config).build());
             return null;
         });
@@ -557,23 +574,25 @@ public class Device implements AutoCloseable {
     }
 
     /**
-     * Removes the sync unit of a folder, including the files, and saves the device.
+     * Removes the sync unit of a folder, including the files, or of a photo library,
+     * and saves the device.
      *
-     * @throws IllegalArgumentException if this device does not have the folder
+     * @throws IllegalArgumentException if this device does not have the unit
      */
-    public void removeFolder(FullGuid id) {
+    public void removeUnit(FullGuid id) {
         modify(() -> {
-            if (!(findAnyUnit(id) instanceof SharedFolderSyncUnit))
-                throw new IllegalArgumentException("Unknown folder " + id);
-            removeFolderUnit(id);
+            var unit = findAnyUnit(id);
+            if (unit == null || unit instanceof ProfileSyncUnit)
+                throw new IllegalArgumentException("Unknown folder or library " + id);
+            removeUnitData(id);
         });
     }
 
     /**
-     * Like {@link #removeFolder}, but has to be called within
+     * Like {@link #removeUnit}, but has to be called within
      * {@link #modify(Supplier)}.
      */
-    public void removeFolderUnit(FullGuid id) {
+    public void removeUnitData(FullGuid id) {
         deviceState.syncUnits.remove(id);
         deviceState.removedSyncUnits.add(id);
     }
@@ -583,6 +602,63 @@ public class Device implements AutoCloseable {
         deviceState.removedSyncUnits.remove(id);
         deviceState.syncUnits.put(id, unit);
         return unit;
+    }
+
+    // ------------------------------------------------------------------
+    // Photos
+    // ------------------------------------------------------------------
+
+    /**
+     * The photo library of a profile, or {@code null} if it is not available on this
+     * device, also while it is being joined. It can be excluded, see
+     * {@link OperationBasedSyncUnit#isExcluded()}.
+     */
+    public PhotoSyncUnit findLibrary(ProfileId profile) {
+        var unit = findAnyLibrary(profile);
+        return unit == null || !isAvailable(unit) ? null : unit;
+    }
+
+    /**
+     * Like {@link #findLibrary}, but also returns a library which is being joined, or
+     * which this device has left.
+     */
+    public PhotoSyncUnit findAnyLibrary(ProfileId profile) {
+        return (PhotoSyncUnit) findAnyUnit(PhotoSyncUnit.libraryId(profile));
+    }
+
+    /**
+     * Adds the library of a profile of this device. Has to be called within
+     * {@link #modify(Supplier)}.
+     *
+     * @param joining whether it exists on other devices
+     */
+    public void addLibrary(ProfileId profile, boolean joining) {
+        addLibrary(profile, deviceState.accessKey(profile), joining);
+    }
+
+    private void addLibrary(ProfileId profile, PrivKey accessKey, boolean joining) {
+        var id = PhotoSyncUnit.libraryId(profile);
+        deviceState.removedSyncUnits.remove(id);
+        deviceState.syncUnits.put(id, PhotoSyncUnit.create(storage, profile, accessKey, joining, name));
+    }
+
+    /**
+     * The full files and previews of the photos. Access them within
+     * {@link #read(Supplier)} or {@link #modify(Supplier)} only.
+     */
+    public PhotoContentStore photoContentStore() {
+        return deviceState.photoContents;
+    }
+
+    /** Which photos were imported on this device. See {@link #photoContentStore()}. */
+    public PhotoSourceStore photoSources() {
+        return deviceState.photoSources;
+    }
+
+    /** The unused space of the database file in bytes, which is used before extending it. */
+    public synchronized long unusedDatabaseBytes() {
+        checkOpen();
+        return storage.unusedBytes();
     }
 
     // ------------------------------------------------------------------

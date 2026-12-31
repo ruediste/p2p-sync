@@ -1,5 +1,8 @@
 package com.github.ruediste.p2psync.sync;
 
+import java.util.Set;
+
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 
@@ -27,8 +30,11 @@ public record SyncResult(Status status, int operations, Removal removal) {
      *                      other one has received, 0 if there is none
      * @param completed     whether the other device cannot merge operations of this
      *                      one anymore
+     * @param removed       all devices which have been removed according to the other
+     *                      one
      */
-    public record Removal(TimestampP2P removedBy, long receivedClock, boolean completed) {
+    public record Removal(TimestampP2P removedBy, long receivedClock, boolean completed,
+            Set<ParticipantId> removed) {
     }
 
     public enum Status {

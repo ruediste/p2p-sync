@@ -26,12 +26,12 @@ import com.google.protobuf.Parser;
  * @param <Q> the type of the request
  * @param <R> the type of the responses
  */
-abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite>
+public abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite>
         implements ProtocolBinding<P2PStream, Void> {
     private static final long KEEP_ALIVE_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(5);
 
     /** Gives the requesting device access to the responses of the other device. */
-    interface ResponseReader<R> {
+    public interface ResponseReader<R> {
         /** Waits for the next response. */
         R next();
 
@@ -43,7 +43,7 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     }
 
     /** Answers the requests of other devices. */
-    interface Responder<Q, R> {
+    public interface Responder<Q, R> {
         /**
          * @param provenProfiles challenges the requesting device to prove which of the
          *                       profiles it hosts. If some have been proven before, only
@@ -59,7 +59,7 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
     private final Responder<Q, R> responder;
     private final ProfileProofProtocol profileProofs;
 
-    UnitTransferProtocol(String protocol, Parser<Q> requestParser, Parser<R> responseParser,
+    protected UnitTransferProtocol(String protocol, Parser<Q> requestParser, Parser<R> responseParser,
             Responder<Q, R> responder, ProfileProofProtocol profileProofs) {
         descriptor = new ProtocolDescriptor(protocol);
         this.requestParser = requestParser;
@@ -92,7 +92,7 @@ abstract class UnitTransferProtocol<Q extends MessageLite, R extends MessageLite
      *                               {@link ProfileProofProtocol#hostedProfiles}. Nothing
      *                               is sent in this case.
      */
-    final <T> T request(Connection connection,
+    public final <T> T request(Connection connection,
             Set<ProfileId> profiles, Q request, Function<ResponseReader<R>, T> handler) {
         if (!profileProofs.isAnyProven(connection, profiles))
             throw new IllegalStateException("The peer has not proven that it hosts one of the profiles " + profiles);

@@ -17,6 +17,9 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
+import com.github.ruediste.p2psync.photo.PhotoContentStore;
+import com.github.ruediste.p2psync.photo.PhotoSourceStore;
+import com.github.ruediste.p2psync.photo.PhotoSyncUnit;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Device.DeviceConfigurationProto;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
@@ -97,6 +100,12 @@ public class DeviceState {
     public RootRefHandle<?> deviceProfileConfigurationsRef;
     public RootRefHandle<NodeBlock> syncUnitMapRef;
     public RootRefHandle<?> deviceConfigurationRef;
+    private final RootRefHandle<?> photoContentsRef;
+    private final RootRefHandle<?> photoSourcesRef;
+    /** The full files and previews of the photos. */
+    public final PhotoContentStore photoContents;
+    /** Which photos were imported on this device. */
+    public final PhotoSourceStore photoSources;
     private DataStorage storage;
 
     public DeviceState(DataStorage storage) {
@@ -105,6 +114,10 @@ public class DeviceState {
         deviceProfileConfigurationsRef = storage.getRootRefHandle(1, BlockChain.TYPE);
         syncUnitMapRef = storage.getRootRefHandle(2, DeviceState.syncUnitTreeConfig.blockType);
         deviceConfigurationRef = storage.getRootRefHandle(3, BlockChain.TYPE);
+        photoContentsRef = storage.getRootRefHandle(4, PhotoContentStore.rootBlockType());
+        photoSourcesRef = storage.getRootRefHandle(5, PhotoSourceStore.treeType());
+        photoContents = new PhotoContentStore(storage);
+        photoSources = new PhotoSourceStore(storage);
     }
 
     /**
@@ -151,6 +164,8 @@ public class DeviceState {
         devicePrivateKey = DeviceProfileConfigs.privateKey(deviceConfiguration.getKeyPair());
         deviceId = DeviceId.fromPublicKey(devicePrivateKey.publicKey());
 
+        photoContents.load(photoContentsRef.blockOffset);
+        photoSources.load(photoSourcesRef.blockOffset);
         syncUnitTree.rootOffset = syncUnitMapRef.blockOffset;
         syncUnits.clear();
         removedSyncUnits.clear();
@@ -159,17 +174,27 @@ public class DeviceState {
             switch (entry.value.type()) {
                 case PROFILE -> {
                     var owner = ProfileSyncUnit.owner(entry.key);
-                    var accessKey = accessKey(owner);
-                    if (accessKey == null)
-                        throw new IllegalStateException("The device database contains the PROFILE sync unit of profile "
-                                + owner + ", which is not a profile of this device");
+                    var accessKey = requireAccessKey(owner, entry.value.type);
                     syncUnits.put(entry.key,
                             ProfileSyncUnit.load(storage, owner, accessKey, entry.value.rootBlockOffset()));
+                }
+                case PHOTO_LIBRARY -> {
+                    var owner = PhotoSyncUnit.owner(entry.key);
+                    syncUnits.put(entry.key, PhotoSyncUnit.load(storage, owner,
+                            requireAccessKey(owner, entry.value.type), entry.value.rootBlockOffset()));
                 }
                 case SHARED_FOLDER -> syncUnits.put(entry.key,
                         SharedFolderSyncUnit.load(storage, entry.key, folderProfiles, entry.value.rootBlockOffset()));
             }
         }
+    }
+
+    private PrivKey requireAccessKey(ProfileId owner, SyncUnitType type) {
+        var accessKey = accessKey(owner);
+        if (accessKey == null)
+            throw new IllegalStateException("The device database contains the " + type + " sync unit of profile "
+                    + owner + ", which is not a profile of this device");
+        return accessKey;
     }
 
     /**
@@ -201,7 +226,7 @@ public class DeviceState {
      * {@link #save}.
      */
     boolean hasUnsavedChanges() {
-        return deviceProfileConfigurationsChanged || !removedSyncUnits.isEmpty()
+        return deviceProfileConfigurationsChanged || !removedSyncUnits.isEmpty() || photoContents.hasUnsavedChanges()
                 || syncUnits.values().stream().anyMatch(SyncUnit::hasUnsavedChanges);
     }
 
@@ -212,6 +237,9 @@ public class DeviceState {
             deviceProfileConfigurationsRef.blockOffset = data.length == 0 ? 0 : BlockChain.write(storage, data);
             deviceProfileConfigurationsChanged = false;
         }
+
+        photoContentsRef.blockOffset = photoContents.save();
+        photoSourcesRef.blockOffset = photoSources.save();
 
         // save sync units
         for (var id : removedSyncUnits)
@@ -253,6 +281,8 @@ public class DeviceState {
                     switch (value.type) {
                         case PROFILE:
                             return List.of(new BlockRef(value.rootBlockOffset, ProfileSyncUnit.rootBlockType()));
+                        case PHOTO_LIBRARY:
+                            return List.of(new BlockRef(value.rootBlockOffset, PhotoSyncUnit.rootBlockType()));
                         case SHARED_FOLDER:
                             return List.of(
                                     new BlockRef(value.rootBlockOffset, SharedFolderSyncUnit.rootBlockType()));

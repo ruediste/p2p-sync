@@ -4,7 +4,8 @@ import java.util.HashMap;
 
 public enum SyncUnitType {
     PROFILE(0),
-    SHARED_FOLDER(1);
+    SHARED_FOLDER(1),
+    PHOTO_LIBRARY(2);
 
     public final int id;
 

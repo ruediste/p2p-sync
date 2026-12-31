@@ -302,7 +302,7 @@ public final class SharedFolderService {
             var unit = device.findFolder(folder);
             // leaving would not have an effect
             if (!selected && unit != null && !unit.hasOtherParticipants())
-                device.removeFolderUnit(folder);
+                device.removeUnitData(folder);
         });
     }
 
@@ -467,7 +467,7 @@ public final class SharedFolderService {
                 && unit.members.profiles().stream().allMatch(profile -> unit.accessKey(profile) != null);
         if (unit.isJoining() || unit.isExcluded() || deleted) {
             if (change)
-                device.removeFolderUnit(unit.id);
+                device.removeUnitData(unit.id);
         } else if (!unit.canRecord())
             return false; // has left, or has been removed and joins again
         else if (unit.hasOtherParticipants()) {
@@ -479,7 +479,7 @@ public final class SharedFolderService {
             }
         } else if (localProfiles.stream().allMatch(this::isRemoving)) {
             if (change)
-                device.removeFolderUnit(unit.id);
+                device.removeUnitData(unit.id);
         } else if (change)
             // the other devices have left concurrently, this is the only copy
             setSelected(unit.id, true);
@@ -500,8 +500,9 @@ public final class SharedFolderService {
     private boolean removeProfile(ProfileId profile, boolean onlyCopy, boolean change) {
         var unit = device.findAnyProfileSyncUnit(profile);
         if (unit != null && !unit.isJoining() && unit.hasOtherParticipants()) {
-            // the key is needed until the folders have been passed on
-            if (unit.hasLeft() || foldersOnlyOf(profile).findAny().isPresent())
+            // the key is needed until the folders and photos have been passed on
+            if (unit.hasLeft() || foldersOnlyOf(profile).findAny().isPresent()
+                    || device.findAnyLibrary(profile) != null)
                 return false;
             if (change)
                 unit.leave();
@@ -513,7 +514,7 @@ public final class SharedFolderService {
                 device.cancelProfileRemoving(profile);
             return true;
         }
-        if (foldersOnlyOf(profile).findAny().isPresent())
+        if (foldersOnlyOf(profile).findAny().isPresent() || device.findAnyLibrary(profile) != null)
             return false;
         if (change)
             device.removeProfileData(profile);

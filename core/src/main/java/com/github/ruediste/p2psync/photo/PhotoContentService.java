@@ -1,0 +1,648 @@
+package com.github.ruediste.p2psync.photo;
+
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.photo.PhotoContentStore.Key;
+import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
+import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException;
+import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Addition;
+import com.github.ruediste.p2psync.proto.Photo.PhotoEntryProto;
+import com.github.ruediste.p2psync.proto.Photo.PhotoIncomingContentProto;
+import com.github.ruediste.p2psync.proto.Photo.PhotoStorageProto;
+import com.github.ruediste.p2psync.sync.DataPart;
+
+/**
+ * Keeps the {@link PhotoContentStore} and the state of the libraries consistent, and
+ * decides which full files are needed and which can be removed. See
+ * {@code doc/photos.md}. None of the methods may be called while holding the device lock.
+ */
+public final class PhotoContentService {
+    private static final Logger LOG = LoggerFactory.getLogger(PhotoContentService.class);
+    /** How many contents are examined while holding the device lock. */
+    private static final int STEP = 200;
+    private static final long MIN_RESERVE_BYTES = 1_000_000_000;
+    /** The part of the storage which has to remain free, if this is more. */
+    private static final double RESERVE_PART = 0.05;
+
+    private final Device device;
+    private volatile PhotoSource source;
+    private Clock clock = Clock.systemUTC();
+    private LongSupplier usableBytes;
+    private LongSupplier totalBytes;
+
+    public PhotoContentService(Device device) {
+        this.device = device;
+        usableBytes = () -> device.databaseFile().toFile().getUsableSpace();
+        totalBytes = () -> device.databaseFile().toFile().getTotalSpace();
+    }
+
+    /** Has to be called before using photos. Without, no previews are created. */
+    public void setSource(PhotoSource source) {
+        this.source = source;
+    }
+
+    /** {@code null} if there is none. */
+    PhotoSource source() {
+        return source;
+    }
+
+    /** Simulates a disk. */
+    void setDisk(LongSupplier usableBytes, LongSupplier totalBytes) {
+        this.usableBytes = usableBytes;
+        this.totalBytes = totalBytes;
+    }
+
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    long now() {
+        return clock.millis();
+    }
+
+    private PhotoContentStore store() {
+        return device.photoContentStore();
+    }
+
+    // ------------------------------------------------------------------
+    // Space
+    // ------------------------------------------------------------------
+
+    /**
+     * Whether content of this size can be stored. A full disk would block the entire
+     * device, so a part of it always remains free.
+     */
+    boolean hasSpaceFor(long bytes) {
+        long required = bytes + Math.max(MIN_RESERVE_BYTES, (long) (totalBytes.getAsLong() * RESERVE_PART));
+        long usable = usableBytes.getAsLong();
+        // determining the unused space takes longer
+        return usable >= required || usable + device.unusedDatabaseBytes() >= required;
+    }
+
+    /** Tells the other devices whether this one accepts further full files. */
+    void setNoSpace(PhotoSyncUnit unit, boolean noSpace) {
+        Predicate<PhotoSyncUnit> isNeeded = current -> isCurrent(current) && current.canRecord()
+                && current.holdings.hasNoSpace(current.participantId) != noSpace;
+        if (device.read(() -> isNeeded.test(unit)))
+            device.modify(() -> {
+                if (isNeeded.test(unit))
+                    unit.setDevice(unit.keep(), noSpace);
+            });
+    }
+
+    // ------------------------------------------------------------------
+    // Writing content
+    // ------------------------------------------------------------------
+
+    /**
+     * Writes incoming content while calculating its hash. If it is not completed, it has to
+     * be discarded or continued later.
+     */
+    final class Writer {
+        final long id;
+        private final MessageDigest digest = DataPart.newDigest();
+        private long size;
+
+        private Writer(long id) {
+            this.id = id;
+        }
+
+        long size() {
+            return size;
+        }
+
+        /** Can be of any size. */
+        void write(byte[] data) {
+            for (int offset = 0; offset < data.length; offset += PhotoContentStore.MAX_WRITE_BYTES) {
+                byte[] part = offset == 0 && data.length <= PhotoContentStore.MAX_WRITE_BYTES ? data
+                        : java.util.Arrays.copyOfRange(data, offset,
+                                Math.min(data.length, offset + PhotoContentStore.MAX_WRITE_BYTES));
+                device.modifySilently(() -> {
+                    store().append(id, part);
+                    return null;
+                });
+                digest.update(part);
+                size += part.length;
+            }
+        }
+
+        /** The hash of everything written. Nothing can be written afterwards. */
+        PhotoHash hash() {
+            return PhotoHash.fromBytes(digest.digest());
+        }
+
+        void discard() {
+            device.modifySilently(() -> {
+                store().discardIncoming(id);
+                return null;
+            });
+        }
+
+        PhotoData data() {
+            return new PhotoData() {
+                @Override
+                public long size() {
+                    return size;
+                }
+
+                @Override
+                public byte[] read(long offset, int length) {
+                    return device.read(() -> store().readIncoming(id, offset, limit(length)));
+                }
+            };
+        }
+    }
+
+    private static int limit(int length) {
+        return Math.min(length, PhotoContentStore.MAX_WRITE_BYTES);
+    }
+
+    /** Starts importing a file. */
+    Writer startImport(PhotoSyncUnit unit, long expectedSize) {
+        return new Writer(device.modifySilently(() -> store().startIncoming(PhotoIncomingContentProto.newBuilder()
+                .setUnitId(unit.id.toProto()).setKind(Kind.FULL.toProto()).setSize(expectedSize).build())));
+    }
+
+    /**
+     * Starts retrieving a full file, or continues after an interruption.
+     *
+     * @param progress called regularly while reading what has been received before
+     */
+    Writer startRetrieval(PhotoSyncUnit unit, PhotoHash fullHash, long size, Runnable progress) {
+        var description = PhotoIncomingContentProto.newBuilder().setUnitId(unit.id.toProto())
+                .setKind(Kind.FULL.toProto()).setSha256(fullHash.toProto()).setSize(size).build();
+        Long existing = device.read(() -> findIncoming(unit, fullHash));
+        if (existing != null && !device.read(() -> store().incoming(existing)).equals(description))
+            // the expected size was wrong
+            new Writer(existing).discard();
+        else if (existing != null) {
+            var writer = new Writer(existing);
+            while (true) {
+                byte[] data = device.read(() -> store().readIncoming(existing, writer.size,
+                        PhotoContentStore.MAX_WRITE_BYTES));
+                if (data.length == 0)
+                    return writer;
+                writer.digest.update(data);
+                writer.size += data.length;
+                progress.run();
+            }
+        }
+        return new Writer(device.modifySilently(() -> store().startIncoming(description)));
+    }
+
+    private Long findIncoming(PhotoSyncUnit unit, PhotoHash fullHash) {
+        for (Long id = store().nextIncoming(null); id != null; id = store().nextIncoming(id)) {
+            var incoming = store().incoming(id);
+            if (incoming.getSha256().equals(fullHash.toProto()) && incoming.getUnitId().equals(unit.id.toProto()))
+                return id;
+        }
+        return null;
+    }
+
+    /** The number of bytes retrieved before the last interruption. */
+    long retrievedBytes(PhotoSyncUnit unit, PhotoHash fullHash) {
+        return device.read(() -> {
+            Long id = findIncoming(unit, fullHash);
+            return id == null ? 0 : store().incomingSize(id);
+        });
+    }
+
+    /**
+     * Makes a retrieved full file available after verifying it. The others are told by
+     * {@link #recordHoldings}.
+     *
+     * @return false if the hash is wrong. The data is discarded
+     */
+    boolean completeRetrieval(PhotoSyncUnit unit, PhotoHash fullHash, Writer writer) {
+        boolean valid = writer.hash().equals(fullHash);
+        device.modifySilently(() -> {
+            // it can have been purged, or the library removed, in the meantime
+            if (valid && isCurrent(unit) && unit.canRecord() && unit.photos.isUsed(fullHash))
+                store().completeIncoming(writer.id, fullHash, unit.id, now());
+            else
+                store().discardIncoming(writer.id);
+            return null;
+        });
+        return valid;
+    }
+
+    /** Adds a display preview to the cache. */
+    private void cachePreview(PhotoHash fullHash, byte[] preview, long lastUse) {
+        device.modifySilently(() -> {
+            long id = store().startIncoming(PhotoIncomingContentProto.newBuilder().setKind(Kind.DISPLAY.toProto())
+                    .setSize(preview.length).build());
+            for (int offset = 0; offset < preview.length; offset += PhotoContentStore.MAX_WRITE_BYTES)
+                store().append(id, java.util.Arrays.copyOfRange(preview, offset,
+                        Math.min(preview.length, offset + PhotoContentStore.MAX_WRITE_BYTES)));
+            store().completeIncoming(id, fullHash, null, lastUse);
+            return null;
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Reading content
+    // ------------------------------------------------------------------
+
+    /** The full file of a photo, {@code null} if this device does not have it. */
+    public PhotoData fullFile(PhotoHash fullHash) {
+        return data(fullHash, Kind.FULL);
+    }
+
+    PhotoData data(PhotoHash fullHash, Kind kind) {
+        Long size = device.read(() -> store().contains(fullHash, kind) ? store().size(fullHash, kind) : null);
+        return size == null ? null : new PhotoData() {
+            @Override
+            public long size() {
+                return size;
+            }
+
+            @Override
+            public byte[] read(long offset, int length) {
+                return device.read(() -> store().read(fullHash, kind, offset, limit(length)));
+            }
+        };
+    }
+
+    /**
+     * The display preview of a photo, from the cache or created from the full file.
+     *
+     * @param lastUse see {@link PhotoContentStore#completeIncoming}, {@code null} for now
+     * @return a JPEG file, {@code null} if this device cannot supply it
+     */
+    byte[] displayPreview(PhotoFormat format, PhotoHash fullHash, Long lastUse) {
+        byte[] cached = device.read(() -> store().contains(fullHash, Kind.DISPLAY)
+                ? store().read(fullHash, Kind.DISPLAY, 0, Integer.MAX_VALUE)
+                : null);
+        if (cached != null) {
+            long now = now();
+            if (lastUse == null && device.read(() -> store().needsUse(fullHash, Kind.DISPLAY, now)))
+                device.modifySilently(() -> {
+                    store().use(fullHash, Kind.DISPLAY, now);
+                    return null;
+                });
+            return cached;
+        }
+        var full = fullFile(fullHash);
+        var current = source;
+        if (full == null || current == null || !current.canDecode(format))
+            return null;
+        byte[] preview;
+        try {
+            preview = current.createPreview(format, full, PhotoSource.DISPLAY_PIXELS);
+        } catch (UnreadablePhotoException e) {
+            LOG.info("Could not create a preview: {}", e.getMessage());
+            return null;
+        } catch (RuntimeException e) {
+            if (fullFile(fullHash) != null)
+                throw e;
+            return null; // removed in the meantime
+        }
+        if (hasSpaceFor(preview.length))
+            cachePreview(fullHash, preview, lastUse == null ? now() : lastUse);
+        return preview;
+    }
+
+    /** Stores a display preview received from another device. */
+    void addDisplayPreview(PhotoHash fullHash, byte[] preview) {
+        if (hasSpaceFor(preview.length))
+            cachePreview(fullHash, preview, now());
+    }
+
+    // ------------------------------------------------------------------
+    // Holdings
+    // ------------------------------------------------------------------
+
+    private boolean isCurrent(PhotoSyncUnit unit) {
+        return device.findAnyUnit(unit.id) == unit;
+    }
+
+    /** Nothing is changed while there are operations which have not been merged. */
+    private boolean canCompare(PhotoSyncUnit unit) {
+        return isCurrent(unit) && unit.canRecord() && !unit.canMerge();
+    }
+
+    /** Whether this device stores the full file of a photo permanently. */
+    private boolean keeps(PhotoSyncUnit unit, PhotoEntryProto entry) {
+        return switch (unit.keep()) {
+            case ALL -> true;
+            case IMPORTED -> device.photoSources()
+                    .isImported(PhotoHash.fromProto(entry.getPhoto().getOriginalHash()));
+            case NONE -> false;
+        };
+    }
+
+    private boolean keeps(PhotoSyncUnit unit, PhotoHash fullHash) {
+        return unit.photos.entriesOf(fullHash).stream().anyMatch(entry -> keeps(unit, entry));
+    }
+
+    private static PhotoHash fullHash(PhotoEntryProto entry) {
+        return PhotoHash.fromProto(entry.getPhoto().getFullHash());
+    }
+
+    private enum Action {
+        NONE,
+        /** Record that this device keeps the full file. */
+        KEEP,
+        /** Record that this device passes on the full file. */
+        PASS_ON,
+        /** Others have the full file: record that this device does not have it anymore. */
+        REMOVE,
+        /** Nobody needs the full file. */
+        DISCARD,
+        /** Nobody has the full file of the entry: replace it by the one of this device. */
+        REPLACE
+    }
+
+    /** What has to be done with a full file held by the unit. */
+    private Action action(PhotoSyncUnit unit, PhotoHash fullHash) {
+        var entries = unit.photos.entriesOf(fullHash);
+        if (entries.isEmpty())
+            return unit.photos.isRemovalPending(fullHash) ? Action.NONE : Action.DISCARD;
+        if (entries.stream().noneMatch(entry -> fullHash(entry).equals(fullHash))) {
+            // another device has added the same photo with another full file before
+            if (entries.stream().allMatch(entry -> store().isHeld(unit.id, fullHash(entry), Kind.FULL)
+                    || isKeptByOthers(unit, fullHash(entry))))
+                return Action.REMOVE;
+            if (entries.stream().anyMatch(entry -> unit.holdings.holders(fullHash(entry), false).isEmpty()))
+                return Action.REPLACE;
+        }
+        boolean keep = keeps(unit, fullHash);
+        if (!keep && isKeptByOthers(unit, fullHash))
+            return Action.REMOVE;
+        var holding = unit.holdings.get(fullHash, unit.participantId);
+        if (holding != null && holding.getKeep() == keep)
+            return Action.NONE;
+        return keep ? Action.KEEP : Action.PASS_ON;
+    }
+
+    private static boolean isKeptByOthers(PhotoSyncUnit unit, PhotoHash fullHash) {
+        return unit.holdings.holders(fullHash, true).stream().filter(other -> !other.equals(unit.participantId))
+                .count() >= PhotoHoldingStore.REQUIRED_COPIES;
+    }
+
+    /**
+     * Compares the full files on this device with the state, and records the
+     * differences. Has to be called after merging operations and at the start. Removes the
+     * full files which are not needed anymore.
+     */
+    public void compare(PhotoSyncUnit unit) {
+        Key position = null;
+        while (true) {
+            var after = position;
+            var keys = device.read(() -> canCompare(unit) ? store().held(unit.id, after, STEP) : List.<Key>of());
+            if (keys.isEmpty())
+                break;
+            position = keys.get(keys.size() - 1);
+            var changed = device.read(() -> keys.stream().filter(key -> key.kind() == Kind.FULL).map(Key::fullHash)
+                    .filter(hash -> canCompare(unit) && action(unit, hash) != Action.NONE).toList());
+            if (changed.isEmpty())
+                continue;
+            changed.forEach(hash -> cachePreviewOfRemoved(unit, hash));
+            for (int i = 0; i < changed.size(); i += PhotoSyncUnit.MAX_ADDED_PHOTOS) {
+                var part = changed.subList(i, Math.min(changed.size(), i + PhotoSyncUnit.MAX_ADDED_PHOTOS));
+                device.modify(() -> perform(unit, part));
+            }
+        }
+        recordLost(unit);
+    }
+
+    /** The photo can be viewed without connection afterwards. */
+    private void cachePreviewOfRemoved(PhotoSyncUnit unit, PhotoHash fullHash) {
+        var entry = device.read(() -> {
+            if (!canCompare(unit) || action(unit, fullHash) != Action.REMOVE)
+                return null;
+            return unit.photos.entriesOf(fullHash).stream().filter(photo -> fullHash(photo).equals(fullHash)).findFirst()
+                    .map(PhotoEntry::of).orElse(null);
+        });
+        // does not displace what the user has viewed
+        if (entry != null)
+            displayPreview(entry.format(), fullHash, entry.takenAt());
+    }
+
+    private void perform(PhotoSyncUnit unit, List<PhotoHash> fullHashes) {
+        if (!canCompare(unit))
+            return;
+        var kept = new ArrayList<PhotoHash>();
+        var passedOn = new ArrayList<PhotoHash>();
+        var removed = new ArrayList<PhotoHash>();
+        var replacements = new ArrayList<Addition>();
+        for (var fullHash : fullHashes) {
+            switch (action(unit, fullHash)) {
+                case NONE -> {
+                    // changed in the meantime
+                }
+                case KEEP -> kept.add(fullHash);
+                case PASS_ON -> passedOn.add(fullHash);
+                case REMOVE -> {
+                    removed.add(fullHash);
+                    store().release(unit.id, fullHash, Kind.FULL, true);
+                }
+                case DISCARD -> {
+                    store().release(unit.id, fullHash, Kind.FULL, true);
+                    store().removeCached(fullHash, Kind.DISPLAY);
+                }
+                case REPLACE -> replacements.addAll(replacements(unit, fullHash));
+            }
+        }
+        if (!kept.isEmpty())
+            unit.hold(kept, true);
+        if (!passedOn.isEmpty())
+            unit.hold(passedOn, false);
+        if (!removed.isEmpty())
+            unit.lost(removed);
+        for (int i = 0; i < replacements.size(); i += PhotoSyncUnit.MAX_ADDED_PHOTOS)
+            unit.add(replacements.subList(i, Math.min(replacements.size(), i + PhotoSyncUnit.MAX_ADDED_PHOTOS)), true);
+    }
+
+    private List<Addition> replacements(PhotoSyncUnit unit, PhotoHash fullHash) {
+        var data = PhotoFormats.detect(new PhotoData() {
+            @Override
+            public long size() {
+                return store().size(fullHash, Kind.FULL);
+            }
+
+            @Override
+            public byte[] read(long offset, int length) {
+                return store().read(fullHash, Kind.FULL, offset, limit(length));
+            }
+        });
+        var result = new ArrayList<Addition>();
+        for (var entry : unit.photos.entriesOf(fullHash)) {
+            if (data == null || !unit.holdings.holders(fullHash(entry), false).isEmpty())
+                continue;
+            var photo = entry.getPhoto().toBuilder().setFullHash(fullHash.toProto())
+                    .setFullSize(store().size(fullHash, Kind.FULL)).setFormat(data.toProto()).build();
+            result.add(new Addition(photo, unit.photos.thumbnail(PhotoHash.fromProto(photo.getOriginalHash())),
+                    storage(keeps(unit, entry))));
+        }
+        return result;
+    }
+
+    static PhotoStorageProto storage(boolean keep) {
+        return keep ? PhotoStorageProto.PHOTO_KEPT : PhotoStorageProto.PHOTO_PASSED_ON;
+    }
+
+    /** Whether a photo imported on this device is kept. */
+    boolean keepsImported(PhotoSyncUnit unit) {
+        return unit.keep() != PhotoKeep.NONE;
+    }
+
+    /** Records which full files this device should have, but are missing. */
+    private void recordLost(PhotoSyncUnit unit) {
+        PhotoHash position = null;
+        do {
+            var after = position;
+            var step = device.read(() -> canCompare(unit)
+                    ? unit.holdings.next(unit.participantId, after, STEP)
+                    : new PhotoHoldingStore.Step(null, List.of()));
+            Predicate<PhotoHash> isLost = hash -> unit.holdings.get(hash, unit.participantId) != null
+                    && !store().isHeld(unit.id, hash, Kind.FULL);
+            if (device.read(() -> step.fullHashes().stream().anyMatch(isLost)))
+                device.modify(() -> {
+                    var lost = canCompare(unit) ? step.fullHashes().stream().filter(isLost).toList()
+                            : List.<PhotoHash>of();
+                    if (!lost.isEmpty())
+                        unit.lost(lost);
+                });
+            position = step.position();
+        } while (position != null);
+    }
+
+    /** Tells the other devices which full files have been retrieved. */
+    void recordHoldings(PhotoSyncUnit unit, List<PhotoHash> fullHashes) {
+        if (fullHashes.isEmpty())
+            return;
+        device.modify(() -> {
+            if (!isCurrent(unit) || !unit.canRecord())
+                return;
+            var held = fullHashes.stream().filter(hash -> store().isHeld(unit.id, hash, Kind.FULL)).toList();
+            for (boolean keep : new boolean[] { true, false }) {
+                var hashes = held.stream().filter(hash -> keeps(unit, hash) == keep).toList();
+                if (!hashes.isEmpty())
+                    unit.hold(hashes, keep);
+            }
+        });
+    }
+
+    /**
+     * A full file or preview does not have the expected content. It has to be retrieved
+     * again.
+     */
+    void removeDamaged(PhotoHash fullHash) {
+        LOG.warn("The full file {} is damaged", fullHash);
+        device.modify(() -> {
+            for (var id : store().removeDamaged(fullHash, Kind.FULL)) {
+                if (device.findAnyUnit(id) instanceof PhotoSyncUnit unit && unit.canRecord())
+                    unit.lost(List.of(fullHash));
+            }
+        });
+    }
+
+    /**
+     * Ends the holdings of libraries which have been removed from this device. The
+     * contents become part of the cache.
+     */
+    void releaseRemovedUnits() {
+        for (var unit : device.read(() -> store().heldUnits())) {
+            while (device.read(() -> device.findAnyUnit(unit) == null && !store().held(unit, null, 1).isEmpty()))
+                device.modifySilently(() -> {
+                    if (device.findAnyUnit(unit) == null)
+                        store().held(unit, null, STEP)
+                                .forEach(key -> store().release(unit, key.fullHash(), key.kind(), false));
+                    return null;
+                });
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Missing full files
+    // ------------------------------------------------------------------
+
+    /** A full file to be retrieved. */
+    record Missing(PhotoHash fullHash, long size) {
+    }
+
+    /**
+     * The full files this device should store and another one has. Those of devices waiting
+     * for passing them on come first, then the latest. Also discards what has been
+     * received of others.
+     */
+    List<Missing> missing(PhotoSyncUnit unit) {
+        var waiting = new ArrayList<Missing>();
+        var others = new ArrayList<Missing>();
+        if (device.read(() -> isCurrent(unit) && unit.canRecord() && unit.keep() != PhotoKeep.NONE)) {
+            for (boolean bin : new boolean[] { false, true }) {
+                PhotoStore.Position position = null;
+                do {
+                    var after = position;
+                    var step = device.read(() -> bin ? unit.photos.bin(after, STEP) : unit.photos.timeline(after, STEP));
+                    device.read(() -> {
+                        step.forEach(photo -> addMissing(unit, photo.original(), waiting, others));
+                        return null;
+                    });
+                    position = step.size() < STEP ? null : step.get(step.size() - 1);
+                } while (position != null);
+            }
+        }
+        waiting.addAll(others);
+        discardUnneeded(unit, waiting);
+        return waiting;
+    }
+
+    private void addMissing(PhotoSyncUnit unit, PhotoHash original, List<Missing> waiting, List<Missing> others) {
+        var entry = unit.photos.entry(original);
+        if (entry == null || !keeps(unit, entry) || store().isHeld(unit.id, fullHash(entry), Kind.FULL))
+            return;
+        var holders = unit.holdings.holders(fullHash(entry), false);
+        if (holders.isEmpty())
+            return;
+        boolean passedOn = unit.holdings.holders(fullHash(entry), true).size() < holders.size();
+        (passedOn ? waiting : others).add(new Missing(fullHash(entry), entry.getPhoto().getFullSize()));
+    }
+
+    /** Removes transfers which have been interrupted, but are not needed anymore. */
+    private void discardUnneeded(PhotoSyncUnit unit, List<Missing> missing) {
+        var needed = missing.stream().map(item -> item.fullHash().toProto()).collect(java.util.stream.Collectors.toSet());
+        List<Long> unneeded = device.read(() -> {
+            var result = new ArrayList<Long>();
+            for (Long id = store().nextIncoming(null); id != null; id = store().nextIncoming(id)) {
+                var incoming = store().incoming(id);
+                if (incoming.getUnitId().equals(unit.id.toProto()) && !incoming.getSha256().isEmpty()
+                        && !needed.contains(incoming.getSha256()))
+                    result.add(id);
+            }
+            return result;
+        });
+        if (!unneeded.isEmpty())
+            device.modifySilently(() -> {
+                unneeded.forEach(store()::discardIncoming);
+                return null;
+            });
+    }
+
+    /**
+     * Holds a full file which is already on this device, for example because it was
+     * viewed.
+     *
+     * @return whether this is the case
+     */
+    boolean adopt(PhotoSyncUnit unit, PhotoHash fullHash) {
+        if (!device.read(() -> store().contains(fullHash, Kind.FULL)))
+            return false;
+        return device.modifySilently(() -> {
+            if (!store().contains(fullHash, Kind.FULL) || !isCurrent(unit) || !unit.canRecord())
+                return false;
+            store().hold(unit.id, fullHash, Kind.FULL);
+            return true;
+        });
+    }
+}

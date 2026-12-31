@@ -298,6 +298,16 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
+     * Whether this device has the only copy of data which is not part of the
+     * operations, such as photos. It would be lost if this device joined again.
+     *
+     * @param removed further devices which are not part of the unit anymore
+     */
+    protected boolean hasOnlyCopies(Set<ParticipantId> removed) {
+        return false;
+    }
+
+    /**
      * Creates an empty unit with the same id, which is joining as a new participant.
      * Used after this device has been removed from the unit, see {@link #rejoin}.
      *
@@ -929,14 +939,15 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             if (!canRejoin)
                 return exclusion;
             // not known what the others have received
-            removal = new SyncResult.Removal(participantStore.removals().get(participantId), 0, false);
+            removal = new SyncResult.Removal(participantStore.removals().get(participantId), 0, false,
+                    Set.of());
         }
         var updated = exclusion.toBuilder().setAccessRestored(canRejoin);
         // otherwise, the operations have been removed from the log
         if (!exclusion.getCompleted()) {
             if (removal.removedBy() != null)
                 updated.setRemovedBy(removal.removedBy().toProto());
-            updated.setUnpublishedChanges(hasUnpublishedChanges(removal));
+            updated.setUnpublishedChanges(hasUnpublishedChanges(removal) || hasOnlyCopies(removal.removed()));
             updated.setCompleted(removal.completed() && !canMerge() && snapshotReaders.get() == 0);
         }
         return updated.build();

@@ -28,6 +28,9 @@ import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageDeliveryService;
 import com.github.ruediste.p2psync.message.MessageProtocol;
+import com.github.ruediste.p2psync.photo.PhotoContentAppCtrl;
+import com.github.ruediste.p2psync.photo.PhotoContentProtocol;
+import com.github.ruediste.p2psync.photo.PhotoTransferService;
 import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
 import com.github.ruediste.p2psync.sync.JoinProtocol;
 import com.github.ruediste.p2psync.sync.JoinResponseService;
@@ -66,6 +69,8 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
     private final SyncNotificationAppCtrl syncNotification;
     /** {@code null} if operations are not retrieved automatically. */
     private final LogMaintenanceAppCtrl logMaintenance;
+    /** Retrieving photos from other devices. {@code null} like {@link #syncCtrl}. */
+    public final PhotoContentAppCtrl photos;
     private final Device device;
     private final Consumer<ProfileId> profileImportedListener = this::profileImported;
     private final Consumer<Device> foldersChangedListener = ignored -> foldersChanged();
@@ -87,7 +92,10 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
         sync = new SyncService(device, profileProofs, syncProtocol, new JoinService(device, profileProofs,
                 joinProtocol));
         sync.merged.addListener(profile -> messageDelivery.messagesMerged());
+        var photoTransfers = new PhotoTransferService(device);
+        var photoProtocol = new PhotoContentProtocol(photoTransfers, profileProofs);
         if (config.syncInterval() == null) {
+            photos = null;
             syncCtrl = null;
             unitChangedProtocol = null;
             syncNotification = null;
@@ -96,6 +104,8 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
             syncCtrl = new SyncAppCtrl(this, sync, config.syncInterval());
             unitChangedProtocol = new UnitChangedProtocol(syncCtrl);
             syncNotification = new SyncNotificationAppCtrl(device, this, sync, profileProofs, unitChangedProtocol);
+            photos = new PhotoContentAppCtrl(device, this, profileProofs, photoProtocol, photoTransfers);
+            sync.merged.addListener(photos::merged);
             logMaintenance = new LogMaintenanceAppCtrl(device, sync, config.logMaintenanceDelay());
         }
         waitingDevices = new WaitingDeviceProtocol(device.newDevice::waitingName);
@@ -107,6 +117,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
                 .protocolHandler(messageProtocol)
                 .protocolHandler(syncProtocol)
                 .protocolHandler(joinProtocol)
+                .protocolHandler(photoProtocol)
                 .protocolHandler(waitingDevices)
                 .protocolHandler(addDevice)
                 .connectionHandler(this::connected)
@@ -131,6 +142,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
                 syncNotification.start();
                 logMaintenance.start();
                 syncCtrl.start();
+                photos.start();
                 device.profileImported.addListener(profileImportedListener);
                 device.foldersChanged.addListener(foldersChangedListener);
             }
@@ -169,8 +181,10 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
 
     private void peerAvailable(PeerId peer) {
         messageDelivery.peerAvailable();
-        if (syncCtrl != null)
+        if (syncCtrl != null) {
             syncCtrl.peerAvailable(peer);
+            photos.peerAvailable(peer);
+        }
     }
 
     @Override
@@ -237,6 +251,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
             syncNotification.stop();
             logMaintenance.stop();
             syncCtrl.stop();
+            photos.stop();
         }
         try {
             await(host.stop(), STOP_TIMEOUT_SECONDS);
@@ -253,6 +268,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
             syncNotification.awaitStopped();
             logMaintenance.awaitStopped();
             syncCtrl.awaitStopped();
+            photos.awaitStopped();
         }
     }
 

@@ -1057,6 +1057,19 @@ public class DataStorage implements Closeable {
         }
     }
 
+    /**
+     * The size of the parts of the file which are not used, and are allocated before
+     * the file is extended. Does not include what was released by the last transactions.
+     */
+    public long unusedBytes() {
+        long result = 0;
+        for (var tree : List.of(freeSpaceTrees.get(Area.META), freeSpaceTrees.get(Area.DATA))) {
+            for (var extent : tree)
+                result += toLong(extent.value);
+        }
+        return result;
+    }
+
     private static long alignUp(long value, int alignment) {
         long remainder = value % alignment;
         return remainder == 0 ? value : Math.addExact(value, alignment - remainder);
