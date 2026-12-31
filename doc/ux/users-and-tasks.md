@@ -102,7 +102,7 @@ The tasks 1 to 11 must be possible for family and friends without help. Task 12 
   - Which photos are already backed up, and which are not yet.
   - The backup only continues while both devices can reach each other.
   - Photos deleted on the phone are kept in the backup. Deleting them everywhere is a separate action.
-- **Currently:** not possible. Photos have to be imported into a folder by hand, and there is no preview of them.
+- **Currently:** possible, see [Photos](../photos.md). Photos cannot be searched, they are ordered by time.
 
 ### 7. Share Photos
 
@@ -120,7 +120,7 @@ The tasks 1 to 11 must be possible for family and friends without help. Task 12 
 - **Starts with:** a phone with photos which are backed up, and some which are not.
 - **Done when:** there is more free space, all photos still exist on another device, and the person can still get an old photo when needed.
 - **Has to be understood:** the difference between removing a photo from this phone and deleting it everywhere. If only one copy is left, it is not a backup anymore.
-- **Currently:** only entire folders can be removed from a phone. The photos in the gallery are independent of the folders, so an imported photo uses the space twice.
+- **Currently:** possible with the page "Free up space" of the photos. Of the folders, only entire ones can be removed from a phone.
 
 ### 9. Find Out Why Something Has Not Arrived
 

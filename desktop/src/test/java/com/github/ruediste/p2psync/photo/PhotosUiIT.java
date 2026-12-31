@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.photo;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,7 +78,7 @@ class PhotosUiIT {
 
     private static JList<?> find(Container container) {
         for (var component : container.getComponents()) {
-            if (component instanceof JList<?> list && "photoList".equals(list.getName()))
+            if (component instanceof JList<?> list && (list instanceof PhotoList))
                 return list;
             if (component instanceof Container child) {
                 var result = find(child);
@@ -138,5 +139,61 @@ class PhotosUiIT {
         ui.waitForDialog("1 photo is only on this device, and is lost.");
         ui.clickText("Cancel");
         assertEquals(1, device.photos.timeline(alice).size());
+    }
+
+    private void selectPhotos(int count) throws Exception {
+        SwingUtilities.invokeAndWait(() -> find(app.frame().getContentPane()).setSelectionInterval(0, count - 1));
+    }
+
+    /**
+     * Saves two photos with the same name to a directory, deletes them everywhere, restores
+     * one from the recycle bin and removes the other for good. Verifies the files, that deleting has to be
+     * confirmed, and the state of the library after each step.
+     */
+    @Test
+    void savingAndDeleting() throws Exception {
+        byte[] first = TestImages.encode(TestImages.image(600, 400, Color.RED, Color.BLUE), "jpeg");
+        byte[] second = TestImages.encode(TestImages.image(600, 400, Color.GREEN, Color.BLUE), "jpeg");
+        device.photos.add(alice, List.of(TestImages.file("1.jpg", first, 1_000_000), TestImages.file("1.jpg", second,
+                2_000_000)));
+        ui.waitForText("photosState", "2 photos");
+        selectPhotos(2);
+        ui.click("savePhotos");
+        var directory = java.nio.file.Files.createDirectory(tempDir.resolve("saved"));
+        ui.chooseFile(directory);
+        waitFor(() -> directory.resolve("1 (2).jpg").toFile().length() == first.length);
+        assertArrayEquals(second, java.nio.file.Files.readAllBytes(directory.resolve("1.jpg")));
+        assertArrayEquals(first, java.nio.file.Files.readAllBytes(directory.resolve("1 (2).jpg")));
+        waitFor(() -> ui.dialogs().isEmpty());
+
+        ui.click("deletePhotos");
+        ui.waitForDialog("Delete 2 photos everywhere?");
+        ui.clickText("Cancel");
+        assertEquals(2, device.photos.timeline(alice).size());
+        ui.click("deletePhotos");
+        ui.clickText("Delete everywhere");
+        ui.waitForText("photosState", "There are no photos yet");
+
+        ui.click("openRecycleBin");
+        ui.waitForText("recycleBinState", "2 photos");
+        var restored = device.photos.bin(alice).get(0).original();
+        SwingUtilities.invokeAndWait(() -> find(recycleBin()).setSelectedIndex(0));
+        ui.waitForText("recycleBinState", "30 days left");
+        ui.click("restorePhotos");
+        ui.waitForText("recycleBinState", "1 photo.");
+        assertEquals(restored, device.photos.timeline(alice).get(0).original());
+        SwingUtilities.invokeAndWait(() -> find(recycleBin()).setSelectedIndex(0));
+        ui.click("purgePhotos");
+        ui.waitForDialog("Delete 1 photo for good?");
+        // the button of the confirmation
+        ui.send("POST", "/ui/click", Map.of("text", "Delete now"));
+        ui.waitForText("recycleBinState", "There are no deleted photos");
+        ui.click("closeRecycleBin");
+        assertEquals(1, device.photos.timeline(alice).size());
+    }
+
+    private static Container recycleBin() {
+        return java.util.Arrays.stream(java.awt.Window.getWindows())
+                .filter(window -> window instanceof RecycleBinDialog && window.isShowing()).findFirst().orElseThrow();
     }
 }

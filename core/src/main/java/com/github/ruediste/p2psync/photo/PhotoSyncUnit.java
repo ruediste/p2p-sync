@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.photo;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -153,14 +154,19 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
 
     @Override
     protected boolean hasOnlyCopies(Set<ParticipantId> removed) {
-        return countOnlyCopies(removed, 1) > 0;
+        return !onlyCopies(removed, 1).isEmpty();
     }
 
     /**
      * The number of photos which are lost if this device does not store them anymore.
      */
     public int countOnlyCopies() {
-        return countOnlyCopies(Set.of(), Integer.MAX_VALUE);
+        return onlyCopies().size();
+    }
+
+    /** The photos no other device stores. */
+    List<PhotoHash> onlyCopies() {
+        return onlyCopies(Set.of(), Integer.MAX_VALUE);
     }
 
     /**
@@ -198,10 +204,10 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
         return new Remaining(lost, single);
     }
 
-    private int countOnlyCopies(Set<ParticipantId> removed, int limit) {
+    private List<PhotoHash> onlyCopies(Set<ParticipantId> removed, int limit) {
         var ignored = new HashSet<>(removed);
         ignored.add(participantId);
-        int result = 0;
+        var result = new ArrayList<PhotoHash>();
         PhotoHash position = null;
         do {
             var step = holdings.next(participantId, position, MAX_HASHES);
@@ -212,9 +218,9 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
                 for (var entry : photos.entriesOf(fullHash)) {
                     if (ignored.containsAll(holdings.holders(PhotoHash.fromProto(entry.getPhoto().getFullHash()),
                             false)))
-                        result++;
+                        result.add(PhotoHash.fromProto(entry.getPhoto().getOriginalHash()));
                 }
-                if (result >= limit)
+                if (result.size() >= limit)
                     return result;
             }
             position = step.position();

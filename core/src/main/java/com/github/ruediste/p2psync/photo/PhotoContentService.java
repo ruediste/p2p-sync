@@ -272,6 +272,20 @@ public final class PhotoContentService {
     }
 
     /** Adds a display preview to the cache. */
+    /**
+     * Adds a full file retrieved for viewing to the cache. Unlike those which this device
+     * should store, it is started using {@link #startImport}.
+     */
+    void completeViewed(PhotoSyncUnit unit, PhotoHash fullHash, Writer writer) {
+        device.modifySilently(() -> {
+            if (isCurrent(unit) && unit.photos.isUsed(fullHash))
+                store().completeIncoming(writer.id, fullHash, null, now());
+            else
+                store().discardIncoming(writer.id);
+            return null;
+        });
+    }
+
     private void cachePreview(PhotoHash fullHash, byte[] preview, long lastUse) {
         device.modifySilently(() -> {
             long id = store().startIncoming(PhotoIncomingContentProto.newBuilder().setKind(Kind.DISPLAY.toProto())
@@ -517,6 +531,7 @@ public final class PhotoContentService {
                     return null;
                 });
         }
+        removePurgedFromCache(unit);
         var result = new ArrayList<PhotoHash>();
         PhotoStore.Position position = null;
         do {
@@ -580,6 +595,25 @@ public final class PhotoContentService {
             }
         }
         recordLost(unit);
+        removePurgedFromCache(unit);
+    }
+
+    /** Also what was only viewed on this device is removed. */
+    private void removePurgedFromCache(PhotoSyncUnit unit) {
+        List<Key> purged = device.read(() -> canCompare(unit) ? store().cached().stream()
+                .filter(key -> isRemovedForGood(unit, key.fullHash())).toList() : List.<Key>of());
+        if (!purged.isEmpty())
+            device.modifySilently(() -> {
+                purged.stream().filter(key -> isRemovedForGood(unit, key.fullHash()))
+                        .forEach(key -> store().removeCached(key.fullHash(), key.kind()));
+                return null;
+            });
+    }
+
+    private boolean isRemovedForGood(PhotoSyncUnit unit, PhotoHash fullHash) {
+        return unit.photos.isPurged(fullHash) && !unit.photos.isRemovalPending(fullHash)
+                && device.allUnits().noneMatch(other -> other instanceof PhotoSyncUnit photos
+                        && photos.photos.isUsed(fullHash));
     }
 
     /** The photo can be viewed without connection afterwards. */

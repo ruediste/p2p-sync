@@ -2,7 +2,7 @@
 
 The photos and videos of the phone are backed up on the devices of the user, and selected ones are shared in albums. The behavior and the sketches are part of the [UX concept](ux/concept.md#photos), the tasks to be supported are [6 to 8](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). This document describes how to implement them.
 
-**Status:** the main points are [decided](#decisions). [Steps 2 and 3](#steps) are implemented: the library, the transfer of the full files, and the backup of the phone. The originals cannot be removed yet, and there are no albums. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
+**Status:** the main points are [decided](#decisions). [Steps 2 to 4](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals and the recycle bin. There are no albums yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
 
 In this document, _photo_ also means video, unless stated otherwise.
 
@@ -461,9 +461,9 @@ The user chooses what to **keep in the gallery** nevertheless. Both are local se
 1. If the photo is on this phone, the full file is read from the `device.db` and its hash compared, after it has been written to the storage. Otherwise, the holdings of the other devices suffice. No device has to be reachable for removing an original.
 2. The file in the gallery is hashed again. If it has changed, it is not removed, but imported as a new photo.
 3. The page shows how many photos only remain as converted or reduced version, and how many are then only on one device.
-4. The files are deleted by `MediaStore.createDeleteRequest`. The trash of the gallery is not used, as it would not free the space until it is emptied.
+4. The files are deleted by `MediaStore.createDeleteRequest`, in parts of 2000, which is the limit of Android. The trash of the gallery is not used, as it would not free the space until it is emptied.
 
-**Confirmation by Android:** Android shows a dialog for each request, which requires the app to be open. The originals which can be removed are therefore collected, and the page _Photos_ offers to remove them: "Remove 120 originals". The user can avoid the dialog by granting the special access [`MANAGE_MEDIA`](https://developer.android.com/reference/android/Manifest.permission#MANAGE_MEDIA). Whether the originals can then be removed in the background has to be tested.
+**Confirmation by Android:** Android shows a dialog for each part, which requires the app to be open. The originals which can be removed are therefore collected, and the page _Photos_ offers to remove them: "Remove 120 originals". The special access [`MANAGE_MEDIA`](https://developer.android.com/reference/android/Manifest.permission#MANAGE_MEDIA) would avoid the dialog, but is not requested: it only saves a single confirmation per 2000 files.
 
 **Effect on the space:** when passing photos on, the phone finally only has the thumbnails and the cache. When keeping them, removing the originals only avoids the second copy. The file of the `device.db` never gets smaller: after changing from keeping to passing on, the space can be used for new photos and other data of the app, but not by other apps. The app must not promise anything else.
 
@@ -471,7 +471,7 @@ The user chooses what to **keep in the gallery** nevertheless. Both are local se
 
 ### Deleting Everywhere
 
-After a confirmation, a `delete` moves the photo to the recycle bin of the library. It is not shown anymore, but can be restored for 30 days. A device only counts these from when it has received the `delete`, if this is later than the time in the operation, so a wrong clock cannot purge everything at once. Then one of the devices of the user records a `purge`, and the devices remove the full file and the previews once it is [final](#never-losing-a-photo). The user can also remove it from the recycle bin immediately.
+After a confirmation, a `delete` moves the photo to the recycle bin of the library. It is not shown anymore, but can be restored for 30 days. A device only counts these from when it has received the `delete`, if this is later than the time in the operation, so a wrong clock cannot purge everything at once. Then one of the devices of the user records a `purge`, and the devices remove the full file and the previews once it is [final](#never-losing-a-photo), also those which are only in the cache. The user can also remove it from the recycle bin immediately.
 
 The [albums](#albums) use the same operations and rules. The following only applies to the library:
 
@@ -542,6 +542,7 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoSettings`          | domain model           | the settings of this device for a library, not replicated                  |
 | `PhotoService`           | service                | adding, deleting, creating albums, the settings                            |
 | `PhotoImportService`     | service                | imports files in batches: copies, converts and adds them                   |
+| `PhotoOriginalsService`  | service                | which files of the gallery can be removed, and comparing them just before  |
 | `PhotoOverviewService`   | service                | what is backed up, what the backup waits for, and the consequences of removing a device |
 | `PhotoContentService`    | service                | compares the content with the state, determines what to retrieve and what can be removed, the reserve |
 | `PhotoTransferService`   | service                | retrieves content from another device, answers requests                    |
@@ -577,9 +578,9 @@ Each step can be used and tested on its own.
    - the page _Photos_ with the state of each photo, and the photo settings with downloading in advance
    - the warnings when removing the profile or another device, as photos can already be on a single device
    - Completes [task 6](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). **Before the release**, the format of the `device.db` has to be stable, see [ruediste/p2p-sync#12](https://github.com/ruediste/p2p-sync/issues/12): the user can delete photos in the gallery at any time, so it can contain the only copy.
-4. **Free up space:** removing the originals, getting photos back, deleting everywhere with the recycle bin. Completes [task 8](ux/users-and-tasks.md#8-free-up-space-on-the-phone).
+4. **Free up space** (implemented): removing the originals, getting photos back, deleting everywhere with the recycle bin. Completes [task 8](ux/users-and-tasks.md#8-free-up-space-on-the-phone).
 5. **All formats on the computer:** importing, the libraries with their helper process, converting, and showing all formats in full resolution. Until then, the computer can only show and supply previews of JPEG and PNG photos. For HEIC, which many phones use by default, and for videos, there are only thumbnails once the phone has removed the full file. This step should therefore follow soon.
-6. **Reducing the size.** Requires the result of the prototype, see [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14). Before many people use the backup, as photos already backed up are not reduced later.
+6. **Reducing the size.** Requires the result of the prototype, see [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14), and is therefore done last. Before many people use the backup, as photos already backed up are not reduced later.
 7. **Albums:** members, invitations, sharing from the gallery. Completes [task 7](ux/users-and-tasks.md#7-share-photos).
 8. **FUSE directory.**
 
@@ -681,13 +682,12 @@ Known gaps, to be closed before the step concerned:
 
 | Step | Gap |
 | --- | --- |
-| 2, 3 | The functions of Android for reading, converting and listing photos, and the screens of the app, have only been compiled. `PhotoTest` has to be run on a phone, and the backup has to be tried with a real gallery |
+| 2 to 4 | The functions of Android for reading, converting, listing, saving and deleting photos, and the screens of the app, have only been compiled. `PhotoTest` has to be run on a phone, and the backup has to be tried with a real gallery |
 | 3 | Windows of more than 10 minutes while charging are not possible with the current job. The mechanism of Android has to be chosen |
 | 3 | Animated PNG, WebP and AVIF files are not converted, but listed as not supported. Android has no function to read their single images, so another library is needed |
 | 3 | Determining what is backed up reads all entries: about 1.1 s for 20000 photos on a computer. It has to be measured on a phone. If it is too slow there, the numbers have to be updated with each change instead |
 | 3 | The `device.db` never gets smaller. Releasing unused space at its end, or compacting it, could be added later |
-| 4 | Whether `hasFragileUserData` and `MANAGE_MEDIA` work as described on common phones has to be tested |
-| 4 | Android limits how many files can be deleted per request |
+| 4 | Whether `hasFragileUserData` works as described on common phones has to be tested |
 | 5 | The helper process needs a sandbox, as a process of the same user can read the `device.db` |
 | 7 | A member can fill the disk of a computer with large videos. The library has to take precedence |
 | 8 | A computer which does not keep all photos has to retrieve a file when it is opened in the directory, or must not show it |

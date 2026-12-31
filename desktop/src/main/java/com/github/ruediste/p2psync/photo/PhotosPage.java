@@ -1,8 +1,7 @@
 package com.github.ruediste.p2psync.photo;
 
 import java.awt.BorderLayout;
-import java.awt.Component;
-import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -10,28 +9,20 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.text.DateFormat;
-import java.util.Date;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import javax.imageio.ImageIO;
 import javax.swing.AbstractAction;
-import javax.swing.AbstractListModel;
 import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.KeyStroke;
-import javax.swing.ListCellRenderer;
-import javax.swing.ListSelectionModel;
 import javax.swing.Timer;
+import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.Overview;
@@ -46,62 +37,24 @@ import com.github.ruediste.p2psync.ui.Theme;
 public final class PhotosPage extends Page {
     public static final String NAME = "photos";
 
-    private static final int CELL_PIXELS = 168;
-    private static final int MAX_CACHED_THUMBNAILS = 500;
-
-    /** What is read in the background. */
-    /** @param overview {@code null} if the library is not available */
+    /**
+     * What is read in the background.
+     *
+     * @param overview {@code null} if the library is not available
+     */
     private record Content(ProfileId profile, LibraryInfo info, List<PhotoStore.Position> photos, Overview overview) {
-    }
-
-    private static final class PhotoListModel extends AbstractListModel<PhotoStore.Position> {
-        private static final long serialVersionUID = 1L;
-        private transient List<PhotoStore.Position> photos = List.of();
-
-        void set(List<PhotoStore.Position> photos) {
-            int previous = this.photos.size();
-            this.photos = photos;
-            if (previous > 0)
-                fireIntervalRemoved(this, 0, previous - 1);
-            if (!photos.isEmpty())
-                fireIntervalAdded(this, 0, photos.size() - 1);
-        }
-
-        @Override
-        public int getSize() {
-            return photos.size();
-        }
-
-        @Override
-        public PhotoStore.Position getElementAt(int index) {
-            return photos.get(index);
-        }
     }
 
     private final ProfileActions actions;
     private final JLabel state = Theme.muted("");
     private final JButton replace = Theme.secondaryButton("Replace photos");
     private final JLabel backup = Theme.muted("");
+    private final JButton save = Theme.secondaryButton("Save …");
+    private final JButton delete = Theme.secondaryButton("Delete");
+    private final JButton bin = Theme.secondaryButton("Recycle bin");
+    private final PhotoActions photoActions;
     private final JButton settings = Theme.secondaryButton("Photo settings");
-    private final PhotoListModel model = new PhotoListModel();
-    private final JList<PhotoStore.Position> list = new JList<>(model) {
-        private static final long serialVersionUID = 1L;
-
-        /** The list is scrolled, not the page. */
-        @Override
-        public Dimension getPreferredScrollableViewportSize() {
-            return new Dimension(3 * CELL_PIXELS, CELL_PIXELS);
-        }
-    };
-    private final Map<PhotoHash, BufferedImage> thumbnails = new LinkedHashMap<>(16, 0.75f, true) {
-        private static final long serialVersionUID = 1L;
-
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<PhotoHash, BufferedImage> eldest) {
-            return size() > MAX_CACHED_THUMBNAILS;
-        }
-    };
-    private final Set<PhotoHash> loading = new HashSet<>();
+    private final PhotoList list = new PhotoList();
     private Content shown;
     private boolean refreshing;
     private boolean refreshAgain;
@@ -110,6 +63,7 @@ public final class PhotosPage extends Page {
         super(NAME, "Photos", "The photos of the current profile. They are the same on all devices of the profile.",
                 true);
         this.actions = actions;
+        photoActions = new PhotoActions(actions);
         state.setName("photosState");
         replace.setName("replacePhotos");
         replace.addActionListener(event -> replace());
@@ -119,14 +73,27 @@ public final class PhotosPage extends Page {
             if (shown != null && shown.overview != null)
                 new PhotoSettingsDialog(actions, shown.profile, shown.overview).setVisible(true);
         });
+        save.setName("savePhotos");
+        save.addActionListener(event -> photoActions.save(shown.profile, selected()));
+        delete.setName("deletePhotos");
+        delete.addActionListener(event -> photoActions.delete(shown.profile, selected()));
+        bin.setName("openRecycleBin");
+        bin.addActionListener(event -> {
+            if (shown != null)
+                new RecycleBinDialog(actions, shown.profile).setVisible(true);
+        });
         list.setName("photoList");
-        list.setLayoutOrientation(JList.HORIZONTAL_WRAP);
-        list.setVisibleRowCount(-1);
-        list.setFixedCellWidth(CELL_PIXELS);
-        list.setFixedCellHeight(CELL_PIXELS);
-        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setBackground(Theme.PAPER);
-        list.setCellRenderer(new ThumbnailRenderer());
+        list.addListSelectionListener(event -> updateButtons());
+        list.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "delete");
+        list.getActionMap().put("delete", new AbstractAction() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent event) {
+                if (delete.isEnabled())
+                    delete.doClick();
+            }
+        });
         list.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent event) {
@@ -148,7 +115,14 @@ public final class PhotosPage extends Page {
         top.add(left(backup));
         top.add(left(replace));
         top.add(Box.createVerticalStrut(8));
-        top.add(left(settings));
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        buttons.setOpaque(false);
+        buttons.setBorder(new EmptyBorder(0, -8, 0, 0));
+        buttons.add(save);
+        buttons.add(delete);
+        buttons.add(bin);
+        buttons.add(settings);
+        top.add(left(buttons));
         top.add(Box.createVerticalStrut(8));
         JPanel panel = new JPanel(new BorderLayout());
         panel.setOpaque(false);
@@ -208,15 +182,24 @@ public final class PhotosPage extends Page {
         var overview = current == null ? null : current.overview;
         backup.setText(overview == null ? "" : PhotoTexts.backup(overview));
         settings.setVisible(overview != null);
+        bin.setVisible(overview != null);
+        save.setVisible(current != null);
+        delete.setVisible(current != null);
         replace.setVisible(current != null && current.info.state() == State.REPLACEABLE);
         if (previous != null && current != null && previous.equals(current))
             return;
-        if (previous == null || current == null || !previous.profile.equals(current.profile))
-            thumbnails.clear();
-        var selected = list.getSelectedValue();
-        model.set(current == null ? List.of() : current.photos);
-        if (selected != null && current != null)
-            list.setSelectedIndex(current.photos.indexOf(selected));
+        if (current == null)
+            list.clear();
+        else
+            list.show(current.profile, current.photos, photo -> actions.device.photos.thumbnail(current.profile, photo),
+                    overview == null ? Set.of() : overview.notBackedUp());
+        updateButtons();
+    }
+
+    private void updateButtons() {
+        int count = list.getSelectedIndices().length;
+        save.setEnabled(count > 0);
+        delete.setEnabled(count > 0 && shown != null && shown.info.state() == State.AVAILABLE);
     }
 
     private static String text(Content content) {
@@ -239,11 +222,14 @@ public final class PhotosPage extends Page {
 
     private void replace() {
         var current = shown;
-        Object[] options = { "Replace photos", "Cancel" };
-        if (JOptionPane.showOptionDialog(actions.frame(), "<html><b>Replace the photos on this device?</b><br><br>"
+        Object[] options = { "Save photos …", "Replace photos", "Cancel" };
+        int choice = JOptionPane.showOptionDialog(actions.frame(), "<html><b>Replace the photos on this device?</b><br><br>"
                 + onlyHere(current.info.onlyHere()) + " <b>They are lost</b> when the current photos are "
                 + "downloaded.</html>", "Replace photos", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
-                null, options, options[1]) != 0)
+                null, options, options[0]);
+        if (choice == 0)
+            photoActions.save(current.profile, actions.device.photos.onlyHere(current.profile));
+        if (choice != 1)
             return;
         try {
             actions.device.photos.replaceLibrary(current.profile);
@@ -265,20 +251,8 @@ public final class PhotosPage extends Page {
         }
     }
 
-    /** {@code null} while it is being loaded. */
-    private BufferedImage thumbnail(PhotoHash photo) {
-        var image = thumbnails.get(photo);
-        if (image == null && shown != null && loading.add(photo)) {
-            var profile = shown.profile;
-            Background.run(() -> decode(actions.device.photos.thumbnail(profile, photo)), result -> {
-                loading.remove(photo);
-                if (result != null && shown != null && shown.profile.equals(profile)) {
-                    thumbnails.put(photo, result);
-                    list.repaint();
-                }
-            }, error -> loading.remove(photo));
-        }
-        return image;
+    private List<PhotoHash> selected() {
+        return list.getSelectedValuesList().stream().map(PhotoStore.Position::original).toList();
     }
 
     private void open() {
@@ -287,7 +261,7 @@ public final class PhotosPage extends Page {
             return;
         var entry = actions.device.photos.get(shown.profile, photo.original());
         if (entry != null)
-            new PhotoViewer(actions, shown.profile, entry, thumbnails.get(photo.original())).setVisible(true);
+            new PhotoViewer(actions, shown.profile, entry, list.loadedThumbnail(photo.original())).setVisible(true);
     }
 
     /** The largest centered image which fits. */
@@ -303,69 +277,5 @@ public final class PhotosPage extends Page {
         copy.drawImage(image, margin + (width - imageWidth) / 2, margin + (height - imageHeight) / 2, imageWidth,
                 imageHeight, null);
         copy.dispose();
-    }
-
-    private final class ThumbnailRenderer extends JComponent implements ListCellRenderer<PhotoStore.Position> {
-        private static final long serialVersionUID = 1L;
-        private transient PhotoHash photo;
-        private boolean selected;
-        private boolean notBackedUp;
-
-        ThumbnailRenderer() {
-            setPreferredSize(new Dimension(CELL_PIXELS, CELL_PIXELS));
-        }
-
-        @Override
-        public Component getListCellRendererComponent(JList<? extends PhotoStore.Position> list,
-                PhotoStore.Position value, int index, boolean isSelected, boolean cellHasFocus) {
-            photo = value.original();
-            selected = isSelected;
-            notBackedUp = shown != null && shown.overview != null && shown.overview.notBackedUp().contains(photo);
-            getAccessibleContext().setAccessibleName("Photo of "
-                    + DateFormat.getDateTimeInstance().format(new Date(value.time()))
-                    + (notBackedUp ? ", not backed up" : ""));
-            return this;
-        }
-
-        @Override
-        protected void paintComponent(Graphics graphics) {
-            // the list also asks for cells which are not visible
-            var image = thumbnail(photo);
-            graphics.setColor(selected ? Theme.GREEN : Theme.PAPER);
-            graphics.fillRect(0, 0, getWidth(), getHeight());
-            if (image == null) {
-                graphics.setColor(Theme.LINE);
-                graphics.fillRect(4, 4, getWidth() - 8, getHeight() - 8);
-            } else
-                paintImage(graphics, image, this, 4);
-            if (notBackedUp)
-                paintNotBackedUp((java.awt.Graphics2D) graphics);
-        }
-
-        /** An arrow in the lower right corner. */
-        private void paintNotBackedUp(java.awt.Graphics2D graphics) {
-            int size = 24;
-            int x = getWidth() - size - 8;
-            int y = getHeight() - size - 8;
-            graphics.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
-                    java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
-            graphics.setColor(Theme.INK);
-            graphics.fillOval(x, y, size, size);
-            graphics.setColor(Theme.CARD);
-            graphics.setStroke(new java.awt.BasicStroke(2));
-            int center = x + size / 2;
-            graphics.drawLine(center, y + 6, center, y + size - 6);
-            graphics.drawLine(center, y + 6, center - 5, y + 11);
-            graphics.drawLine(center, y + 6, center + 5, y + 11);
-        }
-
-        @Override
-        public javax.accessibility.AccessibleContext getAccessibleContext() {
-            if (accessibleContext == null)
-                accessibleContext = new AccessibleJComponent() {
-                    private static final long serialVersionUID = 1L;
-                };
-            return accessibleContext;
-        }
     }
 }

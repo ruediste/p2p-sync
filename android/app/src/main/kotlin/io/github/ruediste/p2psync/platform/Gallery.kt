@@ -3,22 +3,28 @@ package io.github.ruediste.p2psync.platform
 import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import com.github.ruediste.p2psync.photo.PhotoFormat
 import com.github.ruediste.p2psync.photo.PhotoGallery
 import com.github.ruediste.p2psync.photo.PhotoGallery.GalleryFile
 import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile
 import io.github.ruediste.p2psync.BuildConfig
+import io.github.ruediste.p2psync.R
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 
 /** The photos and videos stored on this phone by the camera and other apps. */
 class Gallery(private val context: Context) : PhotoGallery {
@@ -35,7 +41,8 @@ class Gallery(private val context: Context) : PhotoGallery {
     data class Album(val id: String, val name: String, val count: Int, val camera: Boolean)
 
     data class Item(val id: Long, val generation: Long, val album: String, val uri: Uri, val name: String,
-        val mediaType: String, val size: Long, val time: Long, val video: Boolean)
+        val mediaType: String, val size: Long, val time: Long, val video: Boolean,
+        val added: Long, val favorite: Boolean)
 
     fun access(): Access {
         fun isPermitted(permission: String) =
@@ -76,7 +83,7 @@ class Gallery(private val context: Context) : PhotoGallery {
         }
         val columns = arrayOf(FileColumns._ID, FileColumns.MEDIA_TYPE, FileColumns.DISPLAY_NAME, FileColumns.SIZE,
             FileColumns.DATE_TAKEN, FileColumns.DATE_MODIFIED, FileColumns.GENERATION_MODIFIED, FileColumns.BUCKET_ID,
-            FileColumns.MIME_TYPE)
+            FileColumns.MIME_TYPE, FileColumns.DATE_ADDED, FileColumns.IS_FAVORITE)
         val cursor = try {
             context.contentResolver.query(COLLECTION, columns, arguments, null)
         } catch (e: RuntimeException) {
@@ -92,7 +99,8 @@ class Gallery(private val context: Context) : PhotoGallery {
                     add(Item(cursor.getLong(0), cursor.getLong(6), cursor.getString(7).orEmpty(),
                         ContentUris.withAppendedId(base, cursor.getLong(0)), cursor.getString(2).orEmpty(),
                         cursor.getString(8).orEmpty(), cursor.getLong(3),
-                        if (cursor.isNull(4)) cursor.getLong(5) * 1000 else cursor.getLong(4), video))
+                        if (cursor.isNull(4)) cursor.getLong(5) * 1000 else cursor.getLong(4), video,
+                        cursor.getLong(9) * 1000, cursor.getInt(10) != 0))
                 }
             }
         }
@@ -142,13 +150,13 @@ class Gallery(private val context: Context) : PhotoGallery {
         // cameras can store both
         val photos = if (items.none { it.mediaType == DNG }) emptySet()
             else query("$inAlbums AND ${FileColumns.MIME_TYPE} = ?", albums.toList() + "image/jpeg").map(::nameInAlbum).toSet()
-        return items.map { GalleryFile(it.id, it.generation, file(it), it.mediaType == DNG && nameInAlbum(it) in photos) }
+        return items.map { GalleryFile(it.id, it.generation, file(it), it.mediaType == DNG && nameInAlbum(it) in photos,
+            it.album, it.added, it.favorite) }
     }
 
     private fun nameInAlbum(item: Item) = item.album to item.name.substringBefore('.')
 
-    /** The unchanged file, including the location. */
-    fun file(item: Item): PhotoFile = object : PhotoFile {
+    private class ItemFile(private val context: Context, val item: Item) : PhotoFile {
         override fun name() = item.name
 
         override fun size() = item.size
@@ -162,7 +170,53 @@ class Gallery(private val context: Context) : PhotoGallery {
         } ?: throw IOException("The file is not available")
     }
 
+    /** The unchanged file, including the location. */
+    fun file(item: Item): PhotoFile = ItemFile(context, item)
+
+    // ------------------------------------------------------------------
+    // Changing
+    // ------------------------------------------------------------------
+
+    /**
+     * Android asks the user before the files are deleted. They are not moved to the trash.
+     *
+     * @param files up to [MAX_DELETED_FILES], returned by [files]
+     */
+    fun deleteRequest(files: List<GalleryFile>): IntentSender = MediaStore.createDeleteRequest(context.contentResolver,
+        files.map { (it.file() as ItemFile).item.uri }).intentSender
+
+    /**
+     * Adds a file to the album of this app.
+     *
+     * @param write returns whether the content is complete. Otherwise, nothing is added
+     */
+    fun save(name: String, format: PhotoFormat, write: (OutputStream) -> Boolean): Boolean {
+        val resolver = context.contentResolver
+        val collection = if (format.isVideo) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val directory = if (format.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+        val uri = resolver.insert(collection, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, format.mediaType)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$directory/${context.getString(R.string.app_name)}")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }) ?: throw IOException("The gallery is not available")
+        var complete = false
+        try {
+            complete = (resolver.openOutputStream(uri) ?: throw IOException("The gallery is not available")).use(write)
+            if (complete)
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } finally {
+            if (!complete)
+                resolver.delete(uri, null, null)
+        }
+        return complete
+    }
+
     companion object {
+        /** The limit of Android. */
+        const val MAX_DELETED_FILES = 2000
+
         private const val DNG = "image/x-adobe-dng"
         private val COLLECTION: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 

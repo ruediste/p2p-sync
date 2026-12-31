@@ -45,6 +45,7 @@ import com.github.ruediste.p2psync.photo.PhotoOverviewService.Failure
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.OtherDevice
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.Overview
 import com.github.ruediste.p2psync.photo.PhotoPreviews
+import com.github.ruediste.p2psync.photo.PhotoSettings.Originals
 import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Remaining
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.platform.Gallery
@@ -135,6 +136,9 @@ fun PhotoBackupStatus(state: PhotoBackupState, navigation: NavController) {
         if (!backup)
             Button(onClick = { navigation.navigate("photoBackup") }) { Text(stringResource(R.string.back_up_photos)) }
         OutlinedButton(onClick = { navigation.navigate("addPhotos") }) { Text(stringResource(R.string.add_photos)) }
+        if (backup)
+            OutlinedButton(onClick = { navigation.navigate("freeUpSpace") }) { Text(stringResource(R.string.free_up_space)) }
+        OutlinedButton(onClick = { navigation.navigate("recycleBin") }) { Text(stringResource(R.string.recycle_bin)) }
         OutlinedButton(onClick = { navigation.navigate("photoSettings") }) { Text(stringResource(R.string.photo_settings)) }
     }
 }
@@ -164,6 +168,16 @@ private fun reason(ui: Ui, state: PhotoBackupState): String? {
 // ----------------------------------------------------------------------
 
 @Composable
+fun CheckRow(text: String, checked: Boolean, tag: String, count: Int? = null, onChange: (Boolean) -> Unit) =
+    Row(Modifier.fillMaxWidth().testTag(tag).toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Checkbox(checked, null)
+        Text(text, Modifier.weight(1f))
+        if (count != null)
+            Muted(count.toString())
+    }
+
+@Composable
 private fun Option(tag: String, text: String, explanation: String, selected: Boolean, enabled: Boolean = true, onSelect: () -> Unit) =
     Row(Modifier.fillMaxWidth().selectable(selected, enabled, Role.RadioButton, onClick = onSelect).testTag(tag).padding(vertical = 4.dp)) {
         RadioButton(selected, null, Modifier.padding(end = 12.dp), enabled)
@@ -175,9 +189,13 @@ private fun Option(tag: String, text: String, explanation: String, selected: Boo
 
 /** Says that passing on to a single device is no backup. */
 @Composable
-private fun OnlyOneCopyDialog(device: String, navigation: NavController, onDismiss: () -> Unit, onContinue: () -> Unit) =
+private fun OnlyOneCopyDialog(device: String, navigation: NavController, onDismiss: () -> Unit,
+    originalsRemoved: Boolean, onContinue: () -> Unit) =
     AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.only_one_copy)) },
-        text = { Text(stringResource(R.string.only_one_copy_text, device)) },
+        text = {
+            Text(stringResource(R.string.only_one_copy_text, device) +
+                if (originalsRemoved) "\n\n" + stringResource(R.string.only_one_copy_originals) else "")
+        },
         confirmButton = {
             TextButton(onClick = {
                 onDismiss()
@@ -216,6 +234,7 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
     }
     var selected by remember { mutableStateOf<Set<String>?>(null) }
     var keep by remember { mutableStateOf<PhotoKeep?>(null) }
+    var removing by remember { mutableStateOf<Boolean?>(null) }
     var confirming by remember { mutableStateOf(false) }
     // only once, not to replace what the user has chosen
     LaunchedEffect(state != null, albums != null) {
@@ -224,6 +243,8 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
         if (selected == null)
             selected = if (overview.settings.backup()) overview.settings.albums()
                 else available.filter { it.camera }.map { it.id }.toSet()
+        if (removing == null)
+            removing = overview.settings.originals().remove()
         if (keep == null)
             keep = when {
                 overview.settings.backup() || overview.keep != PhotoKeep.IMPORTED -> overview.keep
@@ -241,11 +262,14 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
             val available = albums ?: return@ScrollColumn
             val chosen = selected ?: return@ScrollColumn
             val choice = keep ?: return@ScrollColumn
+            val remove = removing ?: return@ScrollColumn
             val destinations = overview.destinations()
             fun save(backup: Boolean, oneOtherDevice: Boolean) {
                 ui.run(R.string.action_failed) {
                     ui.device.photos.setSettings(state.profile) {
-                        it.withBackup(backup, chosen).withOneOtherDevice(oneOtherDevice)
+                        val originals = it.originals()
+                        it.withBackup(backup, chosen).withOneOtherDevice(oneOtherDevice).withOriginals(
+                            Originals(remove, originals.keepRecentDays(), originals.keepAlbums()))
                     }
                     if (backup && choice != overview.keep)
                         ui.device.photos.setKeep(state.profile, choice)
@@ -256,12 +280,8 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
                 if (available.isEmpty())
                     Muted(stringResource(R.string.gallery_empty))
                 for (album in available)
-                    Row(Modifier.fillMaxWidth().testTag("galleryAlbum").toggleable(album.id in chosen, role = Role.Checkbox) {
+                    CheckRow(album.name, album.id in chosen, "galleryAlbum", album.count) {
                         selected = if (it) chosen + album.id else chosen - album.id
-                    }, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        Checkbox(album.id in chosen, null)
-                        Text(album.name, Modifier.weight(1f))
-                        Muted(album.count.toString())
                     }
             }
             Section(stringResource(R.string.copies)) {
@@ -275,6 +295,10 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
                         choice == PhotoKeep.IMPORTED) { keep = PhotoKeep.IMPORTED }
                 }
             }
+            CheckRow(stringResource(R.string.remove_originals_option), remove, "removeOriginals") { removing = it }
+            if (remove)
+                Muted(stringResource(if (choice == PhotoKeep.NONE) R.string.remove_originals_help
+                    else R.string.remove_originals_help_kept))
             Muted(stringResource(R.string.backup_help))
             Button(enabled = chosen.isNotEmpty(), modifier = Modifier.testTag("startBackup"), onClick = {
                 val alreadyAccepted = overview.settings.oneOtherDevice() && overview.keep == PhotoKeep.NONE
@@ -288,7 +312,7 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
                     Text(stringResource(R.string.stop_backup))
                 }
             if (confirming)
-                OnlyOneCopyDialog(destinations.firstOrNull()?.name().orEmpty(), navigation, { confirming = false }) {
+                OnlyOneCopyDialog(destinations.firstOrNull()?.name().orEmpty(), navigation, { confirming = false }, remove) {
                     save(true, true)
                 }
         }
@@ -399,7 +423,7 @@ fun PhotoSettingsScreen(navigation: NavController, onBack: () -> Unit) {
             }
             if (confirming)
                 OnlyOneCopyDialog(overview.destinations().firstOrNull()?.name().orEmpty(), navigation,
-                    { confirming = false }) { setKeep(PhotoKeep.NONE, true) }
+                    { confirming = false }, overview.settings.originals().remove()) { setKeep(PhotoKeep.NONE, true) }
         }
     }
 }

@@ -204,4 +204,31 @@ class PhotoTest {
             context.contentResolver.delete(uri, null, null)
         }
     }
+
+    /**
+     * Saves a photo to the gallery, and fails to save another one. Verifies that only the complete
+     * file is found there, with the same content and as recently added, and that Android accepts a
+     * request to delete it.
+     */
+    @Test
+    fun photoIsSavedToGallery() {
+        Gallery.PERMISSIONS.forEach {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, it)
+        }
+        val photo = rotatedPhoto()
+        val name = "p2psync-saved-${System.nanoTime()}.jpg"
+        val start = System.currentTimeMillis() / 1000 * 1000
+        assertTrue(!gallery.save("incomplete-$name", PhotoFormat.JPEG) { false })
+        assertTrue(gallery.save(name, PhotoFormat.JPEG) { it.write(photo); true })
+        val item = gallery.list(10).single { it.name.endsWith(name) }
+        try {
+            assertEquals(name, item.name)
+            val file = gallery.files(setOf(item.album), item.generation - 1).single { it.id() == item.id }
+            assertArrayEquals(photo, file.file().open().use { it.readBytes() })
+            assertTrue(file.addedAt() >= start)
+            gallery.deleteRequest(listOf(file))
+        } finally {
+            context.contentResolver.delete(item.uri, null, null)
+        }
+    }
 }

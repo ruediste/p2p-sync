@@ -153,8 +153,8 @@ class PhotoTransferTest {
 
     /**
      * Two running devices. Verifies that photos added on either of them before and after
-     * connecting arrive at the other one and are backed up, that a preview can be
-     * retrieved from the other device, and that a purged photo is removed from both.
+     * connecting arrive at the other one and are backed up, that a preview and
+     * a full file can be retrieved from the other device, and that a purged photo is removed from both.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -179,6 +179,19 @@ class PhotoTransferTest {
         b.photos.setKeep(alice, PhotoKeep.NONE);
         a.modify(() -> a.photoContentStore().removeCached(hash(before), Kind.DISPLAY));
         assertNotNull(b.network().photos.displayPreview(alice, b.photos.get(alice, hash(before))));
+
+        // retrieved again for exporting it
+        b.photos.setSettings(alice, settings -> settings.withOneOtherDevice(true));
+        waitFor("passing on", () -> !b.read(() -> b.photoContentStore().isHeld(unit(b).id, hash(before), Kind.FULL)));
+        b.modify(() -> {
+            if (b.photoContentStore().contains(hash(before), Kind.FULL))
+                b.photoContentStore().removeCached(hash(before), Kind.FULL);
+        });
+        var exported = new java.io.ByteArrayOutputStream();
+        assertTrue(b.photos.export(alice, b.photos.get(alice, hash(before)), exported, CONTINUE));
+        assertArrayEquals(before, exported.toByteArray());
+        assertTrue(isStored(b, hash(before)));
+        assertFalse(b.read(() -> b.photoContentStore().isHeld(unit(b).id, hash(before), Kind.FULL)));
 
         a.photos.delete(alice, List.of(hash(before)));
         a.photos.purge(alice, List.of(hash(before)));

@@ -520,19 +520,12 @@ public final class PhotoBackupAppCtrl {
 
         /** {@code null} if the file cannot be read, or the backup has to stop. */
         private PhotoHash hash(PhotoFile file) {
-            var digest = DataPart.newDigest();
             try (InputStream in = file.open()) {
-                byte[] buffer = new byte[HASH_BYTES];
-                for (int length = in.read(buffer); length >= 0; length = in.read(buffer)) {
-                    digest.update(buffer, 0, length);
-                    if (!mayContinue())
-                        return null;
-                }
+                return PhotoHash.of(in, () -> !mayContinue());
             } catch (IOException | SecurityException e) {
                 LOG.info("Could not read {}: {}", file.name(), e.toString());
                 return null;
             }
-            return PhotoHash.fromBytes(digest.digest());
         }
     }
 }

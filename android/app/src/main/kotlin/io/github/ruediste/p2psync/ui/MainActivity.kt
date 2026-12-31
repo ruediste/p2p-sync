@@ -220,6 +220,8 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         composable("addPhotos") { AddPhotosScreen(back) }
         composable("photoBackup") { PhotoBackupScreen(navigation, back) }
         composable("photoSettings") { PhotoSettingsScreen(navigation, back) }
+        composable("freeUpSpace") { FreeUpSpaceScreen(back) }
+        composable("recycleBin") { RecycleBinScreen(back) }
         composable("photoFailures") { PhotoFailuresScreen(back) }
         composable("members/{folder}") { MembersScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), back) }
     }

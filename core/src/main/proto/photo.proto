@@ -164,6 +164,12 @@ message PhotoIncomingContentProto {
   int64 size   = 4; // of the data, 0 if not known
 }
 
+// When this device has noticed that a photo was moved to the recycle bin. Not replicated.
+message PhotoBinEntryProto {
+  P2PTimestampProto deletedBy = 1;
+  int64             seenAt    = 2;
+}
+
 enum PhotoPreviewsProto {
   PHOTO_PREVIEWS_OFF  = 0;
   PHOTO_PREVIEWS_YEAR = 1; // of the photos taken in the last 12 months
@@ -176,6 +182,10 @@ message PhotoLocalSettingsProto {
   repeated string    albums         = 2; // albums of the gallery
   bool               oneOtherDevice = 3; // enough for removing passed on photos
   PhotoPreviewsProto previews       = 4; // to be downloaded in advance
+  bool               removeOriginals = 5; // from the gallery, once this is safe
+  // Photos of the last days remain in the gallery
+  optional uint32    keepRecentDays = 6;
+  repeated string    keepAlbums     = 7; // albums of the gallery from which nothing is removed
 }
 
 // The last scan of the gallery which has been completed

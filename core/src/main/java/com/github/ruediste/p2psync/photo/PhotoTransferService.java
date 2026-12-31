@@ -234,8 +234,17 @@ public final class PhotoTransferService {
             writer.discard();
             throw new IllegalStateException("The content has been changed by another transfer");
         }
+        receive(responses, writer, start.getSize() - offset, observer);
+        if (!contents.completeRetrieval(unit, item.fullHash(), writer))
+            throw new InvalidContentException("The content does not have the expected hash");
+        return true;
+    }
+
+    /** Writes everything received, also if the transfer fails. */
+    private static void receive(ResponseReader<PhotoContentResponseProto> responses, Writer writer, long size,
+            TransferObserver observer) {
         var buffer = new ByteArrayOutputStream();
-        for (long remaining = start.getSize() - offset; remaining > 0;) {
+        for (long remaining = size; remaining > 0;) {
             byte[] data;
             try {
                 data = chunk(responses.next(), remaining);
@@ -252,9 +261,39 @@ public final class PhotoTransferService {
                     throw new IllegalStateException("The transfer has been stopped");
             }
         }
-        if (!contents.completeRetrieval(unit, item.fullHash(), writer))
-            throw new InvalidContentException("The content does not have the expected hash");
-        return true;
+    }
+
+    /**
+     * Retrieves a full file this device does not have to store, for viewing or exporting it.
+     *
+     * @return the file, which the caller has to complete or discard. {@code null} if the
+     *         other device does not have it
+     */
+    Writer retrieveForViewing(Connection connection, PhotoContentProtocol protocol, PhotoSyncUnit unit,
+            PhotoHash fullHash, long size, TransferObserver observer) {
+        var request = PhotoContentRequestProto.newBuilder().setUnitId(unit.id.toProto())
+                .addItems(PhotoContentItemProto.newBuilder().setFullHash(fullHash.toProto())
+                        .setKind(Kind.FULL.toProto()))
+                .build();
+        return protocol.request(connection, device.read(unit::accessProfiles), request, responses -> {
+            var start = start(responses.next());
+            if (start.getStatus() != PhotoContentStatusProto.PHOTO_CONTENT_AVAILABLE)
+                return null;
+            if (start.getOffset() != 0 || start.getSize() != size)
+                throw new InvalidContentException("Unexpected size");
+            var writer = contents.startImport(unit, size);
+            boolean valid = false;
+            try {
+                receive(responses, writer, size, observer);
+                valid = writer.hash().equals(fullHash);
+            } finally {
+                if (!valid)
+                    writer.discard();
+            }
+            if (!valid)
+                throw new InvalidContentException("The content does not have the expected hash");
+            return writer;
+        });
     }
 
     private static void write(Writer writer, ByteArrayOutputStream buffer, TransferObserver observer) {

@@ -34,6 +34,7 @@ import com.github.ruediste.p2psync.util.RetryDelayHelper;
 public final class PhotoContentAppCtrl {
     private static final Logger LOG = LoggerFactory.getLogger(PhotoContentAppCtrl.class);
     private static final long INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(5);
+    private static final long BIN_INTERVAL_NANOS = TimeUnit.HOURS.toNanos(1);
     private static final int PREVIEWS_PER_REQUEST = 50;
     /** Several changes often follow each other. */
     private static final long CHANGE_DELAY_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
@@ -51,6 +52,9 @@ public final class PhotoContentAppCtrl {
     private final PhotoTransferService transfers;
     private final Thread thread;
     private final Consumer<Device> changedListener = ignored -> deviceChanged();
+
+    /** Only used by the thread. */
+    private long nextBinMaintenanceAt = System.nanoTime();
 
     // guarded by this
     private boolean stopped;
@@ -165,6 +169,39 @@ public final class PhotoContentAppCtrl {
         return null;
     }
 
+    /**
+     * Retrieves the full file of a photo from any other device. Blocks until this has been
+     * completed.
+     *
+     * @param observer decides whether to continue
+     * @return {@code null} if no device can supply it, or if stopped
+     */
+    PhotoFullFile retrieveFullFile(PhotoSyncUnit unit, PhotoEntry photo, TransferObserver observer) {
+        for (var peer : network.peers()) {
+            if (observer.isStopped())
+                return null;
+            if (isSkipped(peer))
+                continue;
+            try {
+                var connection = network.connect(peer);
+                if (!hosts(connection, unit))
+                    continue;
+                var writer = transfers.retrieveForViewing(connection, protocol, unit, photo.fullHash(),
+                        photo.fullSize(), observer);
+                if (writer != null)
+                    return new PhotoFullFile(writer.data(),
+                            () -> device.photoContents.completeViewed(unit, photo.fullHash(), writer));
+            } catch (RuntimeException e) {
+                if (observer.isStopped())
+                    return null;
+                LOG.info("Retrieving a photo from peer {} failed: {}", peer, e.getMessage());
+                if (e instanceof InvalidContentException)
+                    skip(peer);
+            }
+        }
+        return null;
+    }
+
     private boolean hosts(Connection connection, PhotoSyncUnit unit) {
         return !profileProofs.hostedProfiles(connection, device.read(unit::accessProfiles)).isEmpty();
     }
@@ -176,6 +213,7 @@ public final class PhotoContentAppCtrl {
     private void run() {
         while (awaitRequest()) {
             try {
+                maintainBin();
                 boolean changed = compare();
                 if (changed || takeContentRequest())
                     retrieve();
@@ -185,6 +223,13 @@ public final class PhotoContentAppCtrl {
                 LOG.warn("Processing the photos failed", e);
             }
         }
+    }
+
+    private void maintainBin() {
+        if (nextBinMaintenanceAt - System.nanoTime() > 0)
+            return;
+        nextBinMaintenanceAt = System.nanoTime() + BIN_INTERVAL_NANOS;
+        device.photos.maintainBin();
     }
 
     private synchronized boolean awaitRequest() {

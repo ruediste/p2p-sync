@@ -18,8 +18,13 @@ public interface PhotoGallery {
      * @param generation   increases whenever the file changes
      * @param duplicateRaw whether it is a RAW file, and the gallery also contains the
      *                     same photo as JPEG
+     * @param album        the id of the album
+     * @param addedAt      when it was added to the gallery, in milliseconds since
+     *                     1970-01-01
+     * @param favorite     whether the user has marked it as favorite
      */
-    record GalleryFile(long id, long generation, PhotoFile file, boolean duplicateRaw) {
+    record GalleryFile(long id, long generation, PhotoFile file, boolean duplicateRaw, String album, long addedAt,
+            boolean favorite) {
     }
 
     /** Whether the files can be read, including the location. */

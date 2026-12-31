@@ -1739,6 +1739,18 @@ public class DataStorage implements Closeable {
         rootBlock.refCountTree.blockOffset = refCountTree.rootOffset;
     }
 
+    /**
+     * Waits until the operating system has written all committed data to the device, so it
+     * survives a power failure.
+     */
+    public void force() {
+        try {
+            file.getFD().sync();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     public void commit() {
         beforeCommit.trigger(null);
         flushRootBlockHandles();

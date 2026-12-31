@@ -30,6 +30,7 @@ import com.github.ruediste.p2psync.message.MessageService;
 import com.github.ruediste.p2psync.message.PartialMessageService;
 import com.github.ruediste.p2psync.photo.PhotoContentService;
 import com.github.ruediste.p2psync.photo.PhotoContentStore;
+import com.github.ruediste.p2psync.photo.PhotoOriginalsService;
 import com.github.ruediste.p2psync.photo.PhotoOverviewService;
 import com.github.ruediste.p2psync.photo.PhotoService;
 import com.github.ruediste.p2psync.photo.PhotoSourceStore;
@@ -96,6 +97,7 @@ public class Device implements AutoCloseable {
     public final PhotoService photos = new PhotoService(this, photoContents);
     /** Which photos are backed up. */
     public final PhotoOverviewService photoOverview = new PhotoOverviewService(this);
+    public final PhotoOriginalsService photoOriginals = new PhotoOriginalsService(this);
 
     /** Managing the shared folders of the profiles. */
     public final SharedFolderService folders = new SharedFolderService(this);
@@ -148,6 +150,12 @@ public class Device implements AutoCloseable {
             deviceState.photoContents.removeUnfinishedImports();
             return null;
         });
+    }
+
+    /** See {@link DataStorage#force()}. */
+    public synchronized void force() {
+        checkOpen();
+        storage.force();
     }
 
     /** Saves the device, without modifying it before. */

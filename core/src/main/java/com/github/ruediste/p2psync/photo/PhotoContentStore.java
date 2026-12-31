@@ -396,6 +396,14 @@ public final class PhotoContentStore {
         return result;
     }
 
+    /** The contents without holdings, the longest unused first. */
+    List<Key> cached() {
+        var result = new ArrayList<Key>();
+        for (var key = cache.higherKey(null); key != null; key = cache.higherKey(key))
+            result.add(key.content);
+        return result;
+    }
+
     /**
      * The next contents held by a unit.
      *

@@ -379,6 +379,106 @@
         <item quantity="other">%1$d have to be converted, and can be added while charging.</item>
     </plurals>
 
+    <string name="free_up_space">Free up space</string>
+    <string name="free_up_space_help">Removes the originals from the gallery of this phone. The photos remain in this app.</string>
+    <string name="keep_recent">Keep the photos of the last</string>
+    <string name="keep_no_recent">None</string>
+    <string name="keep_30_days">30 days</string>
+    <string name="keep_6_months">6 months</string>
+    <string name="keep_a_year">1 year</string>
+    <string name="keep_albums">Keep these albums</string>
+    <string name="favorites">Favorites</string>
+    <string name="gallery_not_readable">The gallery could not be read.</string>
+    <string name="no_originals">There is nothing to remove.</string>
+    <plurals name="originals_backed_up">
+        <item quantity="one">%1$d photo is backed up.</item>
+        <item quantity="other">%1$d photos are backed up.</item>
+    </plurals>
+    <plurals name="originals_other_device">
+        <item quantity="one">%1$d photo is on your other devices.</item>
+        <item quantity="other">%1$d photos are on your other devices.</item>
+    </plurals>
+    <plurals name="originals_stored">
+        <item quantity="one">%1$d photo is stored in this app.</item>
+        <item quantity="other">%1$d photos are stored in this app.</item>
+    </plurals>
+    <string name="originals_bytes">Removing the originals frees %1$s.</string>
+    <plurals name="originals_converted">
+        <item quantity="one">%1$d of them only remains as converted or smaller file. The original is lost.</item>
+        <item quantity="other">%1$d of them only remain as converted or smaller files. The originals are lost.</item>
+    </plurals>
+    <plurals name="originals_single_other">
+        <item quantity="one">%1$d of them is only on “%2$s”. After removing the original, this is the only copy.</item>
+        <item quantity="other">%1$d of them are only on “%2$s”. After removing the originals, this is the only copy.</item>
+    </plurals>
+    <plurals name="originals_single_here">
+        <item quantity="one">%1$d of them is only on this phone. If you lose it or uninstall the app, it is gone.</item>
+        <item quantity="other">%1$d of them are only on this phone. If you lose it or uninstall the app, they are gone.</item>
+    </plurals>
+    <plurals name="originals_not_stored">
+        <item quantity="one">%1$d photo is not backed up and stays in the gallery.</item>
+        <item quantity="other">%1$d photos are not backed up and stay in the gallery.</item>
+    </plurals>
+    <plurals name="remove_originals">
+        <item quantity="one">Remove %1$d original</item>
+        <item quantity="other">Remove %1$d originals</item>
+    </plurals>
+    <plurals name="originals_removed">
+        <item quantity="one">%1$d file removed from the gallery.</item>
+        <item quantity="other">%1$d files removed from the gallery.</item>
+    </plurals>
+    <plurals name="originals_changed">
+        <item quantity="one">%1$d file was kept, as it has changed or could not be compared.</item>
+        <item quantity="other">%1$d files were kept, as they have changed or could not be compared.</item>
+    </plurals>
+    <string name="comparing_originals">Comparing the files with the stored photos…</string>
+    <plurals name="deleted_in_gallery">
+        <item quantity="one">%1$d deleted photo is still in the gallery of this phone.</item>
+        <item quantity="other">%1$d deleted photos are still in the gallery of this phone.</item>
+    </plurals>
+    <string name="remove_from_gallery">Remove from the gallery</string>
+    <string name="remove_originals_option">Remove originals from the gallery afterwards</string>
+    <string name="remove_originals_help">The page “Photos” offers this as soon as enough devices have the photos. Those of the last 30 days remain in the gallery, which you can change in “Free up space”.</string>
+    <string name="remove_originals_help_kept">The page “Photos” offers this as soon as the photos are stored in this app, also if no other device has them yet. If you lose this phone or uninstall the app before, they are gone.</string>
+    <string name="only_one_copy_originals">The originals are removed from the gallery too.</string>
+    <plurals name="photos_selected">
+        <item quantity="one">%1$d photo selected</item>
+        <item quantity="other">%1$d photos selected</item>
+    </plurals>
+    <string name="select">Select</string>
+    <string name="save_to_gallery">Save to gallery</string>
+    <string name="saving_photos">Saving to the gallery…</string>
+    <string name="saving_failed">Could not save the photos</string>
+    <plurals name="photos_saved">
+        <item quantity="one">%1$d photo saved.</item>
+        <item quantity="other">%1$d photos saved.</item>
+    </plurals>
+    <plurals name="photos_not_saved">
+        <item quantity="one">%1$d photo could not be saved. Connect to another device with it.</item>
+        <item quantity="other">%1$d photos could not be saved. Connect to another device with them.</item>
+    </plurals>
+    <string name="delete_photos_everywhere">Delete everywhere</string>
+    <plurals name="delete_everywhere_title">
+        <item quantity="one">Delete %1$d photo everywhere?</item>
+        <item quantity="other">Delete %1$d photos everywhere?</item>
+    </plurals>
+    <string name="delete_everywhere_text">This deletes the photos on all your devices, and in the gallery of this phone. You can restore them from the recycle bin for 30 days.</string>
+    <string name="recycle_bin">Recycle bin</string>
+    <string name="recycle_bin_empty">There are no deleted photos.</string>
+    <string name="recycle_bin_help">Deleted photos are removed for good after 30 days.</string>
+    <string name="restore">Restore</string>
+    <string name="delete_now">Delete now</string>
+    <plurals name="purge_title">
+        <item quantity="one">Delete %1$d photo for good?</item>
+        <item quantity="other">Delete %1$d photos for good?</item>
+    </plurals>
+    <string name="purge_text">This cannot be undone.</string>
+    <plurals name="days_left">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="deleted_photo">Photo deleted on %1$s, removed after %2$s</string>
+
     <!-- folders -->
     <string name="folders">Folders</string>
     <string name="folders_help">The files are the same on all devices with the folder. Other apps can open them using the file picker of Android.</string>

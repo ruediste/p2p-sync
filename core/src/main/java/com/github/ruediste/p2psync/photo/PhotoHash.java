@@ -1,10 +1,14 @@
 package com.github.ruediste.p2psync.photo;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.function.BooleanSupplier;
 
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
+import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
 
 /**
@@ -46,7 +50,6 @@ public final class PhotoHash implements Comparable<PhotoHash> {
         return new PhotoHash(bytes.clone());
     }
 
-    /** @throws IllegalArgumentException if the length is wrong */
     /** The reverse of {@link #toString()}. */
     public static PhotoHash fromHex(String hex) {
         return fromBytes(java.util.HexFormat.of().parseHex(hex));
@@ -60,6 +63,23 @@ public final class PhotoHash implements Comparable<PhotoHash> {
         var bytes = new byte[LENGTH];
         buffer.get(bytes);
         return new PhotoHash(bytes);
+    }
+
+    /**
+     * The hash of a file.
+     *
+     * @param cancelled checked regularly
+     * @return {@code null} if cancelled
+     */
+    static PhotoHash of(InputStream in, BooleanSupplier cancelled) throws IOException {
+        var digest = DataPart.newDigest();
+        byte[] buffer = new byte[256 * 1024];
+        for (int length = in.read(buffer); length >= 0; length = in.read(buffer)) {
+            digest.update(buffer, 0, length);
+            if (cancelled.getAsBoolean())
+                return null;
+        }
+        return fromBytes(digest.digest());
     }
 
     void writeTo(ByteBuffer buffer) {

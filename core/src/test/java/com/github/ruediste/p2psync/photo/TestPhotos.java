@@ -162,6 +162,9 @@ public final class TestPhotos {
         boolean permitted = true;
         String version = "1";
         String platform = "1";
+        /** When all files have been added. */
+        long addedAt;
+        final Set<Long> favorites = new java.util.HashSet<>();
 
         synchronized long add(String album, byte[] data) {
             put(++lastId, album, data, false);
@@ -214,7 +217,7 @@ public final class TestPhotos {
             var result = entries.entrySet().stream().filter(entry -> albums.contains(entry.getValue().album)
                     && entry.getValue().generation > afterGeneration).map(entry -> new GalleryFile(entry.getKey(),
                             entry.getValue().generation, file(entry.getKey(), entry.getValue()),
-                            entry.getValue().duplicateRaw))
+                            entry.getValue().duplicateRaw, entry.getValue().album, addedAt, favorites.contains(entry.getKey())))
                     .toList();
             listed = result.size();
             return result;

@@ -18,6 +18,16 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoEntryProto;
 public record PhotoEntry(PhotoHash id, String name, long takenAt, Integer utcOffsetMinutes, int width, int height,
         long duration, PhotoFormat format, PhotoHash fullHash, long fullSize, ProfileId addedBy, Long deletedAt) {
 
+    /** The name for a copy of the full file. If it was converted, the extension is another one. */
+    public String fileName() {
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        boolean unchanged = id.equals(fullHash) && !extension.isEmpty() || extension.equals(format.extension);
+        String result = unchanged ? name : (dot > 0 ? name.substring(0, dot) : name) + "." + format.extension;
+        // names come from other devices
+        return result.replaceAll("[/\\\\:*?\"<>|\\p{Cntrl}]", "_");
+    }
+
     static PhotoEntry of(PhotoEntryProto entry) {
         var photo = entry.getPhoto();
         return new PhotoEntry(PhotoHash.fromProto(photo.getOriginalHash()), photo.getName(), photo.getTakenAt(),

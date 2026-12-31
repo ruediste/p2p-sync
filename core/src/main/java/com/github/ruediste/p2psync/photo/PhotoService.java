@@ -2,19 +2,26 @@ package com.github.ruediste.p2psync.photo;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.security.DigestOutputStream;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
-
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState.LocalProfile;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.photo.PhotoTransferService.TransferObserver;
+import com.github.ruediste.p2psync.proto.Photo.PhotoBinEntryProto;
+import com.github.ruediste.p2psync.sync.DataPart;
 
 /** The photo libraries of the profiles of this device, see {@code doc/photos.md}. */
 public final class PhotoService {
     private static final long WAIT_MILLIS = 500;
+    private static final long RETENTION_MILLIS = Duration.ofDays(30).toMillis();
 
     /** The state of a library on this device. */
     public enum State {
@@ -241,6 +248,55 @@ public final class PhotoService {
                 : network.photos.displayPreview(profile, photo);
     }
 
+    /**
+     * The full file of a photo. Requests it from another device if necessary, so this can
+     * take long. {@code null} if no reachable device can supply it, or if stopped.
+     *
+     * @throws IOException if there is not enough space for it
+     */
+    public PhotoFullFile fullFile(ProfileId profile, PhotoEntry photo, TransferObserver observer)
+            throws IOException {
+        var local = contents.fullFile(photo.fullHash());
+        if (local != null)
+            return new PhotoFullFile(local, () -> {
+            });
+        var unit = device.read(() -> device.findLibrary(profile));
+        var network = device.network();
+        if (unit == null || network == null || network.photos == null)
+            return null;
+        if (!contents.hasSpaceFor(photo.fullSize()))
+            throw new IOException("There is not enough space on this device");
+        return network.photos.retrieveFullFile(unit, photo, observer);
+    }
+
+    /**
+     * Copies the full file of a photo. See {@link #fullFile}.
+     *
+     * @return whether it was available and not damaged. Otherwise, what has been written has
+     *         to be discarded
+     */
+    public boolean export(ProfileId profile, PhotoEntry photo, OutputStream target, TransferObserver observer)
+            throws IOException {
+        try (var file = fullFile(profile, photo, observer)) {
+            if (file == null)
+                return false;
+            // the content could be damaged, or removed from the cache meanwhile
+            var out = new DigestOutputStream(target, DataPart.newDigest());
+            try (var in = file.data.open()) {
+                in.transferTo(out);
+            }
+            boolean intact = PhotoHash.fromBytes(out.getMessageDigest().digest()).equals(photo.fullHash());
+            if (!intact)
+                contents.removeDamaged(photo.fullHash());
+            return intact;
+        }
+    }
+
+    /** The photos of {@link LibraryInfo#onlyHere}. */
+    public List<PhotoHash> onlyHere(ProfileId profile) {
+        return read(profile, List.of(), PhotoSyncUnit::onlyCopies);
+    }
+
     /** Whether two devices store the photo. */
     public boolean isBackedUp(ProfileId profile, PhotoEntry photo) {
         return read(profile, false, unit -> unit.isBackedUp(photo));
@@ -363,6 +419,72 @@ public final class PhotoService {
         var unit = device.read(() -> device.findLibrary(profile));
         if (unit != null)
             contents.compare(unit);
+    }
+
+    /**
+     * A photo in the recycle bin.
+     *
+     * @param purgeAt when it is removed for good, in milliseconds since 1970-01-01
+     */
+    public record DeletedPhoto(PhotoHash original, long deletedAt, long purgeAt) {
+    }
+
+    /** The recycle bin, the last ones deleted first. */
+    public List<DeletedPhoto> bin(ProfileId profile) {
+        long now = contents.now();
+        return read(profile, List.of(), unit -> unit.photos.bin(null, Integer.MAX_VALUE).stream().map(position -> {
+            Long seenAt = seenAt(unit, position.original());
+            return new DeletedPhoto(position.original(), position.time(),
+                    (seenAt == null ? now : seenAt) + RETENTION_MILLIS);
+        }).toList());
+    }
+
+    /** {@code null} if this device has not noticed it before. */
+    private Long seenAt(PhotoSyncUnit unit, PhotoHash original) {
+        var known = device.photoSources().binEntry(unit.id, original);
+        return known == null || !known.getDeletedBy().equals(unit.photos.entry(original).getDeletion().getOperation())
+                || known.getSeenAt() > contents.now() ? null : known.getSeenAt();
+    }
+
+    /**
+     * Removes the photos which have been in the recycle bins for 30 days. The time is
+     * measured by this device and starts when it has received the operation, so another
+     * device with a wrong clock cannot cause photos to be removed too early.
+     */
+    void maintainBin() {
+        for (var profile : device.read(() -> device.localProfiles().stream().map(LocalProfile::id).toList())) {
+            var unit = device.read(() -> {
+                var library = device.findLibrary(profile);
+                return library != null && library.canRecord() ? library : null;
+            });
+            if (unit == null)
+                continue;
+            var originals = device.read(() -> unit.photos.bin(null, Integer.MAX_VALUE).stream()
+                    .map(PhotoStore.Position::original).toList());
+            var present = Set.copyOf(originals);
+            var unseen = device.read(() -> originals.stream().filter(photo -> seenAt(unit, photo) == null).toList());
+            if (!unseen.isEmpty() || device.read(() -> device.photoSources().hasOtherBinEntries(unit.id,
+                    present::contains)))
+                device.modifySilently(() -> {
+                    device.photoSources().retainBin(unit.id, present::contains);
+                    for (var original : unseen) {
+                        var entry = unit.photos.entry(original);
+                        if (entry != null && entry.hasDeletion())
+                            device.photoSources().setBinEntry(unit.id, original, PhotoBinEntryProto.newBuilder()
+                                    .setDeletedBy(entry.getDeletion().getOperation()).setSeenAt(contents.now())
+                                    .build());
+                    }
+                    return null;
+                });
+            long limit = contents.now() - RETENTION_MILLIS;
+            var expired = device.read(() -> originals.stream().filter(original -> {
+                var entry = unit.photos.entry(original);
+                Long seenAt = entry == null || !entry.hasDeletion() ? null : seenAt(unit, original);
+                return seenAt != null && seenAt <= limit;
+            }).toList());
+            if (!expired.isEmpty())
+                purge(profile, expired);
+        }
     }
 
     private void inParts(List<PhotoHash> originals, java.util.function.Consumer<List<PhotoHash>> action) {

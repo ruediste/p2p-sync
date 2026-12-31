@@ -185,4 +185,4 @@ Often, part 0 is a protobuf object describing the entry, and the following parts
 
 ### Transactions and Storage
 
-The system groups multiple writes into transactions. During a transaction, modifications of B-tree blocks are kept in-memory. Also, refcount updates are deferred until the transaction is committed. Once the transaction is committed, all changes are flushed to the storage, and the refcount updates are applied atomically.
+The system groups multiple writes into transactions. During a transaction, modifications of B-tree blocks are kept in-memory. Also, refcount updates are deferred until the transaction is committed. Once the transaction is committed, all changes are flushed to the storage, and the refcount updates are applied atomically. The operating system can still delay writing to the device. Where data must survive a power failure, for example before the original of a photo is removed, `DataStorage.force()` waits for it.
