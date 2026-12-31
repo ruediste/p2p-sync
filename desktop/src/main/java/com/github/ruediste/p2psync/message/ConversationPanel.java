@@ -49,6 +49,7 @@ import com.github.ruediste.p2psync.profile.PersonNames.Kind;
 import com.github.ruediste.p2psync.profile.PersonNames.PersonName;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.ui.Background;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**

@@ -55,6 +55,7 @@ import com.github.ruediste.p2psync.folder.SharedFoldersPage;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.MessagesPage;
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
+import com.github.ruediste.p2psync.photo.PhotosPage;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfilesPage;
 import com.github.ruediste.p2psync.status.DevicesPage;
@@ -70,7 +71,7 @@ import com.github.ruediste.p2psync.status.StatusLine;
 public final class DesktopApp implements AutoCloseable {
     /** The pages everybody uses, with the status line. */
     private static final Set<String> MAIN_PAGES = Set.of(MessagesPage.NAME, ContactsPage.NAME,
-            SharedFoldersPage.NAME);
+            SharedFoldersPage.NAME, PhotosPage.NAME);
 
     private final Runnable shutdown;
     private final Device device;
@@ -166,6 +167,8 @@ public final class DesktopApp implements AutoCloseable {
         addPage(messages);
         var folders = new SharedFoldersPage(actions, folderMount);
         addPage(folders);
+        var photos = new PhotosPage(actions);
+        addPage(photos);
         var devices = new DevicesPage(actions, () -> showPage(AddDevicePage.NAME),
                 () -> showPage(ProfilesPage.NAME));
         device.changed.addListener(ignored -> {
@@ -182,6 +185,7 @@ public final class DesktopApp implements AutoCloseable {
                         messages.refresh();
                         contacts.refresh();
                         folders.refresh();
+                        photos.refresh();
                         devices.refresh();
                         refreshStatusLine();
                     }
@@ -347,6 +351,8 @@ public final class DesktopApp implements AutoCloseable {
         nav.add(navButton(ContactsPage.NAME, "Contacts"));
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(SharedFoldersPage.NAME, "Folders"));
+        nav.add(Box.createVerticalStrut(2));
+        nav.add(navButton(PhotosPage.NAME, "Photos"));
         nav.add(Box.createVerticalStrut(2));
         nav.add(navButton(DevicesPage.NAME, "My devices"));
         return nav;

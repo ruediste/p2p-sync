@@ -47,6 +47,11 @@ public final class PhotoHash implements Comparable<PhotoHash> {
     }
 
     /** @throws IllegalArgumentException if the length is wrong */
+    /** The reverse of {@link #toString()}. */
+    public static PhotoHash fromHex(String hex) {
+        return fromBytes(java.util.HexFormat.of().parseHex(hex));
+    }
+
     public static PhotoHash fromProto(ByteString bytes) {
         return new PhotoHash(bytes.toByteArray());
     }

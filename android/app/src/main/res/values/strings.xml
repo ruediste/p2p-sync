@@ -237,6 +237,52 @@
     </plurals>
     <string name="new_messages_from">From %1$s</string>
 
+    <!-- photos -->
+    <string name="photos">Photos</string>
+    <string name="photos_help">The photos are the same on all your devices. Those you add are copied, and remain in the gallery of this phone.</string>
+    <string name="photos_joining">The photos are being downloaded from another device.</string>
+    <string name="photos_leaving">The photos are being removed from this phone.</string>
+    <string name="photos_excluded">This phone was removed from the photo library, and joins it again when it is connected to another device.</string>
+    <string name="photos_replaceable">This phone was removed from the photo library. %1$s</string>
+    <plurals name="photos_only_here">
+        <item quantity="one">%1$d photo is only on this phone.</item>
+        <item quantity="other">%1$d photos are only on this phone.</item>
+    </plurals>
+    <string name="replace_photos">Replace photos</string>
+    <string name="replace_photos_title">Replace the photos on this phone?</string>
+    <string name="replace_photos_text">%1$s They are lost when the current photos are downloaded.</string>
+    <string name="photo_of">Photo of %1$s</string>
+    <string name="video_of">Video of %1$s</string>
+    <string name="photo_not_available">Connect to another device with this photo to see it in full quality.</string>
+    <string name="add_photos">Add photos</string>
+    <string name="add_count">Add (%1$d)</string>
+    <string name="adding_photos">Adding the photos…</string>
+    <string name="add_photos_failed">Could not add the photos</string>
+    <string name="gallery_empty">There are no photos or videos on this phone.</string>
+    <string name="photo_permission">Access to your photos</string>
+    <string name="open_app_settings">Open the settings of the app</string>
+    <string name="photo_permission_text">To add photos and videos, the app needs access to all of them, and to the location where they were taken. They are only copied to your own devices.</string>
+    <plurals name="photos_added">
+        <item quantity="one">%1$d photo added.</item>
+        <item quantity="other">%1$d photos added.</item>
+    </plurals>
+    <plurals name="photos_present">
+        <item quantity="one">%1$d was already there.</item>
+        <item quantity="other">%1$d were already there.</item>
+    </plurals>
+    <plurals name="photos_unsupported">
+        <item quantity="one">%1$d has a format which is not supported.</item>
+        <item quantity="other">%1$d have a format which is not supported.</item>
+    </plurals>
+    <plurals name="photos_unreadable">
+        <item quantity="one">%1$d could not be read.</item>
+        <item quantity="other">%1$d could not be read.</item>
+    </plurals>
+    <plurals name="photos_no_space">
+        <item quantity="one">There is not enough space for %1$d photo.</item>
+        <item quantity="other">There is not enough space for %1$d photos.</item>
+    </plurals>
+
     <!-- folders -->
     <string name="folders">Folders</string>
     <string name="folders_help">The files are the same on all devices with the folder. Other apps can open them using the file picker of Android.</string>

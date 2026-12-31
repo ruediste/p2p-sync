@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.photo.ImageIoPhotoSource;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
@@ -32,6 +33,7 @@ public final class DesktopMain {
             return;
 
         Device device = new Device();
+        device.photoContents.setSource(new ImageIoPhotoSource());
         try {
             device.start(options.deviceDb());
         } catch (RuntimeException error) {

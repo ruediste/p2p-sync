@@ -45,6 +45,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.photo.PhotoHash
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.P2pSyncApp.DeviceState
 import io.github.ruediste.p2psync.PhoneDevice
@@ -144,6 +145,7 @@ private val TABS = listOf(
     Tab("messages", R.string.messages, R.drawable.ic_mail),
     Tab("contacts", R.string.contacts, R.drawable.ic_contacts),
     Tab("folders", R.string.folders, R.drawable.ic_folder),
+    Tab("photos", R.string.photos, R.drawable.ic_photo),
     Tab("devices", R.string.my_devices, R.drawable.ic_devices),
 )
 
@@ -185,6 +187,7 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         composable("messages") { TabScreen(navigation) { MessagesScreen(it, navigation) } }
         composable("contacts") { TabScreen(navigation) { ContactsScreen(it, navigation) } }
         composable("folders") { TabScreen(navigation) { SharedFoldersScreen(it, navigation) } }
+        composable("photos") { TabScreen(navigation) { PhotosScreen(it, navigation) } }
         composable("devices") { TabScreen(navigation) { DevicesScreen(it, navigation) } }
         composable("addDevice") { AddDeviceScreen(back) }
         composable("useExisting") {
@@ -213,6 +216,8 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         }
         composable("addContact") { AddContactScreen(navigation) }
         composable("files/{folder}") { FilesScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), back) }
+        composable("photo/{photo}") { PhotoScreen(PhotoHash.fromHex(it.arguments!!.getString("photo")), back) }
+        composable("addPhotos") { AddPhotosScreen(back) }
         composable("members/{folder}") { MembersScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), back) }
     }
 }

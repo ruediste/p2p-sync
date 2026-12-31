@@ -1,0 +1,278 @@
+package io.github.ruediste.p2psync.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import android.util.Size
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.navigation.NavController
+import com.github.ruediste.p2psync.device.DeviceBlockedException
+import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.photo.PhotoEntry
+import com.github.ruediste.p2psync.photo.PhotoHash
+import com.github.ruediste.p2psync.photo.PhotoService.AddResult
+import com.github.ruediste.p2psync.photo.PhotoService.LibraryInfo
+import com.github.ruediste.p2psync.photo.PhotoService.State
+import com.github.ruediste.p2psync.photo.PhotoStore
+import io.github.ruediste.p2psync.R
+import io.github.ruediste.p2psync.platform.Gallery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+private val CELL_SIZE = 110.dp
+private const val THUMBNAIL_CACHE_BYTES = 32 * 1024 * 1024
+
+private class PhotoList(val profile: ProfileId, val info: LibraryInfo, val photos: List<PhotoStore.Position>)
+
+/** `null` while loading, and if there is no image. */
+@Composable
+private fun loadedImage(vararg keys: Any?, load: () -> Bitmap?): Bitmap? {
+    val image by produceState<Bitmap?>(null, *keys) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                load()
+            } catch (e: DeviceBlockedException) {
+                null
+            } catch (e: IOException) {
+                null // deleted in the meantime
+            }
+        }
+    }
+    return image
+}
+
+@Composable
+private fun rememberCache() = remember {
+    object : LruCache<Any, Bitmap>(THUMBNAIL_CACHE_BYTES) {
+        override fun sizeOf(key: Any, value: Bitmap) = value.allocationByteCount
+    }
+}
+
+@Composable
+private fun Thumbnail(image: Bitmap?, description: String, modifier: Modifier) =
+    Box(modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainer)
+        .semantics { contentDescription = description }) {
+        if (image != null)
+            Image(image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    }
+
+/** The library of the current profile. */
+@Composable
+fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
+    val ui = LocalUi.current
+    val context = LocalContext.current
+    val cache = rememberCache()
+    var replacing by rememberSaveable { mutableStateOf(false) }
+    val state by deviceValue<PhotoList?>(initial = null) {
+        currentProfile()?.let { PhotoList(it, device.photos.info(it), device.photos.timeline(it)) }
+    }
+    val current = state ?: return
+    LazyVerticalGrid(GridCells.Adaptive(CELL_SIZE), Modifier.padding(padding).fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (current.info.state()!!) {
+                    State.AVAILABLE -> {
+                        Muted(stringResource(R.string.photos_help))
+                        Button(onClick = { navigation.navigate("addPhotos") }) { Text(stringResource(R.string.add_photos)) }
+                    }
+                    State.JOINING -> Muted(stringResource(R.string.photos_joining))
+                    State.LEAVING -> Muted(stringResource(R.string.photos_leaving))
+                    State.EXCLUDED -> Text(stringResource(R.string.photos_excluded))
+                    State.REPLACEABLE -> {
+                        Text(stringResource(R.string.photos_replaceable, onlyHere(ui, current)))
+                        OutlinedButton(onClick = { replacing = true }) { Text(stringResource(R.string.replace_photos)) }
+                    }
+                }
+            }
+        }
+        items(current.photos, key = { it.original().toString() }) { photo ->
+            val image = cache[photo.original()] ?: loadedImage(photo.original()) {
+                ui.device.photos.thumbnail(current.profile, photo.original())
+                    ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.also { cache.put(photo.original(), it) }
+            }
+            Thumbnail(image, stringResource(R.string.photo_of, dateTime(context, photo.time())), Modifier.testTag("photo")
+                .clickable { navigation.navigate("photo/${photo.original()}") })
+        }
+    }
+    if (replacing)
+        ConfirmDialog(stringResource(R.string.replace_photos_title),
+            stringResource(R.string.replace_photos_text, onlyHere(ui, current)),
+            stringResource(R.string.replace_photos), { replacing = false }) {
+            ui.run(R.string.action_failed) { ui.device.photos.replaceLibrary(current.profile) }
+        }
+}
+
+private fun onlyHere(ui: Ui, list: PhotoList) = list.info.onlyHere()
+    .let { ui.app.resources.getQuantityString(R.plurals.photos_only_here, it, it) }
+
+/** A single photo. The thumbnail is shown until the preview is available. */
+@Composable
+fun PhotoScreen(original: PhotoHash, onBack: () -> Unit) {
+    val ui = LocalUi.current
+    val context = LocalContext.current
+    val profile = remember { ui.currentProfile() } ?: return
+    var attempt by rememberSaveable { mutableIntStateOf(0) }
+    val photo by produceState<PhotoEntry?>(null) {
+        value = withContext(Dispatchers.IO) { ui.device.photos.get(profile, original) }
+    }
+    val thumbnail = loadedImage(original) {
+        ui.device.photos.thumbnail(profile, original)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+    }
+    // false while loading
+    val preview by produceState<Pair<Boolean, Bitmap?>>(false to null, photo, attempt) {
+        val entry = photo ?: return@produceState
+        value = false to null
+        value = true to withContext(Dispatchers.IO) {
+            try {
+                ui.device.photos.displayPreview(profile, entry)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            } catch (e: DeviceBlockedException) {
+                null
+            }
+        }
+    }
+    DetailScreen(photo?.let { dateTime(context, it.takenAt()) }.orEmpty(), onBack) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), Alignment.Center) {
+                (preview.second ?: thumbnail)?.let {
+                    Image(it.asImageBitmap(), photo?.name(), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                }
+                if (!preview.first)
+                    CircularProgressIndicator()
+            }
+            if (preview.first && preview.second == null)
+                Column(Modifier.padding(16.dp)) {
+                    Muted(stringResource(R.string.photo_not_available))
+                    TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.try_again)) }
+                }
+        }
+    }
+}
+
+private const val MAX_GALLERY_ITEMS = 2000
+
+/** Selects photos of the gallery, and copies them to the library. */
+@Composable
+fun AddPhotosScreen(onBack: () -> Unit) {
+    val ui = LocalUi.current
+    val context = LocalContext.current
+    val cache = rememberCache()
+    val profile = remember { ui.currentProfile() } ?: return
+    var permitted by remember { mutableStateOf(Gallery.isPermitted(context)) }
+    // could have been changed in the settings
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { permitted = Gallery.isPermitted(context) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        permitted = Gallery.isPermitted(context)
+    }
+    val photos by produceState<List<Gallery.Item>?>(null, permitted) {
+        value = if (permitted) withContext(Dispatchers.IO) { Gallery.list(context, MAX_GALLERY_ITEMS) } else null
+    }
+    var selected by remember { mutableStateOf(setOf<Gallery.Item>()) }
+    DetailScreen(stringResource(R.string.add_photos), onBack, actions = {
+        if (permitted)
+            TextButton(enabled = selected.isNotEmpty(), onClick = {
+                addPhotos(ui, profile, photos.orEmpty().filter { it in selected })
+                onBack()
+            }) { Text(stringResource(R.string.add_count, selected.size)) }
+    }) { padding ->
+        val items = photos
+        if (!permitted)
+            ScrollColumn(padding) {
+                Section(stringResource(R.string.photo_permission)) {
+                    Text(stringResource(R.string.photo_permission_text))
+                    Button(onClick = { launcher.launch(Gallery.PERMISSIONS) }) { Text(stringResource(R.string.allow)) }
+                    TextButton(onClick = { openAppSettings(context) }) { Text(stringResource(R.string.open_app_settings)) }
+                }
+            }
+        else if (items == null)
+            Box(Modifier.padding(padding).fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        else if (items.isEmpty())
+            EmptyState(stringResource(R.string.gallery_empty), Modifier.padding(padding))
+        else
+            LazyVerticalGrid(GridCells.Adaptive(CELL_SIZE), Modifier.padding(padding).fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                items(items, key = { it.uri.toString() }) { item ->
+                    val image = cache[item.uri] ?: loadedImage(item.uri) {
+                        context.contentResolver.loadThumbnail(item.uri, Size(320, 320), null).also { cache.put(item.uri, it) }
+                    }
+                    Box(Modifier.toggleable(item in selected, role = Role.Checkbox) {
+                        selected = if (it) selected + item else selected - item
+                    }) {
+                        Thumbnail(image, stringResource(if (item.video) R.string.video_of else R.string.photo_of,
+                            dateTime(context, item.time)), Modifier.testTag("galleryItem"))
+                        Checkbox(item in selected, null, Modifier.align(Alignment.TopEnd).padding(4.dp))
+                    }
+                }
+            }
+    }
+}
+
+private fun openAppSettings(context: android.content.Context) = context.startActivity(
+    android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        android.net.Uri.fromParts("package", context.packageName, null)))
+
+private fun addPhotos(ui: Ui, profile: ProfileId, items: List<Gallery.Item>) {
+    ui.message(ui.text(R.string.adding_photos))
+    ui.run(R.string.add_photos_failed) {
+        val results = ui.device.photos.add(profile, items.map { Gallery.file(ui.app, it) })
+        val lines = AddResult.entries.mapNotNull { result ->
+            val count = results.count { it == result }
+            val text = when (result) {
+                AddResult.ADDED -> R.plurals.photos_added
+                AddResult.PRESENT -> R.plurals.photos_present
+                AddResult.UNSUPPORTED -> R.plurals.photos_unsupported
+                AddResult.UNREADABLE, AddResult.FAILED -> R.plurals.photos_unreadable
+                AddResult.NO_SPACE -> R.plurals.photos_no_space
+            }
+            if (count == 0) null else ui.app.resources.getQuantityString(text, count, count)
+        }
+        ui.message(lines.joinToString(" "))
+    }
+}

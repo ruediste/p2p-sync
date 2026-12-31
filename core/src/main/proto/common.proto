@@ -16,6 +16,7 @@ message GuidProto {
   // 40 bytes: the ParticipantId (32 bytes), followed by a counter (8 bytes, big endian).
   // The order is the opposite of P2PTimestampProto. The id of a PROFILE sync unit contains
   // the ProfileId of the owner instead of the ParticipantId, and the counter is 0.
+  // It is 1 for the PHOTO_LIBRARY.
   bytes data = 1;
 }
 

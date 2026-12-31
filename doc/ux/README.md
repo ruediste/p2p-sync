@@ -22,7 +22,7 @@ The steps are repeated until the key tasks can be completed without help.
 | 6. Fix and test again     | the severe problems are fixed, and tested with other people          | open               |
 | 7. Small beta             | feedback from everyday use, on real phones                           | open               |
 
-The photo features do not exist yet. They are designed in step 3, but not part of the review.
+Of the photo features, only adding and viewing photos exists. They are designed in step 3, but not part of the review.
 
 ### Expert Review
 

@@ -7,7 +7,9 @@ import com.github.ruediste.p2psync.folder.SharedFolderAccessAppCtrl
 import com.github.ruediste.p2psync.device.NetworkAppCtrl
 import com.github.ruediste.p2psync.device.NetworkConfig
 import com.github.ruediste.p2psync.device.Device
+import com.github.ruediste.p2psync.photo.PhotoKeep
 import com.github.ruediste.p2psync.sync.SyncWindowAppCtrl
+import io.github.ruediste.p2psync.platform.AndroidPhotoSource
 import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider
 import io.github.ruediste.p2psync.platform.MessageNotifier
 import io.github.ruediste.p2psync.platform.WifiMonitor
@@ -44,6 +46,9 @@ class PhoneDevice(app: P2pSyncApp) {
             ?: Build.MODEL
         if (!database.exists())
             create(database, name)
+        device.photoContents.setSource(AndroidPhotoSource(app))
+        // the storage of a phone is limited
+        device.photos.setDefaultKeep(PhotoKeep.IMPORTED)
         try {
             device.start(database.path, name)
         } catch (e: Exception) {

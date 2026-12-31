@@ -2,7 +2,7 @@
 
 The photos and videos of the phone are backed up on the devices of the user, and selected ones are shared in albums. The behavior and the sketches are part of the [UX concept](ux/concept.md#photos), the tasks to be supported are [6 to 8](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). This document describes how to implement them.
 
-**Status:** the main points are [decided](#decisions), nothing is implemented yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
+**Status:** the main points are [decided](#decisions). [Step 2](#steps) is implemented: the library, the transfer of the full files, and adding and viewing photos. There is no backup yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
 
 In this document, _photo_ also means video, unless stated otherwise.
 
@@ -99,7 +99,7 @@ Defined in a new `photo.proto`. As in the other units, they are signed with the 
 | `device`        | the author changes what it keeps, or has no space left                  |                           |
 | `memberSet`, `memberRemove` | as in shared folders, only for albums                     |                           |
 
-An `add` tells whether it was made by the backup or by the user. The one of the backup is ignored for photos which are in the recycle bin or have been purged. The one of the user restores the photo, or adds it again. In an album, only the user who added a photo can replace a lost full file, so nobody can replace the photos of others.
+An `add` tells whether it was made by the backup or by the user. The one of the backup is ignored for photos which are in the recycle bin or have been purged. The one of the user restores the photo, or adds it again. In an album, only the user who added a photo can replace a lost full file, so nobody can replace the photos of others. Like the operations for members, this is only implemented with the albums.
 
 If a purged photo is added again, there are no holdings at first. A device which still has the full file records a new `hold` after receiving the `add`. Thus nobody relies on files which are already being removed.
 
@@ -310,14 +310,14 @@ The new protocol `/p2p-sync/photo-content/1.0.0` retrieves content from another 
 1. **Request.** Contains the unit and a list of up to 500 items, each with the hash, the kind of content, and the offset to continue at after an interruption.
 2. **Check.** The responding device requires a [proof](core-concepts.md#profile-proofs) of a profile which may access the unit: the owner for the library, and a member with any [role](#albums) for an album. The content has to belong to an entry of this unit.
 3. **Response.** A single stream with the items in the order of the request. Each one starts with a status, followed by the content in chunks of up to 64 KiB:
-   - _content:_ with the size, and for a display preview the hash of the transferred data
+   - _content:_ with the size
    - _not available:_ the device does not have it, or cannot create the preview. The next device is asked.
-   - _not now:_ the device has it, but its [limit for this window](#large-backups-and-sync-windows) is reached. All remaining items are answered in this way.
+   - _not now:_ the device has it, but its [limit for this window](#large-backups-and-sync-windows) is reached. All remaining items are answered in this way. Added with these limits, in step 3.
 4. **Verification.** The receiving device compares the size and the hash of a full file. Only then it becomes available, see [Incoming content](#storing-full-files-and-display-previews).
 
 The receiving device can end the stream at any time, for example if the user looks at another photo. It asks again after new entries or holdings have been received, at the start of each window, and otherwise with the same increasing delays as the sync protocol after an error.
 
-The receiving device decides what it retrieves, in this order: what the user is looking at, then full files, and finally the display previews to be [downloaded in advance](#display-previews). The full files of devices which pass them on come first, as these wait for it, then the latest. A device keeping all photos retrieves everything it is missing, from any device which has it. The second computer can thus get the photos from the first one, and the phone only has to send them once. Operations have priority: transfers are interrupted for changes of a user, like those of [large units](core-concepts.md#scheduling).
+The receiving device decides what it retrieves, in this order: what the user is looking at, then full files, and finally the display previews to be [downloaded in advance](#display-previews). The full files of devices which pass them on come first, as these wait for it, then the latest. A device keeping all photos retrieves everything it is missing, from any device which has it. The second computer can thus get the photos from the first one, and the phone only has to send them once. Operations are not delayed by this, as they are transferred at the same time by another stream.
 
 These two conditions are sufficient. It does not matter for which unit the content was stored, or whether it is only in the cache. A member could add an entry with the hash of a photo which is only in the library of another member, and then retrieve it. But a hash cannot be guessed, and whoever knows it has had access to the photo or its entry before. What remains is that a member who has a file can find out in this way whether another member has it too. This is accepted.
 
@@ -540,12 +540,13 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoContentStore`      | domain model           | full files and display previews on this device, holding counters, and the cache. Not replicated |
 | `PhotoSourceStore`       | domain model           | files of the gallery with their hashes, not replicated. Only for importing and removing originals |
 | `PhotoService`           | service                | adding, deleting, creating albums                                               |
-| `PhotoContentService`    | service                | determines what to retrieve and what can be removed, and whether a request is answered |
+| `PhotoContentService`    | service                | compares the content with the state, determines what to retrieve and what can be removed, the reserve |
+| `PhotoTransferService`   | service                | retrieves content from another device, answers requests                    |
 | `PhotoBackupAppCtrl`     | application controller | when to scan and import, the limit when passing on, and the progress       |
 | `PhotoContentAppCtrl`    | application controller | when to retrieve content and from which device, limits of a window           |
 | `PhotoContentProtocol`   | network protocol       | transfer of content                                                        |
 
-`core` defines the interface `PhotoSource` for listing and reading the photos of the platform, converting and reducing them, and creating previews. Android implements it with `MediaStore`. The desktop implements everything but the gallery, using the [libraries](#libraries-on-the-computer), in the package `photo` of the module `desktop`. Recognizing the formats does not depend on the platform and is part of `core` (`PhotoFormats`, a helper class), as is the metric for reducing them (`PhotoQuality`).
+`core` defines the interface `PhotoSource` for reading the metadata of photos and creating previews, later also for converting and reducing them. Android implements it with its own decoders (`AndroidPhotoSource`), and lists the photos of the phone with `MediaStore` (`Gallery`). The desktop implements it in the package `photo` of the module `desktop`. At the moment, `ImageIoPhotoSource` only supports JPEG and PNG, the [libraries](#libraries-on-the-computer) for the others follow with step 5. Recognizing the formats does not depend on the platform and is part of `core` (`PhotoFormats`, a helper class), as is the metric for reducing them (`PhotoQuality`).
 
 `SharedFolderMemberStore` is used by both types of units, and therefore moves to a common place. As for the other units, new `StateCheck`s verify what a joining device receives: each entry has a supported format and a valid thumbnail part, and is contained in the contents, and in either the timeline or the bin.
 
@@ -561,7 +562,7 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 Each step can be used and tested on its own.
 
 1. **Check the permission:** clarify with Google Play whether the declaration is accepted.
-2. **Library:**
+2. **Library** (implemented):
    - the unit with all operations and the entire state, creating it with the profile, joining, being excluded, and removing the profile
    - the content store including incoming content, the cache and the reserve, and the protocol
    - the setting of what a device keeps, without a page: _all photos_ on computers, _those imported here_ on phones, so nothing is removed yet
@@ -676,7 +677,8 @@ Known gaps, to be closed before the step concerned:
 
 | Step | Gap |
 | --- | --- |
-| 2 | `SyncService`, `DeviceState`, `SharedFolderProfiles` and `SharedFolderService` only know profiles and folders. Leaving, exclusion and removing a profile have to work with photos too. `SyncService` only excludes `SHARED_FOLDER` before joining again, and `Device.removeProfileData` ignores all other units |
+| 2 | The functions of Android for reading photos, and the screens of the app, have only been compiled. `PhotoTest` has to be run on a phone |
+| 3 | The dialog for removing a profile does not mention photos yet, although they can be lost |
 | 3 | Windows of more than 10 minutes while charging are not possible with the current job. The mechanism of Android has to be chosen |
 | 3 | The `MediaMuxer` of Android cannot write VP9 and Opus to MP4. Another library is needed |
 | 3 | The `device.db` never gets smaller. Releasing unused space at its end, or compacting it, could be added later |

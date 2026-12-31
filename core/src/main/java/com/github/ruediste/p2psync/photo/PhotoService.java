@@ -201,6 +201,17 @@ public final class PhotoService {
         return read(profile, null, unit -> unit.photos.get(original) == null ? null : unit.photos.thumbnail(original));
     }
 
+    /**
+     * The display preview of a photo as JPEG file. Requests it from another device if
+     * necessary, so this can take long. {@code null} if no reachable device can supply it.
+     */
+    public byte[] displayPreview(ProfileId profile, PhotoEntry photo) {
+        var network = device.network();
+        return network == null || network.photos == null
+                ? contents.displayPreview(photo.format(), photo.fullHash(), null)
+                : network.photos.displayPreview(profile, photo);
+    }
+
     /** Whether two devices store the photo. */
     public boolean isBackedUp(ProfileId profile, PhotoEntry photo) {
         return read(profile, false, unit -> unit.isBackedUp(photo));
