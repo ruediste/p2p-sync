@@ -279,10 +279,14 @@ public final class SyncService {
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
     }
 
-    /** Joins a unit again using the device which knows that this one was removed. */
+    /**
+     * Joins a unit again, if possible using the device which knows that this one was
+     * removed, see {@link OperationBasedSyncUnit#rejoin}.
+     */
     private boolean rejoin(Connection connection, OperationBasedSyncUnit<?> unit, RetrievalObserver observer) {
         LOG.info("This device has been removed from the sync unit {} and joins again", unit.id);
-        device.rejoinUnit(unit, ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes()));
+        var hosted = profileProofs.hostedProfiles(connection, device.read(unit::supplyingProfiles));
+        device.rejoinUnit(unit, ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes()), hosted);
         return retrieveAndMerge(connection, unit.id, observer, false);
     }
 

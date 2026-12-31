@@ -214,6 +214,8 @@ Joining replaces the data of the device with the current state. The operations o
 
 A device only accepts a supplier hosting a profile which is known to have access. The new unit is still empty, so it does not know the members of a shared folder. It therefore remembers the profiles which had access before. Otherwise, it would not accept a supplier whose profile is not listed in the invitation, and joining would never complete.
 
+The device which has rejected the request can host only profiles which have been removed, as far as the returning device knows. This happens if a manager removes a device, while another one concurrently removes this manager from the folder. Such a device is not accepted as supplier, so the returning device joins using any other device hosting an accepted profile instead. If that one does not know about the removal yet, the returning device removes its [previous participant](#previous-participants) itself.
+
 Before a device joins a shared folder again, it is [excluded](#excluded-devices). If there are changes nobody has received, it remains so until the user agrees to lose them, and copies of the files can be saved before. Otherwise, it joins again at once. The data of a profile is replaced without asking.
 
 A device can also have been added by a removed one, without the others knowing about it. It is recognized because it has operations of the removed device which the others are missing, and has to join again as well.

@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.sync;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1186,9 +1187,12 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      *
      * @param previous the unit used so far
      * @param supplier the device which has reported the removal. Others might not
-     *                 know it yet.
+     *                 know it yet. Only required as supplier if it is accepted, see
+     *                 {@link #supplyingProfiles()}. Otherwise, joining would never
+     *                 complete, so any accepted device can be used.
+     * @param hosted   the profiles hosted by this device
      */
-    public final void rejoin(OperationBasedSyncUnit<?> previous, ByteString supplier) {
+    public final void rejoin(OperationBasedSyncUnit<?> previous, ByteString supplier, Set<ProfileId> hosted) {
         if (!joining)
             throw new IllegalStateException("The unit is not being joined");
         changed = true;
@@ -1196,8 +1200,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         previousIds.put(previous.participantId, 0L);
         // Removed profiles are not included, as they must not supply the new state
         var profiles = previous.isJoining() ? previous.supplyingProfiles() : previous.accessProfiles();
-        joinSupplier = JoinSupplierProto.newBuilder().setPeerId(supplier)
+        joinSupplier = JoinSupplierProto.newBuilder()
                 .addAllPreviousProfiles(profiles.stream().sorted().map(ProfileId::toProto).toList()).build();
+        // depends on the previous profiles
+        if (!Collections.disjoint(supplyingProfiles(), hosted))
+            joinSupplier = joinSupplier.toBuilder().setPeerId(supplier).build();
     }
 
     /**

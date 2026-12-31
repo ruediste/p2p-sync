@@ -337,13 +337,14 @@ public class Device implements AutoCloseable {
      *
      * @param unit     does nothing if this is not the current unit with its id
      * @param supplier the peer id of the device which knows about the removal
+     * @param hosted   the profiles this device hosts
      */
-    public void rejoinUnit(OperationBasedSyncUnit<?> unit, ByteString supplier) {
+    public void rejoinUnit(OperationBasedSyncUnit<?> unit, ByteString supplier, Set<ProfileId> hosted) {
         modify(() -> {
             if (findAnyUnit(unit.id) != unit)
                 return;
             var joining = unit.createSuccessor(name);
-            joining.rejoin(unit, supplier);
+            joining.rejoin(unit, supplier, hosted);
             deviceState.syncUnits.put(unit.id, joining);
         });
     }
