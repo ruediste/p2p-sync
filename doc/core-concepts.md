@@ -9,10 +9,12 @@ A **device** is one process with its own device key pair and one `device.db` fil
 A **sync unit** is an independently replicated, identified collection of data
 shared by a set of profiles. Data is typically synchronized between devices using an operation log, but other forms of data synchronization are possible as well. Each unit defines it's own content and authorization rules.
 
-A device has the `PROFILE` SyncUnit of each of its profiles, and the units these profiles take part in. There are two types:
+A device has the `PROFILE` SyncUnit of each of its profiles, and the units these profiles take part in. There are these types:
 
 - `PROFILE`: the data of a single profile, see below.
 - `SHARED_FOLDER`: files shared by several profiles with different roles, see [Shared Folders](shared-folder-storage.md).
+- `PHOTO_LIBRARY`: the photos of a profile, see [Photos](photos.md). The large files are stored outside of the unit. Every profile has exactly one. Its id is derived like the one of the `PROFILE` SyncUnit, but the counter is 1.
+- `PHOTO_ALBUM`: photos shared by several profiles with different roles, see [Albums](photos.md#albums).
 
 ### Profile SyncUnits
 
@@ -212,6 +214,8 @@ If a device returns after its participant has been removed, the others reject it
 Joining replaces the data of the device with the current state. The operations others have received before the removal are part of it. Changes no other device has received are lost. The dialog for removing a device warns about this. See `OperationBasedSyncUnit.rejoin`.
 
 A device only accepts a supplier hosting a profile which is known to have access. The new unit is still empty, so it does not know the members of a shared folder. It therefore remembers the profiles which had access before. Otherwise, it would not accept a supplier whose profile is not listed in the invitation, and joining would never complete.
+
+The device which has rejected the request can host only profiles which have been removed, as far as the returning device knows. This happens if a manager removes a device, while another one concurrently removes this manager from the folder. Such a device is not accepted as supplier, so the returning device joins using any other device hosting an accepted profile instead. If that one does not know about the removal yet, the returning device removes its [previous participant](#previous-participants) itself.
 
 Before a device joins a shared folder again, it is [excluded](#excluded-devices). If there are changes nobody has received, it remains so until the user agrees to lose them, and copies of the files can be saved before. Otherwise, it joins again at once. The data of a profile is replaced without asking.
 

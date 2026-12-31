@@ -29,6 +29,7 @@ import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.ui.Background;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**

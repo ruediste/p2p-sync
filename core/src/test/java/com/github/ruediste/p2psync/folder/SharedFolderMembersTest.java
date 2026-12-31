@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberSetOperationProto;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
@@ -187,8 +188,8 @@ class SharedFolderMembersTest {
         c.modify(() -> c.findFolder(folder)
                 .record(SharedFolderOperations.create(new FullGuid(c.findFolder(folder).participantId, 1),
                         SharedFolderStore.ROOT, "forged", true, false, 1, null, null), carol, null));
-        c.modify(() -> c.findFolder(folder).record(SharedFolderOperations.setMember(carol, SharedFolderRole.MANAGER),
-                carol, null));
+        c.modify(() -> c.findFolder(folder).recordSetMember(carol, SharedFolderMemberSetOperationProto
+                .newBuilder().setProfileId(carol.toProto()).setRole(SharedFolderRole.MANAGER.toProto()).build()));
         assertEquals(List.of("1", "2"), names(c));
         // otherwise, the changes above could get a later timestamp than the new role
         var clocks = c.read(() -> c.findFolder(folder).receivedClocks());
@@ -373,6 +374,55 @@ class SharedFolderMembersTest {
             return current != null && !current.equals(previous) && state(b, bob) == State.AVAILABLE;
         });
         assertEquals(List.of("1"), names(b));
+    }
+
+    /**
+     * A manager removes the device of a member, while another one removes this
+     * manager. The device of the member only learns about the latter, and is then
+     * rejected by the device of the removed manager, which it does not accept as
+     * supplier. Verifies that it does not wait for this device, but joins again using
+     * the one of the remaining manager.
+     */
+    @Test
+    void removedDeviceJoinsAgainAfterRejectionByRemovedMember() throws Exception {
+        // the invitation of Carol must not contain Bob, as he would be accepted then
+        join(c, carol, SharedFolderRole.EDITOR);
+        join(b, bob, SharedFolderRole.MANAGER);
+        // stays offline afterwards, so the removal of Bob is not completed and his
+        // device is still asked
+        Device d = start("d");
+        ProfileId dave = d.createProfile("Dave");
+        connect();
+        join(d, dave, SharedFolderRole.VIEWER);
+        waitUntilKnown();
+        var previous = participantId(c);
+        disconnect();
+        b.modify(() -> b.findFolder(folder).removeParticipant(previous, bob));
+        // the removal of Bob gets a later timestamp, so both are effective
+        for (int i = 0; i < 20; i++)
+            createDirectory(a, alice, "a" + i);
+        a.folders.removeMember(alice, folder, bob);
+        reconnect(a, c);
+        waitFor(() -> role(c, bob) == null);
+        a.stopNetwork();
+        assertEquals(previous, participantId(c));
+
+        // only answers requests, otherwise it could learn about the removal of Bob first
+        b.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        connect();
+        syncUntil(c, () -> state(c, carol) == State.JOINING);
+        assertFalse(c.read(() -> c.findAnyUnit(folder).supplyingProfiles().contains(bob)));
+        // the device of Bob rejects the one of Carol until it learns that he was removed
+        b.stopNetwork();
+        reconnect(a, b);
+        syncUntil(b, () -> state(b, bob) == State.EXCLUDED);
+        syncUntil(c, () -> state(c, carol) == State.AVAILABLE);
+        assertEquals(names(a), names(c));
+        createDirectory(c, carol, "c");
+        waitFor(() -> names(a).contains("c"));
+        // the previous participant is removed as well
+        waitFor(() -> a.read(() -> a.findFolder(folder).participants()).stream()
+                .noneMatch(participant -> participant.id().equals(previous) && !participant.removing()));
     }
 
     /**

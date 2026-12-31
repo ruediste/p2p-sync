@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -48,6 +49,8 @@ import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.modifying
 import io.github.ruediste.p2psync.reading
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Shown until there is a profile. */
 @Composable
@@ -175,15 +178,27 @@ fun accessKeyExport(id: ProfileId, name: String): () -> Unit {
     return { dialog = "export" }
 }
 
-private class Removal(val profile: ProfileRemoval, val reachable: Boolean)
+/** @param photos what happens to the photos, `null` if nothing */
+private class Removal(val profile: ProfileRemoval, val reachable: Boolean, val photos: String?)
 
 @Composable
 private fun RemoveProfileDialog(id: ProfileId, name: String, onDismiss: () -> Unit) {
     val ui = LocalUi.current
     val state by deviceValue<Removal?>(id, initial = null) {
-        Removal(device.folders.removal(id), (device.network()?.syncCtrl?.status(id)?.devices() ?: 0) > 0)
+        Removal(device.folders.removal(id), (device.network()?.syncCtrl?.status(id)?.devices() ?: 0) > 0,
+            consequence(this, device.photoOverview.withoutThisDevice(id), true))
     }
+    var photosAccepted by rememberSaveable { mutableStateOf(false) }
     val removal = state ?: return
+    if (removal.photos != null && !photosAccepted) {
+        AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.photos_not_elsewhere)) },
+            text = { Text(removal.photos + "\n\n" + stringResource(R.string.photos_not_elsewhere_help)) },
+            confirmButton = {
+                TextButton(onClick = { photosAccepted = true }) { Text(stringResource(R.string.continue_anyway)) }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
+        return
+    }
     val copies = removal.profile.copies()
     val onlyDevice = copies == ProfileRemoval.Copies.NONE
     val passOn = removal.profile.passOn()
@@ -303,9 +318,17 @@ private fun Device(unitId: FullGuid, device: Participant, changeable: Boolean, t
         "rename" -> NameDialog(stringResource(R.string.rename), device.name(), close) { name ->
             change(R.string.rename_failed) { unit, profile -> unit.renameParticipant(device.id(), name, profile) }
         }
-        "remove" -> ConfirmDialog(stringResource(R.string.remove_device_title, device.name()),
-            stringResource(R.string.remove_device_text, typeName), stringResource(R.string.remove), close) {
-            change(R.string.remove_failed) { unit, profile -> unit.removeParticipant(device.id(), profile) }
+        "remove" -> {
+            val photos by produceState<String?>(null) {
+                value = withContext(Dispatchers.IO) {
+                    consequence(ui, ui.device.photoOverview.withoutDevice(unitId, device.id()), false)
+                }
+            }
+            ConfirmDialog(stringResource(R.string.remove_device_title, device.name()),
+                listOfNotNull(photos, stringResource(R.string.remove_device_text, typeName)).joinToString("\n\n"),
+                stringResource(R.string.remove), close) {
+                change(R.string.remove_failed) { unit, profile -> unit.removeParticipant(device.id(), profile) }
+            }
         }
     }
 }

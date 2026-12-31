@@ -1,0 +1,248 @@
+// Photo libraries, see doc/photos.md
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "common.proto";
+import "shared_folder.proto";
+import "unit.proto";
+
+// The operations of a PHOTO_LIBRARY or PHOTO_ALBUM sync unit. All hashes are SHA-256 (32 bytes). All times are
+// in milliseconds since 1970-01-01
+message PhotoOperationProto {
+  oneof operation {
+    // same field as in UnitOperationProto
+    CommonOperationProto        common   = 1;
+    PhotoAddOperationProto      add      = 2;
+    PhotoDeleteOperationProto   delete   = 3;
+    PhotoRestoreOperationProto  restore  = 4;
+    PhotoPurgeOperationProto    purge    = 5;
+    PhotoHoldOperationProto     hold     = 6;
+    PhotoLostOperationProto     lost     = 7;
+    PhotoSettingsProto          settings = 8;
+    PhotoDeviceProto            device   = 9;
+    // only for albums
+    SharedFolderMemberSetOperationProto    memberSet    = 10;
+    SharedFolderMemberRemoveOperationProto memberRemove = 11;
+  }
+}
+
+enum PhotoFormatProto {
+  PHOTO_FORMAT_UNSPECIFIED = 0;
+  PHOTO_JPEG               = 1;
+  PHOTO_HEIC               = 2;
+  PHOTO_PNG                = 3;
+  PHOTO_WEBP               = 4;
+  PHOTO_AVIF               = 5;
+  PHOTO_MP4                = 6;
+}
+
+// Describes a photo or video
+message PhotoProto {
+  bytes            originalHash = 1; // identifies the photo
+  bytes            fullHash     = 2; // of the full file
+  int64            fullSize     = 3; // in bytes
+  PhotoFormatProto format       = 4; // of the full file
+  string           name         = 5; // of the original
+  int64            takenAt      = 6;
+  // only if known
+  optional sint32 utcOffsetMinutes = 7;
+  // in pixels, after applying the orientation
+  uint32 width    = 8;
+  uint32 height   = 9;
+  int64  duration = 10; // only for videos
+}
+
+// Whether a device stores a full file
+enum PhotoStorageProto {
+  PHOTO_NOT_STORED = 0;
+  PHOTO_PASSED_ON  = 1; // until other devices keep it
+  PHOTO_KEPT       = 2; // permanently
+}
+
+message PhotoAddProto {
+  PhotoProto        photo     = 1;
+  DataPartProto     thumbnail = 2; // JPEG. The data parts have the order of the photos
+  PhotoStorageProto storage   = 3; // by the author
+}
+
+// Adds up to 50 photos
+message PhotoAddOperationProto {
+  repeated PhotoAddProto photos = 1;
+  // Not explicitly by the user. Ignored for photos which were deleted
+  bool backup = 2;
+}
+
+// Moves photos to the recycle bin
+message PhotoDeleteOperationProto {
+  repeated bytes originalHashes = 1;
+  int64          deletedAt      = 2; // wall clock of the author
+}
+
+message PhotoRestoreOperationProto {
+  repeated bytes originalHashes = 1;
+}
+
+// Removes photos from the recycle bin for good
+message PhotoPurgeOperationProto {
+  repeated PhotoPurgeProto photos = 1;
+}
+
+message PhotoPurgeProto {
+  bytes originalHash = 1;
+  // The operation which moved the photo to the recycle bin. No effect if this is not the last one
+  P2PTimestampProto deletedBy = 2;
+}
+
+// The author stores these full files
+message PhotoHoldOperationProto {
+  repeated bytes fullHashes = 1;
+  bool           keep       = 2; // otherwise, they are passed on
+}
+
+// The author does not store these full files anymore
+message PhotoLostOperationProto {
+  repeated bytes fullHashes = 1;
+}
+
+enum PhotoKeepProto {
+  PHOTO_KEEP_NONE     = 0;
+  PHOTO_KEEP_IMPORTED = 1; // the ones imported on this device
+  PHOTO_KEEP_ALL      = 2;
+}
+
+// also a state entry, by a constant key
+message PhotoSettingsProto {
+  bool smallerFiles = 1; // reduce photos
+}
+
+// also a state entry, by the short participant ID
+message PhotoDeviceProto {
+  PhotoKeepProto keep    = 1;
+  bool           noSpace = 2; // does not accept further full files
+  // of the same device in the PROFILE unit, absent if not known
+  bytes profileParticipantId = 3;
+}
+
+// state entry: a photo, by the hash of the original. Part 1 is the thumbnail
+message PhotoEntryProto {
+  PhotoProto     photo   = 1;
+  ProfileIdProto addedBy = 2;
+  // full files of other devices which have added the same photo later
+  repeated bytes otherFullHashes = 3;
+  // only in the recycle bin
+  optional PhotoDeletionProto deletion = 4;
+}
+
+message PhotoDeletionProto {
+  P2PTimestampProto operation = 1;
+  int64             deletedAt = 2;
+}
+
+// state entry: a full file stored by a device, by its hash and the short participant ID
+message PhotoHoldingProto {
+  bool keep = 1;
+}
+
+// Local content, not replicated
+
+enum PhotoContentKindProto {
+  PHOTO_CONTENT_UNSPECIFIED = 0;
+  PHOTO_CONTENT_FULL        = 1; // the full file
+  PHOTO_CONTENT_DISPLAY     = 2; // the display preview
+}
+
+// Part 0 of a content. Part 1 is the data
+message PhotoStoredContentProto {
+  uint32 holdings = 1; // the number of units holding it
+  int64  size     = 2;
+  int64  lastUse  = 3;
+}
+
+// Part 0 of content which is not complete. Part 1 is the data so far
+message PhotoIncomingContentProto {
+  GuidProto             unitId = 1;
+  PhotoContentKindProto kind   = 2;
+  // of the full file, absent while importing
+  bytes sha256 = 3;
+  int64 size   = 4; // of the data, 0 if not known
+}
+
+// When this device has noticed that a photo was moved to the recycle bin. Not replicated.
+message PhotoBinEntryProto {
+  P2PTimestampProto deletedBy = 1;
+  int64             seenAt    = 2;
+}
+
+enum PhotoPreviewsProto {
+  PHOTO_PREVIEWS_OFF  = 0;
+  PHOTO_PREVIEWS_YEAR = 1; // of the photos taken in the last 12 months
+  PHOTO_PREVIEWS_ALL  = 2;
+}
+
+// The settings of this device for a library
+message PhotoLocalSettingsProto {
+  bool               backup         = 1;
+  repeated string    albums         = 2; // albums of the gallery
+  bool               oneOtherDevice = 3; // enough for removing passed on photos
+  PhotoPreviewsProto previews       = 4; // to be downloaded in advance
+  bool               removeOriginals = 5; // from the gallery, once this is safe
+  // Photos of the last days remain in the gallery
+  optional uint32    keepRecentDays = 6;
+  repeated string    keepAlbums     = 7; // albums of the gallery from which nothing is removed
+}
+
+// The last scan of the gallery which has been completed
+message PhotoScanProto {
+  int64  generation = 1; // of the gallery
+  string conditions = 2; // everything has to be compared again if they have changed
+  int64  comparedAt = 3; // when all files have been compared
+}
+
+// A file of the gallery, by its id
+message PhotoGalleryFileProto {
+  int64 generation = 1;
+  bytes sha256     = 2;
+}
+
+// A file of the gallery which could not be backed up, by its hash
+message PhotoFailureProto {
+  string name     = 1;
+  bool   damaged  = 2; // otherwise, the format is not supported
+  string platform = 3; // tried again after updating it
+}
+
+// protocol /p2p-sync/photo-content/1.0.0
+
+message PhotoContentRequestProto {
+  GuidProto                      unitId = 1;
+  repeated PhotoContentItemProto items  = 2; // up to 500
+}
+
+message PhotoContentItemProto {
+  bytes                 fullHash = 1;
+  PhotoContentKindProto kind     = 2;
+  int64                 offset   = 3; // to continue at, only for full files
+}
+
+enum PhotoContentStatusProto {
+  PHOTO_CONTENT_STATUS_UNSPECIFIED = 0;
+  PHOTO_CONTENT_AVAILABLE          = 1;
+  PHOTO_CONTENT_NOT_AVAILABLE      = 2;
+  // the limit of the responding device has been reached
+  PHOTO_CONTENT_NOT_NOW = 3;
+}
+
+// For each item in the order of the request, a start followed by the data
+message PhotoContentResponseProto {
+  oneof response {
+    PhotoContentStartProto start = 1;
+    bytes                  chunk = 2;
+  }
+}
+
+message PhotoContentStartProto {
+  PhotoContentStatusProto status = 1;
+  int64                   size   = 2; // of the entire content
+  int64                   offset = 3; // of the first chunk
+}

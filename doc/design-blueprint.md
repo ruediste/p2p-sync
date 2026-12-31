@@ -14,7 +14,10 @@ them. Each slice has its own package:
 - `contact`: contact list
 - `profile`: the profiles of the device, and `ProfileSyncUnit` containing the data of a profile
 - `folder`: shared folders with their files and members, and the file system providing access to
-  them. `SharedFolderSyncUnit` contains the data of a folder
+  them. `SharedFolderSyncUnit` contains the data of a folder. Members and invitations are also used
+  by `photo`
+- `photo`: the photo library of a profile, albums shared with others, and the transfer of the full files, which are not part of
+  the replicated state. See [Photos](photos.md)
 - `device`: the device itself and its network connections
 - `adddevice`: transferring the access key of a profile to another device, see
   [Adding a Device](add-device.md)

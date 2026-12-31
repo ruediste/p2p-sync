@@ -158,7 +158,7 @@ public final class SyncService {
             var status = retrieve(connection, id).status();
             merge(id);
             // the other device knows that the profile has left, so it has all operations
-            if (status == Status.PROFILE_REMOVED && unit.type == SyncUnitType.SHARED_FOLDER)
+            if (status == Status.PROFILE_REMOVED && unit.type != SyncUnitType.PROFILE)
                 removeLeft(unit);
             return status != Status.INVALID;
         }
@@ -199,12 +199,12 @@ public final class SyncService {
         }
         merge(id);
         SyncResult answer = result;
-        // If the device is removed, but not the profile, a profile has access. Folders are
-        // excluded even then, so nothing is changed anymore while checking whether the
-        // user has to be asked before joining again
+        // If the device is removed, but not the profile, a profile has access. Folders and
+        // photos are excluded even then, so nothing is changed anymore while checking
+        // whether the user has to be asked before joining again
         if (result.status() == Status.PROFILE_REMOVED
                 || result.status() != Status.PARTICIPANT_REMOVED && device.read(unit::isExcludedByState)
-                || unit.type == SyncUnitType.SHARED_FOLDER && device.read(() -> unit.canRejoin(answer)))
+                || unit.type != SyncUnitType.PROFILE && device.read(() -> unit.canRejoin(answer)))
             exclude(unit);
         if (device.read(unit::isExcluded)) {
             updateExclusion(unit, result);
@@ -279,10 +279,14 @@ public final class SyncService {
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
     }
 
-    /** Joins a unit again using the device which knows that this one was removed. */
+    /**
+     * Joins a unit again, if possible using the device which knows that this one was
+     * removed, see {@link OperationBasedSyncUnit#rejoin}.
+     */
     private boolean rejoin(Connection connection, OperationBasedSyncUnit<?> unit, RetrievalObserver observer) {
         LOG.info("This device has been removed from the sync unit {} and joins again", unit.id);
-        device.rejoinUnit(unit, ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes()));
+        var hosted = profileProofs.hostedProfiles(connection, device.read(unit::supplyingProfiles));
+        device.rejoinUnit(unit, ByteString.copyFrom(connection.secureSession().getRemoteId().getBytes()), hosted);
         return retrieveAndMerge(connection, unit.id, observer, false);
     }
 
@@ -319,7 +323,7 @@ public final class SyncService {
             if (unit instanceof ProfileSyncUnit profileUnit)
                 device.removeProfile(profileUnit.owner);
             else
-                device.removeFolder(id);
+                device.removeUnit(id);
         } catch (IllegalArgumentException e) {
             return; // removed in the meantime
         }
@@ -665,7 +669,7 @@ public final class SyncService {
             if (!effective)
                 return new SyncResult(Status.PEER_REMOVED, 0);
             return new SyncResult(status, 0, new SyncResult.Removal(removals.get(unit.participantId),
-                    available.getOrDefault(unit.participantId, 0L), completed));
+                    available.getOrDefault(unit.participantId, 0L), completed, removals.keySet()));
         }
 
         private void readState(SyncStartProto state) throws InvalidDataException {

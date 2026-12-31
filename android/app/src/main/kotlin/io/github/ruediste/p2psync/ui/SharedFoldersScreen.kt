@@ -52,6 +52,7 @@ import com.github.ruediste.p2psync.folder.SharedFolderInfo
 import com.github.ruediste.p2psync.folder.SharedFolderMember
 import com.github.ruediste.p2psync.folder.SharedFolderRole
 import com.github.ruediste.p2psync.folder.SharedFolderStore
+import com.github.ruediste.p2psync.folder.SharedUnitType
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import io.github.ruediste.p2psync.R
@@ -61,10 +62,10 @@ import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider.Documen
 import io.github.ruediste.p2psync.reading
 import java.io.IOException
 
-fun roleName(ui: Ui, role: SharedFolderRole): String = ui.text(when (role) {
+fun roleName(ui: Ui, role: SharedFolderRole, type: SharedUnitType): String = ui.text(when (role) {
     SharedFolderRole.VIEWER -> R.string.role_viewer
-    SharedFolderRole.EDITOR -> R.string.role_editor
-    SharedFolderRole.MANAGER -> R.string.role_manager
+    SharedFolderRole.EDITOR -> if (type == SharedUnitType.ALBUM) R.string.role_editor_album else R.string.role_editor
+    SharedFolderRole.MANAGER -> if (type == SharedUnitType.ALBUM) R.string.role_manager_album else R.string.role_manager
 })
 
 private class SharedFolderList(val profile: ProfileId, val folders: List<SharedFolderInfo>, val onlySelected: Boolean, val free: Long)
@@ -116,7 +117,7 @@ private fun Folder(list: SharedFolderList, folder: SharedFolderInfo, navigation:
     val ui = LocalUi.current
     var dialog by rememberSaveable { mutableStateOf("") }
     Section(folder.label()) {
-        folder.role()?.let { Muted(roleName(ui, it)) }
+        folder.role()?.let { Muted(roleName(ui, it, SharedUnitType.FOLDER)) }
         when (folder.state()) {
             SharedFolderInfo.State.NOT_DOWNLOADED -> R.string.folder_not_downloaded
             SharedFolderInfo.State.LEAVING -> R.string.folder_leaving
@@ -337,13 +338,14 @@ private class Members(val label: String, val members: List<SharedFolderMember>, 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MembersScreen(folder: FullGuid, onBack: () -> Unit) {
+fun MembersScreen(folder: FullGuid, type: SharedUnitType, onBack: () -> Unit) {
     val ui = LocalUi.current
     val profile = remember { ui.currentProfile() } ?: return
     val state by deviceValue<Pair<Boolean, Members?>>(folder, initial = false to null) {
-        val info = device.folders.list(profile).find { it.id() == folder && it.state() == SharedFolderInfo.State.AVAILABLE }
+        val units = device.sharedUnits(type)
+        val info = units.list(profile).find { it.id() == folder && it.state() == SharedFolderInfo.State.AVAILABLE }
         true to info?.let {
-            Members(it.label(), device.folders.members(profile, folder), device.folders.canManage(profile, folder), names(profile))
+            Members(it.label(), units.members(profile, folder), units.canManage(profile, folder), names(profile))
         }
     }
     val (loaded, current) = state
@@ -352,30 +354,32 @@ fun MembersScreen(folder: FullGuid, onBack: () -> Unit) {
         if (current == null)
             return@DetailScreen
         ScrollColumn(padding) {
+            if (type == SharedUnitType.ALBUM)
+                Muted(stringResource(R.string.album_members_help))
             for (member in current.members)
-                Member(profile, folder, member, shortName(ui, current.names, member.profile()), current.canManage)
+                Member(profile, folder, type, member, shortName(ui, current.names, member.profile()), current.canManage)
             if (current.canManage)
-                Invite(profile, folder, current)
+                Invite(profile, folder, type, current)
         }
     }
 }
 
 @Composable
-private fun RoleChoice(role: SharedFolderRole, onChange: (SharedFolderRole) -> Unit) {
+private fun RoleChoice(role: SharedFolderRole, type: SharedUnitType, onChange: (SharedFolderRole) -> Unit) {
     val ui = LocalUi.current
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }) { Text(roleName(ui, role)) }
+        OutlinedButton(onClick = { expanded = true }) { Text(roleName(ui, role, type)) }
         DropdownMenu(expanded, { expanded = false }) {
             for (value in SharedFolderRole.entries)
-                DropdownMenuItem({ Text(roleName(ui, value)) }, { expanded = false; if (value != role) onChange(value) })
+                DropdownMenuItem({ Text(roleName(ui, value, type)) }, { expanded = false; if (value != role) onChange(value) })
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Member(profile: ProfileId, folder: FullGuid, member: SharedFolderMember, name: String, canManage: Boolean) {
+private fun Member(profile: ProfileId, folder: FullGuid, type: SharedUnitType, member: SharedFolderMember, name: String, canManage: Boolean) {
     val ui = LocalUi.current
     var removing by rememberSaveable { mutableStateOf(false) }
     Section(name) {
@@ -383,24 +387,26 @@ private fun Member(profile: ProfileId, folder: FullGuid, member: SharedFolderMem
             else stringResource(R.string.member_devices, member.devices().joinToString(", ")))
         if (canManage && member.profile() != profile)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoleChoice(member.role()) {
-                    ui.run(R.string.action_failed) { ui.device.folders.setRole(profile, folder, member.profile(), it) }
+                RoleChoice(member.role(), type) {
+                    ui.run(R.string.action_failed) { ui.device.sharedUnits(type).setRole(profile, folder, member.profile(), it) }
                 }
                 TextButton(onClick = { removing = true }) { Text(stringResource(R.string.remove)) }
             }
         else
-            Text(roleName(ui, member.role()))
+            Text(roleName(ui, member.role(), type))
     }
     if (removing)
-        ConfirmDialog(stringResource(R.string.remove_member_title, name), stringResource(R.string.remove_member_text),
+        ConfirmDialog(stringResource(if (type == SharedUnitType.ALBUM) R.string.remove_album_member_title
+            else R.string.remove_member_title, name), stringResource(if (type == SharedUnitType.ALBUM)
+            R.string.remove_album_member_text else R.string.remove_member_text),
             stringResource(R.string.remove), { removing = false }) {
-            ui.run(R.string.remove_failed) { ui.device.folders.removeMember(profile, folder, member.profile()) }
+            ui.run(R.string.remove_failed) { ui.device.sharedUnits(type).removeMember(profile, folder, member.profile()) }
         }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Invite(profile: ProfileId, folder: FullGuid, current: Members) {
+private fun Invite(profile: ProfileId, folder: FullGuid, type: SharedUnitType, current: Members) {
     val ui = LocalUi.current
     val candidates = current.names.filterKeys { id -> current.members.none { it.profile() == id } }.toList()
     var role by rememberSaveable { mutableStateOf(SharedFolderRole.EDITOR) }
@@ -421,11 +427,12 @@ private fun Invite(profile: ProfileId, folder: FullGuid, current: Members) {
                     }
                 }
             }
-            RoleChoice(role) { role = it }
+            RoleChoice(role, type) { role = it }
         }
         Button(onClick = {
             ui.run(R.string.action_failed, { ui.message(ui.text(R.string.invited, name)) }) {
-                ui.device.folders.invite(profile, folder, invited, role, ui.text(R.string.invite_text, current.label))
+                ui.device.sharedUnits(type).invite(profile, folder, invited, role, ui.text(if (type == SharedUnitType.ALBUM)
+                    R.string.invite_album_text else R.string.invite_text, current.label))
             }
         }) { Text(stringResource(R.string.invite)) }
     }

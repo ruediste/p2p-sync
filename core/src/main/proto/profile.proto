@@ -30,6 +30,9 @@ message ProfileSyncUnitOperationProto {
     DraftDeleteOperationProto            draftDelete           = 14;
     SharedFolderListSetOperationProto    folderListSet         = 15;
     SharedFolderListRemoveOperationProto folderListRemove      = 16;
+    // the albums, in the same way as the folders
+    SharedFolderListSetOperationProto    albumListSet          = 17;
+    SharedFolderListRemoveOperationProto albumListRemove       = 18;
   }
 }
 

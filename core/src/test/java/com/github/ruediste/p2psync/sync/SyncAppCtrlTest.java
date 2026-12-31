@@ -113,19 +113,26 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Starts a peer hosting alice which is not a device.
+     * Starts a peer hosting alice which is not a device. It has nothing but the PROFILE
+     * sync unit.
      *
-     * @param changed called for each notification
+     * @param syncResponder called for each request
+     * @param changed       called for each notification
      */
     private Host startPeer(Consumer<P2PStream> syncResponder, Consumer<UnitChangedProto> changed) throws Exception {
         PrivKey key = devices.get(0).hostedAccessKeys(List.of(alice)).get(0);
         Host host = SimulatedPeer.start(key, context -> context,
                 new RawProtocol(SyncProtocol.PROTOCOL, stream -> {
-                    MessageFraming.read(stream.getIn(), SyncRequestProto.parser());
-                    syncResponder.accept(stream);
+                    var request = MessageFraming.read(stream.getIn(), SyncRequestProto.parser());
+                    if (request.getUnitId().equals(ProfileSyncUnit.syncUnitId(alice).toProto()))
+                        syncResponder.accept(stream);
+                    else
+                        respondEmpty(stream);
                 }),
                 new RawProtocol(UnitChangedProtocol.PROTOCOL, stream -> {
-                    changed.accept(MessageFraming.read(stream.getIn(), UnitChangedProto.parser()));
+                    var notification = MessageFraming.read(stream.getIn(), UnitChangedProto.parser());
+                    if (notification.getUnitId().equals(ProfileSyncUnit.syncUnitId(alice).toProto()))
+                        changed.accept(notification);
                     MessageFraming.write(stream.getOut(), UnitChangedResponseProto.getDefaultInstance());
                     stream.close();
                 }));

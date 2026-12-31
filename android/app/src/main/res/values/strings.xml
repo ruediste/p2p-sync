@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name" translatable="false">P2P Sync</string>
     <string name="share_target">Send as message</string>
+    <string name="album_target">Add to album</string>
 
     <!-- general -->
     <string name="ok">OK</string>
@@ -122,7 +123,7 @@
     <string name="remove_profile_title">Remove %1$s from this phone?</string>
     <string name="remove_profile_only">This is your only device. Your messages and your identity will be lost.</string>
     <string name="remove_profile_only_help">Add another device first to keep them. If you have exported the access key, you can restore the identity, but not the messages, contacts and files.</string>
-    <string name="remove_profile_shared">You share folders with other people. You can wait until one of their devices has received your latest changes. If you remove the profile now, changes nobody has received are lost.</string>
+    <string name="remove_profile_shared">You share folders or albums with other people. You can wait until one of their devices has received your latest changes. If you remove the profile now, changes nobody has received are lost.</string>
     <string name="remove_profile_unknown">The data of the profile has not been received yet. If you neither have another device with the profile nor the exported access key, the identity will be lost.</string>
     <string name="remove_profile_reachable">The profile remains on the other devices. The latest changes are passed on to them first.</string>
     <string name="remove_profile_unreachable">None of your other devices can be reached at the moment. You can wait until one has received the latest changes. If you remove the profile now, changes no other device has received are lost, and you have to remove this phone on another device as well.</string>
@@ -237,6 +238,248 @@
     </plurals>
     <string name="new_messages_from">From %1$s</string>
 
+    <!-- photos -->
+    <string name="photos">Photos</string>
+    <string name="photos_help">The photos are the same on all your devices. Those you add are copied, and remain in the gallery of this phone.</string>
+    <string name="photos_joining">The photos are being downloaded from another device.</string>
+    <string name="photos_leaving">The photos are being removed from this phone.</string>
+    <string name="photos_excluded">This phone was removed from the photo library, and joins it again when it is connected to another device.</string>
+    <string name="photos_replaceable">This phone was removed from the photo library. %1$s</string>
+    <plurals name="photos_only_here">
+        <item quantity="one">%1$d photo is only on this phone.</item>
+        <item quantity="other">%1$d photos are only on this phone.</item>
+    </plurals>
+    <string name="replace_photos">Replace photos</string>
+    <string name="replace_photos_title">Replace the photos on this phone?</string>
+    <string name="replace_photos_text">%1$s They are lost when the current photos are downloaded.</string>
+    <string name="photo_of">Photo of %1$s</string>
+    <string name="video_of">Video of %1$s</string>
+    <string name="photo_not_available">Connect to another device with this photo to see it in full quality.</string>
+    <string name="add_photos">Add photos</string>
+    <string name="add_count">Add (%1$d)</string>
+    <string name="adding_photos">Adding the photos…</string>
+    <string name="add_photos_failed">Could not add the photos</string>
+    <string name="gallery_empty">There are no photos or videos on this phone.</string>
+    <string name="photo_permission">Access to your photos</string>
+    <string name="open_app_settings">Open the settings of the app</string>
+    <string name="photo_permission_text">To add photos and videos, the app needs access to all of them, and to the location where they were taken. They are only copied to your own devices.</string>
+    <plurals name="photos_added">
+        <item quantity="one">%1$d photo added.</item>
+        <item quantity="other">%1$d photos added.</item>
+    </plurals>
+    <plurals name="photos_present">
+        <item quantity="one">%1$d was already there.</item>
+        <item quantity="other">%1$d were already there.</item>
+    </plurals>
+    <plurals name="photos_unsupported">
+        <item quantity="one">%1$d has a format which is not supported.</item>
+        <item quantity="other">%1$d have a format which is not supported.</item>
+    </plurals>
+    <plurals name="photos_unreadable">
+        <item quantity="one">%1$d could not be read.</item>
+        <item quantity="other">%1$d could not be read.</item>
+    </plurals>
+    <plurals name="photos_no_space">
+        <item quantity="one">There is not enough space for %1$d photo.</item>
+        <item quantity="other">There is not enough space for %1$d photos.</item>
+    </plurals>
+    <plurals name="photos_not_imported">
+        <item quantity="one">%1$d not imported yet</item>
+        <item quantity="other">%1$d not imported yet</item>
+    </plurals>
+    <plurals name="photos_not_backed_up">
+        <item quantity="one">↑ %1$d not backed up yet</item>
+        <item quantity="other">↑ %1$d not backed up yet</item>
+    </plurals>
+    <plurals name="photos_only_other">
+        <item quantity="one">%1$d photo only on %2$s</item>
+        <item quantity="other">%1$d photos only on %2$s</item>
+    </plurals>
+    <string name="photos_only_other_hint">Add another device to have a backup.</string>
+    <string name="photos_all_backed_up">All photos are backed up.</string>
+    <string name="photo_not_backed_up">not backed up</string>
+    <string name="photo_one_copy">only on one other device</string>
+    <string name="backup_no_space">The storage of this phone is almost full. Importing continues when there is more space.</string>
+    <string name="backup_unreadable">The gallery could not be read. The app tries it again later.</string>
+    <string name="backup_no_device">Add another device to have a second copy.</string>
+    <string name="backup_lacks_devices">Not enough of your other devices keep all photos. Change this in their photo settings, or add another device.</string>
+    <string name="backup_device_full">There is not enough space on %1$s.</string>
+    <string name="backup_not_reached">%1$s has not been reached for a week.</string>
+    <string name="backup_charging">Continues while charging, or while the app is open</string>
+    <string name="backup_continues">Continues at home</string>
+    <string name="photos_selected_only">The app may only access some of your photos. New ones are not backed up.</string>
+    <string name="allow_all_photos">Allow all photos</string>
+    <string name="require_two_hint">Several of your devices keep all photos now. They can be kept on this phone until two of them have a copy.</string>
+    <string name="require_two">Require two devices</string>
+    <plurals name="photo_failures">
+        <item quantity="one">%1$d file could not be backed up, and is only on this phone</item>
+        <item quantity="other">%1$d files could not be backed up, and are only on this phone</item>
+    </plurals>
+    <string name="photo_failures_title">Not backed up</string>
+    <string name="photo_failures_help">These files remain in the gallery of this phone only. Save them somewhere else if you need them.</string>
+    <string name="failure_damaged">The file is damaged</string>
+    <string name="failure_unsupported">The format is not supported</string>
+    <string name="back_up_photos">Back up photos</string>
+    <string name="photo_settings">Photo settings</string>
+    <string name="albums_on_phone">Albums on this phone</string>
+    <string name="copies">Copies</string>
+    <string name="pass_on">Pass on to my other devices</string>
+    <string name="pass_on_help">Needs little space here.</string>
+    <string name="pass_on_disabled">Requires another device which keeps all photos.</string>
+    <string name="keep_here">Keep on this phone too</string>
+    <string name="keep_here_help">Needs more space.</string>
+    <string name="keeps_all">This phone keeps all photos.</string>
+    <string name="backup_help">New photos follow automatically. The backup is only on your own devices, and keeps photos which are deleted on this phone.</string>
+    <string name="start_backup">Start backup</string>
+    <string name="stop_backup">Switch off the backup</string>
+    <string name="only_one_copy">Only one copy</string>
+    <string name="only_one_copy_text">Your photos will only be on “%1$s”. If it breaks, they are lost.\n\nAdd another device to have a backup.</string>
+    <string name="add_a_device">Add a device</string>
+    <string name="continue_one_copy">Continue with one copy</string>
+    <string name="this_phone_keeps">This phone keeps</string>
+    <string name="keep_all">All photos</string>
+    <string name="keep_all_help">From all my devices, about %1$s. %2$s are free here.</string>
+    <string name="keep_imported">Photos added here</string>
+    <string name="keep_imported_help">Those of other devices are only shown.</string>
+    <string name="keep_none">None, pass them on to my other devices</string>
+    <string name="keep_all_no_space">Not enough space for all photos</string>
+    <string name="keep_all_no_space_text">%1$s have to be downloaded, but only %2$s are free. As many photos as possible are stored.</string>
+    <string name="keep_less">No other device keeps all photos</string>
+    <plurals name="keep_less_text">
+        <item quantity="one">%1$d photo would not be backed up without this phone. It remains here until two other devices keep it.</item>
+        <item quantity="other">%1$d photos would not be backed up without this phone. They remain here until two other devices keep them.</item>
+    </plurals>
+    <string name="change">Change</string>
+    <string name="change_anyway">Change anyway</string>
+    <string name="backup_of_phone">Backup of this phone</string>
+    <string name="backup_on">The backup is switched on.</string>
+    <string name="backup_off">The backup is switched off.</string>
+    <string name="viewing_offline">Viewing without connection</string>
+    <string name="download_previews">Download previews</string>
+    <string name="previews_off">Off</string>
+    <string name="previews_year">Last 12 months</string>
+    <string name="previews_all">All</string>
+    <string name="space_for_viewed">Space for viewed photos</string>
+    <string name="photos_not_elsewhere">Some photos are not on enough other devices</string>
+    <string name="photos_not_elsewhere_help">Cancel, and wait until the page “Photos” shows that all photos are backed up, or that another device stores them.</string>
+    <string name="continue_anyway">Continue anyway</string>
+    <plurals name="photos_lost_here">
+        <item quantity="one">%1$d photo is only on this phone, and is lost.</item>
+        <item quantity="other">%1$d photos are only on this phone, and are lost.</item>
+    </plurals>
+    <plurals name="photos_lost_there">
+        <item quantity="one">%1$d photo is only on the removed device, and is lost.</item>
+        <item quantity="other">%1$d photos are only on the removed device, and are lost.</item>
+    </plurals>
+    <plurals name="photos_single">
+        <item quantity="one">%1$d photo remains on a single device, and thus is not backed up anymore.</item>
+        <item quantity="other">%1$d photos remain on a single device, and thus are not backed up anymore.</item>
+    </plurals>
+    <plurals name="photos_postponed">
+        <item quantity="one">%1$d has to be converted, and can be added while charging.</item>
+        <item quantity="other">%1$d have to be converted, and can be added while charging.</item>
+    </plurals>
+
+    <string name="free_up_space">Free up space</string>
+    <string name="free_up_space_help">Removes the originals from the gallery of this phone. The photos remain in this app.</string>
+    <string name="keep_recent">Keep the photos of the last</string>
+    <string name="keep_no_recent">None</string>
+    <string name="keep_30_days">30 days</string>
+    <string name="keep_6_months">6 months</string>
+    <string name="keep_a_year">1 year</string>
+    <string name="keep_albums">Keep these albums</string>
+    <string name="favorites">Favorites</string>
+    <string name="gallery_not_readable">The gallery could not be read.</string>
+    <string name="no_originals">There is nothing to remove.</string>
+    <plurals name="originals_backed_up">
+        <item quantity="one">%1$d photo is backed up.</item>
+        <item quantity="other">%1$d photos are backed up.</item>
+    </plurals>
+    <plurals name="originals_other_device">
+        <item quantity="one">%1$d photo is on your other devices.</item>
+        <item quantity="other">%1$d photos are on your other devices.</item>
+    </plurals>
+    <plurals name="originals_stored">
+        <item quantity="one">%1$d photo is stored in this app.</item>
+        <item quantity="other">%1$d photos are stored in this app.</item>
+    </plurals>
+    <string name="originals_bytes">Removing the originals frees %1$s.</string>
+    <plurals name="originals_converted">
+        <item quantity="one">%1$d of them only remains as converted or smaller file. The original is lost.</item>
+        <item quantity="other">%1$d of them only remain as converted or smaller files. The originals are lost.</item>
+    </plurals>
+    <plurals name="originals_single_other">
+        <item quantity="one">%1$d of them is only on “%2$s”. After removing the original, this is the only copy.</item>
+        <item quantity="other">%1$d of them are only on “%2$s”. After removing the originals, this is the only copy.</item>
+    </plurals>
+    <plurals name="originals_single_here">
+        <item quantity="one">%1$d of them is only on this phone. If you lose it or uninstall the app, it is gone.</item>
+        <item quantity="other">%1$d of them are only on this phone. If you lose it or uninstall the app, they are gone.</item>
+    </plurals>
+    <plurals name="originals_not_stored">
+        <item quantity="one">%1$d photo is not backed up and stays in the gallery.</item>
+        <item quantity="other">%1$d photos are not backed up and stay in the gallery.</item>
+    </plurals>
+    <plurals name="remove_originals">
+        <item quantity="one">Remove %1$d original</item>
+        <item quantity="other">Remove %1$d originals</item>
+    </plurals>
+    <plurals name="originals_removed">
+        <item quantity="one">%1$d file removed from the gallery.</item>
+        <item quantity="other">%1$d files removed from the gallery.</item>
+    </plurals>
+    <plurals name="originals_changed">
+        <item quantity="one">%1$d file was kept, as it has changed or could not be compared.</item>
+        <item quantity="other">%1$d files were kept, as they have changed or could not be compared.</item>
+    </plurals>
+    <string name="comparing_originals">Comparing the files with the stored photos…</string>
+    <plurals name="deleted_in_gallery">
+        <item quantity="one">%1$d deleted photo is still in the gallery of this phone.</item>
+        <item quantity="other">%1$d deleted photos are still in the gallery of this phone.</item>
+    </plurals>
+    <string name="remove_from_gallery">Remove from the gallery</string>
+    <string name="remove_originals_option">Remove originals from the gallery afterwards</string>
+    <string name="remove_originals_help">The page “Photos” offers this as soon as enough devices have the photos. Those of the last 30 days remain in the gallery, which you can change in “Free up space”.</string>
+    <string name="remove_originals_help_kept">The page “Photos” offers this as soon as the photos are stored in this app, also if no other device has them yet. If you lose this phone or uninstall the app before, they are gone.</string>
+    <string name="only_one_copy_originals">The originals are removed from the gallery too.</string>
+    <plurals name="photos_selected">
+        <item quantity="one">%1$d photo selected</item>
+        <item quantity="other">%1$d photos selected</item>
+    </plurals>
+    <string name="select">Select</string>
+    <string name="save_to_gallery">Save to gallery</string>
+    <string name="saving_photos">Saving to the gallery…</string>
+    <string name="saving_failed">Could not save the photos</string>
+    <plurals name="photos_saved">
+        <item quantity="one">%1$d photo saved.</item>
+        <item quantity="other">%1$d photos saved.</item>
+    </plurals>
+    <plurals name="photos_not_saved">
+        <item quantity="one">%1$d photo could not be saved. Connect to another device with it.</item>
+        <item quantity="other">%1$d photos could not be saved. Connect to another device with them.</item>
+    </plurals>
+    <string name="delete_photos_everywhere">Delete everywhere</string>
+    <plurals name="delete_everywhere_title">
+        <item quantity="one">Delete %1$d photo everywhere?</item>
+        <item quantity="other">Delete %1$d photos everywhere?</item>
+    </plurals>
+    <string name="delete_everywhere_text">This deletes the photos on all your devices, and in the gallery of this phone. You can restore them from the recycle bin for 30 days.</string>
+    <string name="recycle_bin">Recycle bin</string>
+    <string name="recycle_bin_empty">There are no deleted photos.</string>
+    <string name="recycle_bin_help">Deleted photos are removed for good after 30 days.</string>
+    <string name="restore">Restore</string>
+    <string name="delete_now">Delete now</string>
+    <plurals name="purge_title">
+        <item quantity="one">Delete %1$d photo for good?</item>
+        <item quantity="other">Delete %1$d photos for good?</item>
+    </plurals>
+    <string name="purge_text">This cannot be undone.</string>
+    <plurals name="days_left">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="deleted_photo">Photo deleted on %1$s, removed after %2$s</string>
+
     <!-- folders -->
     <string name="folders">Folders</string>
     <string name="folders_help">The files are the same on all devices with the folder. Other apps can open them using the file picker of Android.</string>
@@ -290,6 +533,78 @@
     <string name="not_now">Not now</string>
     <string name="join_later">You can join the folder later in this conversation</string>
     <string name="joining_folder">Downloading the folder %1$s</string>
+
+    <!-- albums -->
+    <string name="all_photos">All</string>
+    <string name="albums">Albums</string>
+    <string name="albums_help">An album is a selection of photos you can share with others. They do not see your other photos.</string>
+    <string name="new_album">New album</string>
+    <string name="create_album_failed">Could not create the album</string>
+    <string name="add_to_album">Add to album</string>
+    <plurals name="add_to_album_title">
+        <item quantity="one">Add %1$d photo to an album</item>
+        <item quantity="other">Add %1$d photos to an album</item>
+    </plurals>
+    <string name="add_to_album_help">The members see the photos, including the place where they were taken.</string>
+    <string name="added_to_album">Added to the album %1$s</string>
+    <plurals name="album_photos">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <plurals name="album_members">
+        <item quantity="one">%1$d member</item>
+        <item quantity="other">%1$d members</item>
+    </plurals>
+    <string name="album_not_shared">not shared</string>
+    <string name="album_empty">There are no photos yet.</string>
+    <string name="album_joining">The album is being downloaded from another device.</string>
+    <string name="album_leaving">The album is being removed from this phone.</string>
+    <string name="album_excluded">You are not a member of this album anymore. You can still save what this phone has received.</string>
+    <string name="album_replaceable">This phone was removed from the album, but can join again. Its copy contains changes no other device has received.</string>
+    <string name="replace_album">Replace the copy</string>
+    <string name="replace_album_text">The copy of the album on this phone contains changes no other device has received. They are lost when the current state is downloaded.</string>
+    <string name="album_previews">Download previews in advance</string>
+    <string name="album_options">More options</string>
+    <string name="save_to_my_photos">Save to my photos</string>
+    <string name="saving_to_my_photos">Saving to your photos…</string>
+    <plurals name="saved_to_my_photos">
+        <item quantity="one">%1$d photo is in your photos.</item>
+        <item quantity="other">%1$d photos are in your photos.</item>
+    </plurals>
+    <plurals name="album_photos_not_saved">
+        <item quantity="one">%1$d photo could not be saved. Try again when a device of the member who added it can be reached.</item>
+        <item quantity="other">%1$d photos could not be saved. Try again when the devices of the members who added them can be reached.</item>
+    </plurals>
+    <string name="added_by">Added by %1$s</string>
+    <string name="photo_of_other_not_available">The photo follows as soon as a device of %1$s can be reached.</string>
+    <plurals name="delete_from_album_title">
+        <item quantity="one">Delete %1$d photo from the album?</item>
+        <item quantity="other">Delete %1$d photos from the album?</item>
+    </plurals>
+    <string name="delete_from_album_text">Photos you have added, or all if you can invite others, disappear for all members, but not where somebody has saved them. You can restore them from the recycle bin of the album for 30 days.</string>
+    <string name="nothing_to_delete">Only the member who added a photo, and those who can invite, can delete it.</string>
+    <string name="delete_from_albums">Also delete from: %1$s</string>
+    <string name="remains_in_albums">Remains in the albums where you are not permitted to delete it: %1$s</string>
+    <string name="remove_album">Remove album</string>
+    <string name="remove_album_title">Remove the album %1$s?</string>
+    <string name="remove_album_text">It is removed from all your devices. If there are other members, they keep it, and you are not a member anymore.</string>
+    <plurals name="remove_album_not_saved">
+        <item quantity="one">%1$d photo is not in your own photos.</item>
+        <item quantity="other">%1$d photos are not in your own photos.</item>
+    </plurals>
+    <string name="save_and_remove">Save photos and remove</string>
+    <string name="album_members_help">Members see the photos of this album, but not your other photos. What they have saved cannot be taken back.</string>
+    <string name="role_editor_album">Can add</string>
+    <string name="role_manager_album">Can add and invite</string>
+    <string name="remove_album_member_title">Remove %1$s from the album?</string>
+    <string name="remove_album_member_text">The photos already on the devices of this member remain there, but further changes are not exchanged.</string>
+    <string name="invite_album_text">I would like to share the album “%1$s” with you.</string>
+    <string name="album_invitation_to">Invitation to the album %1$s</string>
+    <string name="album_invitation_received">%1$s invites you to the album %2$s. You %3$s.</string>
+    <string name="album_invitation_sent">Invitation to the album %2$s. %1$s %3$s.</string>
+    <string name="join_album">Join album</string>
+    <string name="join_album_later">You can join the album later in this conversation</string>
+    <string name="joining_album">Downloading the album %1$s</string>
 
     <!-- synchronization -->
     <string name="now">Now</string>

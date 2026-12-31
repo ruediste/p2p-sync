@@ -13,6 +13,8 @@ The storage is organized into three different areas: system, meta and data. Each
 
 ### Data File and Root Structures
 
+The storage can only be used by one thread at a time, also for reading: the position within the file is shared. A device therefore always holds its lock while accessing the storage (`Device.read()` and `Device.modify()`). Once the network is running, an access without the lock fails, instead of returning wrong data.
+
 All data is stored in a single data file. It starts with the superblock:
 
 ```C
@@ -185,4 +187,4 @@ Often, part 0 is a protobuf object describing the entry, and the following parts
 
 ### Transactions and Storage
 
-The system groups multiple writes into transactions. During a transaction, modifications of B-tree blocks are kept in-memory. Also, refcount updates are deferred until the transaction is committed. Once the transaction is committed, all changes are flushed to the storage, and the refcount updates are applied atomically.
+The system groups multiple writes into transactions. During a transaction, modifications of B-tree blocks are kept in-memory. Also, refcount updates are deferred until the transaction is committed. Once the transaction is committed, all changes are flushed to the storage, and the refcount updates are applied atomically. The operating system can still delay writing to the device. Where data must survive a power failure, for example before the original of a photo is removed, `DataStorage.force()` waits for it.

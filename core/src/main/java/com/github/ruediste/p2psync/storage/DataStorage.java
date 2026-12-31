@@ -285,6 +285,7 @@ public class DataStorage implements Closeable {
     private HashMap<Integer, RootLongHandle> rootLongHandles = new HashMap<>();
 
     RandomAccessFile file;
+    private volatile Object requiredLock;
 
     SuperBlock superBlock;
     RootBlock rootBlock;
@@ -1057,6 +1058,19 @@ public class DataStorage implements Closeable {
         }
     }
 
+    /**
+     * The size of the parts of the file which are not used, and are allocated before
+     * the file is extended. Does not include what was released by the last transactions.
+     */
+    public long unusedBytes() {
+        long result = 0;
+        for (var tree : List.of(freeSpaceTrees.get(Area.META), freeSpaceTrees.get(Area.DATA))) {
+            for (var extent : tree)
+                result += toLong(extent.value);
+        }
+        return result;
+    }
+
     private static long alignUp(long value, int alignment) {
         long remainder = value % alignment;
         return remainder == 0 ? value : Math.addExact(value, alignment - remainder);
@@ -1070,7 +1084,21 @@ public class DataStorage implements Closeable {
         };
     }
 
+    /**
+     * Fails if a block is accessed without holding this lock. The position of the file is
+     * shared, so accessing it by several threads at the same time returns wrong data.
+     */
+    public void requireLock(Object lock) {
+        requiredLock = lock;
+    }
+
+    private void checkLock() {
+        if (requiredLock != null && !Thread.holdsLock(requiredLock))
+            throw new IllegalStateException("The storage is accessed without holding the lock");
+    }
+
     public byte[] readBlock(long blockOffset, Area area) {
+        checkLock();
         var existing = modifiedBlocks.get(blockOffset);
         if (existing != null && existing.data() != null)
             return existing.data().clone();
@@ -1200,6 +1228,7 @@ public class DataStorage implements Closeable {
 
     private <T extends BlockInstance<T>> ModifiedBlock serializeAndWrite(long blockOffset, T data, boolean direct,
             List<BlockRef> references) {
+        checkLock();
         changeCount++;
         byte[] bytes = serializeBlock(data);
         var existing = modifiedBlocks.put(blockOffset, new ModifiedBlock(direct ? null : bytes, references));
@@ -1724,6 +1753,18 @@ public class DataStorage implements Closeable {
         for (var entry : freeSpaceTrees.entrySet())
             rootBlock.setFreeTreeRoot(entry.getKey(), entry.getValue().rootOffset);
         rootBlock.refCountTree.blockOffset = refCountTree.rootOffset;
+    }
+
+    /**
+     * Waits until the operating system has written all committed data to the device, so it
+     * survives a power failure.
+     */
+    public void force() {
+        try {
+            file.getFD().sync();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     public void commit() {

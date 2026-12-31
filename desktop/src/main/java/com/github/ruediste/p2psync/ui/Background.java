@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.message;
+package com.github.ruediste.p2psync.ui;
 
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -6,12 +6,13 @@ import java.util.function.Consumer;
 
 import javax.swing.SwingWorker;
 
-final class Background {
+/** Runs tasks which are too slow for the EDT. */
+public final class Background {
     private Background() {
     }
 
     /** Runs a task which can take a while, and handles its result on the EDT. */
-    static <T> void run(Callable<T> task, Consumer<T> onSuccess, Consumer<Exception> onError) {
+    public static <T> void run(Callable<T> task, Consumer<T> onSuccess, Consumer<Exception> onError) {
         new SwingWorker<T, Void>() {
             @Override
             protected T doInBackground() throws Exception {

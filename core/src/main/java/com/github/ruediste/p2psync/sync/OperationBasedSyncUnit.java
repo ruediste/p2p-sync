@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.sync;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -100,7 +101,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * slots. All trees referenced are transferred to joining devices, so the order of
      * the slots is part of the protocol, see {@link SnapshotChunkProto}.
      */
-    protected abstract static class StateBlock<T extends StateBlock<T>> extends SlotBlock<T> {
+    public abstract static class StateBlock<T extends StateBlock<T>> extends SlotBlock<T> {
         private final ParticipantStore.Slots participantStore = new ParticipantStore.Slots(this);
     }
 
@@ -295,6 +296,16 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      */
     protected boolean isEffective(ParticipantId author, ProfileId profile, CommonOperationProto operation) {
         return true;
+    }
+
+    /**
+     * Whether this device has the only copy of data which is not part of the
+     * operations, such as photos. It would be lost if this device joined again.
+     *
+     * @param removed further devices which are not part of the unit anymore
+     */
+    protected boolean hasOnlyCopies(Set<ParticipantId> removed) {
+        return false;
     }
 
     /**
@@ -825,6 +836,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         return participantStore.list(participantId);
     }
 
+    /** Whether a device has been removed by another one, instead of leaving. */
+    public final boolean isRemoved(ParticipantId participant) {
+        return participantStore.isRemoved(participant);
+    }
+
     /**
      * Whether this device has received an operation removing it. It has to join again
      * then.
@@ -929,14 +945,15 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             if (!canRejoin)
                 return exclusion;
             // not known what the others have received
-            removal = new SyncResult.Removal(participantStore.removals().get(participantId), 0, false);
+            removal = new SyncResult.Removal(participantStore.removals().get(participantId), 0, false,
+                    Set.of());
         }
         var updated = exclusion.toBuilder().setAccessRestored(canRejoin);
         // otherwise, the operations have been removed from the log
         if (!exclusion.getCompleted()) {
             if (removal.removedBy() != null)
                 updated.setRemovedBy(removal.removedBy().toProto());
-            updated.setUnpublishedChanges(hasUnpublishedChanges(removal));
+            updated.setUnpublishedChanges(hasUnpublishedChanges(removal) || hasOnlyCopies(removal.removed()));
             updated.setCompleted(removal.completed() && !canMerge() && snapshotReaders.get() == 0);
         }
         return updated.build();
@@ -1170,9 +1187,12 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      *
      * @param previous the unit used so far
      * @param supplier the device which has reported the removal. Others might not
-     *                 know it yet.
+     *                 know it yet. Only required as supplier if it is accepted, see
+     *                 {@link #supplyingProfiles()}. Otherwise, joining would never
+     *                 complete, so any accepted device can be used.
+     * @param hosted   the profiles hosted by this device
      */
-    public final void rejoin(OperationBasedSyncUnit<?> previous, ByteString supplier) {
+    public final void rejoin(OperationBasedSyncUnit<?> previous, ByteString supplier, Set<ProfileId> hosted) {
         if (!joining)
             throw new IllegalStateException("The unit is not being joined");
         changed = true;
@@ -1180,8 +1200,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         previousIds.put(previous.participantId, 0L);
         // Removed profiles are not included, as they must not supply the new state
         var profiles = previous.isJoining() ? previous.supplyingProfiles() : previous.accessProfiles();
-        joinSupplier = JoinSupplierProto.newBuilder().setPeerId(supplier)
+        joinSupplier = JoinSupplierProto.newBuilder()
                 .addAllPreviousProfiles(profiles.stream().sorted().map(ProfileId::toProto).toList()).build();
+        // depends on the previous profiles
+        if (!Collections.disjoint(supplyingProfiles(), hosted))
+            joinSupplier = joinSupplier.toBuilder().setPeerId(supplier).build();
     }
 
     /**

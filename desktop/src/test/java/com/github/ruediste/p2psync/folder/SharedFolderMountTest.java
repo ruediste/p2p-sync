@@ -136,7 +136,7 @@ class SharedFolderMountTest {
     @Test
     void filesAndDirectoriesAreChanged() throws Exception {
         assertEquals(List.of("Alice"), names(tempDir.resolve("mount")));
-        assertEquals(List.of("Documents"), names(tempDir.resolve("mount/Alice")));
+        assertEquals(List.of("Documents", "Photos"), names(tempDir.resolve("mount/Alice")));
         assertThrows(AccessDeniedException.class, () -> Files.createDirectory(tempDir.resolve("mount/Bob")));
 
         Path file = Files.writeString(root.resolve("ä b.txt"), "Hello");

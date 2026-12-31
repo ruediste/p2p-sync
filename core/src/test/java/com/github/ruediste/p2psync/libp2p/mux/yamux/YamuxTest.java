@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.libp2p.mux.yamux;
 import static com.github.ruediste.p2psync.libp2p.test.TestStreams.readExact;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -163,6 +164,26 @@ public class YamuxTest {
                 byte[] received = readExact(streamsB[i].getInputStream(), datas[i].length);
                 assertArrayEquals(datas[i], received, "Stream " + i);
             }
+        } finally {
+            pair.close();
+        }
+    }
+
+    /**
+     * Several threads open streams at the same time. Verifies that all of them
+     * arrive and the session remains open: the remote side closes it if the stream
+     * ids are not in ascending order.
+     */
+    @Test
+    public void streamsOpenedConcurrently() throws Exception {
+        MuxerPair pair = new MuxerPair();
+        try (ExecutorService executor = Executors.newFixedThreadPool(8)) {
+            int streamCount = 2000;
+            for (int i = 0; i < streamCount; i++)
+                executor.submit(() -> pair.connA.openStream());
+            assertEquals(streamCount, pair.connB.awaitStreams(streamCount,
+                    TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS)).size());
+            assertFalse(pair.connB.isClosed());
         } finally {
             pair.close();
         }

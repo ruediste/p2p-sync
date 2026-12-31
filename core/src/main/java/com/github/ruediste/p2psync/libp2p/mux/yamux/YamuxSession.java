@@ -293,12 +293,19 @@ public final class YamuxSession implements MuxerSession {
     // ---- stream lifecycle ----
 
     public YamuxStream openStream() {
-        long id = idGenerator.next();
-        YamuxStream stream = new YamuxStream(id, this, true);
-        streams.put(id, stream);
-        notifyStreamsChanged();
-        writeFrameLocked(new YamuxFrame(id, YamuxType.DATA, YamuxFlag.SYN.asSet(), 0));
-        return stream;
+        // The remote side closes the session unless the ids arrive in ascending order,
+        // so no other thread may send its SYN in between
+        writerLock.lock();
+        try {
+            long id = idGenerator.next();
+            YamuxStream stream = new YamuxStream(id, this, true);
+            streams.put(id, stream);
+            notifyStreamsChanged();
+            writeFrameLocked(new YamuxFrame(id, YamuxType.DATA, YamuxFlag.SYN.asSet(), 0));
+            return stream;
+        } finally {
+            writerLock.unlock();
+        }
     }
 
     private void notifyStreamsChanged() {

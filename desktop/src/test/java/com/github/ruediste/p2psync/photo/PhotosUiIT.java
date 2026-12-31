@@ -1,0 +1,557 @@
+package com.github.ruediste.p2psync.photo;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Color;
+import java.awt.Container;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import javax.swing.JList;
+import javax.swing.SwingUtilities;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.folder.SharedFolderInfo;
+import com.github.ruediste.p2psync.folder.SharedFolderInvite;
+import com.github.ruediste.p2psync.folder.SharedFolderRole;
+import com.github.ruediste.p2psync.folder.SharedUnitType;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.message.Message.InviteAttachment;
+import com.github.ruediste.p2psync.photo.PhotoService.AddResult;
+import com.github.ruediste.p2psync.proto.Contact.ContactProto;
+import com.github.ruediste.p2psync.ui.DesktopApp;
+import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
+import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
+
+/** Tests the photos page by operating the real window. */
+@Tag("integration")
+class PhotosUiIT {
+    @TempDir
+    Path tempDir;
+
+    private final Device device = new Device();
+    private DesktopPhotoSource source;
+    private ProfileId alice;
+    private final CountDownLatch closed = new CountDownLatch(1);
+    private DesktopApp app;
+    private SwingDriveServer server;
+    private SwingDriveClient ui;
+    private final PhotoViewer.Opener opener = PhotoViewer.opener;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        SwingDriveClient.assumeDisplayAvailable();
+        source = new DesktopPhotoSource(tempDir.resolve("work"));
+        device.photoContents.setSource(source);
+        device.start(tempDir.resolve("device.db").toString());
+        alice = device.createProfile("Alice");
+        app = new DesktopApp(device, closed::countDown);
+        app.showWindow();
+        server = SwingDriveServer.start(0, app::frame, app::saveInput);
+        ui = new SwingDriveClient(server.port());
+        waitFor(() -> app.frame() != null && app.frame().isShowing());
+        ui.click("nav-photos");
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        if (server != null)
+            server.close();
+        if (app != null) {
+            app.close();
+            assertTrue(closed.await(10, TimeUnit.SECONDS));
+        }
+        source.close();
+        device.close();
+        PhotoViewer.opener = opener;
+    }
+
+    private static void waitFor(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, "Timeout");
+            Thread.sleep(10);
+        }
+    }
+
+    private static JList<?> find(Container container) {
+        for (var component : container.getComponents()) {
+            if (component instanceof JList<?> list && (list instanceof PhotoList))
+                return list;
+            if (component instanceof Container child) {
+                var result = find(child);
+                if (result != null)
+                    return result;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Adds photos while the page is shown, opens one, and deletes it. Verifies that the page
+     * shows the number of photos, and the viewer the time and that the photo was found.
+     */
+    @Test
+    void photosAreShown() throws Exception {
+        ui.waitForText("photosState", "There are no photos yet");
+        var files = new ArrayList<PhotoService.PhotoFile>();
+        for (int i = 0; i < 12; i++) {
+            var image = TestImages.image(i % 2 == 0 ? 1200 : 600, 800, Color.getHSBColor(i / 12f, 1, 1),
+                    Color.getHSBColor(i / 12f, 0.3f, 0.8f));
+            files.add(TestImages.file(i + ".jpg", TestImages.encode(image, "jpeg"), 1_700_000_000_000L + i));
+        }
+        assertTrue(device.photos.add(alice, files).stream().allMatch(AddResult.ADDED::equals));
+        ui.waitForText("photosState", "12 photos");
+        SwingUtilities.invokeAndWait(() -> find(app.frame().getContentPane()).setSelectedIndex(0));
+        ui.send("POST", "/ui/key", Map.of("name", "photoList", "key", "ENTER"));
+        ui.waitForText("photoViewerStatus", "2023");
+        var latest = device.photos.timeline(alice).get(0).original();
+        device.photos.delete(alice, List.of(latest));
+        ui.waitForText("photosState", "11 photos");
+        assertEquals(11, device.photos.timeline(alice).size());
+    }
+
+    /**
+     * Changes the photo settings while no other device exists. Verifies that the page tells
+     * that the photo is not backed up, that not keeping all photos has to be confirmed, that
+     * the settings are stored, and that removing the profile warns about the photo.
+     */
+    @Test
+    void settingsAndWarnings() throws Exception {
+        var image = TestImages.image(600, 400, Color.RED, Color.BLUE);
+        device.photos.add(alice, List.of(TestImages.file("1.jpg", TestImages.encode(image, "jpeg"), 1)));
+        ui.waitForText("photosBackup", "1 photo is not backed up yet. Add another device");
+        ui.click("openPhotoSettings");
+        ui.click("keepNONE");
+        ui.select("photoPreviews", "All photos");
+        ui.click("savePhotoSettings");
+        ui.waitForDialog("No other device keeps all photos");
+        assertEquals(PhotoKeep.ALL, device.photoOverview.overview(alice).keep());
+        ui.clickText("Change anyway");
+        waitFor(() -> device.photoOverview.overview(alice).keep() == PhotoKeep.NONE);
+        waitFor(() -> device.photos.settings(alice).previews() == PhotoPreviews.ALL);
+
+        ui.click("nav-devices");
+        ui.click("devicesDetails");
+        ui.click("removeProfile-0");
+        ui.waitForDialog("1 photo is only on this device, and is lost.");
+        ui.clickText("Cancel");
+        assertEquals(1, device.photos.timeline(alice).size());
+    }
+
+    private void selectPhotos(int count) throws Exception {
+        SwingUtilities.invokeAndWait(() -> find(app.frame().getContentPane()).setSelectionInterval(0, count - 1));
+    }
+
+    /**
+     * Saves two photos with the same name to a directory, deletes them everywhere, restores
+     * one from the recycle bin and removes the other for good. Verifies the files, that deleting has to be
+     * confirmed, and the state of the library after each step.
+     */
+    @Test
+    void savingAndDeleting() throws Exception {
+        byte[] first = TestImages.encode(TestImages.image(600, 400, Color.RED, Color.BLUE), "jpeg");
+        byte[] second = TestImages.encode(TestImages.image(600, 400, Color.GREEN, Color.BLUE), "jpeg");
+        device.photos.add(alice, List.of(TestImages.file("1.jpg", first, 1_000_000), TestImages.file("1.jpg", second,
+                2_000_000)));
+        ui.waitForText("photosState", "2 photos");
+        selectPhotos(2);
+        ui.click("savePhotos");
+        var directory = java.nio.file.Files.createDirectory(tempDir.resolve("saved"));
+        ui.chooseFile(directory);
+        waitFor(() -> directory.resolve("1 (2).jpg").toFile().length() == first.length);
+        assertArrayEquals(second, java.nio.file.Files.readAllBytes(directory.resolve("1.jpg")));
+        assertArrayEquals(first, java.nio.file.Files.readAllBytes(directory.resolve("1 (2).jpg")));
+        waitFor(() -> ui.dialogs().isEmpty());
+
+        ui.click("deletePhotos");
+        ui.waitForDialog("Delete 2 photos everywhere?");
+        ui.clickText("Cancel");
+        assertEquals(2, device.photos.timeline(alice).size());
+        ui.click("deletePhotos");
+        ui.waitForDialog("Delete 2 photos everywhere?");
+        ui.clickText("Delete everywhere");
+        ui.waitForText("photosState", "There are no photos yet");
+
+        ui.click("openRecycleBin");
+        ui.waitForText("recycleBinState", "2 photos");
+        var restored = device.photos.bin(alice).get(0).original();
+        SwingUtilities.invokeAndWait(() -> find(recycleBin()).setSelectedIndex(0));
+        ui.waitForText("recycleBinState", "30 days left");
+        ui.click("restorePhotos");
+        ui.waitForText("recycleBinState", "1 photo.");
+        assertEquals(restored, device.photos.timeline(alice).get(0).original());
+        SwingUtilities.invokeAndWait(() -> find(recycleBin()).setSelectedIndex(0));
+        ui.click("purgePhotos");
+        ui.waitForDialog("Delete 1 photo for good?");
+        // the button of the confirmation
+        ui.send("POST", "/ui/click", Map.of("text", "Delete now"));
+        ui.waitForText("recycleBinState", "There are no deleted photos");
+        ui.click("closeRecycleBin");
+        assertEquals(1, device.photos.timeline(alice).size());
+    }
+
+    /**
+     * Imports a directory with photos of different formats, a text, a damaged photo and a hidden
+     * file, then one of the files again. Verifies the summary, that the files are unchanged, and the photos
+     * in the library.
+     */
+    @Test
+    void importing() throws Exception {
+        var directory = java.nio.file.Files.createDirectories(tempDir.resolve("pictures/2024"));
+        byte[] jpeg = TestImages.encode(TestImages.image(600, 400, Color.RED, Color.BLUE), "jpeg");
+        var file = java.nio.file.Files.write(directory.resolve("1.jpg"), jpeg);
+        java.nio.file.Files.write(directory.resolve("2.gif"), TestImages.encode(TestImages.image(60, 40, Color.RED,
+                Color.BLUE), "gif"));
+        java.nio.file.Files.writeString(directory.resolve("notes.txt"), "Some text");
+        java.nio.file.Files.write(directory.resolve("damaged.jpg"), java.util.Arrays.copyOf(jpeg, 100));
+        java.nio.file.Files.write(directory.resolve(".hidden.jpg"), jpeg);
+        ui.waitForText("photosState", "There are no photos yet");
+        ui.click("importPhotos");
+        ui.chooseFile(directory.getParent());
+        ui.waitForDialog("2 files imported. 1 file has a format which is not supported. "
+                + "1 file could not be read.");
+        ui.clickText("OK");
+        ui.waitForText("photosState", "2 photos");
+        assertEquals(java.util.Set.of(PhotoFormat.JPEG, PhotoFormat.PNG), device.photos.timeline(alice).stream()
+                .map(photo -> device.photos.get(alice, photo.original()).format())
+                .collect(java.util.stream.Collectors.toSet()));
+        assertArrayEquals(jpeg, java.nio.file.Files.readAllBytes(file));
+
+        ui.click("importPhotos");
+        ui.chooseFile(file);
+        ui.waitForDialog("0 files imported. 1 file was already in the library.");
+        ui.clickText("OK");
+        assertEquals(2, device.photos.timeline(alice).size());
+    }
+
+    /** Fails like a computer without the library for all formats except for JPEG. */
+    private static final class IncompleteSource implements PhotoSource {
+        private final ImageIoPhotoSource source = new ImageIoPhotoSource();
+        boolean installed = true;
+
+        private void check(PhotoFormat format) throws MissingLibraryException {
+            if (!installed && format != PhotoFormat.JPEG)
+                throw new MissingLibraryException("the test library");
+        }
+
+        @Override
+        public boolean canDecode(PhotoFormat format) {
+            return true;
+        }
+
+        @Override
+        public Metadata readMetadata(PhotoFormat format, PhotoData data) throws UnreadablePhotoException {
+            check(format);
+            return source.readMetadata(format, data);
+        }
+
+        @Override
+        public byte[] createPreview(PhotoFormat format, PhotoData data, int maxPixels)
+                throws UnreadablePhotoException {
+            check(format);
+            return source.createPreview(format, data, maxPixels);
+        }
+    }
+
+    /**
+     * Imports files and shows a photo while a library is missing. Verifies that it is named, that
+     * the other file is imported, and that everything works as soon as it is installed.
+     */
+    @Test
+    void missingLibrary() throws Exception {
+        var incomplete = new IncompleteSource();
+        incomplete.installed = false;
+        device.photoContents.setSource(incomplete);
+        var directory = java.nio.file.Files.createDirectory(tempDir.resolve("pictures"));
+        var image = TestImages.image(600, 400, Color.RED, Color.BLUE);
+        java.nio.file.Files.write(directory.resolve("1.jpg"), TestImages.encode(image, "jpeg"));
+        java.nio.file.Files.write(directory.resolve("2.png"), TestImages.encode(image, "png"));
+        ui.waitForText("photosState", "There are no photos yet");
+        ui.click("importPhotos");
+        ui.chooseFile(directory);
+        ui.waitForDialog("1 file imported. 1 file could not be imported, as something is not installed on this "
+                + "computer:");
+        ui.clickText("OK");
+        incomplete.installed = true;
+        ui.click("importPhotos");
+        ui.chooseFile(directory.resolve("2.png"));
+        ui.waitForDialog("1 file imported.");
+        ui.clickText("OK");
+        ui.waitForText("photosState", "2 photos");
+
+        incomplete.installed = false;
+        int index = device.photos.get(alice, device.photos.timeline(alice).get(0).original())
+                .format() == PhotoFormat.PNG ? 0 : 1;
+        SwingUtilities.invokeAndWait(() -> find(app.frame().getContentPane()).setSelectedIndex(index));
+        ui.send("POST", "/ui/key", Map.of("name", "photoList", "key", "ENTER"));
+        ui.waitForText("photoViewerStatus", "Install the test library to see it in full quality.");
+        incomplete.installed = true;
+        ui.click("photoViewerSize");
+        ui.waitForText("photoViewerSize", "Fit to window");
+    }
+
+    /**
+     * Shows a large WebP photo in its actual size, and opens it with another application.
+     * Verifies the number of pixels, and that the copy has the extension of the format.
+     */
+    @Test
+    void viewingAndOpening() throws Exception {
+        byte[] file;
+        try (var in = getClass().getResourceAsStream("/photo/sample.webp")) {
+            file = in.readAllBytes();
+        }
+        // other devices can choose any name
+        var results = device.photos.add(alice, List.of(TestImages.file("1.desktop", file, 1)));
+        org.junit.jupiter.api.Assumptions.assumeTrue(results.get(0) != AddResult.MISSING_LIBRARY);
+        assertEquals(List.of(AddResult.ADDED), results);
+        ui.waitForText("photosState", "1 photo");
+        SwingUtilities.invokeAndWait(() -> find(app.frame().getContentPane()).setSelectedIndex(0));
+        ui.send("POST", "/ui/key", Map.of("name", "photoList", "key", "ENTER"));
+        ui.waitForText("photoViewerStatus", "2024");
+        ui.click("photoViewerSize");
+        ui.waitForText("photoViewerSize", "Fit to window");
+        var opened = new java.util.concurrent.CompletableFuture<java.io.File>();
+        PhotoViewer.opener = opened::complete;
+        ui.click("photoViewerOpen");
+        var copy = opened.get(10, TimeUnit.SECONDS);
+        assertEquals("1.webp", copy.getName());
+        assertArrayEquals(file, java.nio.file.Files.readAllBytes(copy.toPath()));
+        TemporaryDirectory.delete(copy.getParentFile().toPath());
+        ui.waitForText("photoViewerStatus", "2024");
+
+        var entry = device.photos.get(alice, device.photos.timeline(alice).get(0).original());
+        var image = PhotosPage.decode(device.photos.fullImage(alice, entry, PhotoActions.observer(() -> false)));
+        // the orientation is applied
+        assertEquals(200, image.getWidth());
+        assertEquals(400, image.getHeight());
+    }
+
+    /** Selects a month. Verifies that its latest photo is at the top of the visible part. */
+    @Test
+    void months() throws Exception {
+        var files = new ArrayList<PhotoService.PhotoFile>();
+        long day = TimeUnit.DAYS.toMillis(1);
+        for (int i = 0; i < 90; i++)
+            files.add(TestImages.file(i + ".png", TestImages.encode(TestImages.image(40, 30, new Color(i, 0, 0), Color.BLUE),
+                    "png"), 1_709_290_800_000L - i * day)); // 1 March 2024
+        device.photos.add(alice, files);
+        ui.waitForText("photosState", "90 photos");
+        assertEquals(List.of("March 2024", "February 2024", "January 2024", "December 2023"), ui.items("photoMonths"));
+        ui.select("photoMonths", "January 2024");
+        SwingUtilities.invokeAndWait(() -> {
+            var list = find(app.frame().getContentPane());
+            // the photo of January 31
+            assertEquals(list.getCellBounds(30, 30).y, list.getVisibleRect().y);
+        });
+    }
+
+    private static Container recycleBin() {
+        return java.util.Arrays.stream(java.awt.Window.getWindows())
+                .filter(window -> window instanceof RecycleBinDialog && window.isShowing()).findFirst().orElseThrow();
+    }
+
+    private PhotoHash addPhoto(Device target, PhotoCollection photos, Color color) throws java.io.IOException {
+        byte[] file = TestImages.encode(TestImages.image(600, 400, color, Color.BLUE), "jpeg");
+        assertEquals(List.of(AddResult.ADDED), target.photos.add(photos, List.of(TestImages.file("1.jpg", file,
+                1_700_000_000_000L + color.getRGB()))));
+        return PhotoHash.of(new java.io.ByteArrayInputStream(file), () -> false);
+    }
+
+    private static void addContact(Device device, ProfileId owner, String name, ProfileId profile) {
+        device.modify(() -> device.profileSyncUnit(owner).contacts
+                .create(ContactProto.newBuilder().setFirstName(name).setProfileId(profile.toProto()).build()));
+    }
+
+    /** Another device with a profile, connected to the one of the window. */
+    private ProfileId connectBob(Device other) {
+        other.photoContents.setSource(source);
+        other.start(tempDir.resolve("bob.db").toString());
+        var bob = other.createProfile("Bob");
+        addContact(device, alice, "Bob", bob);
+        addContact(other, bob, "Alice", alice);
+        for (Device started : List.of(device, other))
+            started.startNetwork(NetworkConfig.loopback());
+        device.network().peerFound(other.network().self());
+        waitUntil(() -> other.photos.isAvailable(bob));
+        return bob;
+    }
+
+    private static void waitUntil(BooleanSupplier condition) {
+        try {
+            waitFor(condition);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static javax.swing.JComboBox<?> places(Container container) {
+        for (var component : container.getComponents()) {
+            if (component instanceof javax.swing.JComboBox<?> box && "photoPlaces".equals(box.getName()))
+                return box;
+            var result = component instanceof Container child ? places(child) : null;
+            if (result != null)
+                return result;
+        }
+        return null;
+    }
+
+    /** The page is refreshed in the background. */
+    private void openAlbum(String label) throws InterruptedException {
+        waitFor(() -> {
+            var box = places(app.frame().getContentPane());
+            for (int i = 0; i < box.getItemCount(); i++) {
+                if (label.equals(box.getItemAt(i).toString()))
+                    return true;
+            }
+            return false;
+        });
+        ui.select("photoPlaces", label);
+    }
+
+    private static SharedFolderInvite invite(Device device, ProfileId profile) {
+        return device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 10)).stream()
+                .flatMap(message -> message.message().attachments().stream())
+                .filter(InviteAttachment.class::isInstance).map(attachment -> ((InviteAttachment) attachment).invite())
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * Creates an album from one of two photos, invites a contact, who joins and adds another photo.
+     * Then deletes the photo from the library and the album, and removes the member and the album, saving the photo of the
+     * contact. Verifies what the page shows, that deleting offers to delete from the album too, and
+     * which photos finally are in the library.
+     */
+    @Test
+    void albumIsShared() throws Exception {
+        addPhoto(device, PhotoCollection.library(alice), Color.RED);
+        addPhoto(device, PhotoCollection.library(alice), Color.GREEN);
+        ui.waitForText("photosState", "2 photos");
+        selectPhotos(1);
+        var shared = device.photos.timeline(alice).get(0).original();
+        ui.click("addToAlbum");
+        ui.waitForDialog("Name of the album");
+        ui.clickText("Cancel");
+        assertEquals(0, device.albums.list(alice).size());
+        device.albums.create(alice, "Trip");
+        ui.click("addToAlbum");
+        ui.waitForDialog("Add 1 photo to the album");
+        ui.clickText("Add");
+        waitFor(() -> device.albums.albums(alice).get(0).photos() == 1);
+        ui.waitForText("photosState", "2 photos");
+        openAlbum("Trip");
+        ui.waitForText("photosState", "1 photo");
+        var album = device.albums.list(alice).get(0).id();
+        try (var other = new Device()) {
+            var bob = connectBob(other);
+            ui.click("albumMembers");
+            ui.waitForText("member-0", "You");
+            ui.select("inviteContact", "Bob");
+            ui.select("inviteRole", SharedFolderRole.EDITOR.label(SharedUnitType.ALBUM));
+            ui.click("inviteMember");
+            ui.waitForText("memberDevices-1", "Has not accepted");
+            waitFor(() -> invite(other, bob) != null);
+            other.albums.accept(bob, invite(other, bob));
+            ui.waitForText("memberDevices-1", "Devices: ");
+            ui.click("closeAlbumMembers");
+            ui.waitForText("albumMembers", "Members (2)");
+            waitFor(() -> other.photos.canAdd(PhotoCollection.album(bob, album)));
+            var added = addPhoto(other, PhotoCollection.album(bob, album), Color.YELLOW);
+            ui.waitForText("photosState", "2 photos");
+
+            ui.select("photoPlaces", "All photos");
+            waitFor(() -> find(app.frame().getContentPane()).getModel().getElementAt(0)
+                    .equals(device.photos.timeline(alice).get(0)));
+            selectPhotos(1);
+            ui.click("deletePhotos");
+            ui.waitForDialog("Contained in the album \"Trip\"");
+            ui.click("alsoDeleteFromAlbums");
+            ui.clickText("Delete everywhere");
+            ui.waitForText("photosState", "1 photo");
+            openAlbum("Trip");
+            ui.waitForText("albumMembers", "Members (2)");
+            waitFor(() -> device.photos.timeline(PhotoCollection.album(alice, album)).size() == 1);
+            assertEquals(shared, device.photos.bin(PhotoCollection.album(alice, album)).get(0).original());
+
+            ui.click("albumMembers");
+            ui.click("removeMember-1");
+            ui.waitForDialog("Remove Bob from the album");
+            ui.clickText("OK");
+            waitFor(() -> ui.query("member-1").isEmpty());
+            ui.click("closeAlbumMembers");
+            waitFor(() -> other.albums.list(bob).getFirst().state() == SharedFolderInfo.State.EXCLUDED);
+            ui.click("removeAlbum");
+            ui.waitForDialog("1 photo is not in your own photos");
+            ui.clickText("Save photos and remove");
+            waitFor(() -> device.albums.list(alice).isEmpty());
+            assertEquals(2, device.photos.timeline(alice).size());
+            assertEquals(added, device.photos.get(alice, added).id());
+            ui.waitForText("photosState", "2 photos");
+        }
+    }
+
+    /**
+     * Another person invites the profile of the window to an album. Verifies that the conversation
+     * offers to join it, that the photo of the other one cannot be deleted, that it can be saved, and what is shown if the
+     * other device is not connected.
+     */
+    @Test
+    void albumIsJoined() throws Exception {
+        try (var other = new Device()) {
+            var bob = connectBob(other);
+            var album = other.albums.create(bob, "Trip");
+            var first = addPhoto(other, PhotoCollection.album(bob, album), Color.RED);
+            var second = addPhoto(other, PhotoCollection.album(bob, album), Color.GREEN);
+            other.albums.invite(bob, album, alice, SharedFolderRole.EDITOR, "Have a look");
+            ui.click("nav-messages");
+            ui.waitForText("conversations", "Have a look");
+            ui.select("conversations", "Have a look");
+            ui.waitForText("invitation", "Bob invites you to the album Trip. You can view and save the photos");
+            ui.waitForText("joinFolder", "Join album");
+            ui.click("joinFolder");
+            ui.waitForText("joinFolder", "Joined");
+            ui.click("nav-photos");
+            waitFor(() -> device.photos.canAdd(PhotoCollection.album(alice, album)));
+            openAlbum("Trip");
+            ui.waitForText("photosState", "2 photos");
+            ui.click("albumPreviews");
+            waitFor(() -> device.albums.isPreviewsInAdvance(album));
+            ui.click("albumPreviews");
+            waitFor(() -> !device.albums.isPreviewsInAdvance(album));
+            selectPhotos(1);
+            ui.click("deletePhotos");
+            ui.waitForDialog("Only the member who added a photo");
+            ui.clickText("OK");
+            var shown = device.photos.timeline(PhotoCollection.album(alice, album)).get(0).original();
+            ui.click("saveToLibrary");
+            waitFor(() -> device.photos.timeline(alice).size() == 1);
+            assertEquals(shown, device.photos.timeline(alice).get(0).original());
+
+            other.stopNetwork();
+            waitFor(() -> ui.dialogs().isEmpty());
+            var hidden = shown.equals(first) ? second : first;
+            SwingUtilities.invokeAndWait(() -> find(app.frame().getContentPane()).setSelectedIndex(1));
+            assertEquals(hidden, device.photos.timeline(PhotoCollection.album(alice, album)).get(1).original());
+            ui.send("POST", "/ui/key", Map.of("name", "photoList", "key", "ENTER"));
+            ui.waitForText("photoViewerStatus", "added by Bob");
+            if (!device.photos.isStoredHere(device.photos.get(PhotoCollection.album(alice, album), hidden))) {
+                ui.click("photoViewerSize");
+                ui.waitForText("photoViewerStatus", "once a device of Bob can be reached");
+            }
+        }
+    }
+}

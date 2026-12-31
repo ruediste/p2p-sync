@@ -46,6 +46,35 @@ public final class SyncWindowAppCtrl {
     public record Result(Period period, int peers, String problem) {
     }
 
+    /** Work of this device which has to be completed during the windows. */
+    public interface BackgroundWork {
+        /** Called before the network is started. */
+        void windowOpened();
+
+        /** Called at the end of each window. */
+        void windowClosed();
+
+        /** Whether the window has to stay open, even if nothing is transferred. */
+        boolean isWorking();
+
+        BackgroundWork NONE = new BackgroundWork() {
+            @Override
+            public void windowOpened() {
+                // nothing to do
+            }
+
+            @Override
+            public void windowClosed() {
+                // nothing to do
+            }
+
+            @Override
+            public boolean isWorking() {
+                return false;
+            }
+        };
+    }
+
     private static final long CHECK_NANOS = TimeUnit.SECONDS.toNanos(1);
     /** For passing on the acknowledgments. */
     private static final long GRACE_NANOS = TimeUnit.SECONDS.toNanos(5);
@@ -53,6 +82,7 @@ public final class SyncWindowAppCtrl {
     private final Device device;
     private final NetworkAppCtrl networkCtrl;
     private final Clock clock;
+    private volatile BackgroundWork work = BackgroundWork.NONE;
 
     // guarded by this
     private boolean open;
@@ -66,6 +96,11 @@ public final class SyncWindowAppCtrl {
         this.device = device;
         this.networkCtrl = networkCtrl;
         this.clock = clock;
+    }
+
+    /** Has to be called before the first window. */
+    public void setWork(BackgroundWork work) {
+        this.work = work;
     }
 
     /**
@@ -87,6 +122,7 @@ public final class SyncWindowAppCtrl {
         }
         long startNanos = clock.nanoTime();
         Set<PeerId> met = new HashSet<>();
+        work.windowOpened();
         networkCtrl.request(this);
         try {
             var current = device.network();
@@ -103,6 +139,7 @@ public final class SyncWindowAppCtrl {
             Thread.currentThread().interrupt();
         } finally {
             networkCtrl.release(this);
+            work.windowClosed();
             synchronized (this) {
                 open = false;
             }
@@ -116,6 +153,8 @@ public final class SyncWindowAppCtrl {
         while (!isCancelled() && device.blockedBy() == null) {
             long now = clock.nanoTime();
             var network = device.network();
+            if (work.isWorking())
+                lastTransfer = now;
             if (network != null) {
                 met.addAll(network.peers());
                 if (network.isTransferring())

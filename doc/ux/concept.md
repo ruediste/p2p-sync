@@ -165,9 +165,12 @@ Decided: the backup keeps photos which are deleted on the phone.
 
 - **Backup:** the user switches it on once, and chooses the albums of the phone. New photos follow automatically.
 - **Private:** the backup is only on the own devices. An album is a selection which is shared with others.
-- **State:** each photo shows whether it is only on this phone, or backed up as well. A photo counts as backed up once another device has confirmed it.
-- **Two different actions:** "Remove from this phone" is only offered for photos which are backed up. "Delete everywhere" asks for a confirmation.
-- **No waste:** a photo must not use the space on the phone twice.
+- **State:** each photo shows whether it is backed up. This is the case if two devices store it, including the phone itself.
+- **Two different actions:** "Remove originals" only removes the files from the gallery, the photos remain in the library. "Delete everywhere" asks for a confirmation.
+- **Independent of the gallery:** the app has its own copy of each photo, and does not rely on the files in the gallery. Photos which are not imported yet are counted, but not shown.
+- **Two ways:** the phone either only passes the photos on to two other devices, and needs little additional space. The user can choose that one is enough, but then the photos are not backed up, and the app keeps saying so. Or it keeps them, which needs more space, but also works with a single other device.
+- **Formats:** the backup contains JPEG, HEIC, PNG, WebP and AVIF photos, and MP4 videos. These are not converted. Everything else, such as GIF or RAW, is converted when it is added. The app tells how many files could not be converted and thus remain on this phone only.
+- **Smaller files:** when switching on the backup, the user can choose between "Best quality" and "Smaller files", which look practically the same. The resolution is only reduced if no details are visibly lost. The photos in the gallery are not changed.
 
 ### Backup and Photos
 
@@ -176,7 +179,8 @@ Decided: the backup keeps photos which are deleted on the phone.
 │ Photos                       │
 │ [ All ]  [ Albums ]          │
 │                              │
-│ ↑ 34 of 2,310 not backed up  │
+│ 1,240 not imported yet       │
+│ ↑ 34 not backed up yet       │
 │   Continues at home          │
 │                              │
 │ December                     │
@@ -192,26 +196,136 @@ Decided: the backup keeps photos which are deleted on the phone.
 ┌──────────────────────────────┐
 │ ←  Free up space             │
 │                              │
-│ 1,950 photos are safe on     │
-│ "Computer at home".          │
+│ Remove originals from the    │
+│ gallery, but keep there:     │
+│  Photos of the last          │
+│  [ 30 days ▾ ]               │
+│  Albums: Favorites         > │
 │                              │
-│ Removing them here frees     │
-│ 8.2 GB. You then have only   │
-│ one copy of them.            │
+│ 1,820 photos are backed up.  │
+│ Removing the originals frees │
+│ 7.6 GB. The photos remain in │
+│ this app. 420 are converted  │
+│ or smaller files.            │
 │                              │
-│ [ Remove from this phone ]   │
+│ [ Remove 1,820 originals ]   │
 │ 34 photos are not backed up  │
-│ and stay here.               │
+│ and stay in the gallery.     │
 └──────────────────────────────┘
 ```
 
-### To Be Clarified
+The numbers change with the choice of what to keep. By default, these are the photos of the last 30 days and no albums. The sentence about converted or smaller files is only shown if there are such photos, and the details explain what it means.
 
-- Which permission for the photos is acceptable for Google Play, and whether the backup works with the Android versions supported.
-- How photos are stored: one folder with a structure by month, or a format of its own with previews.
-- How previews reach a phone which does not have the photos.
-- Whether large backups fit into the sync windows, or only run while charging.
-- How others see photos in an album if they only have a phone with little space.
+If the user has chosen that one other device is enough, the first sentence is: "1,820 photos are on _Computer at home_. After removing the originals, this is the only copy."
+
+If the photos are kept on this phone, those which are not backed up yet can be removed from the gallery too. Instead of the last sentence, the page then warns: "34 of them are only on this phone. If you lose it or uninstall the app, they are gone."
+
+### Switch On the Backup
+
+```text
+┌──────────────────────────────┐
+│ ←  Back up photos            │
+│                              │
+│ Albums on this phone         │
+│  [x] Camera            2,310 │
+│  [ ] Screenshots         412 │
+│                              │
+│ Copies                       │
+│  (•) Pass on to my other     │
+│      devices. Needs little   │
+│      space here.             │
+│  ( ) Keep on this phone too. │
+│      Needs more space.       │
+│                              │
+│ [ ] Remove originals from    │
+│     the gallery afterwards   │
+│                              │
+│ Quality                      │
+│  (•) Best quality            │
+│  ( ) Smaller files           │
+│      Look practically the    │
+│      same. Videos stay as    │
+│      they are.               │
+│                              │
+│ [ Start backup ]             │
+└──────────────────────────────┘
+```
+
+"Pass on" is preselected if two other devices keep all photos. With a single one, "Keep on this phone too" is preselected. Choosing "Pass on" then needs a confirmation:
+
+```text
+┌──────────────────────────────┐
+│ Only one copy                │
+│                              │
+│ Your photos will only be on  │
+│ "Computer at home". If it    │
+│ breaks, they are lost.       │
+│                              │
+│ Add another device to have   │
+│ a backup.                    │
+│                              │
+│ [ Add a device ]             │
+│ [ Continue with one copy ]   │
+└──────────────────────────────┘
+```
+
+Without any other device, "Pass on" is disabled.
+
+### Photo Settings
+
+Opened from the page _Photos_, on phones and computers. Also available if the device does not back up its own photos, such as a tablet which is only used as an additional copy.
+
+```text
+┌──────────────────────────────┐
+│ ←  Photo settings            │
+│                              │
+│ This device keeps            │
+│  ( ) All photos              │
+│      From all my devices,    │
+│      about 52 GB. 80 GB are  │
+│      free here.              │
+│  ( ) Photos added here       │
+│  (•) None, pass them on to   │
+│      my other devices        │
+│                              │
+│ Backup of this phone       > │
+│                              │
+│ Viewing without connection   │
+│  Download previews           │
+│  [ Off ▾ ]                   │
+│  Space for viewed photos     │
+│  [ 500 MB ▾ ]                │
+└──────────────────────────────┘
+```
+
+- **All photos** is only offered here, and not when switching on the backup, as few people need it on a phone. It is the default on computers. If the free space does not suffice, the app says so before switching it on.
+- **The same setting:** the second and third choice are "Keep on this phone too" and "Pass on" of the backup. If all photos are kept, the backup page shows this instead of the two choices.
+- **Keeping less:** if this was the last device which keeps all photos, the app warns, and tells how many photos would not be backed up anymore.
+- **Download previews:** off, the last 12 months, or all. For albums, this is a switch in each album.
+
+### Removed From the Devices
+
+If a phone or computer was removed from the devices and returns, it only continues without asking if no photo would be lost. Otherwise, the page _Photos_ shows:
+
+```text
+┌──────────────────────────────┐
+│ This phone was removed from  │
+│ your devices                 │
+│                              │
+│ 120 photos are only here.    │
+│ They are lost if you         │
+│ continue without saving.     │
+│                              │
+│ [ Save to gallery ]          │
+│ [ Continue without saving ]  │
+└──────────────────────────────┘
+```
+
+Until then, the backup is paused, and the photos can still be viewed.
+
+### Implementation
+
+[Photos](../photos.md) describes how to store, transfer and share photos, with the [decisions](../photos.md#decisions) and the remaining [open questions](../photos.md#open-questions).
 
 ## To Be Clarified in the Design
 

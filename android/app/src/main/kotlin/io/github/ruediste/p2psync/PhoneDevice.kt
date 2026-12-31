@@ -1,22 +1,28 @@
 package io.github.ruediste.p2psync
 
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings.Global
-import com.github.ruediste.p2psync.folder.SharedFolderAccessAppCtrl
+import com.github.ruediste.p2psync.device.Device
 import com.github.ruediste.p2psync.device.NetworkAppCtrl
 import com.github.ruediste.p2psync.device.NetworkConfig
-import com.github.ruediste.p2psync.device.Device
+import com.github.ruediste.p2psync.folder.SharedFolderAccessAppCtrl
+import com.github.ruediste.p2psync.photo.PhotoBackupAppCtrl
+import com.github.ruediste.p2psync.photo.PhotoKeep
 import com.github.ruediste.p2psync.sync.SyncWindowAppCtrl
-import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider
+import io.github.ruediste.p2psync.platform.AndroidPhotoSource
+import io.github.ruediste.p2psync.platform.Gallery
 import io.github.ruediste.p2psync.platform.MessageNotifier
+import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider
 import io.github.ruediste.p2psync.platform.WifiMonitor
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import io.github.ruediste.p2psync.ui.MainActivity
 import java.io.File
 import java.io.IOException
 import java.time.Duration
 import java.util.function.Supplier
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The device of this phone, with everything keeping it running. It remains open as long as the
@@ -32,6 +38,8 @@ class PhoneDevice(app: P2pSyncApp) {
     /** The files opened by other apps. */
     val folderAccess: SharedFolderAccessAppCtrl
     val wifi: WifiMonitor
+    val gallery = Gallery(app)
+    val photoBackup: PhotoBackupAppCtrl
 
     private val mutableVersion = MutableStateFlow(0L)
 
@@ -44,6 +52,11 @@ class PhoneDevice(app: P2pSyncApp) {
             ?: Build.MODEL
         if (!database.exists())
             create(database, name)
+        device.photoContents.setSource(AndroidPhotoSource(app))
+        // the storage of a phone is limited
+        device.photos.setDefaultKeep(PhotoKeep.IMPORTED)
+        val battery = app.getSystemService(BatteryManager::class.java)
+        device.photoContents.windowLimit.setUnlimited { MainActivity.isVisible || battery.isCharging }
         try {
             device.start(database.path, name)
         } catch (e: Exception) {
@@ -52,6 +65,17 @@ class PhoneDevice(app: P2pSyncApp) {
         }
         network = NetworkAppCtrl(device, NetworkConfig::localNetwork, Duration.ofSeconds(15))
         syncWindow = SyncWindowAppCtrl(device, network)
+        photoBackup = PhotoBackupAppCtrl(device, gallery)
+        syncWindow.setWork(object : SyncWindowAppCtrl.BackgroundWork {
+            override fun windowOpened() {
+                device.photoContents.windowLimit.startWindow()
+                photoBackup.request(this)
+            }
+
+            override fun windowClosed() = photoBackup.release(this)
+
+            override fun isWorking() = photoBackup.isWorking
+        })
         folderAccess = SharedFolderAccessAppCtrl(device)
 
         // Without it, the phone ignores the packets used to find other devices
@@ -64,6 +88,9 @@ class PhoneDevice(app: P2pSyncApp) {
         wifi = WifiMonitor(app) { network.restart() }
         device.changed.addListener { changed() }
         device.blocked.addListener { changed() }
+        photoBackup.changed.addListener { changed() }
+        photoBackup.start()
+        gallery.observe { photoBackup.scan() }
         MessageNotifier(app, this).start()
         SharedFolderDocumentsProvider.notifyChanges(app, this)
     }

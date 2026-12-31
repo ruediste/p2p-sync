@@ -49,6 +49,7 @@ import com.github.ruediste.p2psync.profile.PersonNames.Kind;
 import com.github.ruediste.p2psync.profile.PersonNames.PersonName;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.ui.Background;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
@@ -199,7 +200,7 @@ final class ConversationPanel extends JPanel {
         for (ConversationMessage message : shown) {
             for (Attachment attachment : message.message().attachments()) {
                 if (!message.isOutgoing() && attachment instanceof InviteAttachment(var invite)
-                        && actions.device.folders.isAccepted(profile, invite))
+                        && actions.device.sharedUnits(invite.type()).isAccepted(profile, invite))
                     accepted.add(invite);
             }
         }
@@ -402,7 +403,7 @@ final class ConversationPanel extends JPanel {
         if (message.isOutgoing())
             return;
         boolean accepted = content.accepted.contains(invite);
-        JButton join = Theme.primaryButton(accepted ? "Joined" : "Join folder");
+        JButton join = Theme.primaryButton(accepted ? "Joined" : "Join " + MessageTexts.noun(invite));
         join.setName("joinFolder");
         join.setEnabled(!accepted);
         join.addActionListener(event -> join(invite));
@@ -412,24 +413,25 @@ final class ConversationPanel extends JPanel {
         notNow.addActionListener(event -> {
             postponed.add(message.key());
             notNow.setVisible(false);
-            actions.status("You can join the folder later in this conversation.");
+            actions.status("You can join the " + MessageTexts.noun(invite) + " later in this conversation.");
         });
         bubble.add(ProfileActions.row(join, notNow));
         bubble.add(Box.createVerticalStrut(4));
     }
 
     private void join(SharedFolderInvite invite) {
+        var service = actions.device.sharedUnits(invite.type());
         try {
-            if (actions.device.folders.needsReplacementConfirmation(invite.folder())) {
+            if (service.needsReplacementConfirmation(invite.folder())) {
                 if (!ReplaceCopyDialog.confirm(actions.frame(), invite.safeLabel()))
                     return;
-                actions.device.folders.replaceCopy(invite.folder());
+                service.replaceCopy(invite.folder());
             }
-            actions.device.folders.accept(profile, invite);
+            service.accept(profile, invite);
             refresh();
-            actions.status("Joining the folder " + invite.safeLabel());
+            actions.status("Joining the " + MessageTexts.noun(invite) + " " + invite.safeLabel());
         } catch (RuntimeException error) {
-            actions.reportError("Could not join the folder", error);
+            actions.reportError("Could not join the " + MessageTexts.noun(invite), error);
         }
     }
 

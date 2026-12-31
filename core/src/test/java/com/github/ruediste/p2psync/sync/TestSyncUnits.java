@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
@@ -138,6 +140,11 @@ public final class TestSyncUnits {
             target.completeSnapshot(TimestampP2P.fromProto(reader.id.getTimestamp()), reader.clocks);
             return true;
         }
+    }
+
+    /** Retrieves and merges the operations of all units, see {@link SyncService#retrieveAll}. */
+    public static boolean retrieveAll(Device device, Connection connection) {
+        return device.network().sync.retrieveAll(connection, () -> false);
     }
 
     /**

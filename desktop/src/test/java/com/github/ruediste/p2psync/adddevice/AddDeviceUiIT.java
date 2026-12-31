@@ -147,7 +147,9 @@ public class AddDeviceUiIT {
         existing.ui.click("addDevice-done");
         existing.ui.waitForText("myDevice-0", "Laptop");
         existing.ui.waitForText("myDevice-1", "Computer at home");
-        waitFor(() -> added.device.hasProfileSyncUnit(alice));
+        // the new device first has to know that it has been added
+        waitFor(() -> added.device.read(() -> added.device.hasProfileSyncUnit(alice)
+                && added.device.profileSyncUnit(alice).needsAcknowledgment()));
         // normally happens after a while
         added.device.modify(() -> added.device.profileSyncUnit(alice).acknowledge(System.currentTimeMillis()));
         existing.ui.waitForText("devicesSummary", "Your data is on 2 devices");
