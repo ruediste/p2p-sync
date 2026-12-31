@@ -68,14 +68,15 @@ The formats are `jpeg420` (encoder of the JDK), `jpegli420`, `jpegli444`, `avif4
 3. Copy photos to the phone, or choose some on the page using _Add photos_. They should include 12, 50 and 200 megapixels.
 
    ```bash
-   adb push work/photos/H00*.jpg /sdcard/Android/data/io.github.ruediste.p2psync.debug/files/photos/
+   python3 download.py H001 H002 F001   # 13, 12 and 48 megapixels
+   adb push work/photos/{H001,H002,F001}.jpg /sdcard/Android/data/io.github.ruediste.p2psync.debug/files/photos/
    ```
 
 4. Choose the formats on the page and start, or use the command below. The screen can be switched off.
 
    ```bash
    adb shell am start -n io.github.ruediste.p2psync.debug/io.github.ruediste.p2psync.photo.PhotoTestActivity \
-     --es formats jpegli420,jpegli444,avif420 --ef target 85 --ei tiles 16
+     --es formats jpegli420,jpegli444,avif420 --ef target 90 --ei tiles 16
    ```
 
 5. Copy the results to the computer. There is a CSV file per run, with the time of each step in milliseconds and the maximum memory of the app in megabytes.

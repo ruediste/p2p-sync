@@ -1,6 +1,6 @@
 """Downloads the photos listed in photos.csv to work/photos. Existing ones are kept.
 
-usage: download.py [source...]
+usage: download.py [source or id...]
 
 One file at a time per source, or few for slow servers. Wikimedia Commons limits the number of original files. If
 it refuses them, the script waits as long as it is told to. Not all photos are needed for the measurements.
@@ -47,8 +47,9 @@ def download(photo):
 
 
 def download_source(source):
+    chosen = [p for p in photos() if source in (p['source'], p['id'])]
     with ThreadPoolExecutor(CONNECTIONS.get(source, 1)) as pool:
-        results = list(pool.map(download, [p for p in photos() if p['source'] == source]))
+        results = list(pool.map(download, chosen))
     print(source, sum(results), 'of', len(results), flush=True)
 
 

@@ -34,10 +34,10 @@ JPEG_QUALITIES = (60, 75, 84, 90, 94, 97)
 FACTORS = (.84, .71, .59, .5)
 SCALED_CODECS = ('jpegli420', 'webp', 'avif420')
 CROP = 1024
-TARGET = 85
+TARGET = 90
 SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'webp', 'avif420')
 RELAXED_CODECS = ('jpegli420', 'avif420')
-START = dict(jpeg420=92, jpeg444=90, mozjpeg420=90, mozjpeg444=88, jpegli420=92, jpegli444=90, webp=94, avif420=84, avif444=84)
+START = dict(jpeg420=95, jpeg444=93, jpegli420=95, jpegli444=93, mozjpeg420=95, mozjpeg444=93, webp=97, avif420=90, avif444=89)
 LARGE = 60e6
 GRID_PHOTOS = 60
 

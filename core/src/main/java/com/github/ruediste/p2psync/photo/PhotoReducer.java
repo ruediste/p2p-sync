@@ -30,7 +30,7 @@ public final class PhotoReducer {
      * @param threads       how many tiles are compared at the same time
      */
     public record Parameters(double target, int searchedTiles, double minimalSaving, int threads) {
-        public static final Parameters DEFAULT = new Parameters(85, 16, 0.2, defaultThreads());
+        public static final Parameters DEFAULT = new Parameters(90, 16, 0.2, defaultThreads());
 
         /** One per core, but uses at most half of the memory for the metric. The heap of an app on Android is small. */
         public static int defaultThreads() {
