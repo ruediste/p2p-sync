@@ -50,6 +50,7 @@ public class ConversationsUiIT {
         other = new Device();
         other.start(tempDir.resolve("other.db").toString());
         bob = other.createProfile("Bob");
+        device.terms.accept();
         app = new DesktopApp(device, () -> {
         });
         app.showWindow();

@@ -24,6 +24,8 @@ message DeviceConfigurationProto {
 message DeviceProfileConfigurationsProto {
   repeated DeviceProfileConfigurationProto configs = 1;
   SharedFolderSettingsProto                folders = 2;
+  // The version of the terms of use the user has accepted, 0 if none
+  uint32 acceptedTerms = 3;
 }
 
 // Which shared folders are downloaded to this device

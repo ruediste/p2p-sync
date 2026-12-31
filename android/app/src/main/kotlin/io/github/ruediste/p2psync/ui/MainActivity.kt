@@ -155,6 +155,8 @@ private val TABS = listOf(
     Tab("devices", R.string.my_devices, R.drawable.ic_devices),
 )
 
+private enum class TermsState { NEW, CHANGED, ACCEPTED }
+
 @Composable
 private fun Main(app: P2pSyncApp, phone: PhoneDevice, shared: SharedContent?, onSharedHandled: () -> Unit) {
     val ui = remember(phone) { Ui(app, phone, SnackbarHostState()) }
@@ -167,6 +169,14 @@ private fun Main(app: P2pSyncApp, phone: PhoneDevice, shared: SharedContent?, on
             return@CompositionLocalProvider
         }
         // null while reading
+        val terms by deviceValue<TermsState?>(initial = null) {
+            if (device.terms.isAccepted) TermsState.ACCEPTED
+            else if (device.terms.isChanged) TermsState.CHANGED else TermsState.NEW
+        }
+        if (terms != TermsState.ACCEPTED) {
+            terms?.let { TermsScreen(it == TermsState.CHANGED) }
+            return@CompositionLocalProvider
+        }
         val hasProfile by deviceValue<Boolean?>(initial = null) { currentProfile() != null }
         when (hasProfile) {
             null -> {}

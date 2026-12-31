@@ -60,6 +60,7 @@ class AppTest {
     @Before
     fun setUp() {
         PlatformTest.permitLocalNetwork()
+        device.terms.accept()
         previousProfile = app.settings.currentProfile
         profile = device.createProfile("App test")
         app.settings.currentProfile = profile
@@ -196,6 +197,21 @@ class AppTest {
         compose.waitUntilAtLeastOneExists(hasContentDescription("Back"), 10_000)
         compose.onNodeWithContentDescription("Back").press()
         compose.waitUntil(10_000) { device.addDevice.state() is AddDeviceAppCtrl.Idle }
+    }
+
+    /**
+     * Opens the app without having accepted the terms. Verifies that they are shown instead of
+     * the messages, and that the app can be used after accepting them.
+     */
+    @Test
+    fun termsAreAcceptedFirst() {
+        device.modifying { device.setAcceptedTerms(0) }
+        launch()
+        waitForText("Terms of use")
+        compose.onNodeWithText("Messages").assertDoesNotExist()
+        compose.onNodeWithText("Accept").press()
+        waitForText("Messages")
+        assertTrue(device.terms.isAccepted)
     }
 
     /**

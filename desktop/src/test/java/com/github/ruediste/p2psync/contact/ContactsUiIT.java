@@ -49,6 +49,7 @@ public class ContactsUiIT {
         device.start(tempDir.resolve("device.db").toString());
         alice = device.createProfile("Alice");
         bob = create("Bob");
+        device.terms.accept();
         app = new DesktopApp(device, closed::countDown);
         app.showWindow();
         server = SwingDriveServer.start(0, app::frame, app::saveInput);

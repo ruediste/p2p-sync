@@ -671,6 +671,10 @@
     <string name="sync_end">Stop</string>
     <string name="about">About</string>
     <string name="version">Version %1$s</string>
+    <string name="terms">Terms of use</string>
+    <string name="terms_accept_text">Please read and accept the terms of use to continue.</string>
+    <string name="terms_changed">The terms of use have changed. Please read and accept them to continue.</string>
+    <string name="terms_accept">Accept</string>
     <string name="privacy">Privacy policy</string>
     <string name="open_web_page">Open web page</string>
     <string name="no_browser">No app can open the web page</string>

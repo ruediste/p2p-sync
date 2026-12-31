@@ -51,6 +51,7 @@ public class JoiningUiIT {
             device.startNetwork(NetworkConfig.loopback());
 
             var closed = new CountDownLatch(1);
+            device.terms.accept();
             var app = new DesktopApp(device, closed::countDown);
             app.showWindow();
             try (var server = SwingDriveServer.start(0, app::frame, app::saveInput)) {
@@ -112,6 +113,7 @@ public class JoiningUiIT {
             device.startNetwork(NetworkConfig.loopback());
 
             var closed = new CountDownLatch(1);
+            device.terms.accept();
             var app = new DesktopApp(device, closed::countDown);
             app.showWindow();
             try (var server = SwingDriveServer.start(0, app::frame, app::saveInput)) {

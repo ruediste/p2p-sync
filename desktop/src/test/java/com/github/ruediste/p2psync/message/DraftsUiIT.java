@@ -71,6 +71,7 @@ public class DraftsUiIT {
         device = newDevice;
         device.start(tempDir.resolve("device.db").toString());
         closed = new CountDownLatch(1);
+        device.terms.accept();
         app = new DesktopApp(device, closed::countDown);
         app.showWindow();
         server = SwingDriveServer.start(0, app::frame, app::saveInput);

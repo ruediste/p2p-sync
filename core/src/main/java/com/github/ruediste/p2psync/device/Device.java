@@ -49,6 +49,7 @@ import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.status.StatusService;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.SaveArgs;
+import com.github.ruediste.p2psync.terms.TermsService;
 import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
@@ -116,6 +117,7 @@ public class Device implements AutoCloseable {
     public final Event<Device> closing = new Event<>();
     /** Whether the data of the profiles is safe and up to date. */
     public final StatusService status = new StatusService(this);
+    public final TermsService terms = new TermsService(this);
     /** Adds another device to a profile of this one. */
     public final AddDeviceAppCtrl addDevice = new AddDeviceAppCtrl(this, Duration.ofMinutes(5));
     /** Adds this device to a profile of another one. */
@@ -534,6 +536,17 @@ public class Device implements AutoCloseable {
      */
     public ProfileSyncUnit findAnyProfileSyncUnit(ProfileId profileId) {
         return (ProfileSyncUnit) deviceState.syncUnits.get(ProfileSyncUnit.syncUnitId(profileId));
+    }
+
+    /** The version of the terms of use the user has accepted, 0 if none. */
+    public int acceptedTerms() {
+        return deviceState.deviceProfileConfigurations.getAcceptedTerms();
+    }
+
+    /** Has to be called within {@link #modify(Supplier)}. */
+    public void setAcceptedTerms(int version) {
+        updateProfileConfigurations(
+                deviceState.deviceProfileConfigurations.toBuilder().setAcceptedTerms(version).build());
     }
 
     // ------------------------------------------------------------------

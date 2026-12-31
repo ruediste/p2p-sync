@@ -45,6 +45,7 @@ public class AddDeviceUiIT {
         }
 
         void show() throws Exception {
+            device.terms.accept();
             app = new DesktopApp(device, () -> {
             }, connected::get);
             app.showWindow();

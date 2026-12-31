@@ -21,6 +21,14 @@ sourceSets.test {
     resources.setSrcDirs(emptyList<String>())
 }
 
+// Shown in the app, see LegalTexts
+tasks.processResources {
+    from("../web") {
+        include("terms.md", "privacy.md")
+        into("legal")
+    }
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.release = 17
     options.encoding = "UTF-8"

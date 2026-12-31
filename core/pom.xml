@@ -60,6 +60,20 @@
   </dependencies>
 
   <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <!-- shown in the apps, see LegalTexts. Also in build.gradle.kts -->
+      <resource>
+        <directory>../web</directory>
+        <includes>
+          <include>terms.md</include>
+          <include>privacy.md</include>
+        </includes>
+        <targetPath>legal</targetPath>
+      </resource>
+    </resources>
     <extensions>
       <extension>
         <groupId>kr.motd.maven</groupId>

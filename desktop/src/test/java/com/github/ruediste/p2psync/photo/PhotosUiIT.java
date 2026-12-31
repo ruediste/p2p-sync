@@ -59,6 +59,7 @@ class PhotosUiIT {
         device.photoContents.setSource(source);
         device.start(tempDir.resolve("device.db").toString());
         alice = device.createProfile("Alice");
+        device.terms.accept();
         app = new DesktopApp(device, closed::countDown);
         app.showWindow();
         server = SwingDriveServer.start(0, app::frame, app::saveInput);

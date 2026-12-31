@@ -72,6 +72,7 @@ Many components have a name for convenient selectors, for example:
 | `devicesSummary`, `myDevice-0`                   | "My devices"                        |
 | `devicesDetails`                                 | opens the details of the profiles   |
 | `addDevice`, `waitingDevice-0`, `shownPin`       | adding another device               |
+| `acceptTerms`                                    | accepting the terms of use, required on the first start |
 | `setup-useExisting`, `pin`, `enterPin`           | using the profile of another device |
 
 `GET /state` is a compact summary: title and size of the application window, the
