@@ -133,7 +133,7 @@ final class NativePhotoCodec implements PhotoCodec {
     @Override
     public PhotoImage decode(byte[] data, PhotoImage source) throws IOException {
         if (format != Format.AVIF)
-            return ImageIoJpegCodec.decodeJpeg(data, source);
+            return DesktopPhoto.read(data, ((DesktopPhoto) source).colorSpace());
         int width = source.width(), height = source.height();
         try (var arena = Arena.ofConfined()) {
             var pixels = arena.allocate(4L * width * height);

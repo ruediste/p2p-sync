@@ -13,6 +13,7 @@ import android.graphics.BitmapFactory
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import io.github.ruediste.p2psync.platform.BitmapPhoto
 import com.github.ruediste.p2psync.photo.JpegMetadata
 import com.github.ruediste.p2psync.photo.PhotoReducer
 import com.github.ruediste.p2psync.photo.PhotoReducer.Outcome

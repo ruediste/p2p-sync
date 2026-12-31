@@ -45,11 +45,11 @@ Wikimedia Commons refuses original files after a few of them, so its photos are 
 Reduces photos by the same code as the app, and prints the time and size:
 
 ```bash
-cd ../.. && mvn -q -pl core,desktop -DskipTests package
+cd ../.. && mvn -q -pl core,desktop test-compile
 ```
 
 ```bash
-java --enable-native-access=ALL-UNNAMED -cp "core/target/classes:desktop/target/classes:$(find ~/.m2 -name 'slf4j-api-2*.jar' | head -1)" \
+java --enable-native-access=ALL-UNNAMED -cp "core/target/classes:desktop/target/classes:desktop/target/test-classes:$(find ~/.m2 -name 'slf4j-api-2*.jar' | head -1)" \
   com.github.ruediste.p2psync.photo.PhotoReductionTool avif420 spikes/photo-reduction/work/lib/libphotoencoders.so \
   spikes/photo-reduction/work/java spikes/photo-reduction/work/photos/H00*.jpg
 ```

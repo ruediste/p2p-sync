@@ -10,3 +10,6 @@
 
 # loaded as a service
 -keep class io.github.ruediste.p2psync.platform.LogcatServiceProvider { *; }
+
+# called by the native library, which finds the function by its name
+-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }

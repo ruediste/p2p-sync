@@ -29,7 +29,6 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoPurgeOperationProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoPurgeProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoRestoreOperationProto;
-import com.github.ruediste.p2psync.proto.Photo.PhotoSettingsProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoStorageProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberRemoveOperationProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberSetOperationProto;
@@ -409,9 +408,8 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
                 .addAllFullHashes(toProto(fullHashes))));
     }
 
-    void setSmallerFiles(boolean smallerFiles) {
-        record(PhotoOperationProto.newBuilder().setSettings(PhotoSettingsProto.newBuilder()
-                .setSmallerFiles(smallerFiles)));
+    void setQuality(PhotoQuality quality) {
+        record(PhotoOperationProto.newBuilder().setSettings(quality.toProto()));
     }
 
     /** Changes what this device keeps and accepts. */

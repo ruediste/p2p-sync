@@ -25,6 +25,17 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // all phones with Android 14, and the emulator
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    // the encoder for reduced photos. The result depends on the version, which F-Droid has to use too
+    ndkVersion = "30.0.16248370"
+    externalNativeBuild {
+        cmake {
+            path = file("../../native/CMakeLists.txt")
+            version = "3.31.6"
+        }
     }
 
     signingConfigs {

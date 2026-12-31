@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.photo;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -12,12 +13,16 @@ import java.nio.file.Path;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.photo.PhotoReducer.Outcome;
 import com.github.ruediste.p2psync.photo.PhotoReducer.Parameters;
 
 class PhotoCodecTest {
     private static final Path LIBRARY = Path.of("../spikes/photo-reduction/work/lib/libphotoencoders.so");
+    @TempDir
+    Path directory;
+
     private static final byte[] EXIF = "Exif\0\0II*\0\10\0\0\0\0\0time and location".getBytes(StandardCharsets.US_ASCII);
 
     /** A gradient with some noise, similar to a sky, as a JPEG file of high quality with EXIF data. */
@@ -59,6 +64,33 @@ class PhotoCodecTest {
     void reduceWithImageIo() throws Exception {
         assertArrayEquals("II*\0\10\0\0\0\0\0time and location".getBytes(StandardCharsets.US_ASCII),
                 JpegMetadata.read(checkReduce(new ImageIoJpegCodec())).orElseThrow().exif());
+    }
+
+    /** Verifies that the library which is part of the application can be loaded, and reaches the target. */
+    @Test
+    void reduceWithLibraryOfTheApplication() throws Exception {
+        assumeTrue(MozJpegCodec.instance().isPresent(), "there is no library for this computer");
+        assertArrayEquals("II*\0\10\0\0\0\0\0time and location".getBytes(StandardCharsets.US_ASCII),
+                JpegMetadata.read(checkReduce(MozJpegCodec.instance().orElseThrow())).orElseThrow().exif());
+    }
+
+    /**
+     * Reduces a photo as when adding it to a library. Verifies that the result is smaller and
+     * can be read, that it is not reduced once more, and that the quality is respected.
+     */
+    @Test
+    void sourceReducesOnlyOnce() throws Exception {
+        assumeTrue(MozJpegCodec.instance().isPresent(), "there is no library for this computer");
+        byte[] file = photo();
+        try (var source = new DesktopPhotoSource(directory)) {
+            byte[] reduced = source.reduce(PhotoData.of(file), PhotoQuality.SMALLER);
+            assertTrue(reduced.length <= file.length * 0.8);
+            assertNull(source.reduce(PhotoData.of(reduced), PhotoQuality.SMALLER));
+            assertNull(source.reduce(PhotoData.of(file), PhotoQuality.BEST));
+            assertEquals(700, source.readMetadata(PhotoFormat.JPEG, PhotoData.of(reduced)).width());
+            // a lower target gives smaller files
+            assertTrue(source.reduce(PhotoData.of(file), new PhotoQuality(75)).length < reduced.length);
+        }
     }
 
     /** Uses jpegli, mozjpeg and libaom. Skipped if the library was not built. */

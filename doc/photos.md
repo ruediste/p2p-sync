@@ -2,7 +2,7 @@
 
 The photos and videos of the phone are backed up on the devices of the user, and selected ones are shared in albums. The behavior and the sketches are part of the [UX concept](ux/concept.md#photos), the tasks to be supported are [6 to 8](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). This document describes how to implement them.
 
-**Status:** the main points are [decided](#decisions). [All steps except for 1 and 6](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals, the recycle bin, all formats on the computer, the albums, and the directory for other applications. The size of photos is not reduced yet, there is only a [prototype](#choosing-the-compression). What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
+**Status:** the main points are [decided](#decisions). [All steps except for 1](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals, the recycle bin, all formats on the computer, reducing the size of photos, the albums, and the directory for other applications. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
 
 In this document, _photo_ also means video, unless stated otherwise.
 
@@ -174,22 +174,24 @@ The user can choose to back up smaller files, with a loss of quality which is ha
 | Original                                          | Full file                                                              |
 | ----------------------------------------------- | --------------------------------------------------------------------- |
 | JPEG                                            | reduced                                                               |
-| formats which are converted to JPEG             | reduced in the same step, so there is only one loss of quality        |
+| formats which are converted to JPEG             | converted with a very high quality, and then reduced. The target is relative to the converted photo |
 | PNG, HEIC, WebP, AVIF                           | unchanged. HEIC, WebP and AVIF are compressed well already. PNGs are mostly screenshots, for which JPEG hardly saves anything |
 | motion photos, panoramas and 360° photos   | unchanged, as the video or the information for showing them would be lost |
 | videos                                          | not reduced, see [Decisions](#decisions)                              |
 
 - If the reduced photo is not at least 20% smaller than the original, the full file is identical to the original. This is also the case for a JPEG with less than 1 bit per pixel, which is not even tried, and for incomplete files.
-- **A photo is only reduced once.** Each repetition would lose more quality, as only the previous file is known. Reduced photos are therefore marked.
+- **A photo is only reduced once.** Each repetition would lose more quality, as only the previous file is known. Reduced photos are therefore marked by a comment in the file.
 - The metadata are copied, including the color profile. A photo whose HDR information or colors, such as CMYK, cannot be preserved remains unchanged.
 - The files in the gallery are never changed. After [removing them](#removing-the-originals), only the reduced version remains, as for converted ones.
 - Changing the setting only affects photos added afterwards. Those which are reduced already remain so.
 - An album uses the full file of the library. If the photo is not in the library, the setting is applied when adding it to the album.
+- If a photo cannot be reduced, for example because the memory is not sufficient, it is added unchanged.
+- The setting stores the [target](#choosing-the-compression) as a number, 0 for _Best quality_. Further choices only have to be added to `PhotoQuality.CHOICES`. A device which does not know a choice yet applies it as well, and shows the number.
 - Files imported on the computer are reduced in the same way. The files on the disk are not changed.
 
 ### Choosing the Compression
 
-The values are the result of measurements with 99 public photos, see the [report](../spikes/photo-reduction/report.md) for [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14). The prototype consists of `PhotoReducer` and `Ssimulacra2` in `core`. It is not used by the app yet.
+The values are the result of measurements with 99 public photos, see the [report](../spikes/photo-reduction/report.md) for [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14). `PhotoReducer` in `core` searches the compression, using the metric in `Ssimulacra2`. The encoder is in the directory [native](../native/README.md).
 
 Fixed values do not suit all photos: the same JPEG quality leaves visible errors in a smooth sky, and wastes space for a meadow. Therefore, the quality is determined for each photo, by comparing the result with the original using a metric which imitates human vision.
 
@@ -199,8 +201,9 @@ Fixed values do not suit all photos: the same JPEG quality leaves visible errors
 - **Resolution:** always the one of the original. With fewer pixels, most photos cannot reach the target. The others need a higher quality, and their files get larger instead of smaller.
 - **Quality:** the lowest one reaching the target is searched between 50 and 98, starting at 91. If the target cannot be reached, the full file is identical to the original.
 - **Worst part counts:** the metric is calculated for tiles of 512 x 512 pixels, and the worst one has to reach the target. Otherwise, a large sharp background could hide errors in a face. This also limits the memory needed.
-- **Speed:** the search only uses 16 tiles, including the smoothest and the most detailed ones, and after the first step only the worst 8 of them. The result is then verified with all tiles, and the quality increased if necessary. A photo of 12 megapixels took about 14 seconds on a phone. The search has become faster since, which has not been measured on a phone yet. 10000 photos thus take a day or more. On a phone, if more than 50 photos are waiting, they are therefore only reduced while charging or while the app is open. The computer reduces imported photos in the background.
-- **Very large photos:** on a phone, photos with more than about 50 megapixels remain unchanged, as they need too much memory and time.
+- **Speed:** the search only uses 16 tiles, including the smoothest and the most detailed ones, and after the first step only the worst 8 of them. The result is then verified with all tiles, and the quality increased if necessary. A photo of 12 megapixels took about 14 seconds on a phone. The search has become faster since, which has not been measured on a phone yet. 10000 photos thus take a day or more. On a phone, if more than 50 photos are waiting, they are therefore only reduced while charging or while the app is open. On the computer, importing takes about 10 seconds for each photo.
+- **Very large photos:** on a phone, photos with more than about 50 megapixels remain unchanged, as they need too much memory and time. The limit is lower if less memory is available. On the computer, it is 100 megapixels.
+- **Computers without encoder:** it is only included for Linux on x86_64. Others add photos unchanged.
 
 The metric and the search are implemented in Java as part of `core`, so the phone and the computer use the same rules. The metric can be tested without a phone, and needs no additional library.
 
@@ -431,7 +434,7 @@ A window lasts at most 10 minutes, and all of them together 5 hours per day. At 
 - **Importing keeps the window open**, also while a photo is hashed or converted and nothing is transferred. Without this, it would end after 30 seconds.
 - **Otherwise:** at most 200 MB of full files per window. Entries and thumbnails are always exchanged.
 
-The transfer continues where it was interrupted, also within a video. The page _Photos_ shows how many are missing and what the backup is waiting for: "Continues at home", "Continues while charging".
+The transfer continues where it was interrupted, also within a video. The page _Photos_ shows how many are missing and what the backup is waiting for: "Continues at home", "Continues while charging, or while the app is open".
 
 As without [relays](relays.md) devices only reach each other in the same network, there is no backup while traveling.
 
@@ -559,10 +562,11 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoContentStore`      | domain model           | full files and display previews on this device, holding counters, and the cache. Not replicated |
 | `PhotoSourceStore`       | domain model           | files of the gallery with their hashes, not replicated. Only for importing and removing originals |
 | `PhotoSettings`          | domain model           | the settings of this device for a library, not replicated                  |
+| `PhotoQuality`           | value                  | whether the photos of a library are reduced, and how much                  |
 | `PhotoCollection`        | value                  | the library or an album, as seen by a profile                              |
 | `PhotoService`           | service                | reading, adding and deleting the photos of a library or album, the settings |
 | `PhotoAlbumService`      | service                | creating, sharing and leaving albums, copying photos between them and the library |
-| `PhotoImportService`     | service                | imports files in batches: copies, converts and adds them                   |
+| `PhotoImportService`     | service                | imports files in batches: copies, converts, reduces and adds them          |
 | `PhotoOriginalsService`  | service                | which files of the gallery can be removed, and comparing them just before  |
 | `PhotoOverviewService`   | service                | what is backed up, what the backup waits for, and the consequences of removing a device |
 | `PhotoContentService`    | service                | compares the content with the state, determines what to retrieve and what can be removed, the reserve |
@@ -573,7 +577,7 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoWindowLimit`       | helper                 | the amount of data per window, if there is a limit                         |
 | `PhotoContentProtocol`   | network protocol       | transfer of content                                                        |
 
-`core` defines the interface `PhotoSource` for reading the metadata of photos, creating previews and converting other formats, later also for reducing them. Android implements it with its own decoders (`AndroidPhotoSource`, `PhotoConverter`). The interface `PhotoGallery` lists the photos of the phone, which Android implements with `MediaStore` (`Gallery`). The desktop implements it in the package `photo` of the module `desktop`. `DesktopPhotoSource` decodes JPEG and PNG itself (`ImageIoPhotoSource`), and uses the [helper process](#helper-process) for everything else. Recognizing the formats does not depend on the platform and is part of `core` (`PhotoFormats`, a helper class), as is the metric for reducing them (`PhotoQuality`).
+`core` defines the interface `PhotoSource` for reading the metadata of photos, creating previews, converting other formats and reducing photos. Android implements it with its own decoders (`AndroidPhotoSource`, `PhotoConverter`, `PhotoReductionPlatform`). The interface `PhotoGallery` lists the photos of the phone, which Android implements with `MediaStore` (`Gallery`). The desktop implements it in the package `photo` of the module `desktop`. `DesktopPhotoSource` decodes JPEG and PNG itself (`ImageIoPhotoSource`), and uses the [helper process](#helper-process) for everything else. Recognizing the formats does not depend on the platform and is part of `core` (`PhotoFormats`, a helper class), as is deciding which photos are reduced and how much (`JpegReduction`, `PhotoReducer`).
 
 Members and invitations are the same for folders and albums. `SharedSyncUnit` is the common base of `SharedFolderSyncUnit` and `PhotoSyncUnit`, and `SharedUnitService` the one of `SharedFolderService` and `PhotoAlbumService`. They remain in the slice `folder`, which `photo` uses. As for the other units, new `StateCheck`s verify what a joining device receives: each entry has a supported format and a valid thumbnail part, and is contained in the contents, and in either the timeline or the bin.
 
@@ -602,7 +606,7 @@ Each step can be used and tested on its own.
    - Completes [task 6](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). **Before the release**, the format of the `device.db` has to be stable, see [ruediste/p2p-sync#12](https://github.com/ruediste/p2p-sync/issues/12): the user can delete photos in the gallery at any time, so it can contain the only copy.
 4. **Free up space** (implemented): removing the originals, getting photos back, deleting everywhere with the recycle bin. Completes [task 8](ux/users-and-tasks.md#8-free-up-space-on-the-phone).
 5. **All formats on the computer** (implemented): importing, the libraries with their helper process, converting, and showing all formats in full resolution.
-6. **Reducing the size.** The [prototype](#choosing-the-compression) exists. Missing are the setting, reducing when importing, mozjpeg in the app and on the computer, marking reduced photos, and recognizing motion photos, panoramas and 360° photos. Before many people use the backup, as photos already backed up are not reduced later.
+6. **Reducing the size** (implemented). The time and the memory needed still have to be [measured on a phone](https://github.com/ruediste/p2p-sync/issues/18).
 7. **Albums** (implemented): members, invitations, sharing from the gallery. Completes [task 7](ux/users-and-tasks.md#7-share-photos).
 8. **FUSE directory** (implemented).
 

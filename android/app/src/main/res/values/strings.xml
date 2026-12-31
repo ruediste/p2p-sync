@@ -336,6 +336,12 @@
     <string name="only_one_copy_text">Your photos will only be on “%1$s”. If it breaks, they are lost.\n\nAdd another device to have a backup.</string>
     <string name="add_a_device">Add a device</string>
     <string name="continue_one_copy">Continue with one copy</string>
+    <string name="quality_of_new_photos">Quality of new photos, on all devices</string>
+    <string name="quality_best">Best quality</string>
+    <string name="quality_best_help">Photos are stored exactly as they were taken.</string>
+    <string name="quality_smaller">Smaller files</string>
+    <string name="quality_smaller_other">Smaller files, quality %1$d</string>
+    <string name="quality_smaller_help">They look practically the same. Videos stay as they are.</string>
     <string name="this_phone_keeps">This phone keeps</string>
     <string name="keep_all">All photos</string>
     <string name="keep_all_help">From all my devices, about %1$s. %2$s are free here.</string>

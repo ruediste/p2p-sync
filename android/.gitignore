@@ -7,3 +7,4 @@
 *.jks
 *.keystore
 /app/src/debug/jniLibs/
+/app/.cxx/

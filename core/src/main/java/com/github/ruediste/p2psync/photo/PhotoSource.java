@@ -61,6 +61,16 @@ public interface PhotoSource {
         return Conversion.UNSUPPORTED;
     }
 
+    /**
+     * Makes a JPEG file smaller. The metadata are preserved.
+     *
+     * @return the new file, {@code null} if the photo has to remain as it is, for example
+     *         because this platform cannot do it, or not enough space would be saved
+     */
+    default byte[] reduce(PhotoData jpeg, PhotoQuality quality) {
+        return null;
+    }
+
     enum Conversion {
         DONE, UNSUPPORTED,
         /** Possible, but only if {@code mayCompress} is set. */

@@ -6,7 +6,7 @@ Phones can only reach other devices in the same network. Relays are [not impleme
 
 ## Building
 
-The app is built by Gradle in the directory `android`. It requires the Android SDK, whose location is defined by the environment variable `ANDROID_HOME` or by `sdk.dir` in `android/local.properties`.
+The app is built by Gradle in the directory `android`. It contains a small [library in C](../native/README.md) for reducing photos, for which Gradle installs the NDK and CMake if the licenses of the SDK have been accepted. It requires the Android SDK, whose location is defined by the environment variable `ANDROID_HOME` or by `sdk.dir` in `android/local.properties`.
 
 ```bash
 cd android
@@ -105,7 +105,7 @@ Emulators do not show how reliable the windows are on the phones of different ma
 
 ## Photo Test
 
-The debug version contains the page _Photo test_ with its own icon in the launcher. It reduces photos without a visible loss, using different formats, and compares the results with the originals. It is a prototype, see `spikes/photo-reduction`. The encoders for JPEG and AVIF are native libraries, which are only included after building them as described there.
+The debug version contains the page _Photo test_ with its own icon in the launcher. It reduces photos without a visible loss, using different formats, and compares the results with the originals. It was used for choosing the compression, see `spikes/photo-reduction`. The encoders for comparison are native libraries, which are only included after building them as described there.
 
 ## Releasing
 

@@ -346,6 +346,72 @@ class PhotoBackupTest extends PhotoReplicas {
     }
 
     /**
+     * Reduces the photos of a library after another device has switched it on. Verifies that
+     * only photos added afterwards are reduced, that only the result is stored, that a
+     * photo which does not get smaller remains, and that a reduced photo is recognized when
+     * it is saved to the gallery.
+     */
+    @Test
+    void photosAreReduced() {
+        byte[] before = photo(1);
+        byte[] after = photo(2);
+        byte[] small = TestPhotos.jpeg(4000, 3000, 3000, 3);
+        gallery.add(CAMERA, before);
+        startPhone(PhotoKeep.IMPORTED);
+        awaitStatus(DONE);
+        var computer = new Replica(PhotoKeep.ALL);
+        settle();
+        computer.device.photos.setQuality(alice, PhotoQuality.SMALLER);
+        settle();
+        assertEquals(PhotoQuality.SMALLER, phone.device.photos.quality(alice));
+        assertEquals(PhotoQuality.SMALLER, overview(phone).quality());
+
+        gallery.add(CAMERA, after);
+        gallery.add(CAMERA, small);
+        scan();
+        awaitStatus(DONE);
+        byte[] reduced = TestSource.reduced(after, PhotoQuality.SMALLER);
+        assertEquals(hash(before), phone.entry(hash(before)).fullHash());
+        assertEquals(hash(small), phone.entry(hash(small)).fullHash());
+        assertEquals(hash(reduced), phone.entry(hash(after)).fullHash());
+        assertEquals(reduced.length, phone.entry(hash(after)).fullSize());
+        assertTrue(isStored(phone.device, hash(reduced)));
+        assertFalse(isStored(phone.device, hash(after)));
+
+        gallery.add(CAMERA, reduced);
+        scan();
+        awaitStatus(DONE);
+        assertEquals(3, photos());
+    }
+
+    /**
+     * Many photos are only reduced while charging, or while the app is open. Verifies that
+     * they wait until then, and that few photos do not.
+     */
+    @Test
+    void reducingManyPhotosWaits() {
+        phone = new Replica(PhotoKeep.IMPORTED);
+        var unlimited = new AtomicInteger();
+        phone.device.photoContents.windowLimit.setUnlimited(() -> unlimited.get() > 0);
+        phone.device.photos.setQuality(alice, PhotoQuality.SMALLER);
+        phone.device.photos.setSettings(alice, settings -> settings.withBackup(true, Set.of(CAMERA)));
+        addToGallery(2);
+        startBackup();
+        awaitStatus(DONE);
+        assertEquals(2, photos());
+
+        int count = PhotoBackupAppCtrl.MAX_REDUCED + 1;
+        addToGallery(count);
+        scan();
+        awaitStatus(new Status(count, Waiting.CHARGING));
+        assertEquals(2, photos());
+        unlimited.set(1);
+        scan();
+        awaitStatus(DONE);
+        assertEquals(2 + count, photos());
+    }
+
+    /**
      * Files which cannot be converted, a RAW file which also exists as JPEG, and a video
      * which can only be converted while charging. Verifies that the first ones are listed and
      * not tried again before an update, that the video is converted later, and that the list

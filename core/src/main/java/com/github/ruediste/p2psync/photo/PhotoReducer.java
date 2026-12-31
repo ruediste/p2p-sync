@@ -20,9 +20,6 @@ import com.github.ruediste.p2psync.util.AppThreads;
  * Makes photos smaller without a visible loss: searches the lowest quality for
  * which every part of the photo reaches a score of {@link Ssimulacra2}. The
  * values are explained in <code>spikes/photo-reduction/report.md</code>.
- *
- * <p>
- * Prototype, not used by the application yet.
  */
 public final class PhotoReducer {
     /**

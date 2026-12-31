@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.ruediste.p2psync.ui.P2pSyncTheme
+import io.github.ruediste.p2psync.platform.BitmapPhoto
 import com.github.ruediste.p2psync.photo.PhotoReducer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

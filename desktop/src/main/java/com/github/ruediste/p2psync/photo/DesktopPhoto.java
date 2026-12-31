@@ -74,6 +74,12 @@ final class DesktopPhoto implements PhotoImage {
         return new DesktopPhoto(width, height, rgb, colorSpace);
     }
 
+    /** The results do not contain a color profile while searching the quality, so it has to be specified. */
+    static DesktopPhoto read(byte[] file, ColorSpace colorSpace) throws IOException {
+        var image = read(file);
+        return new DesktopPhoto(image.width, image.height, image.rgb, colorSpace);
+    }
+
     static DesktopPhoto of(PixelImage image) {
         var rgb = new byte[3 * image.pixels().length];
         int i = 0;

@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * The metadata of a JPEG file: EXIF including the time, the location and the
@@ -29,6 +30,19 @@ public final class JpegMetadata {
             "urn:iso:std:iso:ts:21496".getBytes(StandardCharsets.US_ASCII),
             "HDRGainMap".getBytes(StandardCharsets.US_ASCII));
 
+    /**
+     * Motion photos contain a video after the photo. The names are used by Google and Samsung, others can only be
+     * recognized by the start of the video. Panoramas contain the angles needed to show them.
+     */
+    private static final List<byte[]> ADDITIONAL_XMP = ascii("MotionPhoto", "MicroVideo", "GPano",
+            "ns.google.com/photos/1.0/panorama");
+    private static final List<byte[]> ADDITIONAL_DATA = ascii("MotionPhoto_Data", "ftypmp4", "ftypisom", "ftypqt  ");
+    private static final byte[] REDUCED = "Reduced by P2P Sync".getBytes(StandardCharsets.US_ASCII);
+
+    private static List<byte[]> ascii(String... values) {
+        return Stream.of(values).map(value -> value.getBytes(StandardCharsets.US_ASCII)).toList();
+    }
+
     private record Segment(int marker, byte[] data) {
         boolean isColorProfile() {
             return marker == APP2 && startsWith(data, COLOR_PROFILE);
@@ -43,11 +57,19 @@ public final class JpegMetadata {
     private final List<Segment> segments;
     private final boolean gainMap;
     private final boolean complete;
+    private final boolean additionalContent;
+    private final Frame frame;
 
-    private JpegMetadata(List<Segment> segments, boolean gainMap, boolean complete) {
+    /** The size of the image, and the number of color components. */
+    private record Frame(int width, int height, int components) {
+    }
+
+    private JpegMetadata(List<Segment> segments, boolean gainMap, boolean complete, boolean additionalContent, Frame frame) {
         this.segments = segments;
         this.gainMap = gainMap;
         this.complete = complete;
+        this.additionalContent = additionalContent;
+        this.frame = frame;
     }
 
     /** @return empty if this is not a valid JPEG file */
@@ -60,8 +82,58 @@ public final class JpegMetadata {
         // Samsung and Google declare the gain map in the main picture, Apple only in the one of the gain map
         boolean gainMap = segments.stream().anyMatch(s -> GAIN_MAPS.stream().anyMatch(name -> indexOf(s.data, name, 0) >= 0))
                 || multiPicture && GAIN_MAPS.stream().anyMatch(name -> indexOf(file, name, end) >= 0);
+        boolean additionalContent = segments.stream().anyMatch(s -> s.marker == APP1
+                && ADDITIONAL_XMP.stream().anyMatch(name -> indexOf(s.data, name, 0) >= 0))
+                || ADDITIONAL_DATA.stream().anyMatch(name -> indexOf(file, name, end) >= 0);
         return Optional.of(new JpegMetadata(segments.stream().filter(Segment::isMetadata).toList(), gainMap,
-                indexOf(file, new byte[] { (byte) 0xff, (byte) END_OF_IMAGE }, end) >= 0));
+                indexOf(file, new byte[] { (byte) 0xff, (byte) END_OF_IMAGE }, end) >= 0, additionalContent,
+                frame(segments)));
+    }
+
+    private static Frame frame(List<Segment> segments) {
+        for (var segment : segments) {
+            boolean start = segment.marker >= 0xc0 && segment.marker <= 0xcf && segment.marker != 0xc4
+                    && segment.marker != 0xc8 && segment.marker != 0xcc;
+            if (start && segment.data.length >= 6)
+                return new Frame((segment.data[3] & 0xff) << 8 | segment.data[4] & 0xff,
+                        (segment.data[1] & 0xff) << 8 | segment.data[2] & 0xff, segment.data[5] & 0xff);
+        }
+        return new Frame(0, 0, 0);
+    }
+
+    /** In pixels, without applying the orientation. 0 if not known. */
+    public int width() {
+        return frame.width;
+    }
+
+    public int height() {
+        return frame.height;
+    }
+
+    /** Whether this is a color photo, and neither gray nor CMYK. */
+    public boolean hasThreeColors() {
+        return frame.components == 3;
+    }
+
+    /**
+     * Whether something would be lost by only keeping the photo: the video of a motion
+     * photo, or that it is a panorama or a 360° photo.
+     */
+    public boolean hasAdditionalContent() {
+        return additionalContent;
+    }
+
+    /** Whether the photo has been reduced already. Each repetition would lose more quality. */
+    public boolean isReduced() {
+        return segments.stream().anyMatch(s -> s.marker == COMMENT && startsWith(s.data, REDUCED));
+    }
+
+    /** The same metadata for the reduced photo, see {@link #isReduced()}. */
+    public JpegMetadata markReduced(PhotoQuality quality) {
+        var marked = new ArrayList<>(segments);
+        marked.add(new Segment(COMMENT, (new String(REDUCED, StandardCharsets.US_ASCII) + ", target "
+                + quality.targetScore()).getBytes(StandardCharsets.US_ASCII)));
+        return new JpegMetadata(List.copyOf(marked), gainMap, complete, additionalContent, frame);
     }
 
     /**

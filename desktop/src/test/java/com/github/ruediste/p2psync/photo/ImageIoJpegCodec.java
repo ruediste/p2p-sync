@@ -48,12 +48,7 @@ final class ImageIoJpegCodec implements PhotoCodec {
 
     @Override
     public PhotoImage decode(byte[] data, PhotoImage source) throws IOException {
-        return decodeJpeg(data, source);
-    }
-
-    static PhotoImage decodeJpeg(byte[] data, PhotoImage source) throws IOException {
-        var image = DesktopPhoto.read(data);
-        return new DesktopPhoto(image.width(), image.height(), image.rgb(), ((DesktopPhoto) source).colorSpace());
+        return DesktopPhoto.read(data, ((DesktopPhoto) source).colorSpace());
     }
 
     @Override

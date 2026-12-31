@@ -38,6 +38,11 @@ Protocol Buffers
 Google Inc.
 BSD 3-Clause License
 
+mozjpeg
+Mozilla, the libjpeg-turbo contributors, Thomas G. Lane, Guido Vollbeding and others
+IJG License and BSD 3-Clause License
+This software is based in part on the work of the Independent JPEG Group.
+
 The licenses are available at
 https://www.apache.org/licenses/LICENSE-2.0
 https://opensource.org/license/mit

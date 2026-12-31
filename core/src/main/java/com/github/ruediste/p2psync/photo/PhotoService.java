@@ -132,6 +132,23 @@ public final class PhotoService {
         });
     }
 
+    /** Whether photos are reduced when adding them. The same on all devices of the user. */
+    public PhotoQuality quality(ProfileId profile) {
+        return device.read(() -> {
+            var unit = device.findLibrary(profile);
+            return unit == null ? PhotoQuality.BEST : unit.photos.quality();
+        });
+    }
+
+    /** Only affects the photos added afterwards. */
+    public void setQuality(ProfileId profile, PhotoQuality quality) {
+        device.modify(() -> {
+            var unit = requireLibrary(profile);
+            if (!unit.photos.quality().equals(quality))
+                unit.setQuality(quality);
+        });
+    }
+
     /** Changes what this device stores permanently. */
     public void setKeep(ProfileId profile, PhotoKeep keep) {
         device.modify(() -> {
@@ -472,7 +489,7 @@ public final class PhotoService {
     public List<AddResult> add(PhotoCollection photos, List<? extends PhotoFile> files, boolean limited,
             AddObserver observer) {
         var results = new ArrayList<AddResult>();
-        try (var batch = imports.start(photos, false, true)) {
+        try (var batch = imports.start(photos, false, true, true)) {
             for (var file : files) {
                 while (limited && !observer.isCancelled() && !batch.fits(file.size())) {
                     batch.flush();

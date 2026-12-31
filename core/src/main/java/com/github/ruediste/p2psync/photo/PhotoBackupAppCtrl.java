@@ -43,6 +43,8 @@ public final class PhotoBackupAppCtrl {
     /** How long imported files can wait for the others of the group. */
     private static final long GROUP_NANOS = TimeUnit.SECONDS.toNanos(5);
     private static final long UPDATE_NANOS = TimeUnit.SECONDS.toNanos(1);
+    /** More photos are only reduced while charging, or while the app is open. */
+    static final int MAX_REDUCED = 50;
     private static final int STEP = 200;
     private static final int HASH_BYTES = 256 * 1024;
 
@@ -53,7 +55,7 @@ public final class PhotoBackupAppCtrl {
         PASSING_ON,
         /** The storage is almost full. */
         SPACE,
-        /** The remaining videos are compressed while charging, or while the app is open. */
+        /** The remaining videos are compressed, or photos reduced, while charging, or while the app is open. */
         CHARGING,
         /** Some files could not be read, tried again by the next scan. */
         UNREADABLE,
@@ -417,7 +419,9 @@ public final class PhotoBackupAppCtrl {
 
         /** Returns whether all files have been examined. */
         private boolean importFiles(List<GalleryFile> files) throws InterruptedException {
-            try (var batch = imports.start(PhotoCollection.library(profile), true, contents.windowLimit.isUnlimited())) {
+            boolean unlimited = contents.windowLimit.isUnlimited();
+            try (var batch = imports.start(PhotoCollection.library(profile), true, unlimited,
+                    unlimited || files.size() <= MAX_REDUCED)) {
                 long groupStart = System.nanoTime();
                 long lastUpdate = groupStart - UPDATE_NANOS;
                 var hashes = new HashSet<PhotoHash>();

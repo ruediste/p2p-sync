@@ -13,12 +13,14 @@ import com.github.ruediste.p2psync.device.Device
 import com.github.ruediste.p2psync.photo.PhotoData
 import com.github.ruediste.p2psync.photo.PhotoFormat
 import com.github.ruediste.p2psync.photo.PhotoFormats
+import com.github.ruediste.p2psync.photo.PhotoQuality
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult
 import com.github.ruediste.p2psync.photo.PhotoSource
 import com.github.ruediste.p2psync.photo.PhotoSource.Conversion
 import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException
 import io.github.ruediste.p2psync.platform.AndroidPhotoSource
 import io.github.ruediste.p2psync.platform.Gallery
+import io.github.ruediste.p2psync.platform.PhotoEncoder
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -32,6 +34,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Instant
+import kotlin.random.Random
 
 /** Tests reading photos on Android. Uses a device of its own, not the one of the app. */
 @RunWith(AndroidJUnit4::class)
@@ -98,6 +101,40 @@ class PhotoTest {
                 source.createPreview(format, PhotoData.of(data.copyOf(40)), 320)
             }
         }
+    }
+
+    /** A photo with a gradient and some noise in a high quality, which has to be rotated. */
+    private fun largePhoto(): ByteArray {
+        val random = Random(1)
+        val pixels = IntArray(1200 * 900) {
+            val noise = random.nextInt(5)
+            Color.rgb(60 + it % 1200 / 10 + noise, 90 + it / 1200 / 8 + noise, 180 + noise)
+        }
+        file.outputStream().use {
+            Bitmap.createBitmap(pixels, 1200, 900, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 100, it)
+        }
+        ExifInterface(file.path).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, "6")
+            saveAttributes()
+        }
+        return file.readBytes()
+    }
+
+    /**
+     * Reduces a photo using the encoder which is part of the app. Verifies that the result is smaller, still has the
+     * orientation, and is not reduced again.
+     */
+    @Test
+    fun photoIsReduced() {
+        assertTrue(PhotoEncoder.available)
+        val original = largePhoto()
+        val reduced = checkNotNull(source.reduce(PhotoData.of(original), PhotoQuality.SMALLER))
+        assertTrue(reduced.size <= original.size * 0.8)
+        val metadata = source.readMetadata(PhotoFormat.JPEG, PhotoData.of(reduced))
+        assertEquals(900, metadata.width())
+        assertEquals(1200, metadata.height())
+        assertNull(source.reduce(PhotoData.of(reduced), PhotoQuality.SMALLER))
+        assertNull(source.reduce(PhotoData.of(original), PhotoQuality.BEST))
     }
 
     private fun convert(data: ByteArray): Pair<Conversion, ByteArray> {

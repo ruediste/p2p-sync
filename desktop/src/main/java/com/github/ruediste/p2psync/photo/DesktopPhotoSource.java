@@ -53,6 +53,30 @@ public final class DesktopPhotoSource implements PhotoSource, AutoCloseable {
         return converter.convert(data, name, mayCompress, target);
     }
 
+    /** Not done by the helper process, as only photos which Java can read are reduced. */
+    @Override
+    public byte[] reduce(PhotoData jpeg, PhotoQuality quality) {
+        return MozJpegCodec.instance().map(codec -> JpegReduction.reduce(jpeg, quality, new ReductionPlatform(codec)))
+                .orElse(null);
+    }
+
+    private record ReductionPlatform(PhotoCodec codec) implements JpegReduction.Platform {
+        private static final long MAX_PIXELS = 100_000_000;
+        /** The original and the result, each as image of Java and as {@link DesktopPhoto}. */
+        private static final int BYTES_PER_PIXEL = 12;
+
+        /** At most half of the memory is used. */
+        @Override
+        public long maxPixels() {
+            return Math.min(MAX_PIXELS, Runtime.getRuntime().maxMemory() / 2 / BYTES_PER_PIXEL);
+        }
+
+        @Override
+        public PhotoImage decode(byte[] jpeg) throws IOException {
+            return DesktopPhoto.read(jpeg);
+        }
+    }
+
     @Override
     public void close() {
         decoder.close();

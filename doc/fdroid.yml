@@ -20,6 +20,10 @@ Builds:
     subdir: android/app
     gradle:
       - yes
+    # only used by the desktop application, and not part of the app
+    scandelete:
+      - desktop/src/main/resources/native
+    ndk: 30.0.16248370
 
 AllowedAPKSigningKeys: CERTIFICATE_SHA256
 
