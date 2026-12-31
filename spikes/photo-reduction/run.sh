@@ -4,7 +4,7 @@
 # steps are kept. To measure again from the beginning, delete work/search*, work/grid, work/experiments* and work/*-scores.csv.
 #
 #   PHOTOS=100 ./run.sh   only uses the first 100 photos of a random order. Later, more can be added with a higher number
-#   TARGET=85 ./run.sh    uses another target than 90. The results are kept apart
+#   TARGET=90 ./run.sh    uses another target than 85. The results are kept apart
 #   METRICS=0 ./run.sh    does not compare the metrics with the ratings of people, which requires a download of 2.6 GB
 #   PROCESSES=8 ./run.sh  limits the number of processes. Otherwise, it depends on the cores and the free memory
 #   COMMONS=1 ./run.sh    also uses the photos of Wikimedia Commons, which limits the number of files
@@ -43,6 +43,6 @@ if [ "$METRICS" != 0 ]; then
     { $python check_metrics.py evaluate; $python check_metrics.py jnd; } >work/metrics.md
 fi
 step "Evaluation"
-$python evaluate.py | tee work/results-${TARGET:-90}.md
+$python evaluate.py | tee work/results-${TARGET:-85}.md
 tar czf work/results.tar.gz -C work --exclude='*.tmp' $(cd work && ls -d search* grid experiments* *-scores.csv *.md 2>/dev/null)
-step "Completed, see work/results-${TARGET:-90}.md"
+step "Completed, see work/results-${TARGET:-85}.md"

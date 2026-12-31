@@ -93,7 +93,7 @@ object PhotoEncoders {
 }
 
 class NativeJpegCodec(private val mozjpeg: Boolean, private val fullColor: Boolean) :
-    BitmapCodec((if (mozjpeg) "mozjpeg" else "jpegli") + if (fullColor) "444" else "420", 50..98, 95) {
+    BitmapCodec((if (mozjpeg) "mozjpeg" else "jpegli") + if (fullColor) "444" else "420", 50..98, 91) {
     override fun encode(image: PhotoImage, quality: Int, metadata: JpegMetadata?): ByteArray {
         val data = PhotoEncoders.jpeg((image as BitmapPhoto).bitmap, quality, fullColor, mozjpeg)
             ?: throw IOException("The photo cannot be encoded by ${name()}")
@@ -103,7 +103,7 @@ class NativeJpegCodec(private val mozjpeg: Boolean, private val fullColor: Boole
 
 /** Android guarantees to decode 4:2:0 only. The software decoder of Android 14 also accepts 4:4:4. */
 open class AvifCodec(private val fullColor: Boolean, name: String = if (fullColor) "avif444" else "avif420") :
-    BitmapCodec(name, 40..98, 90) {
+    BitmapCodec(name, 40..98, 82) {
     /** Larger images are divided into cells, which requires an even size for 4:2:0. */
     override fun supports(width: Int, height: Int) = fullColor || width % 2 == 0 && height % 2 == 0
 
@@ -136,8 +136,8 @@ class AvifLibraryCodec : AvifCodec(false, "avif420lib") {
 
 /** The codecs which can be chosen, by name. */
 val photoCodecs: Map<String, PhotoCodec> = (listOf(
-    AndroidCodec(Bitmap.CompressFormat.JPEG, "jpeg420", 50..98, 95),
-    AndroidCodec(Bitmap.CompressFormat.WEBP_LOSSY, "webp", 40..100, 97),
+    AndroidCodec(Bitmap.CompressFormat.JPEG, "jpeg420", 50..98, 90),
+    AndroidCodec(Bitmap.CompressFormat.WEBP_LOSSY, "webp", 40..100, 94),
 ) + if (PhotoEncoders.available) listOf(
     NativeJpegCodec(true, false), NativeJpegCodec(true, true), NativeJpegCodec(false, false), NativeJpegCodec(false, true),
     AvifCodec(false), AvifLibraryCodec(), AvifCodec(true)

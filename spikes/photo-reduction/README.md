@@ -17,7 +17,7 @@ Requires Linux on x86-64, Python 3.12 or later, a C++ compiler, CMake, Ninja, na
 ./run.sh
 ```
 
-It takes some hours, and continues where it was interrupted. The tables are written to `work/results-90.md`, and the diagrams to `diagrams`. `PHOTOS=100` limits the number of photos, `METRICS=0` omits the comparison of the metrics, and `TARGET=85` uses another target. The number of processes depends on the cores and the free memory, and can be limited by `PROCESSES=15`. Each run replaces the diagrams, so do the one with the target 90 last.
+It takes some hours, and continues where it was interrupted. The tables are written to `work/results-85.md`, and the diagrams to `diagrams`. `PHOTOS=100` limits the number of photos, `METRICS=0` omits the comparison of the metrics, and `TARGET=90` uses another target than 85. The number of processes depends on the cores and the free memory, and can be limited by `PROCESSES=15`. Each run replaces the diagrams, so do the one with the target 90 last.
 
 `results.tar.gz` contains the results so far, without photos. To continue on another computer, extract it first. Completed photos are not measured again:
 
@@ -83,7 +83,7 @@ The formats are `jpeg420` (encoder of the JDK), `mozjpeg420`, `mozjpeg444`, `jpe
 
    ```bash
    adb shell am start -n io.github.ruediste.p2psync.debug/io.github.ruediste.p2psync.photo.PhotoTestActivity \
-     --es formats mozjpeg420,mozjpeg444,avif420 --ef target 90 --ei tiles 16
+     --es formats mozjpeg420,mozjpeg444,avif420 --ef target 85 --ei tiles 16
    ```
 
 5. Copy the results to the computer. There is a CSV file per run, with the time of each step in milliseconds and the maximum memory of the app in megabytes.

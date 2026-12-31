@@ -94,7 +94,7 @@ class PhotoTestActivity : ComponentActivity() {
             return
         PhotoTestService.start(
             this, PhotoTestOptions(
-                formats, intent.getFloatExtra("target", 90f).toDouble(), intent.getIntExtra("tiles", 16),
+                formats, intent.getFloatExtra("target", 85f).toDouble(), intent.getIntExtra("tiles", 16),
                 intent.getIntExtra("threads", PhotoReducer.Parameters.defaultThreads())
             )
         )
@@ -109,7 +109,7 @@ private fun PhotoTestPage() {
     val context = LocalContext.current
     val progress by PhotoTest.progress.collectAsStateWithLifecycle()
     var codecs by rememberSaveable { mutableStateOf(listOf(photoCodecs.keys.first())) }
-    var target by rememberSaveable { mutableStateOf("90") }
+    var target by rememberSaveable { mutableStateOf("85") }
     var tiles by rememberSaveable { mutableStateOf("16") }
     var copied by remember { mutableStateOf(0) }
     var picked by remember { mutableStateOf<List<Uri>>(emptyList()) }

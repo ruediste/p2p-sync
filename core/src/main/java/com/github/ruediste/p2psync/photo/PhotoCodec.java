@@ -15,7 +15,7 @@ public interface PhotoCodec {
 
     int highestQuality();
 
-    /** The quality which is most often the result for a target of 90. */
+    /** The quality which is most often the result for a target of 85. */
     int typicalQuality();
 
     /** Whether the format allows an image of this size. */

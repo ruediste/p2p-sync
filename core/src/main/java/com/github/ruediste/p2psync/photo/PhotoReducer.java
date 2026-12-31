@@ -33,7 +33,7 @@ public final class PhotoReducer {
      * @param threads       how many tiles are compared at the same time
      */
     public record Parameters(double target, int searchedTiles, double minimalSaving, int threads) {
-        public static final Parameters DEFAULT = new Parameters(90, 16, 0.2, defaultThreads());
+        public static final Parameters DEFAULT = new Parameters(85, 16, 0.2, defaultThreads());
 
         /** One per core, but uses at most half of the memory for the metric. The heap of an app on Android is small. */
         public static int defaultThreads() {
@@ -80,7 +80,7 @@ public final class PhotoReducer {
     /** How much the score typically changes for one step of the quality. */
     private static final double SCORE_PER_QUALITY = 1.2;
     /** The target for which {@link PhotoCodec#typicalQuality()} is stated. */
-    private static final double TYPICAL_TARGET = 90;
+    private static final double TYPICAL_TARGET = 85;
     /** The number of tiles compared after the first step of the search. */
     private static final int WORST_TILES = 8;
     /**

@@ -21,7 +21,7 @@ import java.nio.file.Path;
  */
 final class NativePhotoCodec implements PhotoCodec {
     enum Format {
-        JPEGLI("jpegli", 50, 98, 95), MOZJPEG("mozjpeg", 50, 98, 95), AVIF("avif", 40, 98, 90);
+        JPEGLI("jpegli", 50, 98, 91), MOZJPEG("mozjpeg", 50, 98, 91), AVIF("avif", 40, 98, 82);
 
         private final String name;
         private final int lowest;

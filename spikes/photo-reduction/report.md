@@ -1,5 +1,7 @@
 # Smaller Photos Without Visible Loss
 
+**Target: 85.** At first, 90 was used, also for the measurements on the phone. But it saves only half as much space with AVIF, and about a quarter with mozjpeg, see [Target and Size](#target-and-size). At 85, neither CVVDP nor Butteraugli rate a difference as clearly visible in any of the 99 photos. At 77 they do for about 30% of them. Nobody has compared photos reduced with 85 by eye yet.
+
 ## Real Phone
 
 Measured on 31 December 2026 with the prototype, a target of 90 and 16 searched tiles. The raw data is in [`phone`](phone), with the results of the computer in `computer.csv`.
@@ -187,7 +189,7 @@ The first measurements decoded AVIF with Pillow. Like the decoder of Android, it
 1. **The metric takes half of the time**: 34 instead of 71 ms per tile and thread on a computer, with the same score to four decimals. It ignores color components with a weight close to zero. These are two of three components in full resolution, where most of the time was spent. It also uses half of the memory, so twice the number of threads fit into the heap of a phone.
 2. **Only the 8 worst of the 16 tiles are compared after the first step**, and their originals are prepared once. If the quality changes by 8 or more since they were chosen, all 16 are compared again, as other tiles can be the worst then. The montage always contains all 16: AVIF distributes the quality depending on the other tiles, and with a montage of only 8, it found another quality for 3 of 9 photos.
 3. **Give up early.** If a quality misses the target, and the montage suggests that the file gets too large already, the whole photo is encoded to confirm this. So no photo is given up wrongly because of the estimate.
-4. **The first quality depends on the target.** It is the typical one for 90, and lower for a lower target.
+4. **The first quality depends on the target.** It is the typical one for 85, and higher or lower for another target.
 5. **The tiles likely to be the worst are verified first**, the others only if those reach the target.
 
 **Comparison** with the version before, using the 9 photos of 12 megapixels measured on the phone, with `avif420` and `mozjpeg420` on the computer: the outcome is the same for all, and also quality, score and size of all reduced photos.

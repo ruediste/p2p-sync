@@ -34,12 +34,14 @@ JPEG_QUALITIES = (60, 75, 84, 90, 94, 96, 98)
 FACTORS = (.84, .71, .59, .5)
 SCALED_CODECS = ('mozjpeg420', 'webp', 'avif420')
 CROP = 1024
-TARGET = float(os.environ.get('TARGET') or 90)
+TARGET = float(os.environ.get('TARGET') or 85)
 TARGET = int(TARGET) if TARGET.is_integer() else TARGET  # 90 instead of 90.0 in names of directories
 # the results for another target are kept apart
+# those for 90 were measured first, so their directories have no number
 SEARCH, EXPERIMENTS = ('search', 'experiments') if TARGET == 90 else (f'search-{TARGET}', f'experiments-{TARGET}')
 SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'mozjpeg420', 'mozjpeg444', 'webp', 'avif420')
 RELAXED_CODECS = ('mozjpeg420', 'avif420')
+# the qualities to start with, which suit 90
 START = dict(jpeg420=95, jpeg444=93, jpegli420=95, jpegli444=93, mozjpeg420=95, mozjpeg444=93, webp=97, avif420=90, avif444=89)
 LARGE = 60e6
 GRID_PHOTOS = 60
