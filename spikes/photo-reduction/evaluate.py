@@ -218,7 +218,7 @@ def grid_tables(grid):
 
 def experiments(data):
     data = list(data.values())
-    crops, screenshots = [d for d in data if 'repeated' in d], [d['screenshot'] for d in data if 'screenshot' in d]
+    crops, screenshots = [d for d in data if 'encoder' in d], [d['screenshot'] for d in data if 'screenshot' in d]
     if crops:
         print(f'## Experiments with {len(crops)} crops\nRepeated: score compared to the original, size compared to the first result, lowest CVVDP, highest Butteraugli')
         rows = []

@@ -28,7 +28,7 @@ from encoders import CODECS, WORK
 from measure import TARGET, load, lowest_quality
 from metrics import butteraugli_map, cvvdp, norm3, ssimulacra2
 
-COUNT = 16
+COUNT = 15
 SPEEDS = (3, 4, 5, 6, 7, 8, 9)
 
 
@@ -161,7 +161,10 @@ def run(photo):
             y, x = (int(rng.integers(0, length - 1024 + 1)) for length in rgb.shape[:2])
             crop = np.ascontiguousarray(rgb[y:y + 1024, x:x + 1024])
             del rgb
-            result |= {f.__name__: f(crop) for f in EXPERIMENTS if f.__name__ not in result}
+            for experiment in EXPERIMENTS:
+                if experiment.__name__ not in result:
+                    result[experiment.__name__] = experiment(crop)
+                    path.write_text(json.dumps(result))
         path.write_text(json.dumps(result))
         return photo['id']
     except Exception as e:

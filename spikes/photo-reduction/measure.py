@@ -37,7 +37,7 @@ CROP = 1024
 TARGET = 85
 SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'webp', 'avif420')
 RELAXED_CODECS = ('jpegli420', 'avif420')
-START = dict(jpeg420=92, jpegli420=92, jpegli444=90, webp=94, avif420=84, avif444=84)
+START = dict(jpeg420=92, jpeg444=90, mozjpeg420=90, mozjpeg444=88, jpegli420=92, jpegli444=90, webp=94, avif420=84, avif444=84)
 LARGE = 60e6
 GRID_PHOTOS = 60
 
