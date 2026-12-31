@@ -25,7 +25,7 @@ At first the target was 90, also for the measurements on the phone. It was chang
 
 - **At the original size, 85 is well supported.** Neither CVVDP nor Butteraugli rate a difference as clearly visible in any of the 97 photos reaching the target. In published ratings, JPEG images with this score are rated only slightly lower than those with 90 (median 84.8 instead of 87.2), see [metrics.md](metrics.md).
 - **Enlarged to twice the size, differences can be visible.** CVVDP rates 8 of 15 crops as clearly visible for mozjpeg, and 9 of 15 for AVIF. At 90, there are none. The crops contain many photos taken in low light and camera RAW, so they are more difficult than usual.
-- **Nobody has compared photos reduced with 85 by eye yet.** This should be done before it is used, also enlarged.
+- **No difference was seen by eye.** One person compared 12 photos reduced with mozjpeg at 85 on a screen on 31 December 2026, without knowing which one was the original. The part with the lowest score was shown, and the images were swapped in place, the strictest way to compare. The answer was "can't tell" in all 17 comparisons: 2 at the original size, 11 enlarged to twice and 4 to four times the size. This is a small test: other people, screens and photos could give a different result.
 
 ## Answers
 
@@ -70,7 +70,7 @@ Two of the 99 photos, both made from camera RAW with much noise, do not reach th
 
 ## What Is Missing
 
-- Photos compared by eye at the target 85, and the time of the faster version on a phone: [issue 18](https://github.com/ruediste/p2p-sync/issues/18).
+- The time of the faster version on a phone, and photos compared on its screen: [issue 18](https://github.com/ruediste/p2p-sync/issues/18).
 - Some kinds of photos: only one with 48 megapixels at 85 (two at 90), three HEIC, no JPEG of good cameras, and no real screenshots or transparent photos. Wikimedia Commons, which has them, limits the downloads.
 - Smooth gradients such as a sky are a known weakness of all these metrics, see [metrics.md](metrics.md#4-known-weaknesses). They were not checked separately.
 - In the prototype, metadata is only preserved from JPEG to JPEG or AVIF.

@@ -194,7 +194,7 @@ The values are the result of measurements with 99 public photos, see the [report
 Fixed values do not suit all photos: the same JPEG quality leaves visible errors in a smooth sky, and wastes space for a meadow. Therefore, the quality is determined for each photo, by comparing the result with the original using a metric which imitates human vision.
 
 - **Metric:** [SSIMULACRA 2](https://github.com/cloudinary/ssimulacra2). It was developed for judging compressed photos, and returns a value of up to 100, which means identical. According to its authors, an average person does not notice a difference in full size and at normal distance from 80 on when comparing side by side, from 85 on when the images are swapped in place, and from 90 on even when flickering between them.
-- **Target:** at least 85. At 90, only 12% of the space would be saved instead of 45%. If a photo is enlarged to twice its size, differences can be visible at 85. Before using it, reduced photos have to be compared by eye, see [ruediste/p2p-sync#18](https://github.com/ruediste/p2p-sync/issues/18).
+- **Target:** at least 85. At 90, only 12% of the space would be saved instead of 45%. According to other metrics, differences can be visible at 85 if a photo is enlarged to twice its size. In a [blind comparison](../spikes/photo-reduction/report.md#limits-of-the-target) of 12 photos by one person, none was seen, also when enlarged.
 - **Format:** JPEG created by [mozjpeg](https://github.com/mozilla/mozjpeg) with a chroma subsampling of 4:2:0, on the phone and the computer. It makes the app about 0.3 MB larger. AVIF would save 52% instead of 45%, but takes about twice as long on a phone, and not every program can open it.
 - **Resolution:** always the one of the original. With fewer pixels, most photos cannot reach the target. The others need a higher quality, and their files get larger instead of smaller.
 - **Quality:** the lowest one reaching the target is searched between 50 and 98, starting at 91. If the target cannot be reached, the full file is identical to the original.
@@ -712,7 +712,7 @@ Known gaps, to be closed before the step concerned:
 | 4 | Whether `hasFragileUserData` works as described on common phones has to be tested |
 | 5 | The helper process has only been tested on Ubuntu 24.04 with x86-64. On other distributions, the libraries can have other names or be in other directories |
 | 5 | Developing RAW files has only been tested with a small artificial DNG file, not with files of cameras |
-| 6 | Photos reduced to 85 have to be compared by eye, and the time of the faster search has to be measured on a phone, see [ruediste/p2p-sync#18](https://github.com/ruediste/p2p-sync/issues/18) |
+| 6 | The time of the faster search has to be measured on a phone, see [ruediste/p2p-sync#18](https://github.com/ruediste/p2p-sync/issues/18) |
 | 7 | A member can fill the disk of a computer with large videos. The library has to take precedence |
 | 8 | A computer which does not keep all photos has to retrieve a file when it is opened in the directory, or must not show it |
 
