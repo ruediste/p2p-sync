@@ -180,8 +180,8 @@ def grid_tables(grid):
     table(['format', 'score 70', '80', '85', '90', '85 is possible'], rows)
 
     print('Size at a score of 90 compared to 85')
-    table(['format', 'photos', 'median'], [[NAMES[c], len(v), percent(np.median(v))] for c in codecs
-                                           for v in [[x for r in results.values() if np.isfinite(x := size_at(r, c, 90) / size_at(r, c))]] if v])
+    ratios = {c: np.array([size_at(r, c, 90) / size_at(r, c) for r in results.values()]) for c in codecs}
+    table(['format', 'photos', 'median'], [[NAMES[c], np.isfinite(v).sum(), percent(np.nanmedian(v))] for c, v in ratios.items() if np.isfinite(v).any()])
 
     print('Butteraugli 3-norm of the worst tile at a score of 85, median')
     rows = []
