@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the encoders of the prototype, jpegli and AVIF by libaom:
+# Builds the encoders of the prototype, jpegli, mozjpeg and AVIF by libaom:
 #
 #   build_encoders.sh linux            work/lib/libphotoencoders.so
 #   build_encoders.sh android [ABI...] android/app/src/debug/jniLibs, default arm64-v8a. Requires the Android NDK
@@ -19,6 +19,7 @@ get() { # directory, URL
 }
 github=https://codeload.github.com
 get jpegli "$github/google/jpegli/tar.gz/$(cat "$native/jpegli.revision")"
+get mozjpeg "$github/mozilla/mozjpeg/tar.gz/refs/tags/v4.1.5"
 get jpegli/third_party/highway "$github/google/highway/tar.gz/271a9a0ed9de1232d9117f1572c3fe28f8542ec1"
 get jpegli/third_party/skcms "$github/google/skcms/tar.gz/96d9171c94b937a1b5f0293de7309ac16311b722"
 get jpegli/third_party/libjpeg-turbo "$github/libjpeg-turbo/libjpeg-turbo/tar.gz/8ecba3647edb6dd940463fedf38ca33a8e2a73d1"
@@ -37,6 +38,8 @@ build() { # name, compiler flags for the wrapper, wrapper sources, output, cmake
             -DJPEGLI_ENABLE_DEVTOOLS=OFF -DJPEGLI_ENABLE_OPENEXR=OFF -DJPEGLI_ENABLE_MANPAGES=OFF -DJPEGLI_ENABLE_BENCHMARK=OFF \
             -DJPEGLI_ENABLE_SJPEG=OFF -DJPEGLI_ENABLE_DOXYGEN=OFF -DJPEGLI_ENABLE_JNI=OFF -DJPEGLI_ENABLE_FUZZERS=OFF
         ninja -C $name-jpegli jpegli-static
+        cmake -S mozjpeg -B $name-moz $common "$@" -DENABLE_SHARED=OFF -DPNG_SUPPORTED=OFF -DWITH_TURBOJPEG=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+        ninja -C $name-moz jpeg-static
         # only intra prediction is needed for images
         cmake -S libaom -B $name-aom $common "$@" -DENABLE_DOCS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_TESTDATA=OFF -DENABLE_TESTS=OFF \
             -DENABLE_TOOLS=OFF -DCONFIG_WEBM_IO=OFF -DCONFIG_AV1_HIGHBITDEPTH=0
@@ -44,8 +47,10 @@ build() { # name, compiler flags for the wrapper, wrapper sources, output, cmake
         cmake -S libavif -B $name-avif $common "$@" -DAVIF_CODEC_AOM=SYSTEM -DAVIF_LIBYUV=OFF -DAVIF_LIBSHARPYUV=OFF \
             -DAOM_LIBRARY="$PWD/$name-aom/libaom.a" -DAOM_INCLUDE_DIR="$PWD/libaom" -DAVIF_BUILD_APPS=OFF -DAVIF_BUILD_TESTS=OFF
         ninja -C $name-avif avif_static
-        $cc -O2 -fPIC -shared $sources -o "$output" -Ilibavif/include -Ijpegli/third_party/libjpeg-turbo \
-            $(find $name-jpegli -name jconfig.h -printf '-I%h ') $name-avif/libavif.a $name-aom/libaom.a \
+        $cc -O2 -fPIC -c -DJPEGLI "$native/encoders_jpeg.c" -o $name-jpegli.o -Ijpegli/third_party/libjpeg-turbo \
+            $(find $name-jpegli -name jconfig.h -printf '-I%h ')
+        $cc -O2 -fPIC -c "$native/encoders_jpeg.c" -o $name-mozjpeg.o -I$name-moz -Imozjpeg
+        $cc -O2 -fPIC -shared $sources $name-jpegli.o $name-mozjpeg.o $name-moz/libjpeg.a -o "$output" -Ilibavif/include $name-avif/libavif.a $name-aom/libaom.a \
             $(find $name-jpegli -name libjpegli-static.a) $(find $name-jpegli -name libhwy.a) \
             -Wl,--exclude-libs,ALL -Wl,--gc-sections -Wl,-s -lm $LINK
     } >"$log" 2>&1 || { tail -30 "$log"; exit 1; }

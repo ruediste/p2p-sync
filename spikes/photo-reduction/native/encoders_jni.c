@@ -3,7 +3,8 @@
 #include <jni.h>
 #include <stdint.h>
 
-int64_t encoders_jpeg(const uint8_t*, int32_t, int32_t, int32_t, int32_t, int32_t, uint8_t**);
+int64_t encoders_jpegli(const uint8_t*, int32_t, int32_t, int32_t, int32_t, int32_t, uint8_t**);
+int64_t encoders_mozjpeg(const uint8_t*, int32_t, int32_t, int32_t, int32_t, int32_t, uint8_t**);
 int64_t encoders_avif(const uint8_t*, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, const uint8_t*, int32_t,
                       const uint8_t*, int32_t, const uint8_t*, int32_t, uint8_t**);
 void encoders_free(uint8_t*);
@@ -24,12 +25,13 @@ static int lock(JNIEnv* env, jobject bitmap, AndroidBitmapInfo* info, void** pix
 }
 
 JNIEXPORT jbyteArray JNICALL Java_io_github_ruediste_p2psync_photo_PhotoEncoders_jpeg(JNIEnv* env, jobject self, jobject bitmap,
-                                                                                     jint quality, jboolean fullColor) {
+                                                                                     jint quality, jboolean fullColor,
+                                                                                     jboolean mozjpeg) {
     AndroidBitmapInfo info;
     void* pixels;
     uint8_t* data = NULL;
     if (!lock(env, bitmap, &info, &pixels)) return NULL;
-    int64_t size = encoders_jpeg(pixels, info.width, info.height, info.stride, quality, fullColor, &data);
+    int64_t size = (mozjpeg ? encoders_mozjpeg : encoders_jpegli)(pixels, info.width, info.height, info.stride, quality, fullColor, &data);
     AndroidBitmap_unlockPixels(env, bitmap);
     return result(env, size, data);
 }

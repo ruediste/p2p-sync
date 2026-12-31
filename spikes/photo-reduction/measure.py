@@ -30,13 +30,13 @@ from metrics import butteraugli_map, cvvdp, norm3, ssimulacra2
 
 register_heif_opener()
 QUALITIES = {'webp': (60, 75, 84, 90, 95, 99), 'avif420': (50, 62, 72, 80, 88, 95), 'avif444': (50, 62, 72, 80, 88, 95)}
-JPEG_QUALITIES = (60, 75, 84, 90, 94, 97)
+JPEG_QUALITIES = (60, 75, 84, 90, 94, 96, 98)
 FACTORS = (.84, .71, .59, .5)
-SCALED_CODECS = ('jpegli420', 'webp', 'avif420')
+SCALED_CODECS = ('mozjpeg420', 'webp', 'avif420')
 CROP = 1024
 TARGET = 90
-SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'webp', 'avif420')
-RELAXED_CODECS = ('jpegli420', 'avif420')
+SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'mozjpeg420', 'mozjpeg444', 'webp', 'avif420')
+RELAXED_CODECS = ('mozjpeg420', 'avif420')
 START = dict(jpeg420=95, jpeg444=93, jpegli420=95, jpegli444=93, mozjpeg420=95, mozjpeg444=93, webp=97, avif420=90, avif444=89)
 LARGE = 60e6
 GRID_PHOTOS = 60

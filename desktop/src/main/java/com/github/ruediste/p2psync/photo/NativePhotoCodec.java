@@ -15,13 +15,13 @@ import java.lang.invoke.MethodHandle;
 import java.nio.file.Path;
 
 /**
- * JPEG by jpegli and AVIF by libaom. The library is built by
+ * JPEG by jpegli or mozjpeg, and AVIF by libaom. The library is built by
  * <code>spikes/photo-reduction/native/build_encoders.sh linux</code>, and not
  * part of the application.
  */
 final class NativePhotoCodec implements PhotoCodec {
     enum Format {
-        JPEG("jpegli", 50, 98, 91), AVIF("avif", 40, 98, 84);
+        JPEGLI("jpegli", 50, 98, 95), MOZJPEG("mozjpeg", 50, 98, 95), AVIF("avif", 40, 98, 90);
 
         private final String name;
         private final int lowest;
@@ -56,7 +56,7 @@ final class NativePhotoCodec implements PhotoCodec {
         this.threads = threads;
         var linker = Linker.nativeLinker();
         var symbols = SymbolLookup.libraryLookup(library, Arena.global());
-        encodeJpeg = linker.downcallHandle(symbols.find("encoders_jpeg").orElseThrow(),
+        encodeJpeg = linker.downcallHandle(symbols.find(format == Format.MOZJPEG ? "encoders_mozjpeg" : "encoders_jpegli").orElseThrow(),
                 FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
         encodeAvif = linker.downcallHandle(symbols.find("encoders_avif").orElseThrow(),
                 FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT,
@@ -104,7 +104,7 @@ final class NativePhotoCodec implements PhotoCodec {
                         rgb[3 * i] & 0xff | (rgb[3 * i + 1] & 0xff) << 8 | (rgb[3 * i + 2] & 0xff) << 16 | 0xff000000);
             var out = arena.allocate(ADDRESS);
             long size;
-            if (format == Format.JPEG)
+            if (format != Format.AVIF)
                 size = (long) encodeJpeg.invokeExact(pixels, width, height, stride, quality, color, out);
             else {
                 var exif = copy(arena, metadata == null ? null : metadata.exif());
@@ -118,7 +118,7 @@ final class NativePhotoCodec implements PhotoCodec {
             var data = out.get(ADDRESS, 0);
             byte[] result = data.reinterpret(size).toArray(JAVA_BYTE);
             free.invokeExact(data);
-            return format == Format.JPEG && metadata != null ? metadata.addTo(result) : result;
+            return format != Format.AVIF && metadata != null ? metadata.addTo(result) : result;
         } catch (IOException | RuntimeException | Error e) {
             throw e;
         } catch (Throwable e) {
@@ -132,7 +132,7 @@ final class NativePhotoCodec implements PhotoCodec {
 
     @Override
     public PhotoImage decode(byte[] data, PhotoImage source) throws IOException {
-        if (format == Format.JPEG)
+        if (format != Format.AVIF)
             return ImageIoJpegCodec.decodeJpeg(data, source);
         int width = source.width(), height = source.height();
         try (var arena = Arena.ofConfined()) {

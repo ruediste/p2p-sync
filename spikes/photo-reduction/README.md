@@ -22,7 +22,7 @@ It takes some hours, and continues where it was interrupted. The tables are writ
 | Script | Purpose |
 | --- | --- |
 | `native/build.sh` | Reference implementations of the metrics, and mozjpeg |
-| `native/build_encoders.sh` | jpegli and libaom as used by the prototype, for the computer and for Android |
+| `native/build_encoders.sh` | mozjpeg, jpegli and libaom as used by the prototype, for the computer and for Android |
 | `download.py`, `photos.csv` | The photos with their source, author and license. `select_photos.py` made the list |
 | `screenshots.py` | Creates screenshots |
 | `check_metrics.py` | Compares the metrics with published ratings of people |
@@ -47,7 +47,7 @@ java --enable-native-access=ALL-UNNAMED -cp "core/target/classes:desktop/target/
   spikes/photo-reduction/work/java spikes/photo-reduction/work/photos/H00*.jpg
 ```
 
-The formats are `jpeg420` (encoder of the JDK), `jpegli420`, `jpegli444`, `avif420` and `avif444`.
+The formats are `jpeg420` (encoder of the JDK), `mozjpeg420`, `mozjpeg444`, `jpegli420`, `jpegli444`, `avif420` and `avif444`. Android does not guarantee to open the last one.
 
 ## Measurements on a Phone
 
@@ -76,7 +76,7 @@ The formats are `jpeg420` (encoder of the JDK), `jpegli420`, `jpegli444`, `avif4
 
    ```bash
    adb shell am start -n io.github.ruediste.p2psync.debug/io.github.ruediste.p2psync.photo.PhotoTestActivity \
-     --es formats jpegli420,jpegli444,avif420 --ef target 90 --ei tiles 16
+     --es formats mozjpeg420,mozjpeg444,avif420 --ef target 90 --ei tiles 16
    ```
 
 5. Copy the results to the computer. There is a CSV file per run, with the time of each step in milliseconds and the maximum memory of the app in megabytes.

@@ -1,69 +1,14 @@
 /*
- * The encoders of the prototype: JPEG by jpegli and AVIF by libaom. Used by the desktop with the foreign function API,
+ * The encoders of the prototype: AVIF by libaom, and JPEG by jpegli and mozjpeg in encoders_jpeg.c. Used by the desktop with the foreign function API,
  * and by the debug version of the app with encoders_jni.c. Pixels are RGBA with 8 bits each, alpha is ignored.
  *
  * All functions return the size of the result, or -1 if it failed. The caller has to release *out using encoders_free.
  */
 #include <avif/avif.h>
-#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "jpegli_encode.h"
-
-struct error_handler {
-    struct jpeg_error_mgr base;
-    jmp_buf target;
-};
-
-static void fail(j_common_ptr info) { longjmp(((struct error_handler*)info->err)->target, 1); }
-static void silent(j_common_ptr info) { (void)info; }
-
-int64_t encoders_jpeg(const uint8_t* rgba, int32_t width, int32_t height, int32_t stride, int32_t quality, int32_t full_color,
-                      uint8_t** out) {
-    struct jpeg_compress_struct c;
-    struct error_handler errors;
-    unsigned long size = 0;
-    uint8_t* volatile row = NULL;
-    *out = NULL;
-    c.err = jpegli_std_error(&errors.base);
-    errors.base.error_exit = fail;
-    errors.base.output_message = silent;
-    if (setjmp(errors.target)) {
-        jpegli_destroy_compress(&c);
-        free(row);
-        free(*out);
-        *out = NULL;
-        return -1;
-    }
-    jpegli_create_compress(&c);
-    jpegli_mem_dest(&c, out, &size);
-    c.image_width = width;
-    c.image_height = height;
-    c.input_components = 3;
-    c.in_color_space = JCS_RGB;
-    jpegli_set_defaults(&c);
-    jpegli_set_quality(&c, quality, TRUE);
-    c.comp_info[0].h_samp_factor = c.comp_info[0].v_samp_factor = full_color ? 1 : 2;
-    row = malloc((size_t)width * 3);
-    if (!row) longjmp(errors.target, 1);
-    jpegli_start_compress(&c, TRUE);
-    while (c.next_scanline < c.image_height) {
-        const uint8_t* in = rgba + (size_t)c.next_scanline * stride;
-        for (int x = 0; x < width; x++) {
-            row[x * 3] = in[x * 4];
-            row[x * 3 + 1] = in[x * 4 + 1];
-            row[x * 3 + 2] = in[x * 4 + 2];
-        }
-        JSAMPROW rows = (JSAMPROW)row;
-        jpegli_write_scanlines(&c, &rows, 1);
-    }
-    jpegli_finish_compress(&c);
-    jpegli_destroy_compress(&c);
-    free(row);
-    return (int64_t)size;
-}
 
 /*
  * Larger images are divided into cells of this size, as phones do it for HEIC. The baseline profile of AVIF, the only one

@@ -53,7 +53,8 @@ public final class PhotoReductionTool {
     private static PhotoCodec codec(String name, Path library) {
         if (name.equals("jpeg420"))
             return new ImageIoJpegCodec();
-        var format = name.startsWith("jpegli") ? NativePhotoCodec.Format.JPEG : NativePhotoCodec.Format.AVIF;
+        var format = name.startsWith("jpegli") ? NativePhotoCodec.Format.JPEGLI
+                : name.startsWith("mozjpeg") ? NativePhotoCodec.Format.MOZJPEG : NativePhotoCodec.Format.AVIF;
         return new NativePhotoCodec(library, format, name.endsWith("444"), Runtime.getRuntime().availableProcessors());
     }
 }

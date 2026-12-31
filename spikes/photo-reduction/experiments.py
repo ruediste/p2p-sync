@@ -62,7 +62,7 @@ def others(a, b):
 
 def repeated(crop):
     result = {}
-    for codec in ('jpeg420', 'jpegli420', 'jpegli444', 'avif420'):
+    for codec in ('jpeg420', 'jpegli420', 'mozjpeg420', 'avif420'):
         generations, current = [], crop
         for _ in range(4):
             step, image = at_target(codec, current)
@@ -75,7 +75,7 @@ def repeated(crop):
 def enlarged(crop):
     result = {}
     double = lambda image: scaling.enlarge(tiles.cut(image, (256, 256)), 1024, 1024, 'bicubic')
-    for codec in ('jpegli420', 'jpegli444', 'avif420'):
+    for codec in ('jpegli420', 'mozjpeg420', 'avif420'):
         for target in (85, 90):
             _, image = at_target(codec, crop, target)
             result[f'{codec} {target}'] = dict(normal=others(crop, image), enlarged=others(double(crop), double(image)),
@@ -89,7 +89,7 @@ def noise(crop):
     pattern = rng.standard_normal(crop.shape)
     for sigma in (0, 2, 4, 8):
         noisy = np.clip(np.round(crop + pattern * sigma), 0, 255).astype(np.uint8)
-        result[f'added {sigma}'] = {codec: at_target(codec, noisy)[0]['exact'] for codec in ('jpegli420', 'avif420')}
+        result[f'added {sigma}'] = {codec: at_target(codec, noisy)[0]['exact'] for codec in ('mozjpeg420', 'avif420')}
     for radius in (.4, .6, 1):
         blurred = np.asarray(Image.fromarray(crop).filter(ImageFilter.GaussianBlur(radius)))
         result[f'removed {radius}'] = worst(crop, blurred)
@@ -105,7 +105,7 @@ def zoom(crop):
             reduced = image if factor == 1 else scaling.reduce(image, factor)
             restore = lambda x: scaling.enlarge(x, 1024, 1024)
             entry = dict(limit=round(worst(image, restore(reduced)), 2))
-            for codec in ('jpegli420', 'avif420'):
+            for codec in ('mozjpeg420', 'avif420'):
                 step, _ = at_target(codec, image, source=reduced, restore=restore)
                 entry[codec] = step if step['score'] >= TARGET else None
             result[f'{name} {factor}'] = entry

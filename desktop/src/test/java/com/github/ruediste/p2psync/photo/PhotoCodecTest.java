@@ -61,15 +61,18 @@ class PhotoCodecTest {
                 JpegMetadata.read(checkReduce(new ImageIoJpegCodec())).orElseThrow().exif());
     }
 
-    /** Uses jpegli and libaom. Skipped if the library was not built. */
+    /** Uses jpegli, mozjpeg and libaom. Skipped if the library was not built. */
     @Test
     void reduceWithNativeEncoders() throws Exception {
         assumeTrue(Files.exists(LIBRARY), "the native encoders are not built");
-        for (boolean fullColor : new boolean[] { false, true }) {
-            assertArrayEquals("II*\0\10\0\0\0\0\0time and location".getBytes(StandardCharsets.US_ASCII), JpegMetadata
-                    .read(checkReduce(new NativePhotoCodec(LIBRARY, NativePhotoCodec.Format.JPEG, fullColor, 1))).orElseThrow().exif());
-            var avif = checkReduce(new NativePhotoCodec(LIBRARY, NativePhotoCodec.Format.AVIF, fullColor, 1));
-            assertTrue(new String(avif, StandardCharsets.ISO_8859_1).contains("time and location"));
-        }
+        for (var format : NativePhotoCodec.Format.values())
+            for (boolean fullColor : new boolean[] { false, true }) {
+                var result = checkReduce(new NativePhotoCodec(LIBRARY, format, fullColor, 1));
+                if (format == NativePhotoCodec.Format.AVIF)
+                    assertTrue(new String(result, StandardCharsets.ISO_8859_1).contains("time and location"));
+                else
+                    assertArrayEquals("II*\0\10\0\0\0\0\0time and location".getBytes(StandardCharsets.US_ASCII),
+                            JpegMetadata.read(result).orElseThrow().exif());
+            }
     }
 }

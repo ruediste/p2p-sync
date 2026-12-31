@@ -27,7 +27,7 @@ final class ImageIoJpegCodec implements PhotoCodec {
 
     @Override
     public int typicalQuality() {
-        return 92;
+        return 95;
     }
 
     @Override
