@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.photo;
 
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.LongSupplier;
@@ -11,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.photo.PhotoContentStore.Key;
 import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
 import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException;
@@ -33,9 +35,12 @@ public final class PhotoContentService {
     /** The part of the storage which has to remain free, if this is more. */
     private static final double RESERVE_PART = 0.05;
 
+    /** How much is transferred during a sync window. */
+    public final PhotoWindowLimit windowLimit = new PhotoWindowLimit();
     private final Device device;
     private volatile PhotoSource source;
     private Clock clock = Clock.systemUTC();
+    private volatile long maxWaitingBytes = 100_000_000;
     private LongSupplier usableBytes;
     private LongSupplier totalBytes;
 
@@ -61,6 +66,16 @@ public final class PhotoContentService {
         this.totalBytes = totalBytes;
     }
 
+    /** How much waits on this device for being passed on. */
+    long maxWaitingBytes() {
+        return maxWaitingBytes;
+    }
+
+    /** Allows tests with less data. */
+    void setMaxWaitingBytes(long bytes) {
+        maxWaitingBytes = bytes;
+    }
+
     void setClock(Clock clock) {
         this.clock = clock;
     }
@@ -82,10 +97,31 @@ public final class PhotoContentService {
      * device, so a part of it always remains free.
      */
     boolean hasSpaceFor(long bytes) {
-        long required = bytes + Math.max(MIN_RESERVE_BYTES, (long) (totalBytes.getAsLong() * RESERVE_PART));
+        long required = bytes + reserve();
         long usable = usableBytes.getAsLong();
         // determining the unused space takes longer
         return usable >= required || usable + device.unusedDatabaseBytes() >= required;
+    }
+
+    private long reserve() {
+        return Math.max(MIN_RESERVE_BYTES, (long) (totalBytes.getAsLong() * RESERVE_PART));
+    }
+
+    /** How much can be stored, see {@link #hasSpaceFor}. */
+    public long availableBytes() {
+        return Math.max(0, usableBytes.getAsLong() + device.unusedDatabaseBytes() - reserve());
+    }
+
+    /** Changes the size of the cache on this device. */
+    public void setCacheBytes(long bytes) {
+        device.modify(() -> {
+            device.photoSources().setCacheBytes(bytes);
+            store().setCacheLimit(bytes);
+        });
+    }
+
+    public long cacheBytes() {
+        return device.read(() -> device.photoSources().cacheBytes());
     }
 
     /** Tells the other devices whether this one accepts further full files. */
@@ -384,9 +420,140 @@ public final class PhotoContentService {
         return keep ? Action.KEEP : Action.PASS_ON;
     }
 
-    private static boolean isKeptByOthers(PhotoSyncUnit unit, PhotoHash fullHash) {
+    /** How many other devices have to keep a photo until this one can remove it. */
+    private int requiredOthers(PhotoSyncUnit unit) {
+        return unit.keep() == PhotoKeep.NONE && device.photoSources().settings(unit.id).oneOtherDevice() ? 1
+                : PhotoHoldingStore.REQUIRED_COPIES;
+    }
+
+    private boolean isKeptByOthers(PhotoSyncUnit unit, PhotoHash fullHash) {
         return unit.holdings.holders(fullHash, true).stream().filter(other -> !other.equals(unit.participantId))
-                .count() >= PhotoHoldingStore.REQUIRED_COPIES;
+                .count() >= requiredOthers(unit);
+    }
+
+    // ------------------------------------------------------------------
+    // Importing
+    // ------------------------------------------------------------------
+
+    /**
+     * The size of the full files waiting for being passed on. The device lock has to be
+     * held.
+     *
+     * @param max stops counting when this is exceeded
+     */
+    long waitingBytes(PhotoSyncUnit unit, long max) {
+        long result = 0;
+        for (var keys = store().held(unit.id, null, STEP); !keys.isEmpty(); keys = store().held(unit.id,
+                keys.get(keys.size() - 1), STEP)) {
+            for (var key : keys) {
+                if (key.kind() == Kind.FULL && !keeps(unit, key.fullHash()))
+                    result += store().size(key.fullHash(), Kind.FULL);
+                if (result > max)
+                    return result;
+            }
+        }
+        return result;
+    }
+
+    /** The photos with this original, or using this full file. */
+    static List<PhotoEntryProto> entries(PhotoSyncUnit unit, PhotoHash hash) {
+        var original = unit.photos.entry(hash);
+        return original == null ? unit.photos.entriesOf(hash) : List.of(original);
+    }
+
+    /**
+     * Whether a file of the gallery has to be backed up: it is neither known, nor stored on
+     * this device, nor by enough others. Deleted photos are not backed up again. The
+     * device lock has to be held.
+     */
+    boolean needsImport(PhotoSyncUnit unit, PhotoHash hash) {
+        if (unit.photos.isPurged(hash))
+            return false;
+        var entries = entries(unit, hash);
+        return entries.isEmpty() || entries.stream().anyMatch(entry -> !entry.hasDeletion()
+                && PhotoStore.fullHashes(entry).stream().noneMatch(full -> store().isHeld(unit.id, full, Kind.FULL))
+                && !isKeptByOthers(unit, fullHash(entry)));
+    }
+
+    // ------------------------------------------------------------------
+    // Previews in advance
+    // ------------------------------------------------------------------
+
+    /** Photos taken before are not downloaded in advance, {@code null} for none. */
+    private Long previewsSince(PhotoSyncUnit unit) {
+        return switch (device.photoSources().settings(unit.id).previews()) {
+            case OFF -> null;
+            case YEAR -> clock.instant().atZone(ZoneOffset.UTC).minusMonths(12).toInstant().toEpochMilli();
+            case ALL -> Long.MIN_VALUE;
+        };
+    }
+
+    private boolean needsPreview(PhotoSyncUnit unit, PhotoHash fullHash, Long since) {
+        return since != null && !store().isHeld(unit.id, fullHash, Kind.FULL)
+                && unit.photos.entriesOf(fullHash).stream().anyMatch(entry -> !entry.hasDeletion()
+                        && fullHash(entry).equals(fullHash) && entry.getPhoto().getTakenAt() >= since);
+    }
+
+    /**
+     * Holds the previews which should be available in advance and are in the cache, and
+     * releases those which are not needed anymore.
+     *
+     * @return those which have to be retrieved, the latest first
+     */
+    List<PhotoHash> missingPreviews(PhotoSyncUnit unit) {
+        Key heldPosition = null;
+        while (true) {
+            var after = heldPosition;
+            var keys = device.read(() -> store().held(unit.id, after, STEP));
+            if (keys.isEmpty())
+                break;
+            heldPosition = keys.get(keys.size() - 1);
+            Predicate<Key> isUnneeded = key -> key.kind() == Kind.DISPLAY && isCurrent(unit) && unit.canRecord()
+                    && !needsPreview(unit, key.fullHash(), previewsSince(unit));
+            if (device.read(() -> keys.stream().anyMatch(isUnneeded)))
+                device.modifySilently(() -> {
+                    keys.stream().filter(isUnneeded)
+                            .forEach(key -> store().release(unit.id, key.fullHash(), Kind.DISPLAY, false));
+                    return null;
+                });
+        }
+        var result = new ArrayList<PhotoHash>();
+        PhotoStore.Position position = null;
+        do {
+            var after = position;
+            var step = device.read(() -> {
+                var since = isCurrent(unit) && unit.canRecord() ? previewsSince(unit) : null;
+                return since == null ? List.<PhotoStore.Position>of() : unit.photos.timeline(after, STEP).stream()
+                        .filter(photo -> photo.time() >= since).toList();
+            });
+            var needed = device.read(() -> step.stream().map(photo -> unit.photos.entry(photo.original()))
+                    .filter(java.util.Objects::nonNull).map(PhotoContentService::fullHash)
+                    .filter(hash -> !store().isHeld(unit.id, hash, Kind.DISPLAY)
+                            && needsPreview(unit, hash, previewsSince(unit)))
+                    .toList());
+            if (device.read(() -> needed.stream().anyMatch(hash -> store().contains(hash, Kind.DISPLAY))))
+                needed.forEach(hash -> holdPreview(unit, hash));
+            result.addAll(device.read(() -> needed.stream()
+                    .filter(hash -> !store().isHeld(unit.id, hash, Kind.DISPLAY)).toList()));
+            position = step.size() < STEP ? null : step.get(step.size() - 1);
+        } while (position != null);
+        return result;
+    }
+
+    /** Does nothing if it is not in the cache. */
+    private void holdPreview(PhotoSyncUnit unit, PhotoHash fullHash) {
+        device.modifySilently(() -> {
+            if (isCurrent(unit) && unit.canRecord() && store().contains(fullHash, Kind.DISPLAY)
+                    && needsPreview(unit, fullHash, previewsSince(unit)))
+                store().hold(unit.id, fullHash, Kind.DISPLAY);
+            return null;
+        });
+    }
+
+    /** Stores a preview retrieved in advance. */
+    void addPreviewInAdvance(PhotoSyncUnit unit, PhotoHash fullHash, byte[] preview) {
+        cachePreview(fullHash, preview, now());
+        holdPreview(unit, fullHash);
     }
 
     /**
@@ -448,6 +615,7 @@ public final class PhotoContentService {
                 }
                 case DISCARD -> {
                     store().release(unit.id, fullHash, Kind.FULL, true);
+                    store().release(unit.id, fullHash, Kind.DISPLAY, true);
                     store().removeCached(fullHash, Kind.DISPLAY);
                 }
                 case REPLACE -> replacements.addAll(replacements(unit, fullHash));
@@ -552,6 +720,12 @@ public final class PhotoContentService {
      * contents become part of the cache.
      */
     void releaseRemovedUnits() {
+        Predicate<FullGuid> exists = unit -> device.findAnyUnit(unit) != null;
+        if (device.read(() -> !device.photoSources().unitsNot(exists).isEmpty()))
+            device.modifySilently(() -> {
+                device.photoSources().retainUnits(exists);
+                return null;
+            });
         for (var unit : device.read(() -> store().heldUnits())) {
             while (device.read(() -> device.findAnyUnit(unit) == null && !store().held(unit, null, 1).isEmpty()))
                 device.modifySilently(() -> {

@@ -207,6 +207,13 @@ public final class PhotoHoldingStore {
         return id == null ? null : devices.get((long) id);
     }
 
+    /** The same device in the PROFILE unit, {@code null} if it is not known. */
+    ParticipantId profileParticipant(ParticipantId participant) {
+        var device = device(participant);
+        return device == null || device.getProfileParticipantId().size() != ParticipantId.LENGTH ? null
+                : ParticipantId.fromBytes(device.getProfileParticipantId().toByteArray());
+    }
+
     /** What a device stores permanently. */
     public PhotoKeep keep(ParticipantId participant) {
         var device = device(participant);

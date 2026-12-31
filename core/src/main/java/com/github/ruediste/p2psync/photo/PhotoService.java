@@ -3,26 +3,18 @@ package com.github.ruediste.p2psync.photo;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState.LocalProfile;
 import com.github.ruediste.p2psync.identity.ProfileId;
-import com.github.ruediste.p2psync.photo.PhotoContentService.Writer;
-import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
-import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException;
-import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Addition;
-import com.github.ruediste.p2psync.proto.Photo.PhotoProto;
 
 /** The photo libraries of the profiles of this device, see {@code doc/photos.md}. */
 public final class PhotoService {
-    private static final Logger LOG = LoggerFactory.getLogger(PhotoService.class);
-    private static final int COPY_BYTES = 1024 * 1024;
+    private static final long WAIT_MILLIS = 500;
 
     /** The state of a library on this device. */
     public enum State {
@@ -48,11 +40,13 @@ public final class PhotoService {
 
     private final Device device;
     private final PhotoContentService contents;
+    private final PhotoImportService imports;
     private volatile PhotoKeep defaultKeep = PhotoKeep.ALL;
 
     public PhotoService(Device device, PhotoContentService contents) {
         this.device = device;
         this.contents = contents;
+        imports = new PhotoImportService(device, contents);
     }
 
     /**
@@ -110,11 +104,28 @@ public final class PhotoService {
         });
     }
 
+    /** The settings of this device, see also {@link #setKeep}. */
+    public PhotoSettings settings(ProfileId profile) {
+        return device.read(() -> device.photoSources().settings(PhotoSyncUnit.libraryId(profile)));
+    }
+
+    /** Changes the settings of this device. */
+    public void setSettings(ProfileId profile, UnaryOperator<PhotoSettings> change) {
+        device.modify(() -> {
+            var unit = requireLibrary(profile);
+            var previous = device.photoSources().settings(unit.id);
+            var next = change.apply(previous);
+            if (!next.equals(previous))
+                device.photoSources().setSettings(unit.id, next);
+        });
+    }
+
     /** Changes what this device stores permanently. */
     public void setKeep(ProfileId profile, PhotoKeep keep) {
         device.modify(() -> {
             var unit = requireLibrary(profile);
-            if (unit.keep() != keep)
+            // the default could not have been recorded yet
+            if (unit.keep() != keep || unit.holdings.device(unit.participantId) == null)
                 unit.setDevice(keep, unit.holdings.hasNoSpace(unit.participantId));
         });
     }
@@ -147,9 +158,27 @@ public final class PhotoService {
             return profileUnit == null ? null
                     : () -> device.addLibrary(profile.id(), profileUnit.hasOtherParticipants());
         }
-        return unit.canRecord() && unit.holdings.device(unit.participantId) == null
-                ? () -> unit.setDevice(defaultKeep, false)
-                : null;
+        if (!unit.canRecord())
+            return null;
+        var profileUnit = device.findProfileSyncUnit(profile.id());
+        boolean profileAvailable = profileUnit != null && !profileUnit.isJoining() && !profileUnit.isExcluded()
+                && !profileUnit.hasLeft();
+        var profileParticipant = profileAvailable ? profileUnit.participantId : null;
+        var recorded = unit.holdings.device(unit.participantId);
+        if (recorded == null)
+            return () -> unit.setDevice(defaultKeep, false, profileParticipant);
+        if (!profileAvailable)
+            return null;
+        if (!profileParticipant.equals(unit.holdings.profileParticipant(unit.participantId)))
+            return () -> unit.setDevice(unit.keep(), recorded.getNoSpace(), profileParticipant);
+        // the user only removes a lost device from the profile
+        for (var participant : unit.participants()) {
+            var other = unit.holdings.profileParticipant(participant.id());
+            if (!participant.local() && !participant.removing() && other != null && profileUnit.isRemoved(other)
+                    && unit.canChangeParticipant(participant.id(), profile.id()))
+                return () -> unit.removeParticipant(participant.id(), profile.id());
+        }
+        return null;
     }
 
     private Runnable removal(PhotoSyncUnit unit, LocalProfile profile) {
@@ -243,12 +272,35 @@ public final class PhotoService {
         /** The file is damaged, or this device cannot decode the format. */
         UNREADABLE,
         /** The file cannot be read anymore. */
-        FAILED,
-        NO_SPACE
+        FAILED, NO_SPACE,
+        /** Converting takes long, and has to wait until the battery is being charged. */
+        POSTPONED
     }
 
-    private record Prepared(Writer writer, PhotoProto photo, byte[] thumbnail) {
+    /** Follows adding several files, and decides whether to continue. */
+    public interface AddObserver {
+        /**
+         * Called before each file.
+         *
+         * @param waiting whether the previous ones have to be passed on first. Called
+         *                regularly in this case
+         */
+        void progress(int added, boolean waiting);
+
+        boolean isCancelled();
     }
+
+    private static final AddObserver NO_OBSERVER = new AddObserver() {
+        @Override
+        public void progress(int added, boolean waiting) {
+            // not shown
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return false;
+        }
+    };
 
     /**
      * Copies files into the library. Blocks until this has been completed. Photos in the
@@ -256,107 +308,37 @@ public final class PhotoService {
      *
      * @return the results in the order of the files
      */
-    public List<AddResult> add(ProfileId profile, List<PhotoFile> files) {
+    public List<AddResult> add(ProfileId profile, List<? extends PhotoFile> files) {
+        return add(profile, files, false, NO_OBSERVER);
+    }
+
+    /**
+     * Like {@link #add(ProfileId, List)}.
+     *
+     * @param limited whether to wait until there is space if this device passes on the
+     *                photos, so only a small part of them is on it at the same time
+     * @return the results of the files before adding them was cancelled
+     */
+    public List<AddResult> add(ProfileId profile, List<? extends PhotoFile> files, boolean limited,
+            AddObserver observer) {
         var results = new ArrayList<AddResult>();
-        var prepared = new ArrayList<Prepared>();
-        var hashes = new HashSet<PhotoHash>();
-        try {
+        try (var batch = imports.start(profile, false, true)) {
             for (var file : files) {
-                results.add(add(profile, file, prepared, hashes));
-                if (prepared.size() == PhotoSyncUnit.MAX_ADDED_PHOTOS)
-                    addPrepared(profile, prepared);
+                while (limited && !observer.isCancelled() && !batch.fits(file.size())) {
+                    batch.flush();
+                    observer.progress(results.size(), true);
+                    Thread.sleep(WAIT_MILLIS);
+                }
+                if (observer.isCancelled())
+                    break;
+                observer.progress(results.size(), false);
+                results.add(batch.add(file));
             }
-            addPrepared(profile, prepared);
-        } finally {
-            if (device.blockedBy() == null && !device.isClosed())
-                prepared.forEach(photo -> photo.writer.discard());
+            batch.flush();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
         return results;
-    }
-
-    private AddResult add(ProfileId profile, PhotoFile file, List<Prepared> prepared,
-            HashSet<PhotoHash> hashes) {
-        if (!contents.hasSpaceFor(file.size()))
-            return AddResult.NO_SPACE;
-        var unit = device.read(() -> requireLibrary(profile));
-        Writer writer = contents.startImport(unit, file.size());
-        boolean used = false;
-        try {
-            try (InputStream in = file.open()) {
-                for (byte[] data = in.readNBytes(COPY_BYTES); data.length > 0; data = in.readNBytes(COPY_BYTES)) {
-                    if (writer.size() + data.length > file.size() && !contents.hasSpaceFor(data.length))
-                        return AddResult.NO_SPACE;
-                    writer.write(data);
-                }
-            } catch (IOException | SecurityException e) {
-                LOG.info("Could not read {}: {}", file.name(), e.toString());
-                return AddResult.FAILED;
-            }
-            var hash = writer.hash();
-            if (!hashes.add(hash) || restoreExisting(profile, hash))
-                return AddResult.PRESENT;
-            var format = PhotoFormats.detect(writer.data());
-            if (format == null)
-                return AddResult.UNSUPPORTED;
-            var source = contents.source();
-            if (source == null || !source.canDecode(format))
-                return AddResult.UNREADABLE;
-            var metadata = source.readMetadata(format, writer.data());
-            byte[] thumbnail = source.createPreview(format, writer.data(), PhotoSource.THUMBNAIL_PIXELS);
-            var photo = PhotoProto.newBuilder().setOriginalHash(hash.toProto()).setFullHash(hash.toProto())
-                    .setFullSize(writer.size()).setFormat(format.toProto()).setName(limitName(file.name()))
-                    .setTakenAt(metadata.takenAt() == null ? file.modifiedAt() : metadata.takenAt())
-                    .setWidth(metadata.width()).setHeight(metadata.height()).setDuration(metadata.duration());
-            if (metadata.utcOffsetMinutes() != null)
-                photo.setUtcOffsetMinutes(metadata.utcOffsetMinutes());
-            prepared.add(new Prepared(writer, photo.build(), thumbnail));
-            used = true;
-            return AddResult.ADDED;
-        } catch (UnreadablePhotoException e) {
-            LOG.info("Could not decode {}: {}", file.name(), e.getMessage());
-            return AddResult.UNREADABLE;
-        } finally {
-            if (!used && device.blockedBy() == null && !device.isClosed())
-                writer.discard();
-        }
-    }
-
-    /** Keeps the extension. */
-    private static String limitName(String name) {
-        return name.length() <= PhotoStore.MAX_NAME_LENGTH ? name
-                : name.substring(name.length() - PhotoStore.MAX_NAME_LENGTH);
-    }
-
-    /** Whether the photo does not have to be stored on this device. */
-    private boolean restoreExisting(ProfileId profile, PhotoHash original) {
-        var entry = device.read(() -> {
-            var unit = requireLibrary(profile);
-            var existing = unit.photos.get(original);
-            return existing != null && (device.photoContentStore().isHeld(unit.id, existing.fullHash(), Kind.FULL)
-                    || unit.isBackedUp(existing)) ? existing : null;
-        });
-        if (entry == null)
-            return false;
-        if (entry.deletedAt() != null)
-            restore(profile, List.of(original));
-        return true;
-    }
-
-    private void addPrepared(ProfileId profile, List<Prepared> prepared) {
-        if (prepared.isEmpty())
-            return;
-        device.modify(() -> {
-            var unit = requireLibrary(profile);
-            var storage = PhotoContentService.storage(contents.keepsImported(unit));
-            for (var photo : prepared) {
-                var hash = PhotoHash.fromProto(photo.photo.getFullHash());
-                device.photoContentStore().completeIncoming(photo.writer.id, hash, unit.id, contents.now());
-                device.photoSources().addImported(PhotoHash.fromProto(photo.photo.getOriginalHash()));
-            }
-            unit.add(prepared.stream().map(photo -> new Addition(photo.photo, photo.thumbnail, storage)).toList(),
-                    false);
-        });
-        prepared.clear();
     }
 
     // ------------------------------------------------------------------

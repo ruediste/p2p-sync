@@ -1,5 +1,8 @@
 package com.github.ruediste.p2psync.photo;
 
+import java.io.IOException;
+import java.io.OutputStream;
+
 /**
  * The functions for photos provided by the platform. The methods are called without
  * holding the device lock, and can take long.
@@ -38,6 +41,28 @@ public interface PhotoSource {
      * @throws UnreadablePhotoException if the file is damaged or not supported
      */
     byte[] createPreview(PhotoFormat format, PhotoData data, int maxPixels) throws UnreadablePhotoException;
+
+    /**
+     * Converts a file whose format is not supported as full file, see
+     * {@code doc/photos.md}. The metadata are preserved, in particular the orientation,
+     * the time and the location.
+     *
+     * @param mayCompress whether videos can be compressed, which takes long
+     * @param target      receives the converted file. Nothing is written if the result is
+     *                    not {@link Conversion#DONE}
+     * @throws UnreadablePhotoException if the file is damaged
+     * @throws IOException              if writing failed
+     */
+    default Conversion convert(PhotoData data, String name, boolean mayCompress, OutputStream target)
+            throws UnreadablePhotoException, IOException {
+        return Conversion.UNSUPPORTED;
+    }
+
+    enum Conversion {
+        DONE, UNSUPPORTED,
+        /** Possible, but only if {@code mayCompress} is set. */
+        POSTPONED
+    }
 
     /** A file is damaged, or its format is not supported by the platform. */
     class UnreadablePhotoException extends Exception {

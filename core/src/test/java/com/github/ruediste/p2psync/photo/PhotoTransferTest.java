@@ -421,4 +421,130 @@ class PhotoTransferTest {
         waitFor("the state", () -> a.read(() -> unit(a).participants().stream()
                 .noneMatch(device -> unit(a).holdings.hasNoSpace(device.id()))));
     }
+
+    /**
+     * A device in a sync window transfers more than the limit. Verifies that it stops sending
+     * in the middle of a file, answers "not now" until the next window, and that the
+     * transfer continues then. The previews are not affected.
+     */
+    @Test
+    void windowLimitsTheTransfer() {
+        var a = startManual("a", null);
+        byte[] large = TestPhotos.jpeg(4000, 3000, 5_000_000, 1);
+        TestPhotos.add(a, alice, large, 1);
+        TestPhotos.add(a, alice, photo(1), 0);
+        var b = startManual("b", a);
+        var limit = a.photoContents.windowLimit;
+        limit.setUnlimited(() -> false);
+        limit.add(PhotoWindowLimit.MAX_BYTES - 2_000_000);
+        assertThrows(RuntimeException.class, () -> retrieve(b, a, CONTINUE));
+        long received = b.photoContents.retrievedBytes(unit(b), hash(large));
+        assertTrue(received > 0 && received <= 2_000_000 + 64 * 1024, () -> "Received " + received);
+        assertEquals(2, retrieve(b, a, CONTINUE).size());
+        assertFalse(isStored(b, hash(photo(1))));
+        assertNotNull(new PhotoTransferService(b).retrievePreview(connect(b, a), protocol(b), unit(b),
+                hash(photo(1))));
+
+        limit.startWindow();
+        assertEquals(List.of(), retrieve(b, a, CONTINUE));
+        assertTrue(isStored(b, hash(large)) && isStored(b, hash(photo(1))));
+    }
+
+    /**
+     * A device downloads the previews in advance, first of the last 12 months only, then all
+     * and finally none. Verifies which ones it holds, that those not held become part of the
+     * cache, and that the one of a deleted photo is not held.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void previewsAreDownloadedInAdvance() throws Exception {
+        var a = start("a", true);
+        long now = System.currentTimeMillis();
+        TestPhotos.add(a, alice, photo(1), now);
+        TestPhotos.add(a, alice, photo(2), now - 1);
+        TestPhotos.add(a, alice, photo(3), 1000);
+        var b = start("b", true);
+        b.photos.setDefaultKeep(PhotoKeep.IMPORTED);
+        b.importAccessKey(accessKey);
+        b.network().peerFound(a.network().self());
+        waitFor("the library", () -> b.photos.isAvailable(alice));
+        assertFalse(isPreviewHeld(b, 1));
+        b.photos.setSettings(alice, settings -> settings.withPreviews(PhotoPreviews.YEAR));
+        waitFor("the recent previews", () -> isPreviewHeld(b, 1) && isPreviewHeld(b, 2));
+        assertFalse(isPreviewHeld(b, 3));
+        a.photos.delete(alice, List.of(hash(photo(2))));
+        waitFor("the release", () -> !isPreviewHeld(b, 2));
+        assertEquals(1000, b.read(() -> b.photoContentStore().cacheSize()));
+        b.photos.setSettings(alice, settings -> settings.withPreviews(PhotoPreviews.ALL));
+        waitFor("all previews", () -> isPreviewHeld(b, 1) && isPreviewHeld(b, 3));
+        assertFalse(isStored(b, hash(photo(1))));
+        b.photos.setSettings(alice, settings -> settings.withPreviews(PhotoPreviews.OFF));
+        waitFor("the release", () -> !isPreviewHeld(b, 1) && !isPreviewHeld(b, 3));
+        assertEquals(3000, b.read(() -> b.photoContentStore().cacheSize()));
+        b.photoContents.setCacheBytes(1500);
+        assertEquals(1000, b.read(() -> b.photoContentStore().cacheSize()));
+    }
+
+    private boolean isPreviewHeld(Device device, long photo) {
+        return device.read(() -> device.photoContentStore().isHeld(unit(device).id, hash(photo(photo)), Kind.DISPLAY));
+    }
+
+    /**
+     * Removes a lost device from the profile. Verifies that it is removed from the library
+     * too, so its photos do not count as backed up anymore, and that the number of photos
+     * concerned was known before.
+     */
+    @Test
+    void lostDeviceIsRemovedFromTheLibrary() {
+        var a = startManual("a", null);
+        TestPhotos.add(a, alice, photo(1), 1);
+        var b = startManual("b", a);
+        retrieve(b, a, CONTINUE);
+        TestPhotos.add(b, alice, photo(2), 1);
+        sync(a, b);
+        assertTrue(a.photos.isBackedUp(alice, a.photos.get(alice, hash(photo(1)))));
+        var profile = a.profileSyncUnit(alice);
+        var lost = b.profileSyncUnit(alice).participantId;
+        assertEquals(new PhotoSyncUnit.Remaining(1, 1), a.photoOverview.withoutDevice(profile.id, lost));
+        a.modify(() -> profile.removeParticipant(lost, alice));
+        a.photos.update();
+        assertTrue(a.read(() -> unit(a).isRemoved(unit(b).participantId)));
+        assertFalse(a.photos.isBackedUp(alice, a.photos.get(alice, hash(photo(1)))));
+        assertEquals(1, a.photoOverview.overview(alice).notBackedUp().size() - 1);
+    }
+
+    /**
+     * A phone passes on the photos of its gallery to two running computers, with a small
+     * limit. Verifies that this completes without anything else having to be done.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void galleryIsPassedOn() throws Exception {
+        var phone = start("phone", true);
+        phone.photos.setKeep(alice, PhotoKeep.NONE);
+        phone.photoContents.setMaxWaitingBytes(20_000);
+        var gallery = new TestPhotos.TestGallery();
+        for (int i = 0; i < 12; i++)
+            gallery.add("camera", photo(i));
+        var backup = new PhotoBackupAppCtrl(phone, gallery, 0);
+        backup.start();
+        try {
+            backup.request(this);
+            phone.photos.setSettings(alice, settings -> settings.withBackup(true, Set.of("camera")));
+            var computers = List.of(start("a", true), start("b", true));
+            for (var computer : computers) {
+                computer.importAccessKey(accessKey);
+                computer.network().peerFound(phone.network().self());
+                waitFor("the library", () -> computer.photos.isAvailable(alice));
+            }
+            waitFor("the backup", () -> {
+                var overview = phone.photoOverview.overview(alice);
+                return overview.count() == 12 && overview.notBackedUp().isEmpty()
+                        && overview.missingBytes() == overview.bytes();
+            });
+            assertEquals(new PhotoBackupAppCtrl.Status(0, PhotoBackupAppCtrl.Waiting.NOTHING), backup.status(alice));
+        } finally {
+            backup.stop();
+        }
+    }
 }

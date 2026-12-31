@@ -285,6 +285,11 @@ public final class PhotoContentStore {
         limitCache();
     }
 
+    /** Like {@link #setCacheLimit}, without removing anything yet. */
+    public void initializeCacheLimit(long bytes) {
+        cacheLimit = bytes;
+    }
+
     private void addToCache(Key key, PhotoStoredContentProto content) {
         cache.put(new CacheKey(content.getLastUse(), key), content.getSize());
         cacheSize += content.getSize();

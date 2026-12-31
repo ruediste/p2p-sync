@@ -11,6 +11,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.AfterEach;
@@ -146,5 +148,49 @@ class SyncWindowAppCtrlTest {
         assertEquals(running, device.network());
         network.release("visible");
         waitFor(() -> network.state() == NetworkAppCtrl.State.STOPPED);
+    }
+
+    /**
+     * This device is importing photos while no other device is available. Verifies that the
+     * window stays open until this has been completed, but not longer than the limit.
+     */
+    @Test
+    void windowStaysOpenWhileWorking() throws Exception {
+        var working = new AtomicBoolean(true);
+        var opened = new AtomicInteger();
+        window.setWork(new SyncWindowAppCtrl.BackgroundWork() {
+            @Override
+            public void windowOpened() {
+                opened.incrementAndGet();
+            }
+
+            @Override
+            public void windowClosed() {
+                opened.decrementAndGet();
+            }
+
+            @Override
+            public boolean isWorking() {
+                return working.get();
+            }
+        });
+        for (boolean completes : new boolean[] { true, false }) {
+            working.set(true);
+            var result = CompletableFuture.supplyAsync(() -> window.run(List.of()));
+            waitFor(window::isOpen);
+            waitFor(() -> opened.get() == 1);
+            for (int i = 0; i < 5; i++) {
+                clock.advance(SyncWindowRules.IDLE.minusSeconds(1));
+                Thread.sleep(20);
+            }
+            assertFalse(result.isDone());
+            if (completes) {
+                working.set(false);
+                clock.advance(SyncWindowRules.IDLE.plusSeconds(1));
+            } else
+                clock.advance(SyncWindowRules.MAX_DURATION);
+            result.get(10, TimeUnit.SECONDS);
+            assertEquals(0, opened.get());
+        }
     }
 }

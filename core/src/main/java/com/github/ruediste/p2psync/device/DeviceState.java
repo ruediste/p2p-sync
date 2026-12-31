@@ -104,7 +104,7 @@ public class DeviceState {
     private final RootRefHandle<?> photoSourcesRef;
     /** The full files and previews of the photos. */
     public final PhotoContentStore photoContents;
-    /** Which photos were imported on this device. */
+    /** Which photos were imported on this device, and the settings. */
     public final PhotoSourceStore photoSources;
     private DataStorage storage;
 
@@ -115,7 +115,7 @@ public class DeviceState {
         syncUnitMapRef = storage.getRootRefHandle(2, DeviceState.syncUnitTreeConfig.blockType);
         deviceConfigurationRef = storage.getRootRefHandle(3, BlockChain.TYPE);
         photoContentsRef = storage.getRootRefHandle(4, PhotoContentStore.rootBlockType());
-        photoSourcesRef = storage.getRootRefHandle(5, PhotoSourceStore.treeType());
+        photoSourcesRef = storage.getRootRefHandle(5, PhotoSourceStore.rootBlockType());
         photoContents = new PhotoContentStore(storage);
         photoSources = new PhotoSourceStore(storage);
     }
@@ -166,6 +166,7 @@ public class DeviceState {
 
         photoContents.load(photoContentsRef.blockOffset);
         photoSources.load(photoSourcesRef.blockOffset);
+        photoContents.initializeCacheLimit(photoSources.cacheBytes());
         syncUnitTree.rootOffset = syncUnitMapRef.blockOffset;
         syncUnits.clear();
         removedSyncUnits.clear();
@@ -227,7 +228,7 @@ public class DeviceState {
      */
     boolean hasUnsavedChanges() {
         return deviceProfileConfigurationsChanged || !removedSyncUnits.isEmpty() || photoContents.hasUnsavedChanges()
-                || syncUnits.values().stream().anyMatch(SyncUnit::hasUnsavedChanges);
+                || photoSources.hasUnsavedChanges() || syncUnits.values().stream().anyMatch(SyncUnit::hasUnsavedChanges);
     }
 
     public void save(SaveArgs args) {

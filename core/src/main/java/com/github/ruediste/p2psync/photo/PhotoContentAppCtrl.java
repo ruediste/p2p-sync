@@ -34,6 +34,7 @@ import com.github.ruediste.p2psync.util.RetryDelayHelper;
 public final class PhotoContentAppCtrl {
     private static final Logger LOG = LoggerFactory.getLogger(PhotoContentAppCtrl.class);
     private static final long INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(5);
+    private static final int PREVIEWS_PER_REQUEST = 50;
     /** Several changes often follow each other. */
     private static final long CHANGE_DELAY_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
 
@@ -59,6 +60,8 @@ public final class PhotoContentAppCtrl {
     private boolean contentRequested = true;
     private long nextAt = System.nanoTime();
     private final Map<PeerId, Skip> skips = new HashMap<>();
+    /** The previews a device could not supply since it has been connected. */
+    private final Map<PeerId, Set<PhotoHash>> unavailablePreviews = new HashMap<>();
 
     public PhotoContentAppCtrl(Device device, DeviceNetwork network, ProfileProofProtocol profileProofs,
             PhotoContentProtocol protocol, PhotoTransferService transfers) {
@@ -117,6 +120,7 @@ public final class PhotoContentAppCtrl {
     /** Has to be called when a device was discovered or connected. */
     public synchronized void peerAvailable(PeerId peer) {
         skips.remove(peer);
+        unavailablePreviews.remove(peer);
         request();
     }
 
@@ -210,8 +214,16 @@ public final class PhotoContentAppCtrl {
                 .map(PhotoSyncUnit.class::cast).toList());
     }
 
-    /** What the devices kept when the libraries have last been examined. */
-    private final Map<PhotoSyncUnit, PhotoKeep> examined = new HashMap<>();
+    /** What decides which files are needed. */
+    private record Needs(PhotoKeep keep, boolean oneOtherDevice, PhotoPreviews previews) {
+    }
+
+    private final Map<PhotoSyncUnit, Needs> examined = new HashMap<>();
+
+    private Needs needs(PhotoSyncUnit unit) {
+        var settings = device.photoSources().settings(unit.id);
+        return new Needs(unit.keep(), settings.oneOtherDevice(), settings.previews());
+    }
 
     /** Returns whether other full files could be needed. */
     private boolean compare() {
@@ -220,15 +232,15 @@ public final class PhotoContentAppCtrl {
         examined.keySet().retainAll(units);
         boolean result = false;
         for (var unit : units) {
-            var keep = device.read(() -> unit.canRecord() ? unit.keep() : null);
+            var needs = device.read(() -> unit.canRecord() ? needs(unit) : null);
             boolean wasMerged;
             synchronized (this) {
                 wasMerged = merged.remove(unit.id);
             }
-            if (!wasMerged && keep == examined.get(unit))
+            if (!wasMerged && java.util.Objects.equals(needs, examined.get(unit)))
                 continue;
             device.photoContents.compare(unit);
-            examined.put(unit, keep);
+            examined.put(unit, needs);
             result = true;
         }
         return result;
@@ -254,12 +266,13 @@ public final class PhotoContentAppCtrl {
     private final TransferObserver observer = new TransferObserver() {
         @Override
         public boolean isStopped() {
-            return PhotoContentAppCtrl.this.isStopped();
+            // the transfer continues in the next window
+            return PhotoContentAppCtrl.this.isStopped() || device.photoContents.windowLimit.isReached();
         }
 
         @Override
         public void received(long bytes) {
-            // the progress is shown by the page of the backup
+            device.photoContents.windowLimit.add(bytes);
         }
     };
 
@@ -270,11 +283,43 @@ public final class PhotoContentAppCtrl {
             device.photoContents.setNoSpace(unit, !tooLarge.isEmpty());
             missing.removeAll(tooLarge);
             for (var peer : network.peers()) {
-                if (missing.isEmpty() || isStopped())
+                if (missing.isEmpty() || observer.isStopped())
                     break;
                 if (!isSkipped(peer))
                     missing = new ArrayList<>(retrieve(peer, unit, missing));
             }
+        }
+        // only when all full files are available
+        for (var unit : libraries())
+            retrievePreviews(unit);
+    }
+
+    private void retrievePreviews(PhotoSyncUnit unit) {
+        var missing = device.photoContents.missingPreviews(unit);
+        for (var peer : network.peers()) {
+            if (missing.isEmpty() || observer.isStopped())
+                return;
+            if (isSkipped(peer))
+                continue;
+            Set<PhotoHash> unavailable;
+            synchronized (this) {
+                unavailable = unavailablePreviews.computeIfAbsent(peer, ignored -> new HashSet<>());
+            }
+            var requested = missing.stream().filter(hash -> !unavailable.contains(hash)).toList();
+            try {
+                var connection = network.connect(peer);
+                if (!hosts(connection, unit))
+                    continue;
+                for (int i = 0; i < requested.size() && !observer.isStopped(); i += PREVIEWS_PER_REQUEST)
+                    unavailable.addAll(transfers.retrievePreviewsInAdvance(connection, protocol, unit, requested
+                            .subList(i, Math.min(requested.size(), i + PREVIEWS_PER_REQUEST)), observer));
+            } catch (RuntimeException e) {
+                if (isStopped())
+                    return;
+                LOG.info("Retrieving previews from peer {} failed: {}", peer, e.getMessage());
+                skip(peer);
+            }
+            missing = device.photoContents.missingPreviews(unit);
         }
     }
 
@@ -294,10 +339,10 @@ public final class PhotoContentAppCtrl {
             var connection = network.connect(peer);
             if (!hosts(connection, unit))
                 return missing;
-            while (position < missing.size() && !isStopped()) {
+            while (position < missing.size() && !observer.isStopped()) {
                 var items = nextItems(missing.subList(position, missing.size()));
                 if (items.isEmpty())
-                    break; // no space
+                    break; // no space, or the limit of the window
                 remaining.addAll(transfers.retrieve(connection, protocol, unit, items, observer));
                 position += items.size();
             }
@@ -307,6 +352,8 @@ public final class PhotoContentAppCtrl {
         } catch (RuntimeException e) {
             if (isStopped())
                 return List.of();
+            if (observer.isStopped())
+                return missing;
             LOG.info("Retrieving photos from peer {} failed: {}", peer, e.getMessage());
             LOG.debug("Retrieving photos from peer {} failed", peer, e);
             skip(peer);
@@ -320,10 +367,14 @@ public final class PhotoContentAppCtrl {
         return remaining;
     }
 
-    /** Limited by the free space. */
+    /** Limited by the free space, and what can still be transferred in this window. */
     private List<Missing> nextItems(List<Missing> missing) {
         long bytes = 0;
+        long limit = device.photoContents.windowLimit.remaining();
         for (int i = 0; i < missing.size() && i < PhotoTransferService.MAX_ITEMS; i++) {
+            // the last one is continued in the next window
+            if (bytes >= limit)
+                return missing.subList(0, i);
             bytes += missing.get(i).size();
             if (!device.photoContents.hasSpaceFor(bytes))
                 return missing.subList(0, i);

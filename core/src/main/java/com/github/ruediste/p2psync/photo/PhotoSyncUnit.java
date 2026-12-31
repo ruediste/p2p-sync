@@ -163,6 +163,41 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
         return countOnlyCopies(Set.of(), Integer.MAX_VALUE);
     }
 
+    /**
+     * What happens to the photos stored by a device if it does not take part anymore.
+     *
+     * @param lost   the number of photos no other device stores
+     * @param single the number of photos of which only one copy remains
+     */
+    public record Remaining(int lost, int single) {
+    }
+
+    /** What happens if a device, possibly this one, is removed. */
+    public Remaining remainingWithout(ParticipantId removed) {
+        int lost = 0;
+        int single = 0;
+        PhotoHash position = null;
+        do {
+            var step = holdings.next(removed, position, MAX_HASHES);
+            for (var fullHash : step.fullHashes()) {
+                for (var entry : photos.entriesOf(fullHash)) {
+                    var used = PhotoHash.fromProto(entry.getPhoto().getFullHash());
+                    var holders = holdings.holders(used, false);
+                    // otherwise, the photo is counted for the other full file
+                    if (!used.equals(fullHash) && holders.contains(removed))
+                        continue;
+                    long others = holders.stream().filter(device -> !device.equals(removed)).count();
+                    if (others == 0)
+                        lost++;
+                    else if (others == 1 && holders.contains(removed))
+                        single++;
+                }
+            }
+            position = step.position();
+        } while (position != null);
+        return new Remaining(lost, single);
+    }
+
     private int countOnlyCopies(Set<ParticipantId> removed, int limit) {
         var ignored = new HashSet<>(removed);
         ignored.add(participantId);
@@ -265,9 +300,17 @@ public final class PhotoSyncUnit extends OperationBasedSyncUnit<PhotoSyncUnit.St
                 .setSmallerFiles(smallerFiles)));
     }
 
+    /** Changes what this device keeps and accepts. */
     void setDevice(PhotoKeep keep, boolean noSpace) {
-        record(PhotoOperationProto.newBuilder().setDevice(PhotoDeviceProto.newBuilder().setKeep(keep.toProto())
-                .setNoSpace(noSpace)));
+        setDevice(keep, noSpace, holdings.profileParticipant(participantId));
+    }
+
+    /** @param profileParticipant see {@link PhotoHoldingStore#profileParticipant} */
+    void setDevice(PhotoKeep keep, boolean noSpace, ParticipantId profileParticipant) {
+        var device = PhotoDeviceProto.newBuilder().setKeep(keep.toProto()).setNoSpace(noSpace);
+        if (profileParticipant != null)
+            device.setProfileParticipantId(ByteString.copyFrom(profileParticipant.bytes()));
+        record(PhotoOperationProto.newBuilder().setDevice(device));
     }
 
     private void record(PhotoOperationProto.Builder operation) {

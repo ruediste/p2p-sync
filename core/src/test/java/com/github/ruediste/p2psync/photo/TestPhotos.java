@@ -1,12 +1,19 @@
 package com.github.ruediste.p2psync.photo;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.Random;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -37,6 +44,23 @@ public final class TestPhotos {
         @Override
         public byte[] createPreview(PhotoFormat format, PhotoData data, int maxPixels) {
             return jpeg(maxPixels, maxPixels / 2, 1000, Arrays.hashCode(data.read(0, 1000)));
+        }
+
+        /** Files starting with "GIF" are converted to JPEG, those starting with "VP8" are videos. */
+        @Override
+        public Conversion convert(PhotoData data, String name, boolean mayCompress, OutputStream target)
+                throws IOException {
+            String type = new String(data.read(0, 3), StandardCharsets.US_ASCII);
+            if (type.equals("VP8") && !mayCompress)
+                return Conversion.POSTPONED;
+            if (!type.equals("GIF") && !type.equals("VP8"))
+                return Conversion.UNSUPPORTED;
+            target.write(converted(data.read(0, Integer.MAX_VALUE)));
+            return Conversion.DONE;
+        }
+
+        static byte[] converted(byte[] file) {
+            return jpeg(100, 100, 3000, Arrays.hashCode(file));
         }
     }
 
@@ -108,16 +132,124 @@ public final class TestPhotos {
             var positions = bin ? unit.photos.bin(null, 1000) : unit.photos.timeline(null, 1000);
             positions.forEach(position -> lines.add(describe.apply(position)));
         }
-        unit.participants().stream().sorted(java.util.Comparator.comparing(device -> device.id()))
+        unit.participants().stream().sorted(Comparator.comparing(device -> device.id()))
                 .forEach(device -> lines.add(device.id() + " " + unit.holdings.keep(device.id()) + " "
                 + unit.holdings.hasNoSpace(device.id())));
         lines.add("smaller " + unit.photos.isSmallerFiles());
         return String.join("\n", lines);
     }
 
-    private static <T extends Comparable<T>> List<T> sorted(java.util.Set<T> values) {
+    private static <T extends Comparable<T>> List<T> sorted(Set<T> values) {
         var result = new ArrayList<>(values);
         Collections.sort(result);
         return result;
+    }
+
+    /** A gallery in memory. Files are named by their id. */
+    static final class TestGallery implements PhotoGallery {
+        private record Entry(String album, byte[] data, long generation, boolean duplicateRaw) {
+        }
+
+        private final Map<Long, Entry> entries = new TreeMap<>(Comparator.reverseOrder());
+        private long lastId;
+        private long generation;
+        /** The files opened so far. */
+        final List<Long> opened = new ArrayList<>();
+        /** How many files have been returned by the last call. */
+        int listed;
+        Runnable beforeOpen = () -> {
+        };
+        boolean permitted = true;
+        String version = "1";
+        String platform = "1";
+
+        synchronized long add(String album, byte[] data) {
+            put(++lastId, album, data, false);
+            return lastId;
+        }
+
+        synchronized void put(long id, String album, byte[] data, boolean duplicateRaw) {
+            lastId = Math.max(lastId, id);
+            entries.put(id, new Entry(album, data, ++generation, duplicateRaw));
+        }
+
+        synchronized void remove(long id) {
+            entries.remove(id);
+        }
+
+        synchronized void clear() {
+            entries.clear();
+        }
+
+        /** Assigns other ids to all files. */
+        synchronized void rebuild() {
+            var previous = new ArrayList<>(entries.values());
+            entries.clear();
+            version += "+";
+            previous.forEach(entry -> add(entry.album, entry.data));
+        }
+
+        @Override
+        public boolean isPermitted() {
+            return permitted;
+        }
+
+        @Override
+        public String version() {
+            return version;
+        }
+
+        @Override
+        public synchronized long generation() {
+            return generation;
+        }
+
+        @Override
+        public String platform() {
+            return platform;
+        }
+
+        @Override
+        public synchronized List<GalleryFile> files(Set<String> albums, long afterGeneration) {
+            var result = entries.entrySet().stream().filter(entry -> albums.contains(entry.getValue().album)
+                    && entry.getValue().generation > afterGeneration).map(entry -> new GalleryFile(entry.getKey(),
+                            entry.getValue().generation, file(entry.getKey(), entry.getValue()),
+                            entry.getValue().duplicateRaw))
+                    .toList();
+            listed = result.size();
+            return result;
+        }
+
+        private PhotoFile file(long id, Entry entry) {
+            var file = TestPhotos.file(entry.data, id);
+            return new PhotoFile() {
+                @Override
+                public String name() {
+                    return String.valueOf(id);
+                }
+
+                @Override
+                public long size() {
+                    return file.size();
+                }
+
+                @Override
+                public long modifiedAt() {
+                    return id;
+                }
+
+                @Override
+                public InputStream open() throws IOException {
+                    beforeOpen.run();
+                    synchronized (TestGallery.this) {
+                        opened.add(id);
+                        var current = entries.get(id);
+                        if (current == null)
+                            throw new IOException("The file has been deleted");
+                        return new ByteArrayInputStream(current.data);
+                    }
+                }
+            };
+        }
     }
 }

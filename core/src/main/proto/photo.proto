@@ -116,6 +116,8 @@ message PhotoSettingsProto {
 message PhotoDeviceProto {
   PhotoKeepProto keep    = 1;
   bool           noSpace = 2; // does not accept further full files
+  // of the same device in the PROFILE unit, absent if not known
+  bytes profileParticipantId = 3;
 }
 
 // state entry: a photo, by the hash of the original. Part 1 is the thumbnail
@@ -160,6 +162,40 @@ message PhotoIncomingContentProto {
   // of the full file, absent while importing
   bytes sha256 = 3;
   int64 size   = 4; // of the data, 0 if not known
+}
+
+enum PhotoPreviewsProto {
+  PHOTO_PREVIEWS_OFF  = 0;
+  PHOTO_PREVIEWS_YEAR = 1; // of the photos taken in the last 12 months
+  PHOTO_PREVIEWS_ALL  = 2;
+}
+
+// The settings of this device for a library
+message PhotoLocalSettingsProto {
+  bool               backup         = 1;
+  repeated string    albums         = 2; // albums of the gallery
+  bool               oneOtherDevice = 3; // enough for removing passed on photos
+  PhotoPreviewsProto previews       = 4; // to be downloaded in advance
+}
+
+// The last scan of the gallery which has been completed
+message PhotoScanProto {
+  int64  generation = 1; // of the gallery
+  string conditions = 2; // everything has to be compared again if they have changed
+  int64  comparedAt = 3; // when all files have been compared
+}
+
+// A file of the gallery, by its id
+message PhotoGalleryFileProto {
+  int64 generation = 1;
+  bytes sha256     = 2;
+}
+
+// A file of the gallery which could not be backed up, by its hash
+message PhotoFailureProto {
+  string name     = 1;
+  bool   damaged  = 2; // otherwise, the format is not supported
+  string platform = 3; // tried again after updating it
 }
 
 // protocol /p2p-sync/photo-content/1.0.0

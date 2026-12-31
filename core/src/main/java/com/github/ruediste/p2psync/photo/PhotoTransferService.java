@@ -66,9 +66,16 @@ public final class PhotoTransferService {
             request.getItemsList().forEach(item -> sender.accept(notAvailable()));
             return;
         }
+        boolean notNow = false;
         for (var item : request.getItemsList()) {
             var fullHash = PhotoHash.fromProto(item.getFullHash());
-            switch (Kind.fromProto(item.getKind())) {
+            var kind = Kind.fromProto(item.getKind());
+            notNow |= kind == Kind.FULL && contents.windowLimit.isReached();
+            if (notNow) {
+                sender.accept(status(PhotoContentStatusProto.PHOTO_CONTENT_NOT_NOW));
+                continue;
+            }
+            switch (kind) {
                 case FULL -> sendFullFile(unit, fullHash, item.getOffset(), sender);
                 case DISPLAY -> sendPreview(unit, fullHash, sender);
             }
@@ -82,8 +89,12 @@ public final class PhotoTransferService {
     }
 
     private static PhotoContentResponseProto notAvailable() {
-        return PhotoContentResponseProto.newBuilder().setStart(PhotoContentStartProto.newBuilder()
-                .setStatus(PhotoContentStatusProto.PHOTO_CONTENT_NOT_AVAILABLE)).build();
+        return status(PhotoContentStatusProto.PHOTO_CONTENT_NOT_AVAILABLE);
+    }
+
+    private static PhotoContentResponseProto status(PhotoContentStatusProto status) {
+        return PhotoContentResponseProto.newBuilder().setStart(PhotoContentStartProto.newBuilder().setStatus(status))
+                .build();
     }
 
     private static PhotoContentResponseProto available(long size, long offset) {
@@ -111,6 +122,10 @@ public final class PhotoTransferService {
             digest.update(chunk);
             sender.accept(chunk(chunk, 0, chunk.length));
             position += chunk.length;
+            contents.windowLimit.add(chunk.length);
+            // the other device continues there the next time
+            if (position < data.size() && contents.windowLimit.isReached())
+                throw new IllegalStateException("The limit of the sync window has been reached");
         }
         // the other device notices it too
         if (offset == 0 && !PhotoHash.fromBytes(digest.digest()).equals(fullHash))
@@ -261,22 +276,56 @@ public final class PhotoTransferService {
                 .addItems(PhotoContentItemProto.newBuilder().setFullHash(fullHash.toProto())
                         .setKind(Kind.DISPLAY.toProto()))
                 .build();
-        byte[] preview = protocol.request(connection, device.read(unit::accessProfiles), request, responses -> {
-            var start = start(responses.next());
-            if (start.getStatus() != PhotoContentStatusProto.PHOTO_CONTENT_AVAILABLE)
-                return null;
-            if (start.getSize() <= 0 || start.getSize() > MAX_PREVIEW_BYTES)
-                throw new InvalidContentException("Invalid size of a preview");
-            var buffer = new ByteArrayOutputStream();
-            while (buffer.size() < start.getSize())
-                buffer.writeBytes(chunk(responses.next(), start.getSize() - buffer.size()));
-            return buffer.toByteArray();
-        });
-        if (preview == null)
+        byte[] preview = protocol.request(connection, device.read(unit::accessProfiles), request,
+                PhotoTransferService::receivePreview);
+        if (preview != null)
+            contents.addDisplayPreview(fullHash, preview);
+        return preview;
+    }
+
+    /** {@code null} if the other device cannot supply it. */
+    private static byte[] receivePreview(ResponseReader<PhotoContentResponseProto> responses) {
+        var start = start(responses.next());
+        if (start.getStatus() != PhotoContentStatusProto.PHOTO_CONTENT_AVAILABLE)
             return null;
+        if (start.getSize() <= 0 || start.getSize() > MAX_PREVIEW_BYTES)
+            throw new InvalidContentException("Invalid size of a preview");
+        var buffer = new ByteArrayOutputStream();
+        while (buffer.size() < start.getSize())
+            buffer.writeBytes(chunk(responses.next(), start.getSize() - buffer.size()));
+        byte[] preview = buffer.toByteArray();
         if (!PhotoFormats.isJpegWithin(preview, PhotoSource.DISPLAY_PIXELS))
             throw new InvalidContentException("Not a valid preview");
-        contents.addDisplayPreview(fullHash, preview);
         return preview;
+    }
+
+    /**
+     * Retrieves display previews in advance, and holds them.
+     *
+     * @param fullHashes up to {@link #MAX_ITEMS}
+     * @return those the other device cannot supply
+     */
+    List<PhotoHash> retrievePreviewsInAdvance(Connection connection, PhotoContentProtocol protocol,
+            PhotoSyncUnit unit, List<PhotoHash> fullHashes, TransferObserver observer) {
+        var request = PhotoContentRequestProto.newBuilder().setUnitId(unit.id.toProto());
+        for (var fullHash : fullHashes)
+            request.addItems(PhotoContentItemProto.newBuilder().setFullHash(fullHash.toProto())
+                    .setKind(Kind.DISPLAY.toProto()));
+        return protocol.request(connection, device.read(unit::accessProfiles), request.build(), responses -> {
+            var result = new ArrayList<PhotoHash>();
+            for (var fullHash : fullHashes) {
+                // requested again later
+                if (observer.isStopped() || !contents.hasSpaceFor(MAX_PREVIEW_BYTES))
+                    break;
+                byte[] preview = receivePreview(responses);
+                if (preview == null)
+                    result.add(fullHash);
+                else {
+                    observer.received(preview.length);
+                    contents.addPreviewInAdvance(unit, fullHash, preview);
+                }
+            }
+            return result;
+        });
     }
 }

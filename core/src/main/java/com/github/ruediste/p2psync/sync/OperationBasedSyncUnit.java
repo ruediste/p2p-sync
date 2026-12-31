@@ -835,6 +835,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         return participantStore.list(participantId);
     }
 
+    /** Whether a device has been removed by another one, instead of leaving. */
+    public final boolean isRemoved(ParticipantId participant) {
+        return participantStore.isRemoved(participant);
+    }
+
     /**
      * Whether this device has received an operation removing it. It has to join again
      * then.
