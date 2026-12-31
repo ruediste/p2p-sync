@@ -79,7 +79,7 @@ final class PhotoSettingsDialog extends JDialog {
         panel.add(left(Theme.formField("Download previews", previews)));
         long cacheBytes = contents.cacheBytes();
         java.util.stream.Stream.concat(CACHE_SIZES.stream(), java.util.stream.Stream.of(cacheBytes)).distinct()
-                .sorted().map(size -> new Choice<>(size, Theme.size(size))).forEach(choice -> {
+                .sorted().map(size -> new Choice<>(size, cacheSize(size))).forEach(choice -> {
                     cache.addItem(choice);
                     if (choice.value == cacheBytes)
                         cache.setSelectedItem(choice);
@@ -104,6 +104,11 @@ final class PhotoSettingsDialog extends JDialog {
                 JComponent.WHEN_IN_FOCUSED_WINDOW);
         pack();
         setLocationRelativeTo(actions.frame());
+    }
+
+    /** The choices are round decimal numbers. */
+    private static String cacheSize(long bytes) {
+        return bytes < 1_000_000_000 ? bytes / 1_000_000 + " MB" : bytes / 1_000_000_000 + " GB";
     }
 
     private static <T extends JComponent> T left(T component) {
