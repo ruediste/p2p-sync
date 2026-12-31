@@ -2,7 +2,7 @@
 
 The photos and videos of the phone are backed up on the devices of the user, and selected ones are shared in albums. The behavior and the sketches are part of the [UX concept](ux/concept.md#photos), the tasks to be supported are [6 to 8](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). This document describes how to implement them.
 
-**Status:** the main points are [decided](#decisions). [All steps except for 1 and 6](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals, the recycle bin, all formats on the computer, the albums, and the directory for other applications. The size of photos is not reduced yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
+**Status:** the main points are [decided](#decisions). [All steps except for 1 and 6](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals, the recycle bin, all formats on the computer, the albums, and the directory for other applications. The size of photos is not reduced yet, there is only a [prototype](#choosing-the-compression). What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
 
 In this document, _photo_ also means video, unless stated otherwise.
 
@@ -169,38 +169,38 @@ Neither Android nor the libraries on the computer can decode every format, and f
 The user can choose to back up smaller files, with a loss of quality which is hardly visible. This is a setting of the library, so it is the same on all devices of the user, including the computer. It is asked when switching on the backup, with _Best quality_ preselected. On a further phone, the current setting is preselected:
 
 - **Best quality:** the full file is identical to the original, or [converted](#converting-other-formats) with as little loss as possible.
-- **Smaller files:** the resolution of photos is reduced and they are compressed more, as long as the difference is hardly visible.
-
-**The resolution depends on the details, not on a fixed limit.** Many phones store more pixels than their lens can resolve, so a smaller photo contains the same details. A sharp photo of a high quality camera would visibly lose details, and therefore keeps its pixels. The [visual metric](#choosing-the-resolution-and-the-compression) decides this for each photo, so no rule for particular cameras is needed.
+- **Smaller files:** photos are compressed more, as long as the difference is hardly visible. Photos of phones need about half of the space. The resolution remains.
 
 | Original                                          | Full file                                                              |
 | ----------------------------------------------- | --------------------------------------------------------------------- |
 | JPEG                                            | reduced                                                               |
 | formats which are converted to JPEG             | reduced in the same step, so there is only one loss of quality        |
-| PNG, HEIC, WebP, AVIF                           | unchanged. HEIC, WebP and AVIF are compressed well already. PNGs are mostly screenshots, whose text would get blurred  |
+| PNG, HEIC, WebP, AVIF                           | unchanged. HEIC, WebP and AVIF are compressed well already. PNGs are mostly screenshots, for which JPEG hardly saves anything |
 | motion photos, panoramas and 360° photos   | unchanged, as the video or the information for showing them would be lost |
 | videos                                          | not reduced, see [Decisions](#decisions)                              |
 
-- If the reduced photo is not at least 20% smaller than the original, the full file is identical to the original.
+- If the reduced photo is not at least 20% smaller than the original, the full file is identical to the original. This is also the case for a JPEG with less than 1 bit per pixel, which is not even tried, and for incomplete files.
+- **A photo is only reduced once.** Each repetition would lose more quality, as only the previous file is known. Reduced photos are therefore marked.
 - The metadata are copied, including the color profile. A photo whose HDR information or colors, such as CMYK, cannot be preserved remains unchanged.
 - The files in the gallery are never changed. After [removing them](#removing-the-originals), only the reduced version remains, as for converted ones.
 - Changing the setting only affects photos added afterwards. Those which are reduced already remain so.
 - An album uses the full file of the library. If the photo is not in the library, the setting is applied when adding it to the album.
 - Files imported on the computer are reduced in the same way. The files on the disk are not changed.
 
-### Choosing the Resolution and the Compression
+### Choosing the Compression
 
-**Draft:** the algorithm and all values are preliminary. They are worked out with a prototype and public photos, see [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14). It also compares WebP and AVIF as output formats, and other formats than JPEG as input. The table above and the choice of the format are adapted to the result.
+The values are the result of measurements with 99 public photos, see the [report](../spikes/photo-reduction/report.md) for [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14). The prototype consists of `PhotoReducer` and `Ssimulacra2` in `core`. It is not used by the app yet.
 
-Fixed values do not suit all photos: the same JPEG quality leaves visible errors in a smooth sky, and wastes space for a meadow. Therefore, the resolution and the quality are determined for each photo, by comparing the result with the original using a metric which imitates human vision.
+Fixed values do not suit all photos: the same JPEG quality leaves visible errors in a smooth sky, and wastes space for a meadow. Therefore, the quality is determined for each photo, by comparing the result with the original using a metric which imitates human vision.
 
 - **Metric:** [SSIMULACRA 2](https://github.com/cloudinary/ssimulacra2). It was developed for judging compressed photos, and returns a value of up to 100, which means identical. According to its authors, an average person does not notice a difference in full size and at normal distance from 80 on when comparing side by side, from 85 on when the images are swapped in place, and from 90 on even when flickering between them.
-- **Target:** at least 85, called "excellent quality", always compared at the resolution of the original: a photo with a reduced resolution is enlarged to the original size before. Thus lost details count as well. The metric and the value are chosen in the prototype, based on published studies and ratings. No own tests with people are done, so the value should rather be too strict.
-- **Resolution:** 100%, 84%, 71%, 59% and 50% of the width and height are tried, so the number of pixels is halved every two steps. First, the photo is only scaled down and enlarged again, without compressing it. The smallest resolution which reaches at least 90 this way is used, as compressing it causes further losses. If none does, the resolution remains.
-- **Compression:** for this resolution and the next larger one, the lowest JPEG quality reaching the target is searched between 70 and 95. The smaller of the two files is used. If the target cannot be reached, the full file is identical to the original.
+- **Target:** at least 85. At 90, only 12% of the space would be saved instead of 45%. If a photo is enlarged to twice its size, differences can be visible at 85. Before using it, reduced photos have to be compared by eye, see [ruediste/p2p-sync#18](https://github.com/ruediste/p2p-sync/issues/18).
+- **Format:** JPEG created by [mozjpeg](https://github.com/mozilla/mozjpeg) with a chroma subsampling of 4:2:0, on the phone and the computer. It makes the app about 0.3 MB larger. AVIF would save 52% instead of 45%, but takes about twice as long on a phone, and not every program can open it.
+- **Resolution:** always the one of the original. With fewer pixels, most photos cannot reach the target. The others need a higher quality, and their files get larger instead of smaller.
+- **Quality:** the lowest one reaching the target is searched between 50 and 98, starting at 91. If the target cannot be reached, the full file is identical to the original.
 - **Worst part counts:** the metric is calculated for tiles of 512 x 512 pixels, and the worst one has to reach the target. Otherwise, a large sharp background could hide errors in a face. This also limits the memory needed.
-- **Speed:** the search only uses about 16 tiles, including the smoothest and the most detailed ones. The result is then verified with all tiles, and the quality increased if necessary. With about 15 attempts, this takes up to about ten seconds per photo on a phone, thus a day or more for 10000 photos. On a phone, if more than 50 photos are waiting, they are therefore only reduced while charging or while the app is open. The computer reduces imported photos in the background.
-- **Very large photos:** if the memory of the device does not suffice for creating the JPEG, the photo remains unchanged.
+- **Speed:** the search only uses 16 tiles, including the smoothest and the most detailed ones, and after the first step only the worst 8 of them. The result is then verified with all tiles, and the quality increased if necessary. A photo of 12 megapixels took about 14 seconds on a phone. The search has become faster since, which has not been measured on a phone yet. 10000 photos thus take a day or more. On a phone, if more than 50 photos are waiting, they are therefore only reduced while charging or while the app is open. The computer reduces imported photos in the background.
+- **Very large photos:** on a phone, photos with more than about 50 megapixels remain unchanged, as they need too much memory and time.
 
 The metric and the search are implemented in Java as part of `core`, so the phone and the computer use the same rules. The metric can be tested without a phone, and needs no additional library.
 
@@ -602,7 +602,7 @@ Each step can be used and tested on its own.
    - Completes [task 6](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). **Before the release**, the format of the `device.db` has to be stable, see [ruediste/p2p-sync#12](https://github.com/ruediste/p2p-sync/issues/12): the user can delete photos in the gallery at any time, so it can contain the only copy.
 4. **Free up space** (implemented): removing the originals, getting photos back, deleting everywhere with the recycle bin. Completes [task 8](ux/users-and-tasks.md#8-free-up-space-on-the-phone).
 5. **All formats on the computer** (implemented): importing, the libraries with their helper process, converting, and showing all formats in full resolution.
-6. **Reducing the size.** Requires the result of the prototype, see [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14), and is therefore done last. Before many people use the backup, as photos already backed up are not reduced later.
+6. **Reducing the size.** The [prototype](#choosing-the-compression) exists. Missing are the setting, reducing when importing, mozjpeg in the app and on the computer, marking reduced photos, and recognizing motion photos, panoramas and 360° photos. Before many people use the backup, as photos already backed up are not reduced later.
 7. **Albums** (implemented): members, invitations, sharing from the gallery. Completes [task 7](ux/users-and-tasks.md#7-share-photos).
 8. **FUSE directory** (implemented).
 
@@ -655,12 +655,12 @@ Each step can be used and tested on its own.
 - Copy videos with each supported codec from WebM and MKV to MP4: the video data is unchanged, and picture and sound are in sync.
 - Convert a file of each format in the table: the result can be opened, and has the same orientation, time and location.
 - Files with a wrong extension are recognized. Those which are damaged or cannot be converted are not added, and their originals never removed.
-- Reduce photos of several phones, in all orientations: the metadata, the orientation and HDR are preserved, and photos with 200 megapixels do not exceed the memory.
+- Reduce photos of several phones, in all orientations: the metadata, the orientation and HDR are preserved, and photos with 200 megapixels remain unchanged on a phone, without exceeding the memory.
 - Import the same photo on the phone and on the computer: both results reach the target, and there is a single entry.
 - On the computer, import a file of each format. Do the same with a library missing: importing is refused with a hint, and for photos of the phone the preview of another device or the thumbnail is shown.
 - Damaged and manipulated files in the helper process: neither a crash nor a timeout affects the app.
 - Compare the metric with the reference implementation, for photos compressed with different qualities.
-- Reduce a sharp photo of a good camera, a blurred one, and one which was enlarged before: the first keeps its resolution, the others do not. All reach the target when enlarged to the original size.
+- Reduce a photo twice: the second time it remains unchanged.
 - Reduce a photo with a smooth sky and one with many details: both reach the target, with different JPEG qualities.
 - Remove the originals while keeping recent photos and an album: these remain, also a photo taken years ago which was just saved to the gallery.
 - Remove the original of a converted and a reduced photo and save the photo to the gallery again: there is still a single entry.
@@ -685,7 +685,7 @@ Decided on 2026-12-30 and 2026-12-31, in addition to those of the [UX process](u
 | Computer | Supports all formats, using a [library](#libraries-on-the-computer) for each of them. |
 | RAW | Converted, if there is no JPEG of the same photo. Who works with RAW needs a shared folder in addition. |
 | Videos | Not reduced at first. They need most of the space, but converting them takes long and uses much energy. Could be done later while charging, to 1080p. |
-| Reducing photos | On the phone and on the computer. The resolution and the compression are [chosen for each photo](#choosing-the-resolution-and-the-compression) using a visual metric instead of fixed values. |
+| Reducing photos | On the phone and on the computer. The compression is [chosen for each photo](#choosing-the-compression) using a visual metric instead of fixed values. |
 | Default quality | _Best quality_, as reducing cannot be undone once the photo is removed from the phone. |
 | Recycle bin | Deleted photos can be restored for 30 days, in the library and in albums. For all other data it is an [open question](ux/README.md#open-questions). |
 | Library | Created together with the profile, so there is exactly one. |
@@ -712,6 +712,7 @@ Known gaps, to be closed before the step concerned:
 | 4 | Whether `hasFragileUserData` works as described on common phones has to be tested |
 | 5 | The helper process has only been tested on Ubuntu 24.04 with x86-64. On other distributions, the libraries can have other names or be in other directories |
 | 5 | Developing RAW files has only been tested with a small artificial DNG file, not with files of cameras |
+| 6 | Photos reduced to 85 have to be compared by eye, and the time of the faster search has to be measured on a phone, see [ruediste/p2p-sync#18](https://github.com/ruediste/p2p-sync/issues/18) |
 | 7 | A member can fill the disk of a computer with large videos. The library has to take precedence |
 | 8 | A computer which does not keep all photos has to retrieve a file when it is opened in the directory, or must not show it |
 

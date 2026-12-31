@@ -17,13 +17,12 @@ them. Each slice has its own package:
   them. `SharedFolderSyncUnit` contains the data of a folder. Members and invitations are also used
   by `photo`
 - `photo`: the photo library of a profile, albums shared with others, and the transfer of the full files, which are not part of
-  the replicated state. See [Photos](photos.md)
+  the replicated state. See [Photos](photos.md). Also contains the prototype for
+  [reducing their size](photos.md#reducing-the-size), which is not used yet
 - `device`: the device itself and its network connections
 - `adddevice`: transferring the access key of a profile to another device, see
   [Adding a Device](add-device.md)
 - `status`: whether the data of a profile is safe and up to date on the devices of the user
-- `photo`: reducing the size of photos. A prototype which is not used yet, see
-  [the report](../spikes/photo-reduction/report.md)
 
 The package `sync` is the common basis of the sync units, `fuse` connects a file system written in
 Java to the operating system, and `ui` contains the frame of the

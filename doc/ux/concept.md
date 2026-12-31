@@ -170,7 +170,7 @@ Decided: the backup keeps photos which are deleted on the phone.
 - **Independent of the gallery:** the app has its own copy of each photo, and does not rely on the files in the gallery. Photos which are not imported yet are counted, but not shown.
 - **Two ways:** the phone either only passes the photos on to two other devices, and needs little additional space. The user can choose that one is enough, but then the photos are not backed up, and the app keeps saying so. Or it keeps them, which needs more space, but also works with a single other device.
 - **Formats:** the backup contains JPEG, HEIC, PNG, WebP and AVIF photos, and MP4 videos. These are not converted. Everything else, such as GIF or RAW, is converted when it is added. The app tells how many files could not be converted and thus remain on this phone only.
-- **Smaller files:** when switching on the backup, the user can choose between "Best quality" and "Smaller files", which look practically the same. The resolution is only reduced if no details are visibly lost. The photos in the gallery are not changed.
+- **Smaller files:** when switching on the backup, the user can choose between "Best quality" and "Smaller files", which look practically the same. The resolution remains. The photos in the gallery are not changed.
 
 ### Backup and Photos
 
