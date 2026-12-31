@@ -102,13 +102,24 @@ public class SyncServiceTest {
 
     private void exchange(Device source, Device target) {
         target.modify(() -> {
-            TestSyncUnits.transfer(unit(source), unit(target), Integer.MAX_VALUE);
+            source.read(() -> {
+                TestSyncUnits.transfer(unit(source), unit(target), Integer.MAX_VALUE);
+                return null;
+            });
             TestSyncUnits.merge(unit(target));
         });
     }
 
+    /**
+     * The content must only be read while holding the device lock: the network threads
+     * can change it at any time.
+     */
     private ProfileSyncUnit unit(Device device) {
-        return device.findAnyProfileSyncUnit(alice);
+        return device.read(() -> device.findAnyProfileSyncUnit(alice));
+    }
+
+    private List<TimestampP2P> operations(Device device) {
+        return device.read(() -> TestSyncUnits.operations(unit(device)));
     }
 
     private static Connection connect(Device device, Device peer) {
@@ -140,17 +151,24 @@ public class SyncServiceTest {
     }
 
     private void assertSameOperations(Device expected, Device actual) {
-        var timestamps = TestSyncUnits.operations(unit(expected));
-        assertEquals(timestamps, TestSyncUnits.operations(unit(actual)));
-        var expectedParts = unit(expected).operations.log;
-        var actualParts = unit(actual).operations.log;
+        expected.read(() -> actual.read(() -> {
+            assertSameOperations(unit(expected), unit(actual));
+            return null;
+        }));
+    }
+
+    private static void assertSameOperations(ProfileSyncUnit expected, ProfileSyncUnit actual) {
+        var timestamps = TestSyncUnits.operations(expected);
+        assertEquals(timestamps, TestSyncUnits.operations(actual));
+        var expectedParts = expected.operations.log;
+        var actualParts = actual.operations.log;
         for (var timestamp : timestamps) {
             assertEquals(expectedParts.parts(timestamp), actualParts.parts(timestamp));
             for (int part : expectedParts.parts(timestamp))
                 assertArrayEquals(expectedParts.read(timestamp, part, 0, Integer.MAX_VALUE),
                         actualParts.read(timestamp, part, 0, Integer.MAX_VALUE));
         }
-        assertEquals(unit(expected).receivedClocks(), unit(actual).receivedClocks());
+        assertEquals(expected.receivedClocks(), actual.receivedClocks());
     }
 
     // ------------------------------------------------------------------
@@ -169,14 +187,14 @@ public class SyncServiceTest {
         Device a = start("a");
         Device b = start("b");
         Device c = start("c");
-        int initial = TestSyncUnits.operations(unit(a)).size();
+        int initial = operations(a).size();
         createContact(a, "Bob");
         a.modify(() -> unit(a).contacts.delete(unit(a).contacts.list().get(0).id()));
         createContact(a, "Carol");
         a.drafts.create(alice, alice, "");
         TestMessages.send(a, alice, alice, "x".repeat(200_000),
                 List.of(randomFile(0), randomFile(1_500_000), randomFile(1000)));
-        int count = TestSyncUnits.operations(unit(a)).size() - initial;
+        int count = operations(a).size() - initial;
 
         assertEquals(result(Status.COMPLETED, count), retrieve(b, a));
         assertSameOperations(a, b);
@@ -208,7 +226,7 @@ public class SyncServiceTest {
         TestMessages.send(a, alice, alice, "text", List.of(randomFile(4_000_000)));
         createContact(a, "Carol");
         retrieve(c, a);
-        int count = TestSyncUnits.operations(unit(a)).size();
+        int count = operations(a).size();
 
         Connection connection = connect(b, a);
         var commits = new AtomicInteger();
@@ -227,13 +245,14 @@ public class SyncServiceTest {
         assertTrue(entry.getValue().getPart() > 0);
         assertTrue(entry.getValue().getOffset() >= 1_000_000 && entry.getValue().getOffset() < 4_000_000);
 
-        var request = SyncService.request(ProfileSyncUnit.syncUnitId(alice), unit(b2).receivedClocks(), incomplete);
+        var request = SyncService.request(ProfileSyncUnit.syncUnitId(alice),
+                b2.read(() -> unit(b2).receivedClocks()), incomplete);
         var first = respond(c, request).get(1).getChunk();
         assertEquals(entry.getKey().toProto(), first.getTimestamp());
         assertEquals(entry.getValue().getPart(), first.getPart());
         assertEquals(entry.getValue().getOffset(), first.getOffset());
 
-        int remaining = count - TestSyncUnits.operations(unit(b2)).size() + 1;
+        int remaining = count - operations(b2).size() + 1;
         assertEquals(result(Status.COMPLETED, remaining), retrieve(b2, c));
         assertSameOperations(a, b2);
     }
@@ -255,7 +274,7 @@ public class SyncServiceTest {
         Device a = start("a");
         Device b = start("b");
         createContact(a, "Bob");
-        var timestamp = TestSyncUnits.operations(unit(a)).getLast();
+        var timestamp = operations(a).getLast();
         b.modify(() -> unit(b).receive(timestamp, 0, 0, new byte[10_000]));
         assertEquals(result(Status.COMPLETED, 1), retrieve(b, a));
         assertSameOperations(a, b);
@@ -270,7 +289,7 @@ public class SyncServiceTest {
     void onlyAnnouncedOperationsAreSent() {
         Device a = start("a");
         createContact(a, "Bob");
-        var expected = TestSyncUnits.operations(unit(a)).stream().map(TimestampP2P::toProto).toList();
+        var expected = operations(a).stream().map(TimestampP2P::toProto).toList();
         var responses = new ArrayList<SyncResponseProto>();
         new SyncResponseService(a).respond(
                 SyncRequestProto.newBuilder().setUnitId(ProfileSyncUnit.syncUnitId(alice).toProto()).build(),
@@ -302,11 +321,11 @@ public class SyncServiceTest {
             createContact(d, "d" + i);
         retrieve(b, d);
         createContact(c, "c2"); // without knowing the operations of d
-        var inserted = TestSyncUnits.operations(unit(c)).getLast();
+        var inserted = operations(c).getLast();
         retrieve(c, d);
         createContact(c, "c3");
-        var before = TestSyncUnits.operations(unit(b));
-        var clocks = unit(b).receivedClocks();
+        var before = operations(b);
+        var clocks = b.read(() -> unit(b).receivedClocks());
 
         var sent = new ArrayList<TimestampP2P>();
         new SyncResponseService(b).respond(SyncService.request(ProfileSyncUnit.syncUnitId(alice), Map.of(), Map.of()),
@@ -317,7 +336,7 @@ public class SyncServiceTest {
                         retrieve(b, c);
                 });
         assertEquals(before, sent);
-        var after = TestSyncUnits.operations(unit(b));
+        var after = operations(b);
         assertTrue(after.indexOf(inserted) < before.size() - 1, "Not inserted before the position reached");
 
         var remaining = respond(b, SyncService.request(ProfileSyncUnit.syncUnitId(alice), clocks, Map.of())).stream()
@@ -344,7 +363,7 @@ public class SyncServiceTest {
                 unit(a).contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
         });
         assertEquals(result(Status.COMPLETED, count), retrieve(b, a));
-        assertEquals(TestSyncUnits.operations(unit(a)), TestSyncUnits.operations(unit(b)));
+        assertEquals(operations(a), operations(b));
     }
 
     // ------------------------------------------------------------------
@@ -363,10 +382,10 @@ public class SyncServiceTest {
             alice = null;
             Device a = start("a" + size);
             Device b = start("b" + size);
-            int initial = TestSyncUnits.operations(unit(b)).size();
+            int initial = operations(b).size();
             createContact(a, "Bob");
             TestMessages.send(a, alice, alice, "text", List.of(randomFile(size)));
-            var timestamps = a.read(() -> TestSyncUnits.operations(unit(a)));
+            var timestamps = operations(a);
             var log = unit(a).operations.log;
             // other threads use the device as well
             var damaged = a.read(() -> timestamps.stream()
@@ -377,8 +396,8 @@ public class SyncServiceTest {
 
             write(a, damaged, size - 1, (byte) (original[0] + 1));
             assertEquals(result(Status.INVALID, valid - initial), retrieve(b, a));
-            assertEquals(timestamps.subList(0, valid), TestSyncUnits.operations(unit(b)));
-            assertEquals(Map.of(), unit(b).incompleteOperations());
+            assertEquals(timestamps.subList(0, valid), operations(b));
+            assertEquals(Map.of(), b.read(() -> unit(b).incompleteOperations()));
 
             write(a, damaged, size - 1, original[0]);
             assertEquals(result(Status.COMPLETED, timestamps.size() - valid), retrieve(b, a));
@@ -397,7 +416,7 @@ public class SyncServiceTest {
         createContact(a, "Bob");
         Device b = start("b");
         var early = new TimestampP2P(1, ParticipantId.generate());
-        assertTrue(unit(b).baseSnapshot().compareTo(early) > 0);
+        assertTrue(b.read(() -> unit(b).baseSnapshot()).compareTo(early) > 0);
         byte[] data = a.modify(() -> {
             var operations = unit(a).operations;
             operations.append(early, ByteString.EMPTY, aliceKey());
@@ -416,10 +435,10 @@ public class SyncServiceTest {
         });
         b.network().peerFound(SimulatedPeer.info(peer));
         // the device can be changing its data in the background
-        var before = b.read(() -> TestSyncUnits.operations(unit(b)));
+        var before = operations(b);
         assertEquals(result(Status.INVALID, 0),
                 b.network().sync.retrieve(b.network().connect(peer.peerId()), ProfileSyncUnit.syncUnitId(alice)));
-        assertEquals(before, b.read(() -> TestSyncUnits.operations(unit(b))));
+        assertEquals(before, operations(b));
         assertNull(b.blockedBy());
     }
 
@@ -487,8 +506,8 @@ public class SyncServiceTest {
                     ProfileSyncUnit.syncUnitId(alice));
             assertEquals(Status.INVALID, result.status(), () -> "case " + cases.indexOf(responseCase));
             // the first operation is kept if it was sent correctly
-            assertEquals(result.operations(), TestSyncUnits.operations(unit(b)).size());
-            assertEquals(Map.of(), unit(b).incompleteOperations());
+            assertEquals(result.operations(), operations(b).size());
+            assertEquals(Map.of(), b.read(() -> unit(b).incompleteOperations()));
             if (result.operations() > 0) {
                 b.removeProfile(alice);
                 b.importAccessKey(aliceAccessKey);

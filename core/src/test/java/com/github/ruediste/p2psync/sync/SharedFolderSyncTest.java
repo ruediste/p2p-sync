@@ -124,11 +124,16 @@ class SharedFolderSyncTest {
 
     /** Has package-private methods, which are only accessible in the base class. */
     private OperationBasedSyncUnit<?> baseUnit(Device device) {
-        return device.findAnyUnit(folder);
+        return device.read(() -> device.findAnyUnit(folder));
     }
 
     private SharedFolderSyncUnit unit(Device device) {
-        return (SharedFolderSyncUnit) device.findAnyUnit(folder);
+        return (SharedFolderSyncUnit) device.read(() -> device.findAnyUnit(folder));
+    }
+
+    /** {@code null} if the folder is not available, unlike {@link #unit}. */
+    private SharedFolderSyncUnit findFolder(Device device) {
+        return device.read(() -> device.findFolder(folder));
     }
 
     private FullGuid createFile(Device device, String name, byte[] content) {
@@ -190,7 +195,7 @@ class SharedFolderSyncTest {
         }
         assertTrue(interruptions >= 2, interruptions + " interruptions");
         assertEquals(describe(a), describe(b));
-        assertNotNull(b.findFolder(folder));
+        assertNotNull(findFolder(b));
     }
 
     /**
@@ -203,7 +208,7 @@ class SharedFolderSyncTest {
         Device a = startFirst();
         Device b = startSecond(a);
         assertTrue(retrieve(b, a, () -> false));
-        assertNotNull(b.findFolder(folder));
+        assertNotNull(findFolder(b));
         createFile(a, "large", random(10_000_000));
         createContact(a, "contact");
         assertThrows(SyncService.TransferYieldedException.class, () -> retrieve(b, a, yieldAfter(3_000_000)));
@@ -238,12 +243,15 @@ class SharedFolderSyncTest {
         var chunks = new ArrayList<SnapshotChunkProto>();
         var clocks = new HashMap<ParticipantId, Long>();
         a.modify(() -> unit(a).addParticipant(unit(b).participantId, "b", alice));
-        try (var reader = baseUnit(a).openBaseSnapshot()) {
-            clocks.putAll(reader.clocks);
-            for (var chunk = reader.next(null); chunk != null; chunk = reader
-                    .next(SnapshotReader.positionAfter(chunk)))
-                chunks.add(chunk);
-        }
+        a.read(() -> {
+            try (var reader = baseUnit(a).openBaseSnapshot()) {
+                clocks.putAll(reader.clocks);
+                for (var chunk = reader.next(null); chunk != null; chunk = reader
+                        .next(SnapshotReader.positionAfter(chunk)))
+                    chunks.add(chunk);
+            }
+            return null;
+        });
         assertTrue(chunks.size() > 10, chunks.size() + " chunks");
         assertTrue(isAccepted(b, chunks, clocks));
         int noticed = 0;
@@ -303,15 +311,15 @@ class SharedFolderSyncTest {
         createFile(b, "last", random(10));
         b.folders.setOnlySelected(true);
         b.folders.select(folder, false);
-        assertNull(b.findFolder(folder));
-        assertNotNull(b.findAnyUnit(folder));
+        assertNull(findFolder(b));
+        assertNotNull(unit(b));
         assertTrue(retrieve(a, b, () -> false));
         for (int i = 0; i < 100 && b.read(() -> b.findAnyUnit(folder)) != null; i++) {
             var clocks = a.read(() -> unit(a).receivedClocks());
             b.network().sync.removeAfterLeaving(UnitChangedProto.newBuilder().setUnitId(folder.toProto())
                     .addAllClocks(AuthorClocksHelper.toProto(clocks)).build());
         }
-        assertNull(b.read(() -> b.findAnyUnit(folder)));
+        assertNull(unit(b));
         assertEquals(1, a.read(() -> unit(a).files.list(SharedFolderStore.ROOT, -1, 10)).size());
         assertEquals(1, a.read(() -> unit(a).participantStore.active()).size());
     }
