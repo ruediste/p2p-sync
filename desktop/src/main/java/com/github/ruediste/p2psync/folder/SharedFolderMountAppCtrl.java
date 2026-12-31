@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -14,10 +15,11 @@ import org.slf4j.LoggerFactory;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.fuse.FuseMount;
+import com.github.ruediste.p2psync.photo.PhotoFileSystem;
 
 /**
- * Mounts the shared folders of this device as a file system, if configured, see
- * {@link SharedFolderFileSystem}. The state is protected by the lock of this object,
+ * Mounts the shared folders and the photos of this device as a file system, if
+ * configured, see {@link SharedFolderFileSystem} and {@link PhotoFileSystem}. The state is protected by the lock of this object,
  * which must not be requested while holding the device lock.
  */
 public final class SharedFolderMountAppCtrl {
@@ -27,7 +29,7 @@ public final class SharedFolderMountAppCtrl {
     private final Device device;
     /** Whether open files could have been changed by others. */
     private final AtomicBoolean changed = new AtomicBoolean();
-    private final Consumer<Device> changedListener = ignored -> changed.set(true);
+    private Consumer<Device> changedListener;
 
     private SharedFolderFileSystem fileSystem;
     /** {@code null} if not mounted. */
@@ -89,14 +91,19 @@ public final class SharedFolderMountAppCtrl {
         var path = configuredPath();
         if (path.isEmpty() || mount != null)
             return;
-        fileSystem = new SharedFolderFileSystem(device);
+        fileSystem = new SharedFolderFileSystem(device, Set.of(PhotoFileSystem.DIRECTORY));
+        var photos = new PhotoFileSystem(device, fileSystem);
         try {
-            mount = FuseMount.mount(path.get(), fileSystem);
+            mount = FuseMount.mount(path.get(), photos);
         } catch (IOException | RuntimeException e) {
             LOG.warn("Could not mount the folders at {}", path.get(), e);
             problem = e.getMessage() == null ? e.toString() : e.getMessage();
             return;
         }
+        changedListener = ignored -> {
+            changed.set(true);
+            photos.invalidate();
+        };
         device.changed.addListener(changedListener);
         unmounted = new CountDownLatch(1);
         var signal = unmounted;

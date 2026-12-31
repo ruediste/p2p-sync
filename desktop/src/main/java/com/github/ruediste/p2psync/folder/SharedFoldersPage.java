@@ -80,7 +80,7 @@ public final class SharedFoldersPage extends Page {
         create.addActionListener(event -> create());
         content.add(left(Theme.formField("Name", ProfileActions.row(newName, create))));
         content.add(Box.createVerticalStrut(20));
-        content.add(section("Use the folders in other applications"));
+        content.add(section("Use the folders and photos in other applications"));
         content.add(Box.createVerticalStrut(10));
         mountPath.setName("mountPath");
         mountPath.setMaximumSize(mountPath.getPreferredSize());
@@ -88,7 +88,7 @@ public final class SharedFoldersPage extends Page {
                 .orElse(Path.of(System.getProperty("user.home"), "p2p-sync")).toString());
         mount.setName("mountFolders");
         mount.addActionListener(event -> changeMount());
-        content.add(left(Theme.formField("Show the folders as files of this computer, in this empty folder",
+        content.add(left(Theme.formField("Show them as files of this computer, in this empty folder",
                 ProfileActions.row(mountPath, mount))));
         content.add(Box.createVerticalStrut(6));
         mountStatus.setName("mountStatus");

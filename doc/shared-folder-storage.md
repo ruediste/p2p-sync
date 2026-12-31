@@ -62,7 +62,7 @@ Users access the files through a FUSE mount provided by the device, if enabled o
 
 The mount uses `libfuse3` directly, by the foreign function API of Java (`FuseMount` in the package `fuse`). No other library is needed. Java has to be started with `--enable-native-access=ALL-UNNAMED` to avoid a warning. This has only been tested on Linux with the x86-64 architecture. If FUSE is not available, files can still be added and saved on the folders page. The remains of a mount after a crash are unmounted at the next start.
 
-`SharedFolderFileSystem` implements the file system, and `SharedFolderMountAppCtrl` starts and stops it.
+`SharedFolderFileSystem` implements the file system, and `SharedFolderMountAppCtrl` starts and stops it. `PhotoFileSystem` adds the directory `Photos` to each profile, see [Photos](photos.md#photos-on-the-computer). A folder with this name is shown as `Photos (2)`.
 
 ### Writing
 

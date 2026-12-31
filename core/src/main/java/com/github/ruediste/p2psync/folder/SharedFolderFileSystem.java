@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
@@ -46,6 +47,7 @@ public final class SharedFolderFileSystem implements VirtualFileSystem {
     private static final int EXECUTABLE_BIT = 0100;
 
     private final Device device;
+    private final Set<String> reservedNames;
     private final AtomicLong nextHandle = new AtomicLong(1);
     /** The files opened by applications. */
     private final Map<Long, Handle> handles = new ConcurrentHashMap<>();
@@ -53,7 +55,13 @@ public final class SharedFolderFileSystem implements VirtualFileSystem {
     private final Map<Location, OpenFile> openFiles = new HashMap<>();
 
     public SharedFolderFileSystem(Device device) {
+        this(device, Set.of());
+    }
+
+    /** @param reservedNames not used for the folders in the directory of a profile */
+    public SharedFolderFileSystem(Device device, Set<String> reservedNames) {
         this.device = device;
+        this.reservedNames = reservedNames;
     }
 
     // ------------------------------------------------------------------
@@ -93,9 +101,9 @@ public final class SharedFolderFileSystem implements VirtualFileSystem {
     }
 
     /** Names which are not unique get a number. */
-    private static <T> List<Named<T>> named(List<T> values, Function<T, String> label) {
+    private static <T> List<Named<T>> named(List<T> values, Function<T, String> label, Set<String> reserved) {
         var result = new ArrayList<Named<T>>();
-        var used = new HashSet<String>();
+        var used = new HashSet<String>(reserved);
         for (T value : values) {
             String base = label.apply(value);
             String name = base;
@@ -117,7 +125,12 @@ public final class SharedFolderFileSystem implements VirtualFileSystem {
             String label = profile.config().getProfileName().replace('/', '_').replace('\0', '_').strip();
             labels.put(profile.id(), SharedFolderListStore.isValidLabel(label) ? label : "profile");
         }
-        return named(List.copyOf(labels.keySet()), labels::get);
+        return named(List.copyOf(labels.keySet()), labels::get, Set.of());
+    }
+
+    /** The profile with this directory. */
+    public ProfileId profile(String name) {
+        return device.read(() -> find(profiles(), name));
     }
 
     /** The folders of a profile which are available on this device. */
@@ -131,7 +144,7 @@ public final class SharedFolderFileSystem implements VirtualFileSystem {
             if (folderUnit != null && folderUnit.canRead(profile))
                 labels.put(folderUnit, folder.label());
         }
-        return named(List.copyOf(labels.keySet()), labels::get);
+        return named(List.copyOf(labels.keySet()), labels::get, reservedNames);
     }
 
     private static List<String> split(String path) {

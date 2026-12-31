@@ -2,7 +2,7 @@
 
 The photos and videos of the phone are backed up on the devices of the user, and selected ones are shared in albums. The behavior and the sketches are part of the [UX concept](ux/concept.md#photos), the tasks to be supported are [6 to 8](ux/users-and-tasks.md#6-back-up-the-photos-of-the-phone). This document describes how to implement them.
 
-**Status:** the main points are [decided](#decisions). [Steps 2 to 5 and 7](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals, the recycle bin, all formats on the computer, and the albums. The size of photos is not reduced yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
+**Status:** the main points are [decided](#decisions). [All steps except for 1 and 6](#steps) are implemented: the library, the transfer of the full files, the backup of the phone, removing the originals, the recycle bin, all formats on the computer, the albums, and the directory for other applications. The size of photos is not reduced yet. What remains to be decided is in [Open Questions](#open-questions). Sizes and durations marked with _about_ are estimates, not measurements.
 
 In this document, _photo_ also means video, unless stated otherwise.
 
@@ -505,7 +505,9 @@ An album is created from selected photos. The entries and thumbnails are copied.
 ## Photos on the Computer
 
 - **Page _Photos_:** the same timeline and albums as on the phone, with a search by month. Photos can be exported as they are stored, and files be imported. Importing copies the files into the `device.db`, and never removes the originals. All formats are supported, and converted or reduced by the same rules as on the phone.
-- **FUSE:** a read-only directory `<mount>/<profile>/Photos/2026/12/`, so other applications can open the photos. Files with the same name get a number, as in folders. Added after the page, as it is not needed for the key tasks.
+- **FUSE:** a read-only directory `<mount>/<profile>/Photos/2026/12/`, so other applications can open the photos. Files with the same name get a number, as in folders. The earliest one keeps its name, so photos taken later do not rename the others. The month is the one at the place where the photo was taken. Enabled together with the folders, see [Shared Folders](shared-folder-storage.md#access-via-fuse).
+  - Only the photos of the library this computer stores permanently are shown. Otherwise, an application creating thumbnails would download all of them.
+  - Changes are visible after about a second.
 
 Photos of all formats are shown in full resolution. Videos are not played by the app: the display preview is shown, and "Open" exports the full file to a temporary file and starts the application of the system.
 
@@ -567,6 +569,7 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoTransferService`   | service                | retrieves content from another device, answers requests                    |
 | `PhotoBackupAppCtrl`     | application controller | when to scan and import, the limit when passing on, and the progress       |
 | `PhotoContentAppCtrl`    | application controller | when to retrieve content and from which device, limits of a window           |
+| `PhotoFileSystem`        | helper                 | the read-only directory for other applications, added to the one of the folders |
 | `PhotoWindowLimit`       | helper                 | the amount of data per window, if there is a limit                         |
 | `PhotoContentProtocol`   | network protocol       | transfer of content                                                        |
 
@@ -601,7 +604,7 @@ Each step can be used and tested on its own.
 5. **All formats on the computer** (implemented): importing, the libraries with their helper process, converting, and showing all formats in full resolution.
 6. **Reducing the size.** Requires the result of the prototype, see [ruediste/p2p-sync#14](https://github.com/ruediste/p2p-sync/issues/14), and is therefore done last. Before many people use the backup, as photos already backed up are not reduced later.
 7. **Albums** (implemented): members, invitations, sharing from the gallery. Completes [task 7](ux/users-and-tasks.md#7-share-photos).
-8. **FUSE directory.**
+8. **FUSE directory** (implemented).
 
 ### Tests
 

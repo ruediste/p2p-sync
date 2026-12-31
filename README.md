@@ -42,7 +42,7 @@ Android app. The exported file and the QR code contain the unencrypted private k
 mvn test-compile exec:java -Dexec.args="--drive 9222"
 ```
 
-On Linux, folders can be mounted, so other applications can use the files. This requires
+On Linux, folders and photos can be mounted, so other applications can use the files. This requires
 `libfuse3`. Java prints a warning about this unless it is started with
 `--enable-native-access=ALL-UNNAMED`. When using Maven as above, set
 `MAVEN_OPTS=--enable-native-access=ALL-UNNAMED`. See [Shared Folders](doc/shared-folder-storage.md#access-via-fuse).
