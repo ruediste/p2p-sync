@@ -68,6 +68,17 @@ def main():
     for name in rng.sample(names, 36):
         add('camera RAW', 'FiveK', f'{FIVEK}img/dng/{name}.dng', 'Adobe research license, not commercial', 'MIT and Adobe', FIVEK)
 
+    # more of them, as few originals can be downloaded from Commons at once
+    used = {row['url'] for row in rows}
+    for kind, count, folder in (('older phone', 14, 'nat'), ('messenger', 12, 'natFBH'), ('messenger', 8, 'natWA')):
+        devices = florence(vision, rf'/dataset/D\d+_([^/]+)/images/{folder}/')
+        for device in rng.sample(sorted(devices), count):
+            url = rng.choice([u for u in devices[device] if u not in used])
+            add(kind, 'VISION', url, camera=device.replace('_', ' '), page=FLORENCE + 'VISION/', **about)
+    for burst in rng.sample([b for b in bursts if f'{HDRPLUS}hdrplusdata/{b}final.jpg' not in used], 24):
+        add('phone low light', 'HDR+', f'{HDRPLUS}hdrplusdata/{burst}final.jpg', 'CC BY-SA 4.0', 'Google', 'https://hdrplusdata.org', 'Google Nexus or Pixel',
+            title=burst.split('/')[2])
+
     if Path('work/commons.csv').exists():
         for row in csv.DictReader(open('work/commons.csv', newline='')):
             add(row['kind'], 'Commons', row['url'], row['license'], row['author'], row['page'], row['camera'], row['title'], row['sha1'])

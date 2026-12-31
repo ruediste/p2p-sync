@@ -2,7 +2,7 @@
 
 usage: measure.py grid | search [id...]
 
-grid:   encodes a crop of 1024 x 1024 pixels of each photo with a grid of formats, qualities and resolutions
+grid:   encodes a crop of 1024 x 1024 pixels of 60 photos with a grid of formats, qualities and resolutions
 search: searches the parameters for the whole photo, as the application would do it: 16 tiles are used for the
         search, and all tiles to verify the result
 
@@ -38,6 +38,7 @@ SEARCH_CODECS = ('jpeg420', 'jpegli420', 'jpegli444', 'webp', 'avif444')
 RELAXED_CODECS = ('jpegli420', 'avif444')
 START = dict(jpeg420=92, jpegli420=92, jpegli444=90, webp=94, avif420=87, avif444=84)
 LARGE = 60e6
+GRID_PHOTOS = 60
 
 
 def load(photo):
@@ -194,6 +195,9 @@ def main():
     action, ids = sys.argv[1], sys.argv[2:]
     work = [p for p in photos() if (not ids or p['id'] in ids) and path_of(p).exists() and not (WORK / action / f"{p['id']}.json").exists()]
     work.sort(key=lambda p: zlib.crc32(p['id'].encode()))
+    if action == 'grid' and not ids:
+        # enough for the averages, and the search uses all photos
+        work = work[:max(0, GRID_PHOTOS - len(list((WORK / 'grid').glob('*.json'))))]
     size = lambda p: 12e6 if path_of(p).suffix == '.dng' else np.prod(Image.open(path_of(p)).size)
     # few large photos at the same time, because of the memory
     for group, processes in ((lambda p: size(p) < LARGE, os.cpu_count()), (lambda p: size(p) >= LARGE, 2)):

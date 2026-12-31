@@ -101,6 +101,10 @@ Afterwards, run `dumpsys deviceidle unforce` and `dumpsys battery reset`.
 
 Emulators do not show how reliable the windows are on the phones of different manufacturers. This has to be tested with real devices.
 
+## Photo Test
+
+The debug version contains the page _Photo test_ with its own icon in the launcher. It reduces photos without a visible loss, using different formats, and compares the results with the originals. It is a prototype, see `spikes/photo-reduction`. The encoders for JPEG and AVIF are native libraries, which are only included after building them as described there.
+
 ## Releasing
 
 See [Publishing the Android App](android-release.md) for the initial setup and the steps of each release.
