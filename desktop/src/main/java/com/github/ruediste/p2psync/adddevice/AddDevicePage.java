@@ -109,7 +109,7 @@ public final class AddDevicePage extends Page {
     }
 
     private void showDevices(AddDeviceAppCtrl.Searching searching) {
-        text("Start p2p-sync on the other device, and select \"Use my existing profile\" there. "
+        text("Start P2P Sync on the other device, and select \"Use my existing profile\" there. "
                 + (searching.devices().isEmpty() ? "It then appears here." : "Then select it here:"));
         int index = 0;
         for (WaitingDevice device : searching.devices()) {

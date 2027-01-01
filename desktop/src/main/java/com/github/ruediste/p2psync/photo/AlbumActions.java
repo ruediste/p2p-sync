@@ -105,7 +105,7 @@ final class AlbumActions {
     }
 
     void replaceCopy(FullGuid album) {
-        run("Could not replace the copy", () -> actions.device.albums.replaceCopy(album));
+        run("Could not replace the photos", () -> actions.device.albums.replaceCopy(album));
     }
 
     /** Asks whether the photos of others have to be saved first. */

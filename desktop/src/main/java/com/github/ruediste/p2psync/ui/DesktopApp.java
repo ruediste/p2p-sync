@@ -129,7 +129,7 @@ public final class DesktopApp implements AutoCloseable {
     private void createWindow() {
         if (closed.get() || frame != null)
             return;
-        frame = new JFrame("p2p-sync");
+        frame = new JFrame("P2P Sync");
         frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         frame.addWindowListener(new WindowAdapter() {
             @Override
@@ -237,7 +237,7 @@ public final class DesktopApp implements AutoCloseable {
     private void showBlocked() {
         Throwable error = device.blockedBy();
         String detail = error.getMessage() == null ? error.toString() : error.getMessage();
-        blockedBanner.setText("<html><b>An error occurred, please restart p2p-sync.</b><br>"
+        blockedBanner.setText("<html><b>An error occurred, please restart P2P Sync.</b><br>"
                 + "Nothing can be changed or saved until then. Copy text you have not saved yet.<br>"
                 + Theme.escape(detail) + "</html>");
         blockedBanner.setVisible(true);
@@ -425,7 +425,7 @@ public final class DesktopApp implements AutoCloseable {
         top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
         top.setBorder(new EmptyBorder(22, 18, 8, 18));
 
-        JLabel brand = new JLabel("p2p-sync");
+        JLabel brand = new JLabel("P2P Sync");
         brand.setFont(new Font(Font.SERIF, Font.BOLD, 25));
         brand.setForeground(Color.WHITE);
         brand.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -445,7 +445,7 @@ public final class DesktopApp implements AutoCloseable {
         bottom.setLayout(new BoxLayout(bottom, BoxLayout.Y_AXIS));
         bottom.setBorder(new EmptyBorder(10, 18, 18, 18));
 
-        JButton quit = new JButton("Quit p2p-sync");
+        JButton quit = new JButton("Quit P2P Sync");
         quit.setFont(Theme.SMALL.deriveFont(Font.BOLD));
         quit.setForeground(Color.WHITE);
         quit.setBackground(Theme.SIDEBAR_ACTIVE);
@@ -477,21 +477,21 @@ public final class DesktopApp implements AutoCloseable {
             return;
         }
         PopupMenu menu = new PopupMenu();
-        MenuItem open = new MenuItem("Open p2p-sync");
+        MenuItem open = new MenuItem("Open P2P Sync");
         open.addActionListener(event -> showFromTray());
         menu.add(open);
         menu.addSeparator();
-        MenuItem quit = new MenuItem("Quit p2p-sync");
+        MenuItem quit = new MenuItem("Quit P2P Sync");
         quit.addActionListener(event -> close());
         menu.add(quit);
-        trayIcon = new TrayIcon(createTrayImage(), "p2p-sync", menu);
+        trayIcon = new TrayIcon(createTrayImage(), "P2P Sync", menu);
         trayIcon.setImageAutoSize(true);
         trayIcon.addActionListener(event -> showFromTray());
         try {
             SystemTray.getSystemTray().add(trayIcon);
         } catch (AWTException error) {
             trayIcon = null;
-            System.err.println("Could not add the p2p-sync system tray icon: " + error.getMessage());
+            System.err.println("Could not add the P2P Sync system tray icon: " + error.getMessage());
         }
     }
 

@@ -484,7 +484,7 @@ final class ConversationPanel extends JPanel {
         var service = actions.device.sharedUnits(invite.type());
         try {
             if (service.needsReplacementConfirmation(invite.folder())) {
-                if (!ReplaceCopyDialog.confirm(actions.frame(), invite.safeLabel()))
+                if (!ReplaceCopyDialog.confirm(actions.frame(), invite.type(), invite.safeLabel()))
                     return;
                 service.replaceCopy(invite.folder());
             }
@@ -543,7 +543,7 @@ final class ConversationPanel extends JPanel {
         var folders = actions.device.folders.list(owner).stream().filter(SharedFolderInfo::writable).toList();
         if (folders.isEmpty()) {
             actions.reportRejection("Could not save the attachment",
-                    "There is no folder on this device which you can change");
+                    "There is no folder on this computer which you can change");
             return;
         }
         var choice = new JComboBox<>(folders.stream().map(SharedFolderInfo::label).toArray(String[]::new));

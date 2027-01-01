@@ -117,7 +117,7 @@ public class ProfileDevicesUiIT {
         ui.click("removeProfile-0");
         ui.waitForDialog("None of your other devices can be reached");
         ui.clickText("Wait");
-        ui.waitForText("profileSyncStatus-0", "being removed from this device");
+        ui.waitForText("profileSyncStatus-0", "being removed from this computer");
         assertFalse(device.hasProfileSyncUnit(alice));
         assertNotNull(device.findAnyProfileSyncUnit(alice));
 
@@ -191,7 +191,7 @@ public class ProfileDevicesUiIT {
      */
     @Test
     void otherDeviceIsRenamedAndRemoved() throws Exception {
-        ui.waitForText("device-0-0", "(this device)");
+        ui.waitForText("device-0-0", "(this computer)");
         assertTrue(ui.query("removeDevice-0-0").isEmpty());
         ui.click("renameDevice-0-1");
         ui.waitForDialog("Name of the device");

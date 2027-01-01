@@ -8,7 +8,7 @@
 
 ## Test Case Description
 
-Verify that configured profiles, the device peer identity, and file contents are
+Verify that configured profiles, the `PeerId` of the device, and file contents are
 restored from `device.db` after a clean restart.
 
 ## Prerequisites
@@ -18,7 +18,7 @@ restored from `device.db` after a clean restart.
 - A folder `Documents` has been created and mounted, see the
   [two-device setup](README.md#two-device-setup). `$FA/persist.txt` exists with content
   `Persistence Test`.
-- The device's peer ID is recorded from the startup output or `/state`.
+- The `PeerId` of the device is recorded from the startup output or `/state`.
 
 ## Steps
 
@@ -44,7 +44,7 @@ restored from `device.db` after a clean restart.
 ## Expected Result
 
 - Profile `alice` is still configured on Device A.
-- The device peer ID is unchanged.
+- The `PeerId` of the device is unchanged.
 - The folders are mounted again, and `persist.txt` contains `Persistence Test`.
 - No corruption error, missing-profile error, or storage-open error is reported.
 - A subsequent `StorageCheckMain` run would report a structurally valid file

@@ -302,7 +302,7 @@ final class PhotoComparisonDialog extends JDialog {
         if (count > 0)
             progress.setText(running ? "Reducing the photos: " + comparison.completed() + " of " + count + " completed"
                     : incomplete ? "Cancelled, " + comparison.completed() + " of " + count + " completed"
-                            : "Nothing is added to your library.");
+                            : "Nothing is added to your photos.");
         cancel.setText(running ? "Cancel" : "Continue");
         cancel.setVisible(running || incomplete);
 

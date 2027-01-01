@@ -79,7 +79,7 @@ public final class PhotoTexts {
     /**
      * What happens when a device is removed, {@code null} if no photo is concerned.
      *
-     * @param device such as "this device"
+     * @param device such as "this computer"
      */
     public static String consequence(Remaining remaining, String device) {
         String lost = remaining.lost() == 0 ? ""

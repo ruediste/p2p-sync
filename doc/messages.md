@@ -1,7 +1,7 @@
 # Messages
 
 This document describes direct messages between profiles: their storage in the PROFILE
-SyncUnit, the protocol handing them over to devices of the recipient, and the
+sync unit, the protocol handing them over to devices of the recipient, and the
 security properties.
 
 ## Overview
@@ -82,12 +82,12 @@ A `ProfileId` is a hash of the public key, so each structure carries the public 
 the signer. The verifier checks that the key belongs to the expected profile, then the
 signature. The distinct prefixes prevent using a signature for another purpose.
 
-The message id is a `FullGuid` which is only unique within the PROFILE SyncUnit of the
+The message id is a `FullGuid` which is only unique within the PROFILE sync unit of the
 sender. Globally, a message is identified by the sender and the message id.
 
 ## Storage
 
-All data is stored in the PROFILE SyncUnit, in two kinds of structures:
+All data is stored in the PROFILE sync unit, in two kinds of structures:
 
 - **Maps** (`BlobPartMap`, see [Blob Parts](data-storage.md#blob-parts)) contain the
   content. Each entry consists of numbered parts: part 0 is a small protobuf object
@@ -382,9 +382,9 @@ responses are protobuf messages, each preceded by its length (4 bytes, big endia
 
 1. **Offer.** The sending device sends the id of the message, together with the sender and
    the recipient. The message id is only unique per sender, and the recipient determines
-   the PROFILE SyncUnit. The receiving device returns one of the following:
+   the PROFILE sync unit. The receiving device returns one of the following:
    - the receipt or the final rejection, if the message has been received before
-   - a reason for rejection, for example if the PROFILE SyncUnit of the recipient is not
+   - a reason for rejection, for example if the PROFILE sync unit of the recipient is not
      available. In this case nothing is transferred, and the message is tried again later.
    - the position (part number, offset) to start from. This is the start of part 0, the
      message object, unless a part of the message has been received before.

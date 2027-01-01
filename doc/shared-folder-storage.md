@@ -6,7 +6,7 @@ This document describes how users access the files, who may do what, how concurr
 
 ## Folders of a Profile
 
-Each profile has a list of folders. It is part of the [`PROFILE` sync unit](core-concepts.md#profile-syncunits), so all devices of the profile know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this profile (`SharedFolderListStore`).
+Each profile has a list of folders. It is part of the [`PROFILE` sync unit](core-concepts.md#profile-sync-units), so all devices of the profile know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this profile (`SharedFolderListStore`).
 
 Not every device has to download all folders. A local setting of the device, which is not replicated, defines whether it downloads all folders of its profiles or only the selected ones. When changing from all to selected, those downloaded so far are selected, so nothing is removed. A folder created or accepted on a device is always selected there.
 

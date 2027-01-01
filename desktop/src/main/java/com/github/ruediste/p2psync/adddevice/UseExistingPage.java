@@ -63,10 +63,10 @@ public final class UseExistingPage extends Page {
         content.add(Box.createVerticalStrut(24));
         content.add(section("Other way"));
         content.add(Box.createVerticalStrut(6));
-        content.add(left(Theme.muted("<html><div>Use the file with the access key exported on your other device."
+        content.add(left(Theme.muted("<html><div>You can export the access key on your other device."
                 + "</div></html>")));
         content.add(Box.createVerticalStrut(10));
-        JButton importKey = Theme.secondaryButton("Import access key\u2026");
+        JButton importKey = Theme.secondaryButton("Use the file with the access key\u2026");
         importKey.setName("importAccessKey");
         importKey.addActionListener(event -> actions.importAccessKey().ifPresent(added));
         content.add(left(ProfileActions.row(importKey)));

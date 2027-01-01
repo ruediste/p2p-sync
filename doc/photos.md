@@ -111,7 +111,7 @@ In the `PROFILE` sync unit, there are new operations to set and remove albums. T
 
 ### Creating the Library
 
-The library is created together with the profile, in the same transaction as the [`PROFILE` sync unit](core-concepts.md#profile-syncunits). It is empty until photos are added. Its ID is derived in the same way: the `ProfileId` takes the place of the `ParticipantId`, and the counter is 1 instead of 0.
+The library is created together with the profile, in the same transaction as the [`PROFILE` sync unit](core-concepts.md#profile-sync-units). It is empty until photos are added. Its ID is derived in the same way: the `ProfileId` takes the place of the `ParticipantId`, and the counter is 1 instead of 0.
 
 - Every device of the profile knows the ID without any operation, and there can never be two libraries.
 - A device which imports a profile never creates the library, but joins the existing one, like the `PROFILE` sync unit. Until this is completed, no photos can be added on this device.

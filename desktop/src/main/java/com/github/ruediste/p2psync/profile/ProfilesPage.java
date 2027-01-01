@@ -75,7 +75,7 @@ public final class ProfilesPage extends Page {
     private void syncNow() {
         var network = actions.device.network();
         if (network == null || network.syncCtrl == null) {
-            actions.status("This device is not connected to the network");
+            actions.status("This computer is not connected to the network");
             return;
         }
         int peers = network.syncCtrl.syncNow();
@@ -132,7 +132,7 @@ public final class ProfilesPage extends Page {
         var status = new UnitStatusPanel(actions, ProfileSyncUnit.syncUnitId(profileId), "profile",
                 String.valueOf(index),
                 () -> isRemoving(profileId)
-                ? "This profile is being removed from this device. Waiting until another device "
+                ? "This profile is being removed from this computer. Waiting until another device "
                         + "has received the latest changes.<br>" : "");
         statusPanels.add(status);
         card.add(status);

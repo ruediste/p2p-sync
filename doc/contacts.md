@@ -5,10 +5,10 @@ replication, conflict handling, API, and desktop UI integration.
 
 ## Overview
 
-Each profile has a contact list that is replicated with the profile's Profile SyncUnit.
+Each profile has a contact list that is replicated with the profile's `PROFILE` sync unit.
 Contacts are not device-local and are not shared with other profiles on the same
 device. They are used to identify recipients for mail and direct chat, to invite
-profiles to SyncUnits, and to display profile names throughout the desktop UI.
+profiles to sync units, and to display profile names throughout the desktop UI.
 
 A contact may be linked to a network profile through a profile ID or may exist only as
 a descriptive address-book entry with an email address, phone number, or notes.
@@ -28,7 +28,7 @@ Each contact has a stable internal contact ID and the following fields:
 | notes        | no       | Free-form text                                  |
 
 The contact ID is generated like file and directory entity IDs: the 32-byte
-`ParticipantId` followed by a per-SyncUnit counter. Local edits trim leading and
+`ParticipantId` followed by a counter per sync unit. Local edits trim leading and
 trailing whitespace from text fields. Empty values are stored as empty strings;
 an unset profile ID is stored as `null`.
 
@@ -105,7 +105,7 @@ If neither exists, the beginning of the profile ID is shown.
 
 ## Replication
 
-Contact changes are Profile SyncUnit operations authored by the owning profile. The
+Contact changes are `PROFILE` sync unit operations authored by the owning profile. The
 operation kinds are:
 
 - `CONTACT_CREATE`: creates a contact with its initial field values. The

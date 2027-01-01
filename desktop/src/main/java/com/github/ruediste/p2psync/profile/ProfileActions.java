@@ -42,7 +42,7 @@ import com.github.ruediste.p2psync.ui.Theme;
  */
 public final class ProfileActions {
     static final String KEY_FILE_EXTENSION = ".p2pkey";
-    private static final FileFilter KEY_FILE_FILTER = new FileNameExtensionFilter("p2p-sync access key (*.p2pkey)",
+    private static final FileFilter KEY_FILE_FILTER = new FileNameExtensionFilter("P2P Sync access key (*.p2pkey)",
             "p2pkey");
 
     public final Device device;
@@ -127,13 +127,13 @@ public final class ProfileActions {
 
     public void removeProfile(ProfileId profileId, DeviceProfileConfigurationProto config) {
         String name = displayName(config);
-        String photos = PhotoTexts.consequence(device.photoOverview.withoutThisDevice(profileId), "this device");
+        String photos = PhotoTexts.consequence(device.photoOverview.withoutThisDevice(profileId), "this computer");
         if (photos != null && showRemovalDialog("<html><b>Some photos are not on enough other devices</b><br><br>" + photos
                 + "<br><br>Cancel, and wait until the page \"Photos\" shows that all photos are backed up, or<br>"
                 + "that another device stores them.</html>", "Continue anyway", "Cancel") != 0)
             return;
         ProfileRemoval removal = device.folders.removal(profileId);
-        String title = "<html><b>Remove profile \"" + Theme.escape(name) + "\" from this device?</b><br><br>";
+        String title = "<html><b>Remove profile \"" + Theme.escape(name) + "\" from this computer?</b><br><br>";
         String lostFiles = removal.losesFiles()
                 ? "<br><br><b>No other device has some of the shared folders. Their files are lost.</b>"
                 : "";
@@ -142,20 +142,20 @@ public final class ProfileActions {
                 if (isReachable(profileId))
                     confirmRemoval(profileId, name, title
                             + "The profile remains available on the other devices. The latest changes<br>"
-                            + "are passed on to them before the data is deleted from this device."
+                            + "are passed on to them before the data is deleted from this computer."
                             + lostFiles + "</html>", "Remove", true);
                 else
                     chooseRemoval(profileId, name, title
                             + "None of your other devices can be reached at the moment.<br><br>"
                             + "<b>Wait:</b> the profile is removed as soon as another device has received the<br>"
                             + "latest changes.<br>"
-                            + "<b>Remove now:</b> changes no other device has received are lost. This device<br>"
+                            + "<b>Remove now:</b> changes no other device has received are lost. This computer<br>"
                             + "has to be removed on one of the others as well." + lostFiles + "</html>");
             }
             case NONE -> {
-                String warning = title + "<b>This is your only device. Your messages and your identity will be lost.</b>"
+                String warning = title + "<b>This is your only device. Your messages and your profile will be lost.</b>"
                         + "<br><br>Add another device first to keep them. If you have exported the access key, you<br>"
-                        + "can restore the identity, but not the messages, contacts and files." + lostFiles;
+                        + "can restore the profile, but not the messages, contacts and files." + lostFiles;
                 if (removal.passOn())
                     chooseRemoval(profileId, name, warning + "<br><br>"
                             + "You share folders or albums with other people.<br>"
@@ -167,7 +167,7 @@ public final class ProfileActions {
             }
             case UNKNOWN -> confirmRemoval(profileId, name, title
                     + "The data of the profile has not been received yet. If you neither have another<br>"
-                    + "device with the profile nor the exported access key, the identity will be lost."
+                    + "device with the profile nor the exported access key, the profile will be lost."
                     + lostFiles + "</html>", "Remove", false);
         }
     }
@@ -260,7 +260,7 @@ public final class ProfileActions {
             device.modify(() -> {
                 var unit = device.findAnyUnit(unitId);
                 if (unit == null || unit.isJoining() || unit.hasLeft())
-                    throw new IllegalArgumentException("The data is not available on this device anymore");
+                    throw new IllegalArgumentException("The data is not available on this computer anymore");
                 change.accept(unit);
             });
             status.accept(success);
@@ -320,7 +320,7 @@ public final class ProfileActions {
     /** Lets the user select the file. Returns the imported profile. */
     public Optional<ProfileId> importAccessKey() {
         JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Import access key");
+        chooser.setDialogTitle("Use the file with the access key");
         chooser.setFileFilter(KEY_FILE_FILTER);
         if (chooser.showOpenDialog(frame.get()) != JFileChooser.APPROVE_OPTION)
             return Optional.empty();
@@ -329,7 +329,7 @@ public final class ProfileActions {
             ProfileId profileId = device.importAccessKey(Files.readAllBytes(path));
             return Optional.of(profileId);
         } catch (IOException | RuntimeException error) {
-            reportError("Could not import the access key", error);
+            reportError("Could not use the access key", error);
             return Optional.empty();
         }
     }
@@ -349,7 +349,7 @@ public final class ProfileActions {
     }
 
     private void showError(String message, String detail) {
-        JOptionPane.showMessageDialog(frame.get(), message + ":\n" + detail, "p2p-sync",
+        JOptionPane.showMessageDialog(frame.get(), message + ":\n" + detail, "P2P Sync",
                 JOptionPane.ERROR_MESSAGE);
     }
 
@@ -383,7 +383,7 @@ public final class ProfileActions {
         card.add(Box.createVerticalStrut(20));
         card.add(Theme.subheading("Use my existing profile"));
         card.add(Box.createVerticalStrut(4));
-        card.add(Theme.muted("<html><div>You already use p2p-sync on another device, and want to have your messages, "
+        card.add(Theme.muted("<html><div>You already use P2P Sync on another device, and want to have your messages, "
                 + "contacts and folders here as well.</div></html>"));
         card.add(Box.createVerticalStrut(10));
         JButton existing = Theme.secondaryButton("Use my existing profile");

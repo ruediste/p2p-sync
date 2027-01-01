@@ -14,7 +14,7 @@ There is no account on a server. A profile you create in P2P Sync only exists on
 
 If you use the profile on several devices, repeat this on each of them. The app first passes the latest changes on to another of your devices. If none can be reached, you can wait or remove the profile immediately.
 
-**If this is the only device with the profile, its messages and contacts are lost, and also the folders nobody else has.** They cannot be restored. An exported access key only contains the identity, not the data.
+**If this is the only device with the profile, its messages and contacts are lost, and also the folders nobody else has.** They cannot be restored. An exported access key only restores the profile, not the data.
 {: .note}
 
 Delete exported access keys as well. Everybody who has such a file can act as this profile.

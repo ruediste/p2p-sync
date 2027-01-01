@@ -111,7 +111,7 @@ final class MessageTexts {
     /** Shown after sending a message. */
     static String sentStatus(State state, String name) {
         return switch (state) {
-            case WAITING -> "The message is sent when a device of the recipient is found";
+            case WAITING -> "The message is sent when a device of " + name + " is found";
             case NOT_DELIVERED -> notDelivered(name);
             case null, default -> "The message has been delivered";
         };

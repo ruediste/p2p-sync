@@ -63,12 +63,12 @@ public class JoiningUiIT {
                 }
                 ui.click("nav-devices");
                 ui.click("devicesDetails");
-                ui.waitForText("profileSyncStatus-0", "not available on this device yet");
+                ui.waitForText("profileSyncStatus-0", "not available on this computer yet");
                 ui.waitForText("profileSyncStatus-0", "No other device");
                 ui.click("syncNow");
                 ui.waitForText("status", "No other device has been found");
                 ui.click("nav-contacts");
-                ui.waitForText("contacts-unavailable", "not available on this device yet");
+                ui.waitForText("contacts-unavailable", "not available on this computer yet");
                 assertFalse(device.hasProfileSyncUnit(alice));
 
                 device.network().peerFound(other.network().self());

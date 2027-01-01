@@ -64,7 +64,7 @@ public final class MessagesPage extends Page {
     private final Consumer<Integer> unreadChanged;
 
     private final JButton newMessage = Theme.primaryButton("New message");
-    private final JLabel unavailable = Theme.muted("<html><div>Your messages are not available on this device yet. "
+    private final JLabel unavailable = Theme.muted("<html><div>Your messages are not available on this computer yet. "
             + "They are downloaded once another one of your devices is running and can be reached, and appear when "
             + "this has been completed.</div></html>");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));

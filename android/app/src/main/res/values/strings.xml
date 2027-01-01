@@ -100,7 +100,7 @@
     <string name="create_profile_failed">Could not create the profile</string>
     <string name="import_profile">Use my existing profile</string>
     <string name="import_profile_text">Scan the QR code shown on your other device when adding a device, or use the file with the access key exported there.</string>
-    <string name="import_key">Import file</string>
+    <string name="import_key">Use the file with the access key</string>
     <string name="scan_code">Scan QR code</string>
     <string name="scan_help">Point the camera at the QR code shown on your other device</string>
     <string name="scan_other_code">This is not the QR code of a P2P Sync profile</string>
@@ -112,7 +112,7 @@
     <string name="show_code_help">On your other phone, select “Use my existing profile”, then “Scan QR code”. Make sure that nobody else sees this code.</string>
     <string name="show_code_failed">Could not show the QR code</string>
     <string name="save_file">Save file</string>
-    <string name="import_failed">Could not import the access key</string>
+    <string name="import_failed">Could not use the access key</string>
     <string name="export_key">Export access key</string>
     <string name="export_warning">Everybody who sees the QR code or has the exported file can act as this profile and read everything. Only use them to set up your own devices, and delete the file afterwards.</string>
     <string name="current_profile">Current profile</string>
@@ -121,10 +121,10 @@
     <string name="copy_id">Copy ID</string>
     <string name="profile_removing">This profile is being removed. Waiting until another device has received the latest changes.</string>
     <string name="remove_profile_title">Remove %1$s from this phone?</string>
-    <string name="remove_profile_only">This is your only device. Your messages and your identity will be lost.</string>
-    <string name="remove_profile_only_help">Add another device first to keep them. If you have exported the access key, you can restore the identity, but not the messages, contacts and files.</string>
+    <string name="remove_profile_only">This is your only device. Your messages and your profile will be lost.</string>
+    <string name="remove_profile_only_help">Add another device first to keep them. If you have exported the access key, you can restore the profile, but not the messages, contacts and files.</string>
     <string name="remove_profile_shared">You share folders or albums with other people. You can wait until one of their devices has received your latest changes. If you remove the profile now, changes nobody has received are lost.</string>
-    <string name="remove_profile_unknown">The data of the profile has not been received yet. If you neither have another device with the profile nor the exported access key, the identity will be lost.</string>
+    <string name="remove_profile_unknown">The data of the profile has not been received yet. If you neither have another device with the profile nor the exported access key, the profile will be lost.</string>
     <string name="remove_profile_reachable">The profile remains on the other devices. The latest changes are passed on to them first.</string>
     <string name="remove_profile_unreachable">None of your other devices can be reached at the moment. You can wait until one has received the latest changes. If you remove the profile now, changes no other device has received are lost, and you have to remove this phone on another device as well.</string>
     <string name="folders_lost">No other device has some of the folders. Their files are lost.</string>
@@ -208,7 +208,7 @@
     <string name="unblock">Unblock</string>
     <string name="unblocked">Unblocked %1$s. New messages arrive again.</string>
     <string name="block_title">Block %1$s?</string>
-    <string name="block_text">Messages and invitations this person sends from now on do not arrive, on all your devices. They are lost, also if you unblock the person later. Existing messages and shared folders remain.</string>
+    <string name="block_text">Messages and invitations this person sends from now on do not arrive, on all your devices. They are lost, also if you unblock the person later. Existing messages, shared folders and albums remain.</string>
     <string name="block_silently">Do not inform %1$s</string>
     <string name="block_silently_help">Messages look delivered to them.</string>
     <string name="block_and_inform">Inform %1$s when they send a message</string>
@@ -238,7 +238,7 @@
     <string name="delete_not_delivered">It has not been delivered. It is deleted on all your devices.</string>
     <string name="status_delivered">%1$s  delivered</string>
     <string name="delete_message_text">It is deleted on all your devices. %1$s keeps it.</string>
-    <string name="message_waiting">The message is sent when a device of the recipient is found</string>
+    <string name="message_waiting">The message is sent when a device of %1$s is found</string>
     <string name="received_status">Received %1$s, sent %2$s</string>
     <string name="sent_status">Sent %1$s and delivered</string>
     <string name="pending_status">Written %1$s, not delivered yet</string>
@@ -268,8 +268,8 @@
     <string name="photos_help">The photos are the same on all your devices. Those you add are copied, and remain in the gallery of this phone.</string>
     <string name="photos_joining">The photos are being downloaded from another device.</string>
     <string name="photos_leaving">The photos are being removed from this phone.</string>
-    <string name="photos_excluded">This phone was removed from the photo library, and joins it again when it is connected to another device.</string>
-    <string name="photos_replaceable">This phone was removed from the photo library. %1$s</string>
+    <string name="photos_excluded">This phone was removed from your photos, and joins again when it is connected to another device.</string>
+    <string name="photos_replaceable">This phone was removed from your photos. %1$s</string>
     <plurals name="photos_only_here">
         <item quantity="one">%1$d photo is only on this phone.</item>
         <item quantity="other">%1$d photos are only on this phone.</item>
@@ -377,7 +377,7 @@
     <string name="compare_own_photos">Compare with your own photos</string>
     <string name="compare_quality">Compare the quality</string>
     <string name="compare">Compare</string>
-    <string name="compare_help">Choose some of your photos to see the difference, and how much space is saved. They are not added to your library.</string>
+    <string name="compare_help">Choose some of your photos to see the difference, and how much space is saved. They are not added to your photos.</string>
     <string name="choose_photos">Choose photos</string>
     <string name="more_photos">More photos</string>
     <string name="next_photo">Next photo</string>
@@ -405,7 +405,7 @@
         <item quantity="other">All %1$d photos: %2$s</item>
     </plurals>
     <string name="compared_converted">Compared with the photo converted to JPEG.</string>
-    <string name="comparison_not_added">Nothing is added to your library.</string>
+    <string name="comparison_not_added">Nothing is added to your photos.</string>
     <string name="reducing_photos">Reducing the photos: %1$d of %2$d completed</string>
     <string name="reducing_cancelled">Cancelled, %1$d of %2$d completed</string>
     <string name="reducing_photo">Reducing this photo…</string>
@@ -644,9 +644,9 @@
     <string name="album_joining">The album is being downloaded from another device.</string>
     <string name="album_leaving">The album is being removed from this phone.</string>
     <string name="album_excluded">You are not a member of this album anymore. You can still save what this phone has received.</string>
-    <string name="album_replaceable">This phone was removed from the album, but can join again. Its copy contains changes no other device has received.</string>
-    <string name="replace_album">Replace the copy</string>
-    <string name="replace_album_text">The copy of the album on this phone contains changes no other device has received. They are lost when the current state is downloaded.</string>
+    <string name="album_replaceable">This phone was removed from the album, but can join again. The album on this phone contains changes no other device has received.</string>
+    <string name="replace_album">Replace the photos</string>
+    <string name="replace_album_text">The album on this phone contains changes no other device has received. They are lost when the current photos are downloaded.</string>
     <string name="album_previews">Download previews in advance</string>
     <string name="album_options">More options</string>
     <string name="save_to_my_photos">Save to my photos</string>

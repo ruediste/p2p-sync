@@ -39,6 +39,7 @@ import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.folder.ReplaceCopyDialog;
 import com.github.ruediste.p2psync.folder.SharedFolderInfo;
+import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.Overview;
@@ -82,9 +83,9 @@ public final class PhotosPage extends Page {
 
     private final ProfileActions actions;
     private final JLabel state = Theme.muted("");
-    private final JButton replace = Theme.secondaryButton("Replace photos");
+    private final JButton replace = Theme.secondaryButton("Replace the photos");
     private final JLabel backup = Theme.muted("");
-    private final JButton importFiles = Theme.secondaryButton("Import …");
+    private final JButton importFiles = Theme.secondaryButton("Add photos …");
     private final JComboBox<Month> months = new JComboBox<>();
     private final JComboBox<Place> places = new JComboBox<>();
     private final JButton newAlbum = Theme.secondaryButton("New album …");
@@ -112,7 +113,7 @@ public final class PhotosPage extends Page {
     private boolean refreshAgain;
 
     public PhotosPage(ProfileActions actions) {
-        super(NAME, "Photos", "The photos of the current profile. They are the same on all devices of the profile.",
+        super(NAME, "Photos", "Your photos. They are the same on all your devices.",
                 true);
         this.actions = actions;
         photoActions = new PhotoActions(actions);
@@ -332,7 +333,6 @@ public final class PhotosPage extends Page {
         }
         save.setVisible(current != null);
         delete.setVisible(current != null);
-        replace.setText(isAlbum ? "Replace copy" : "Replace photos");
         replace.setVisible(isAlbum ? current.album.state() == SharedFolderInfo.State.REPLACEABLE
                 : current != null && current.info.state() == State.REPLACEABLE);
         if (previous != null && current != null && previous.equals(current))
@@ -405,13 +405,13 @@ public final class PhotosPage extends Page {
         if (content.album != null)
             return albumText(content.album.state(), count);
         return switch (content.info.state()) {
-            case AVAILABLE -> count == 0 ? "There are no photos yet. Import some, or add them on your phone."
+            case AVAILABLE -> count == 0 ? "There are no photos yet. Add some here, or on your phone."
                     : count == 1 ? "1 photo" : count + " photos";
             case JOINING -> "The photos are being downloaded from another device.";
-            case LEAVING -> "The photos are being removed from this device.";
-            case EXCLUDED -> "This device was removed from the photo library, and joins it again when it is connected "
+            case LEAVING -> "The photos are being removed from this computer.";
+            case EXCLUDED -> "This computer was removed from your photos, and joins again when it is connected "
                     + "to another device.";
-            case REPLACEABLE -> "<html>This device was removed from the photo library. "
+            case REPLACEABLE -> "<html>This computer was removed from your photos. "
                     + onlyHere(content.info.onlyHere()) + "</html>";
         };
     }
@@ -421,29 +421,30 @@ public final class PhotosPage extends Page {
             case AVAILABLE -> count == 0 ? "There are no photos yet. Select some of your photos and add them to this album."
                     : count == 1 ? "1 photo" : count + " photos";
             case NOT_DOWNLOADED, JOINING -> "The album is being downloaded from another device.";
-            case LEAVING -> "The album is being removed from this device.";
-            case EXCLUDED -> "You are not a member of this album anymore. You can still save what this device has "
+            case LEAVING -> "The album is being removed from this computer.";
+            case EXCLUDED -> "You are not a member of this album anymore. You can still save what this computer has "
                     + "received.";
-            case REPLACEABLE -> "<html>This device was removed from the album, but can join again. Its copy contains "
-                    + "changes no other device has received.</html>";
+            case REPLACEABLE -> "<html>This computer was removed from the album, but can join again. The album on "
+                    + "this computer contains changes no other device has received.</html>";
         };
     }
 
     private static String onlyHere(int count) {
-        return count == 1 ? "1 photo is only on this device." : count + " photos are only on this device.";
+        return count == 1 ? "1 photo is only on this computer." : count + " photos are only on this computer.";
     }
 
     private void replace() {
         var current = shown;
         if (current.album != null) {
-            if (ReplaceCopyDialog.confirm(actions.frame(), current.album.label()))
+            if (ReplaceCopyDialog.confirm(actions.frame(), SharedUnitType.ALBUM, current.album.label()))
                 albumActions.replaceCopy(current.album.id());
             return;
         }
-        Object[] options = { "Save photos …", "Replace photos", "Cancel" };
-        int choice = JOptionPane.showOptionDialog(actions.frame(), "<html><b>Replace the photos on this device?</b><br><br>"
+        Object[] options = { "Save photos …", "Replace the photos", "Cancel" };
+        int choice = JOptionPane.showOptionDialog(actions.frame(),
+                "<html><b>Replace the photos on this computer?</b><br><br>"
                 + onlyHere(current.info.onlyHere()) + " <b>They are lost</b> when the current photos are "
-                + "downloaded.</html>", "Replace photos", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
+                + "downloaded.</html>", "Replace the photos", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
                 null, options, options[0]);
         if (choice == 0)
             photoActions.save(current.collection, actions.device.photos.onlyHere(current.profile()));

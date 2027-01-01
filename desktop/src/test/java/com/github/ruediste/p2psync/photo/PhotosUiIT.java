@@ -154,7 +154,7 @@ class PhotosUiIT {
         ui.click("nav-devices");
         ui.click("devicesDetails");
         ui.click("removeProfile-0");
-        ui.waitForDialog("1 photo is only on this device, and is lost.");
+        ui.waitForDialog("1 photo is only on this computer, and is lost.");
         ui.clickText("Cancel");
         assertEquals(1, device.photos.timeline(alice).size());
     }
@@ -206,7 +206,7 @@ class PhotosUiIT {
         ui.click("comparePhotos");
         ui.click("comparisonAdd");
         ui.chooseFile(files.toArray(Path[]::new));
-        ui.waitForResult("comparisonProgress", "Nothing is added to your library.");
+        ui.waitForResult("comparisonProgress", "Nothing is added to your photos.");
         ui.waitForText("comparisonText", "% saved");
         ui.waitForText("comparisonTotal", "All 3 photos");
         var canvas = canvas();
@@ -224,7 +224,7 @@ class PhotosUiIT {
         ui.select("comparisonView", "Side by side");
         waitFor(canvas::isReady);
 
-        ui.waitForResult("comparisonProgress", "Nothing is added to your library.");
+        ui.waitForResult("comparisonProgress", "Nothing is added to your photos.");
         ui.click("comparisonTest");
         ui.waitForText("comparisonText", "Question 1 of 6");
         for (int i = 0; i < 6; i++)
@@ -328,7 +328,7 @@ class PhotosUiIT {
         ui.waitForText("photosState", "There are no photos yet");
         ui.click("importPhotos");
         ui.chooseFile(directory.getParent());
-        ui.waitForDialog("2 files imported. 1 file has a format which is not supported. "
+        ui.waitForDialog("2 files added. 1 file has a format which is not supported. "
                 + "1 file could not be read.");
         ui.clickText("OK");
         ui.waitForText("photosState", "2 photos");
@@ -339,7 +339,7 @@ class PhotosUiIT {
 
         ui.click("importPhotos");
         ui.chooseFile(file);
-        ui.waitForDialog("0 files imported. 1 file was already in the library.");
+        ui.waitForDialog("0 files added. 1 file was already in your photos.");
         ui.clickText("OK");
         assertEquals(2, device.photos.timeline(alice).size());
     }
@@ -389,13 +389,13 @@ class PhotosUiIT {
         ui.waitForText("photosState", "There are no photos yet");
         ui.click("importPhotos");
         ui.chooseFile(directory);
-        ui.waitForDialog("1 file imported. 1 file could not be imported, as something is not installed on this "
+        ui.waitForDialog("1 file added. 1 file could not be added, as something is not installed on this "
                 + "computer:");
         ui.clickText("OK");
         incomplete.installed = true;
         ui.click("importPhotos");
         ui.chooseFile(directory.resolve("2.png"));
-        ui.waitForDialog("1 file imported.");
+        ui.waitForDialog("1 file added.");
         ui.clickText("OK");
         ui.waitForText("photosState", "2 photos");
 

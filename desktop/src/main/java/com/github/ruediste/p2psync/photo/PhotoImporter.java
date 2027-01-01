@@ -87,13 +87,13 @@ final class PhotoImporter {
 
     void importFiles(PhotoCollection photos) {
         var chooser = new JFileChooser();
-        chooser.setDialogTitle("Import photos and videos");
+        chooser.setDialogTitle("Add photos and videos");
         chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
         chooser.setMultiSelectionEnabled(true);
-        if (chooser.showDialog(actions.frame(), "Import") != JFileChooser.APPROVE_OPTION)
+        if (chooser.showDialog(actions.frame(), "Add") != JFileChooser.APPROVE_OPTION)
             return;
         var selected = java.util.Arrays.stream(chooser.getSelectedFiles()).map(java.io.File::toPath).toList();
-        var dialog = new ProgressDialog(actions.frame(), "Importing", "importProgress", "Looking for files …");
+        var dialog = new ProgressDialog(actions.frame(), "Adding photos", "importProgress", "Looking for files …");
         // converting a video can take long
         var cancelConversion = new Timer(200, event -> {
             if (dialog.isCancelled() && actions.device.photoContents.source() instanceof DesktopPhotoSource source)
@@ -125,11 +125,11 @@ final class PhotoImporter {
             cancelConversion.stop();
             dialog.dispose();
             if (!dialog.isCancelled())
-                report(result, photos.isLibrary() ? "library" : "album");
+                report(result, photos.isLibrary() ? "your photos" : "the album");
         }, error -> {
             cancelConversion.stop();
             dialog.dispose();
-            actions.reportError("Could not import the files", error);
+            actions.reportError("Could not add the files", error);
         });
         dialog.setVisible(true);
     }
@@ -146,14 +146,14 @@ final class PhotoImporter {
         int unsupported = imported.count(AddResult.UNSUPPORTED);
         int unreadable = imported.count(AddResult.UNREADABLE, AddResult.FAILED);
         int noSpace = imported.count(AddResult.NO_SPACE);
-        lines.add("<b>" + files(added) + " imported.</b>");
+        lines.add("<b>" + files(added) + " added.</b>");
         if (present > 0)
-            lines.add(files(present) + (present == 1 ? " was" : " were") + " already in the " + place + ".");
+            lines.add(files(present) + (present == 1 ? " was" : " were") + " already in " + place + ".");
         if (missing > 0) {
-            lines.add(files(missing) + " could not be imported, as something is not installed on this computer:");
+            lines.add(files(missing) + " could not be added, as something is not installed on this computer:");
             for (String library : imported.missingLibraries)
                 lines.add("&nbsp;&nbsp;• " + Theme.escape(library));
-            lines.add("Install it and import the files again.");
+            lines.add("Install it and add the files again.");
         }
         if (unsupported > 0)
             lines.add(files(unsupported) + (unsupported == 1 ? " has" : " have") + " a format which is not supported.");
@@ -161,8 +161,8 @@ final class PhotoImporter {
             lines.add(files(unreadable) + " could not be read.");
         if (noSpace > 0)
             lines.add("There is not enough space for " + files(noSpace) + ".");
-        JOptionPane.showMessageDialog(actions.frame(), "<html>" + String.join("<br>", lines) + "</html>", "Importing",
-                missing + unsupported + unreadable + noSpace == 0 ? JOptionPane.INFORMATION_MESSAGE
+        JOptionPane.showMessageDialog(actions.frame(), "<html>" + String.join("<br>", lines) + "</html>",
+                "Adding photos", missing + unsupported + unreadable + noSpace == 0 ? JOptionPane.INFORMATION_MESSAGE
                         : JOptionPane.WARNING_MESSAGE);
     }
 }

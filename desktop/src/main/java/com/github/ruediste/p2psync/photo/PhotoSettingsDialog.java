@@ -70,7 +70,7 @@ final class PhotoSettingsDialog extends JDialog {
         panel.setBackground(Theme.PAPER);
         panel.setOpaque(true);
         panel.setBorder(new EmptyBorder(20, 24, 20, 24));
-        panel.add(left(Theme.subheading("This device keeps")));
+        panel.add(left(Theme.subheading("This computer keeps")));
         var group = new ButtonGroup();
         addKeep(panel, group, PhotoKeep.ALL, "All photos", "From all your devices, about "
                 + Theme.size(overview.bytes()) + ". " + Theme.size(contents.availableBytes()) + " are free here.");
@@ -238,7 +238,7 @@ final class PhotoSettingsDialog extends JDialog {
                 count -> {
                     if (count.isEmpty() || isConfirmed("No other device keeps all photos",
                             "New photos of your phone cannot be passed on anymore. " + PhotoTexts.photos(count.get())
-                                    + " would not be<br>backed up without this device. They remain here until two "
+                                    + " would not be<br>backed up without this computer. They remain here until two "
                                     + "other devices keep them.",
                             "Change anyway"))
                         save(selected);

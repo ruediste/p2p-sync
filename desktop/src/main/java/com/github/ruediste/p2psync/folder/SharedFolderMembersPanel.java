@@ -199,7 +199,7 @@ public final class SharedFolderMembersPanel extends JPanel {
                 .filter(entry -> shown.members.stream().noneMatch(member -> member.profile().equals(entry.getKey())))
                 .map(entry -> new Invitee(entry.getKey(), entry.getValue())).toArray(Invitee[]::new);
         if (invitees.length == 0) {
-            add(left(Theme.muted("To invite somebody, add the profile to your contacts first.")));
+            add(left(Theme.muted("To invite somebody, add their contact code to your contacts first.")));
             return;
         }
         var contact = new JComboBox<>(invitees);

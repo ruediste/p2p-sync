@@ -33,7 +33,7 @@ public final class SharedFoldersPage extends Page {
 
     private final ProfileActions actions;
     private final SharedFolderMountAppCtrl folderMount;
-    private final JCheckBox onlySelected = new JCheckBox("Only download the selected folders to this device");
+    private final JCheckBox onlySelected = new JCheckBox("Only download the selected folders to this computer");
     private final JTextField newName = Theme.textField(24);
     private final JTextField mountPath = Theme.textField(32);
     private final JButton mount = Theme.secondaryButton("");
@@ -52,8 +52,8 @@ public final class SharedFoldersPage extends Page {
     private boolean shownOnlySelected;
 
     public SharedFoldersPage(ProfileActions actions, SharedFolderMountAppCtrl folderMount) {
-        super(NAME, "Folders", "The shared folders of the current profile. Their files are the same on all devices "
-                + "of the profile on which they are downloaded.");
+        super(NAME, "Folders", "Your shared folders. Their files are the same on all your devices on which they are "
+                + "downloaded.");
         this.actions = actions;
         this.folderMount = folderMount;
         browser = new SharedFolderBrowser(actions);
@@ -164,8 +164,8 @@ public final class SharedFoldersPage extends Page {
     private void remove(SharedFolderInfo folder) {
         ProfileId profile = actions.currentProfile();
         if (confirm("Remove the folder \"" + folder.label() + "\"?",
-                "The folder and its files are removed from <b>all devices</b> of this profile. If there are other<br>"
-                        + "members, they keep it, and this profile is not a member anymore. Otherwise, <b>the "
+                "The folder and its files are removed from <b>all your devices</b>. If there are other<br>"
+                        + "members, they keep it, and you are not a member anymore. Otherwise, <b>the "
                         + "files are lost</b>.",
                 "Remove folder"))
             run("Could not remove the folder", () -> actions.device.folders.remove(profile, folder.id()));
@@ -231,21 +231,21 @@ public final class SharedFoldersPage extends Page {
         card.add(Box.createVerticalStrut(4));
         var status = new UnitStatusPanel(actions, folder.id(), "folder", String.valueOf(index), () -> switch (folder
                 .state()) {
-            case NOT_DOWNLOADED -> "Not downloaded to this device.<br>";
-            case LEAVING -> "The files are being removed from this device. Waiting until another device has received "
+            case NOT_DOWNLOADED -> "Not downloaded to this computer.<br>";
+            case LEAVING -> "The files are being removed from this computer. Waiting until another device has received "
                     + "the latest changes.<br>";
-            case EXCLUDED -> "You are not a member of this folder anymore. The files on this device are kept, but they "
+            case EXCLUDED -> "You are not a member of this folder anymore. The files on this computer are kept, but they "
                     + "cannot be changed and are not synchronized.<br>";
-            case REPLACEABLE -> "This device was removed from the folder, but can join again. Its copy contains "
-                    + "changes no other device has received. They are lost when it is replaced with the current "
-                    + "files, so save copies of what you need first.<br>";
+            case REPLACEABLE -> "This computer was removed from the folder, but can join again. Its files contain "
+                    + "changes no other device has received. They are lost when they are replaced with the current "
+                    + "ones, so save copies of what you need first.<br>";
             case JOINING, AVAILABLE -> "";
         });
         statusPanels.add(status);
         card.add(status);
         card.add(Box.createVerticalStrut(12));
         if (shownOnlySelected) {
-            var selected = new JCheckBox("Download to this device", folder.selected());
+            var selected = new JCheckBox("Download to this computer", folder.selected());
             selected.setName("selectFolder-" + index);
             selected.setFont(Theme.BODY);
             selected.setOpaque(false);
@@ -276,7 +276,7 @@ public final class SharedFoldersPage extends Page {
         remove.addActionListener(event -> remove(folder));
         card.add(ProfileActions.row(open, members, rename, remove));
         if (folder.state() == SharedFolderInfo.State.REPLACEABLE) {
-            JButton replace = Theme.secondaryButton("Replace copy\u2026");
+            JButton replace = Theme.secondaryButton("Replace the files\u2026");
             replace.setName("replaceCopy-" + index);
             replace.addActionListener(event -> replaceCopy(folder));
             card.add(Box.createVerticalStrut(8));
@@ -286,7 +286,7 @@ public final class SharedFoldersPage extends Page {
     }
 
     private void replaceCopy(SharedFolderInfo folder) {
-        if (ReplaceCopyDialog.confirm(actions.frame(), folder.label()))
-            run("Could not replace the copy", () -> actions.device.folders.replaceCopy(folder.id()));
+        if (ReplaceCopyDialog.confirm(actions.frame(), SharedUnitType.FOLDER, folder.label()))
+            run("Could not replace the files", () -> actions.device.folders.replaceCopy(folder.id()));
     }
 }

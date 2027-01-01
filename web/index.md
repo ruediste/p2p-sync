@@ -43,7 +43,7 @@ Your photos can take up about 45% less space, normally without a visible differe
 {: .note}
 
 - **You are responsible for your data.** Nobody else has a copy. If you only use a single device and it breaks, everything is lost. Set up a second one.
-- **Nobody can restore your access.** Your identity is a key which only exists on your devices.
+- **Nobody can restore your access.** Your profile belongs to a key which only exists on your devices.
 
 ## Download
 

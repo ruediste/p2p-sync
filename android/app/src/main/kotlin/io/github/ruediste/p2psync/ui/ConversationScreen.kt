@@ -264,7 +264,7 @@ private fun SendAgainButton(profile: ProfileId, message: ConversationMessage, na
 /** What to tell the user after sending a message, `null` if it has been delivered. */
 fun Ui.sentStatus(profile: ProfileId, message: MessageKey, name: String): String? =
     when (read(profile) { it.messages.outgoingState(message) }) {
-        State.WAITING -> text(R.string.message_waiting)
+        State.WAITING -> text(R.string.message_waiting, name)
         State.NOT_DELIVERED -> text(R.string.not_delivered, name)
         else -> null
     }

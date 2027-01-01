@@ -49,7 +49,7 @@ killed abruptly, and that previously committed operations are preserved.
 ## Expected Result
 
 - Device A opens without a storage-format, root-block, or reference-count error.
-- Profile `alice` is still configured and the device peer ID is unchanged.
+- Profile `alice` is still configured and the `PeerId` of the device is unchanged.
 - The folders are mounted again. The remains of the previous mount do not have to be removed
   manually.
 - `crash.txt` contains `Committed before crash`, because the change is recorded when the file

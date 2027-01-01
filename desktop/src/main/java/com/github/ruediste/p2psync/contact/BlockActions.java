@@ -30,7 +30,7 @@ public final class BlockActions {
     public void block(ProfileId profile, ProfileId person, String name) {
         Boolean informSender = choose(name, "<html><b>Block " + Theme.escape(name) + "?</b><br><br>"
                 + "Messages and invitations this person sends from now on do not arrive, on all your devices.<br>"
-                + "They are lost, also if you unblock the person later. Existing messages and shared folders remain."
+                + "They are lost, also if you unblock the person later. Existing messages, shared folders and albums remain."
                 + "</html>", "Block", false);
         if (informSender == null)
             return;

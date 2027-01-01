@@ -78,7 +78,7 @@ public final class ContactsPage extends Page {
     private final JButton showBlocked = Theme.ghostButton("Blocked people\u2026");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
     private final JLabel unavailable = Theme.muted("<html><div>Your contacts are not available on "
-            + "this device yet. They are downloaded once another one of your devices is running and can be "
+            + "this computer yet. They are downloaded once another one of your devices is running and can be "
             + "reached, and appear when this has been completed.</div></html>");
 
     private final CardLayout detailLayout = new CardLayout();

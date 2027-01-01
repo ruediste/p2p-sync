@@ -1,24 +1,24 @@
 # Core Concepts
 
-## Profiles, Devices and SyncUnits
+## Profiles, Devices and sync units
 
-A **profile** is an identity with an Ed25519 key pair, its **access key**. The public key derives a `ProfileId`; the public key remains the material used to verify signatures. For replication, a profile also has a `PROFILE` SyncUnit: an independently replicated unit of data with its own operation history, materialized state, clock and membership rules.
+A **profile** is an identity with an Ed25519 key pair, its **access key**. The public key derives a `ProfileId`; the public key remains the material used to verify signatures. For replication, a profile also has a `PROFILE` sync unit: an independently replicated unit of data with its own operation history, materialized state, clock and membership rules.
 
 A **device** is one process with its own device key pair and one `device.db` file. Its public key derives a `DeviceId`; the private key authenticates the device. A device can synchronize several profiles.
 
 A **sync unit** is an independently replicated, identified collection of data
 shared by a set of profiles. Data is typically synchronized between devices using an operation log, but other forms of data synchronization are possible as well. Each unit defines it's own content and authorization rules.
 
-A device has the `PROFILE` SyncUnit of each of its profiles, and the units these profiles take part in. There are these types:
+A device has the `PROFILE` sync unit of each of its profiles, and the units these profiles take part in. There are these types:
 
 - `PROFILE`: the data of a single profile, see below.
 - `SHARED_FOLDER`: files shared by several profiles with different roles, see [Shared Folders](shared-folder-storage.md).
-- `PHOTO_LIBRARY`: the photos of a profile, see [Photos](photos.md). The large files are stored outside of the unit. Every profile has exactly one. Its id is derived like the one of the `PROFILE` SyncUnit, but the counter is 1.
+- `PHOTO_LIBRARY`: the photos of a profile, see [Photos](photos.md). The large files are stored outside of the unit. Every profile has exactly one. Its id is derived like the one of the `PROFILE` sync unit, but the counter is 1.
 - `PHOTO_ALBUM`: photos shared by several profiles with different roles, see [Albums](photos.md#albums).
 
-### Profile SyncUnits
+### Profile sync units
 
-Every profile has exactly one `PROFILE` SyncUnit. Its id is derived from the `ProfileId`, so every device hosting the profile arrives at the same id without any coordination or additional state: the 32 bytes of the `ProfileId` take the place of the `ParticipantId` in the `FullGuid`, and the counter is 0.
+Every profile has exactly one `PROFILE` sync unit. Its id is derived from the `ProfileId`, so every device hosting the profile arrives at the same id without any coordination or additional state: the 32 bytes of the `ProfileId` take the place of the `ParticipantId` in the `FullGuid`, and the counter is 0.
 
 ```C
 struct ProfileSyncUnitId { // a FullGuid
@@ -27,16 +27,16 @@ struct ProfileSyncUnitId { // a FullGuid
 };
 ```
 
-The owner of a `PROFILE` SyncUnit is recovered from its id the same way.
+The owner of a `PROFILE` sync unit is recovered from its id the same way.
 
-How a device obtains the SyncUnit depends on how the profile got onto the device:
+How a device obtains the sync unit depends on how the profile got onto the device:
 
-- **Creating a profile**: the profile, and thus its SyncUnit, is new and exists on no other device. The device creates the SyncUnit locally: the Lamport clock is set to 1 and the initial, empty snapshot is stored at timestamp `(0, ParticipantId 0…0)`.
-- **Importing a profile**: the SyncUnit already exists on the devices hosting the profile. Creating a fresh, empty SyncUnit would start a diverging history, so the importing device instead looks for an existing device hosting the SyncUnit and joins it (see [Joining](#joining)) by retrieving all of its operations. Until the join is complete, the SyncUnit is not available on the importing device, and neither is the profile's data, such as the contact list.
+- **Creating a profile**: the profile, and thus its sync unit, is new and exists on no other device. The device creates the sync unit locally: the Lamport clock is set to 1 and the initial, empty snapshot is stored at timestamp `(0, ParticipantId 0…0)`.
+- **Importing a profile**: the sync unit already exists on the devices hosting the profile. Creating a fresh, empty sync unit would start a diverging history, so the importing device instead looks for an existing device hosting the sync unit and joins it (see [Joining](#joining)) by retrieving all of its operations. Until the join is complete, the sync unit is not available on the importing device, and neither is the profile's data, such as the contact list.
 
-When a profile is removed from a device, its SyncUnit is removed from that device as well.
+When a profile is removed from a device, its sync unit is removed from that device as well.
 
-The SyncUnit contains the profile's contact list (see [Contacts](contacts.md)), the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)), and the list of [shared folders](shared-folder-storage.md#folders-of-a-profile). Its operations are signed with the access key; see [Signed Operations](#signed-operations).
+The sync unit contains the profile's contact list (see [Contacts](contacts.md)), the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)), and the list of [shared folders](shared-folder-storage.md#folders-of-a-profile). Its operations are signed with the access key; see [Signed Operations](#signed-operations).
 
 ## Device State Locking
 
@@ -53,7 +53,7 @@ The following table gives an overview of the key concepts and terms related to i
 - **ParticipantId** (participant identity): A random 32-byte identifier, generated for each new participant and stored in the unit. It is used instead of the `DeviceId` in timestamps and guids. The clock and the guid counter of a unit are lost when it is removed from a device. Using the `DeviceId`, the device could create the same timestamps and guids again with a different content after joining again, and the devices would never converge.
 - **author** (role of a participant): The participant which has created an operation. Its `ParticipantId` is part of the timestamp of the operation. Not to be confused with the profile which made the change and has signed the operation, see [Signed Operations](#signed-operations).
 - **peer** (communication partner): A device with which this device communicates, typically a remote device. Identify it by the peer's `DeviceId` (`peerDeviceId`). `PeerId` is a distinct libp2p transport encoding, not an alias for `DeviceId`.
-- **profile** (profile identity): An identity independent of any one device. The same profile can be hosted on multiple devices. A profile's `PROFILE` SyncUnit is its replicated data, not the identity itself.
+- **profile** (profile identity): An identity independent of any one device. The same profile can be hosted on multiple devices. A profile's `PROFILE` sync unit is its replicated data, not the identity itself.
 - **access key** (profile key material): The Ed25519 key pair whose public key derives the `ProfileId`; the private key signs profile-authored operations.
 - **ProfileId** (profile identifier): A 32-byte identifier derived as `SHA-256(ASCII("p2p-sync:profile-id:v1:") || PubKey.bytes())`. Public keys are retained separately wherever signature verification is required.
 - **device configuration** (device key storage): The device key pair is generated when the `device.db` is created and stored as a `DeviceConfigurationProto` under root ref handle 3. It never changes afterwards.
@@ -87,7 +87,7 @@ If a device forwards the challenge to a device which really hosts the profile, t
 
 Proofs are remembered for the connection they were made on, and are shared by all protocols using that connection. A profile which was not proven is asked for again after five minutes, or on a new connection.
 
-A proof only shows that the peer knows the access key of the profile. It does not show that the profile's sync units are available on the peer: an imported profile is proven even if its PROFILE SyncUnit has not been joined yet.
+A proof only shows that the peer knows the access key of the profile. It does not show that the profile's sync units are available on the peer: an imported profile is proven even if its PROFILE sync unit has not been joined yet.
 
 Known limitations:
 
@@ -96,7 +96,7 @@ Known limitations:
 
 ## Distributed Clocks and Ordering
 
-Each SyncUnit typically maintains a 64-bit Lamport clock. A device increments the unit clock for every operation it authors in that unit. Received operations advance the unit clock to at least the received value.
+Each sync unit typically maintains a 64-bit Lamport clock. A device increments the unit clock for every operation it authors in that unit. Received operations advance the unit clock to at least the received value.
 
 To obtain a global ordering of states or operations, the lamport clock (big endian) is prepended to the `ParticipantId` of the author, forming a `Timestamp`. They can then be compared lexicographically to create a global order.
 
@@ -121,7 +121,7 @@ Applying an operation does not read the data parts. If they become part of the s
 
 ### Signed Operations
 
-Operations authored by a profile are identified by their `Timestamp`. Part 0 is a `SignedOperationProto`: its `data` field contains the serialized operation (for a `PROFILE` SyncUnit a `ProfileSyncUnitOperationProto`), its `signature` field the signature, and its `profilePublicKey` field the public key of the profile which made the change. The `ProfileId` is derived from this key. The signature is created with the access key over the following bytes:
+Operations authored by a profile are identified by their `Timestamp`. Part 0 is a `SignedOperationProto`: its `data` field contains the serialized operation (for a `PROFILE` sync unit a `ProfileSyncUnitOperationProto`), its `signature` field the signature, and its `profilePublicKey` field the public key of the profile which made the change. The `ProfileId` is derived from this key. The signature is created with the access key over the following bytes:
 
 ```
 "p2p-sync:operation:v1:" || timestamp || SHA-256(data)
@@ -131,9 +131,9 @@ The data parts are covered by the hashes in the operation. As the operation is o
 
 Binding the timestamp into the signature prevents moving an operation to another position in the history. The prefix prevents using a signature created for another purpose as an operation: everything signed with an access key starts with a different prefix.
 
-The signature only proves which profile has made the change. The unit decides whether this profile may do so. Operations of a `PROFILE` SyncUnit are only accepted from its owner. In a shared folder, this depends on the members at the position of the operation in the order. It is therefore only checked when applying the operation, see [Profiles of a Participant](#profiles-of-a-participant).
+The signature only proves which profile has made the change. The unit decides whether this profile may do so. Operations of a `PROFILE` sync unit are only accepted from its owner. In a shared folder, this depends on the members at the position of the operation in the order. It is therefore only checked when applying the operation, see [Profiles of a Participant](#profiles-of-a-participant).
 
-When authoring an operation locally, the device increments the SyncUnit clock, builds the timestamp from the new clock value and its own `ParticipantId`, signs the operation, appends it to the operation list and applies it to the current state.
+When authoring an operation locally, the device increments the sync unit clock, builds the timestamp from the new clock value and its own `ParticipantId`, signs the operation, appends it to the operation list and applies it to the current state.
 
 ## Participants
 

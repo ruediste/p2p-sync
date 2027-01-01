@@ -1,6 +1,6 @@
 # Concept
 
-Based on the [review](review-2026-12.md). **Status:** the terms, the navigation, conversations, sending the name and adding a device by PIN are [decided](README.md#decisions). The sketches and texts are drafts. All of it is implemented, except for the photos. Adding a device is described in [Adding a Device](../add-device.md).
+Based on the [review](review-2026-12.md). **Status:** the terms, the navigation, conversations, sending the name and adding a device by PIN are [decided](README.md#decisions). The sketches and texts are drafts. All of it is implemented. Adding a device is described in [Adding a Device](../add-device.md).
 
 ## Terms
 
@@ -20,6 +20,24 @@ The code and the technical documentation use the same terms as both apps, so nob
 | viewer, editor, manager  | can view, can change, can change and invite              |
 | add files, save a copy   | add files, save a copy                                   |
 | shared folder, directory | shared folder, folder                                    |
+| contact, member, recipient, sender | contact, member, otherwise the name or "person". A _person_ is anybody, a _contact_ is in the contacts, a _member_ takes part in a folder or an album |
+| photo library            | your photos                                              |
+| original                 | original: the file in the gallery, or the added file on the computer |
+| full file                | full quality: what is backed up and shared               |
+| thumbnail                | –. Always on all devices                                 |
+| display preview          | preview. Downloaded on request                           |
+| import                   | add: copying a photo from the gallery or a file          |
+| keep, pass on            | keep, pass on: whether a device stores the full files permanently |
+| backed up                | backed up: two devices store the photo                   |
+| sync window              | in the background: when phones connect while the app is not used |
+| computer, desktop        | computer. _Computer_ is the device, _desktop_ the application and its module |
+| delete                   | delete: the content disappears on all devices. Photos can be restored from the recycle bin for 30 days |
+| remove                   | remove: something is taken out of a place, and can still exist elsewhere, such as a device, a member, a profile on a device, or an original in the gallery |
+| leave                    | remove: a device or a profile does not take part in a sync unit anymore |
+| purge                    | delete for good: after this, a photo cannot be restored  |
+| discard                  | –. Received data is not used, for example messages of blocked people |
+| blocked                  | blocked. Only refers to people                           |
+| halted                   | "An error occurred": the device cannot save anything until the app is restarted |
 
 These terms differ on purpose:
 

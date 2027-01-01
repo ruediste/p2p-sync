@@ -12,8 +12,8 @@ final class SetupPage extends Page {
     static final String NAME = "setup";
 
     SetupPage(ProfileActions actions, Runnable useExisting) {
-        super(NAME, "Welcome to p2p-sync",
-                "Exchange messages and folders with others, without a server. Do you already use p2p-sync on another "
+        super(NAME, "Welcome to P2P Sync",
+                "Exchange messages and folders with others, without a server. Do you already use P2P Sync on another "
                         + "device?");
         content.add(Box.createVerticalStrut(4));
         content.add(left(actions.addProfileCard("setup-", useExisting)));

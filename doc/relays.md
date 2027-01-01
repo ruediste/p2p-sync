@@ -36,11 +36,11 @@ Requirements on the data layout:
 - **Ordering is per writer, not global.** Participants see each writer's stream in order but may interleave writers differently. Consumers must merge, exactly as with the operation logs in `persistence.md`.
 - **Retention is a protocol concern.** Publication data grows without bound. The common cycle is: publish operations, truncate at the causally stable timestamp. Participating devices publish the log timestamps they have retrieved from other devices periodically, such that the causally stable timestamp can be determined
 - **Confidentiality.** Publication channels are often readable without authentication, so payloads are encrypted for the intended audience rather than relying on relay access control.
-- **Snapshot Publishing.** For a small metadata payload, governed by a single device, the current state/snapshot can be published as well. Large snapshots may instead be served only by rendezvous, as described in the SyncUnit sections below.
+- **Snapshot Publishing.** For a small metadata payload, governed by a single device, the current state/snapshot can be published as well. Large snapshots may instead be served only by rendezvous, as described in the sync unit sections below.
 
 The characteristic strength of this pattern is that the number of participants does not change the cost: one stream serves everyone, and a late participant only has to read the current snapshot plus the recent log tail. Its characteristic weakness is that there is no per-receiver acknowledgement and no way to direct a reply to one peer; anything interactive degenerates into everyone reading everyone's traffic.
 
-Typical uses: SyncUnit operation logs, membership and participation announcements, contact requests and accept/reject notices inside a profile unit, and the pointer blobs that tell other devices where a newcomer's mailbox is.
+Typical uses: sync unit operation logs, membership and participation announcements, contact requests and accept/reject notices inside a profile unit, and the pointer blobs that tell other devices where a newcomer's mailbox is.
 
 ### Pattern: Rendezvous (pairwise, duplex over two mailboxes)
 
@@ -48,15 +48,15 @@ _(also called: mailbox pair, two-way store-and-forward channel, relay-assisted c
 
 When two devices want to exchange large amounts of data, such as a snapshot of a shared folder when a device joins, it may not be practical to store the whole snapshot on the relay due to space constraints.
 
-The general form is a pair of mailboxes: each side writes only under its own device prefix and polls the other side's index or immutable entries. This works even when the relay only provides "write blobs under a name" and "read/list blobs", and it is the same mechanism used for all request/response exchanges below, not only for large snapshots. Section [Sync Unit specific Relay Patterns](#sync-unit-specific-relay-patterns) defines the concrete request/reply layout and applies it to every SyncUnit.
+The general form is a pair of mailboxes: each side writes only under its own device prefix and polls the other side's index or immutable entries. This works even when the relay only provides "write blobs under a name" and "read/list blobs", and it is the same mechanism used for all request/response exchanges below, not only for large snapshots. Section [Sync unit specific Relay Patterns](#sync-unit-specific-relay-patterns) defines the concrete request/reply layout and applies it to every sync unit.
 
-## Sync Unit specific Relay Patterns
+## Sync unit specific Relay Patterns
 
 This section specifies the target design. None of it is implemented yet. It
 starts from the requirement that two devices must be able to run the complete
 synchronization protocol through relays alone: direct TCP connections are an
 optimization, never a prerequisite. Consequently every protocol exchange has a
-mailbox form, and every SyncUnit has a publication form.
+mailbox form, and every sync unit has a publication form.
 
 ### Relay-only invariant
 
@@ -154,7 +154,7 @@ in a single request; large unit histories are paged.
 ### Relay sets, pointers and discovery
 
 A profile or unit may use several relays. The profile-level relay set is part of the
-exported credential and is refreshed through `profile/<profileId>/device/<deviceId>`
+exported access key and is refreshed through `profile/<profileId>/device/<deviceId>`
 pointers. Each unit has a relay set, stored in its signed metadata and carried
 in invitations, so a device knows where to look before it has any unit history.
 A device that adds its own relay publishes a pointer naming every relay it uses;
@@ -233,10 +233,10 @@ an active device that can serve the snapshot to come online; until then the join
 waits, while publication logs and content blobs remain available. A relay-stored
 snapshot is a compaction aid only, never the sole durable copy of active data.
 
-### PROFILE SyncUnit
+### PROFILE sync unit
 
 The PROFILE unit is the profile's control plane. It is deterministic from the profile
-key (`SyncUnitId.forProfile`), so any device with the profile credential can name it
+key (`SyncUnitId.forProfile`), so any device with the access key of the profile can name it
 without out-of-band unit metadata. It holds status, contacts, participation,
 shared-folder labels and direct messages. File-system operations live in the
 separate home unit (below).
@@ -247,7 +247,7 @@ separate home unit (below).
   Lamport-clock/`DeviceId` ordering applies. A device must never accept an
   operation whose author is not the access key. Since the relay may be publicly
   readable, operation payloads are encrypted with a key derived from the profile
-  key; only devices holding the profile credential can read status, contacts and
+  key; only devices holding the access key of the profile can read status, contacts and
   message contents. Operation IDs, clocks and device IDs remain visible.
 - **Snapshot.** `unit/<profileUnitId>/snapshot/<deviceId>/<clock>` contains only the
   small control-plane state: status, participation list, label map and the
@@ -272,7 +272,7 @@ separate home unit (below).
   retransferred through snapshots.
 - **Participation.** `PARTICIPATE_SYNC_UNIT` and `LEAVE_SYNC_UNIT` operations are
   published in this unit. They are what tells every device of the profile which
-  SyncUnits to synchronize. Participation changes are therefore visible to a
+  sync units to synchronize. Participation changes are therefore visible to a
   newly joined device as part of its snapshot and subsequent log.
 - **Direct messages.** The data model and the delivery over direct connections
   are implemented, see [Messages](messages.md). A message is first a signed `MESSAGE_SEND` operation in
@@ -313,12 +313,12 @@ separate home unit (below).
 #### Adding a profile to a device
 
 This is the relay-only equivalent of `Device.joinRemote`/`Device.join`. It requires
-exactly two out-of-band facts: the profile credential (the profile private key) and at
-least one relay address. In this design the credential file is extended to carry
+exactly two out-of-band facts: the access key of the profile and at
+least one relay address. In this design the access key file is extended to carry
 the relay hints, so no peer ID or listening address is needed. The new device has
 its own peer key pair before it starts.
 
-1. The new device `N` imports the credential, derives the PROFILE unit ID and
+1. The new device `N` imports the access key, derives the PROFILE unit ID and
    publishes a signed join request at `profile/<profileId>/join/<N>`. The request
    names `N`'s peer key, relays, mailbox pointer and the home-unit ID it is
    looking for (it may be empty).
@@ -326,7 +326,7 @@ its own peer key pair before it starts.
    the lowest device ID, or the first to answer, serves the join. If it fails,
    `N` retries; the next device answers. This avoids requiring a specific host.
    First contact therefore needs a listable `profile/<profileId>/join/` prefix; if the
-   relay cannot list it, the credential must name one host device and `N` writes
+   relay cannot list it, the access key must name one host device and `N` writes
    the join request into that device's request mailbox instead.
 3. The host replies through the mailbox protocol with a `RemoteSyncResponse`
    equivalent containing:
@@ -349,12 +349,12 @@ its own peer key pair before it starts.
    which no active member can be found remains listed as pending; it does not
    block the profile join.
 
-An existing device may also hand the credential to `N` through a relay by
-publishing `profile/<profileId>/enroll/<N>` containing the exported credential
-encrypted to `N`'s peer key. This only replaces the out-of-band credential
+An existing device may also hand the access key to `N` through a relay by
+publishing `profile/<profileId>/enroll/<N>` containing the exported access key
+encrypted to `N`'s peer key. This only replaces the out-of-band access key
 transfer; the join sequence above is unchanged.
 
-### Home SHARED_FOLDER SyncUnit
+### Home SHARED_FOLDER sync unit
 
 Each profile has one home unit of type `SHARED_FOLDER` with `home = true`. It is not
 shareable and has no invitations; its membership is exactly the devices hosting
@@ -392,7 +392,7 @@ the profile.
   bootstraps from a relay-stored snapshot or requests a rendezvous snapshot, then
   fetches the referenced content.
 
-### SHARED_FOLDER SyncUnit
+### SHARED_FOLDER sync unit
 
 A shared folder is a normal unit with Viewer/Editor/Manager roles and
 `SHARED_FILE_SET`/`SHARED_FILE_DELETE` content operations.
@@ -440,7 +440,7 @@ A shared folder is a normal unit with Viewer/Editor/Manager roles and
   active member able to serve it; an active member that falls behind retention
   must rejoin from a relay-stored or rendezvous snapshot.
 
-### TODO_LIST SyncUnit
+### TODO_LIST sync unit
 
 Todo items are small and have no large payloads, so this unit uses publication
 only.
@@ -458,7 +458,7 @@ only.
 - **Retention.** Snapshots at the stable cursor allow dropping old `TODO_*`
   operations.
 
-### MESSAGE_CHANNEL SyncUnit
+### MESSAGE_CHANNEL sync unit
 
 Message channels append messages and may carry large attachments.
 
@@ -493,7 +493,7 @@ delete". The following fallbacks keep the system usable on weaker relays:
 
 - **No listing.** Owners maintain the `index` blobs. Readers poll indexes only.
   For first contact during a profile join, a relay without listing requires the
-  credential to name a host device, because the new device has no peer whose index it
+  access key to name a host device, because the new device has no peer whose index it
   could poll yet.
 - **Own-prefix writes only.** All request, reply, log and pointer blobs are under
   the writer's own device prefix. No pattern requires writing into another device's

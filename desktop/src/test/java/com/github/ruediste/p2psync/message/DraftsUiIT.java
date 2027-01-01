@@ -279,7 +279,7 @@ public class DraftsUiIT {
         ui.click("newMessage");
         ui.waitForDialog("Simulated failure");
         ui.clickText("OK");
-        ui.waitForText("deviceBlocked", "please restart p2p-sync");
+        ui.waitForText("deviceBlocked", "please restart P2P Sync");
         assertEquals(List.of("important"), ui.texts("composeText"));
         for (String button : List.of("newMessage", "sendMessage", "nav-contacts"))
             assertEquals(false, ui.query(button).get(0).get("enabled"), button);

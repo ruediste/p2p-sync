@@ -186,7 +186,7 @@ public class AddDeviceUiIT {
         existing.ui.click("nav-contacts");
         existing.ui.waitForText("statusHint", "Your data is only on this computer.");
         existing.ui.click("statusAction");
-        existing.ui.waitForText("addDeviceStatus", "Start p2p-sync on the other device");
+        existing.ui.waitForText("addDeviceStatus", "Start P2P Sync on the other device");
         assertTrue(existing.ui.query("statusHint").isEmpty());
 
         existing.connected.set(false);

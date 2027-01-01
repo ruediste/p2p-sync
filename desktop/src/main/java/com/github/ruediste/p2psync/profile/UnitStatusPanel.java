@@ -146,9 +146,9 @@ public final class UnitStatusPanel extends JPanel {
     private static String deviceText(Participant unitDevice) {
         var text = new StringBuilder("<html><div><b>").append(Theme.escape(unitDevice.name())).append("</b>");
         if (unitDevice.local())
-            return text.append(" (this device)</div></html>").toString();
+            return text.append(" (this computer)</div></html>").toString();
         if (unitDevice.acknowledgedMillis() != 0)
-            text.append("<br>Last confirmed changes: ").append(DATE_TIME.format(
+            text.append("<br>Last up to date: ").append(DATE_TIME.format(
                     Instant.ofEpochMilli(unitDevice.acknowledgedMillis()).atZone(ZoneId.systemDefault())));
         if (unitDevice.removing())
             text.append("<br>Is being removed. Waiting until the other devices have confirmed it.");
@@ -166,7 +166,7 @@ public final class UnitStatusPanel extends JPanel {
         });
         var lines = new StringBuilder("<html><div>").append(additionalText.get());
         if (joining)
-            lines.append("The data of this ").append(type).append(" is not available on this device yet. It is "
+            lines.append("The data of this ").append(type).append(" is not available on this computer yet. It is "
                     + "downloaded from another device with the ").append(type).append(".<br>");
         if (status == null)
             return lines.append("Not connected to the network.</div></html>").toString();

@@ -228,7 +228,7 @@ public final class PhotoService {
     private PhotoSyncUnit requireLibrary(ProfileId profile) {
         var unit = device.findLibrary(profile);
         if (unit == null || !unit.canRecord())
-            throw new IllegalStateException("The photo library is not available");
+            throw new IllegalStateException("Your photos are not available");
         return unit;
     }
 
@@ -257,7 +257,7 @@ public final class PhotoService {
     PhotoSyncUnit requireUnit(PhotoCollection collection, boolean write) {
         var unit = findUnit(collection);
         if (unit == null || !unit.canRecord())
-            throw new IllegalStateException(collection.isLibrary() ? "The photo library is not available"
+            throw new IllegalStateException(collection.isLibrary() ? "Your photos are not available"
                     : "The album is not available");
         if (!collection.isLibrary() && !(write ? unit.canWrite(collection.profile())
                 : unit.isParticipating(collection.profile())))

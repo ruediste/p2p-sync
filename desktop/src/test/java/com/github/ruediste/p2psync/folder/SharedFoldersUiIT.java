@@ -177,7 +177,7 @@ public class SharedFoldersUiIT {
         assertNull(device.read(() -> device.findFolder(folder)));
 
         ui.click("removeFolder-0");
-        ui.waitForDialog("all devices");
+        ui.waitForDialog("all your devices");
         ui.clickText("OK");
         waitFor(() -> device.folders.list(alice).isEmpty());
         waitFor(() -> ui.query("folderHeading-0").isEmpty());
@@ -294,7 +294,7 @@ public class SharedFoldersUiIT {
             ui.click("nav-messages");
             ui.select("conversations", "First");
             ui.click("joinFolder");
-            ui.waitForDialog("Replace the copy of");
+            ui.waitForDialog("Replace the files of");
             ui.clickText("Cancel");
             assertTrue(device.folders.needsReplacementConfirmation(folder));
 
@@ -306,8 +306,8 @@ public class SharedFoldersUiIT {
             ui.click("nav-folders");
             ui.waitForText("folderSyncStatus-0", "can join again");
             ui.click("replaceCopy-0");
-            ui.waitForDialog("Replace the copy of");
-            ui.clickText("Replace copy");
+            ui.waitForDialog("Replace the files of");
+            ui.clickText("Replace the files");
             waitFor(() -> device.folders.list(alice).getFirst().state() == SharedFolderInfo.State.AVAILABLE);
             assertEquals(List.of(), entries(folder, SharedFolderStore.ROOT));
             waitFor(() -> ui.query("replaceCopy-0").isEmpty());
@@ -336,7 +336,7 @@ public class SharedFoldersUiIT {
             for (String answer : List.of("Cancel", "Wait")) {
                 assertEquals(1, device.profileConfigurations().size());
                 ui.click("removeProfile-0");
-                ui.waitForDialog("This is your only device. Your messages and your identity will be lost.");
+                ui.waitForDialog("This is your only device. Your messages and your profile will be lost.");
                 ui.clickText(answer);
             }
             waitFor(() -> device.profileConfigurations().isEmpty());

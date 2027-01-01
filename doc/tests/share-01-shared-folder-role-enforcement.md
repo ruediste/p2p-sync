@@ -52,7 +52,7 @@ be changed, and that a removed member does not receive any further changes.
 8. Stop Device A. Create a file on Device B, and stop Device B. Start Device A, remove `bob`, and start
    Device B. When Device B shows that the profile has been removed, invite `bob` again as editor.
 
-9. On Device B, click **Replace copy…** of the folder on the **Folders** page, and confirm.
+9. On Device B, click **Replace the files…** of the folder on the **Folders** page, and confirm.
 
 ## Expected Result
 
