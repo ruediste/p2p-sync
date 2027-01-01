@@ -108,6 +108,7 @@ class AppTest {
         compose.waitUntilAtLeastOneExists(hasTestTag("contact0"), 10_000)
         compose.onNodeWithTag("contact0").performTextInput("Zoe")
         compose.onNodeWithText("Save").press()
+        waitForText("Messages") // not shown in the form, which contains the name already
         waitForText("Zoe")
 
         compose.onNodeWithText("Messages").press()
