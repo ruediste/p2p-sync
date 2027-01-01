@@ -23,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.github.ruediste.p2psync.sync.SyncService;
 import com.github.ruediste.p2psync.contact.BlockedStore;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState;
@@ -68,6 +69,8 @@ public class MergeTest {
         Device device = new Device();
         /** The merge in progress, if any. */
         ProfileSyncUnit.OperationMerger merger;
+        /** What the snapshot contained this device has joined with, see {@link #retrieveIfAvailable}. */
+        Map<ParticipantId, Long> snapshotClocks = Map.of();
 
         Replica(String name) {
             this(name, false);
@@ -110,6 +113,23 @@ public class MergeTest {
         /** Retrieves missing operations without merging them. */
         int retrieve(Replica source, int limit) {
             return device.modify(() -> source.device.read(() -> TestSyncUnits.transfer(source.unit(), unit(), limit)));
+        }
+
+        /**
+         * Retrieves missing operations like {@link SyncService}, which does not use a device
+         * missing some of them. Verifies that this is only the case if they were contained in
+         * the snapshot this device has joined with, and that another device has them.
+         */
+        void retrieveIfAvailable(Replica source, int limit) {
+            var clocks = unit().receivedClocks();
+            if (source.unit().isTruncatedAfter(clocks)) {
+                assertTrue(source.snapshotClocks.entrySet().stream()
+                        .anyMatch(entry -> entry.getValue() > clocks.getOrDefault(entry.getKey(), 0L)),
+                        "an operation was removed too early");
+                assertTrue(replicas.stream()
+                        .anyMatch(other -> other != this && !other.unit().isTruncatedAfter(clocks)));
+            } else
+                retrieve(source, limit);
         }
 
         void truncate(int maxOperations) {
@@ -438,18 +458,32 @@ public class MergeTest {
      * join in the meantime, each using a single device. Verifies that a
      * device never misses an operation which another one has removed, that all have
      * the
-     * same state in the end, and that a device can join using each of them. The seeds are
-     * chosen such that many operations are removed.
+     * same state in the end, and that a device can join using each of them. All devices
+     * acknowledge everything twice, as it would depend on chance otherwise whether anything
+     * can be removed. The ids are random too, so a seed does not reproduce a run.
      */
     @Tag("integration")
     @ParameterizedTest
-    @ValueSource(longs = { 21, 25, 28 })
+    @ValueSource(longs = { 1, 2, 3 })
     void truncationDoesNotAffectState(long seed) throws Exception {
         var random = new Random(seed);
         for (String name : List.of("a", "b", "c"))
             new Replica(name);
         int removed = 0;
         for (int i = 0; i < 600; i++) {
+            if (i == 150 || i == 350) {
+                exchangeAll();
+                for (Replica replica : replicas) {
+                    if (replica.unit().needsAcknowledgment())
+                        acknowledge(replica);
+                }
+                exchangeAll();
+                // the others do this later
+                Replica first = pick(random, replicas);
+                int before = TestSyncUnits.operations(first.unit()).size();
+                first.truncate(Integer.MAX_VALUE);
+                removed += before - TestSyncUnits.operations(first.unit()).size();
+            }
             if (i == 200 || i == 400) {
                 Replica source = pick(random, replicas);
                 var joining = new Replica("joining" + i, true);
@@ -457,15 +491,14 @@ public class MergeTest {
                         alice));
                 assertTrue(joining.device.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joining.unit())));
                 assertFalse(source.unit().isTruncatedAfter(joining.unit().receivedClocks()));
+                joining.snapshotClocks = joining.unit().receivedClocks();
                 joining.sync(source);
                 joining.device.modify(() -> joining.unit().completeJoining());
             }
             Replica replica = pick(random, replicas);
             switch (random.nextInt(20)) {
                 case 0, 1 -> {
-                    Replica source = pick(random, replicas);
-                    assertFalse(source.unit().isTruncatedAfter(replica.unit().receivedClocks()));
-                    replica.retrieve(source, 1 + random.nextInt(60));
+                    replica.retrieveIfAvailable(pick(random, replicas), 1 + random.nextInt(60));
                 }
                 case 2 -> replica.mergeNext(1 + random.nextInt(100));
                 case 3 -> replica.merge();
@@ -483,10 +516,7 @@ public class MergeTest {
         }
         assertEquals(5, replicas.size());
         assertTrue(removed > 20, removed + " operations removed");
-        for (Replica target : replicas) {
-            for (int i = 0; i < replicas.size(); i++)
-                target.sync(replicas.get((replicas.indexOf(target) + i) % replicas.size()));
-        }
+        exchangeAll();
         String expected = replicas.get(0).stateWithDevices();
         for (Replica source : List.copyOf(replicas)) {
             assertEquals(expected, source.stateWithDevices());
@@ -583,6 +613,18 @@ public class MergeTest {
             replica.messages().drafts.attachments.forEach(key -> count[0]++);
             return count[0];
         });
+    }
+
+    /** Afterwards, all devices have merged all operations. */
+    private void exchangeAll() {
+        // in the second round, no device rejects another one anymore
+        for (int round = 0; round < 2; round++) {
+            for (Replica target : replicas) {
+                for (Replica source : replicas)
+                    target.retrieveIfAvailable(source, Integer.MAX_VALUE);
+                target.merge();
+            }
+        }
     }
 
     private void acknowledge(Replica replica) {
