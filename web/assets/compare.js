@@ -1,16 +1,18 @@
 // The comparison of photos in photos.md. Nothing is stored or sent.
 {
   // width and height are those of the part which is shown, the sizes those of the whole files.
+  // The target was a score of 85 for the smaller version, and 75 for the smallest one.
   // start is the place shown first
   const photos = [
-    {id: 'f008', name: 'Houses by the river', start: [.55, .6], width: 800, height: 800, original: 3701247, smaller: 1721135},
-    {id: 'h033', name: 'Orange flower', start: [.3, .5], width: 800, height: 800, original: 3003683, smaller: 1480731},
-    {id: 'v018', name: 'Toy cars', start: [.65, .7], width: 800, height: 800, original: 159416, smaller: 79619},
-    {id: 'f060', name: 'Stone floor', start: [.5, .4], width: 800, height: 800, original: 5378630, smaller: 1481337},
-    {id: 'v055', name: 'Cutting board', start: [.3, .4], width: 800, height: 720, original: 159941, smaller: 94591},
-    {id: 'f031', name: 'Bars in front of a wall', start: [.6, .5], width: 800, height: 800, original: 2617002, smaller: 963104}
+    {id: 'f008', name: 'Houses by the river', start: [.55, .6], width: 800, height: 800, original: 3701247, smaller: 1721135, smallest: 1048640},
+    {id: 'h033', name: 'Orange flower', start: [.3, .5], width: 800, height: 800, original: 3003683, smaller: 1480731, smallest: 658027},
+    {id: 'v018', name: 'Toy cars', start: [.65, .7], width: 800, height: 800, original: 159416, smaller: 79619, smallest: 37049},
+    {id: 'f060', name: 'Stone floor', start: [.5, .4], width: 800, height: 800, original: 5378630, smaller: 1481337, smallest: 710814},
+    {id: 'v055', name: 'Cutting board', start: [.3, .4], width: 800, height: 720, original: 159941, smaller: 94591, smallest: 45955},
+    {id: 'f031', name: 'Bars in front of a wall', start: [.6, .5], width: 800, height: 800, original: 2617002, smaller: 963104, smallest: 411189}
   ];
   const choices = {
+    version: {smaller: 'Smaller (85)', smallest: 'Smallest (75)'},
     zoom: {1: '100%', 2: '200%', 4: '400%'},
     view: {side: 'Side by side', swap: 'Swap in place'},
     mode: {test: 'Guess', labels: 'Show labels'}
@@ -18,8 +20,8 @@
   const directory = new URL('compare/', document.currentScript.src);
   const $ = id => document.getElementById(id);
   const stage = $('stage'), panes = [...stage.children];
-  const state = {photo: 0, zoom: '2', view: 'side', mode: 'test'};
-  const score = {right: 0, wrong: 0, none: 0};
+  const state = {photo: 0, version: 'smaller', zoom: '2', view: 'side', mode: 'test'};
+  const scores = Object.fromEntries(Object.keys(choices.version).map(version => [version, {right: 0, wrong: 0, none: 0}]));
   let flipped, answer = null; // whether the original is the second one
   let [x, y] = photos[0].start; // center of the view, as part of the photo
   let loading = 0;
@@ -28,7 +30,7 @@
   const url = (photo, version) => new URL(`${photo.id}-${version}.webp`, directory).href;
   const size = bytes => bytes < 1e6 ? Math.round(bytes / 1e3) + ' KB' : (bytes / 1e6).toFixed(1) + ' MB';
   const guessing = () => state.mode === 'test' && !answer;
-  const order = () => state.mode === 'test' && flipped ? ['smaller', 'original'] : ['original', 'smaller'];
+  const order = () => state.mode === 'test' && flipped ? [state.version, 'original'] : ['original', state.version];
   /** CSS pixels for each pixel of the photo */
   const scale = () => state.zoom / (devicePixelRatio || 1);
 
@@ -71,13 +73,13 @@
       for (const button of $(id).children) button.setAttribute('aria-pressed', state[id] === button.dataset.key);
     stage.className = state.view;
     panes.forEach((pane, index) => {
-      const letter = 'AB'[index], version = order()[index] === 'original' ? 'Original' : 'Smaller';
+      const letter = 'AB'[index], version = order()[index] === 'original' ? 'Original' : choices.version[state.version];
       const label = guessing() ? letter : state.mode === 'test' ? `${letter}: ${version}` : version;
       pane.querySelector('b').textContent = label;
       pane.setAttribute('aria-label', `${photo().name}, ${label}`);
     });
-    const {name, original, smaller} = photo();
-    const saved = `${size(original)} → ${size(smaller)}, ${Math.round(100 - 100 * smaller / original)}% smaller`;
+    const {name, original, [state.version]: reduced} = photo();
+    const saved = `${size(original)} → ${size(reduced)}, ${Math.round(100 - 100 * reduced / original)}% smaller`;
     const results = {right: 'Right. ', wrong: 'Wrong. ', none: 'You saw no difference. '};
     $('text').textContent = guessing() ? 'Which one is the original?'
       : answer ? `${results[answer]}The original is ${flipped ? 'B' : 'A'}. ${saved}.` : saved + '.';
@@ -86,8 +88,9 @@
       + (state.view === 'swap' ? '. Tap the photo to swap.' : '');
     $('text').append(note);
     $('answers').hidden = !guessing();
-    $('score').textContent = score.right + score.wrong + score.none
-      ? `Your answers: ${score.right} right, ${score.wrong} wrong, ${score.none} can't tell` : '';
+    $('score').textContent = Object.entries(scores).filter(([, {right, wrong, none}]) => right + wrong + none)
+      .map(([version, {right, wrong, none}]) =>
+        `${choices.version[version]}: ${right} right, ${wrong} wrong, ${none} can't tell`).join('. ');
     place();
   }
 
@@ -123,12 +126,12 @@
         if (state[id] === key) return;
         state[id] = key;
         // the answer belongs to the way of comparing
-        if (answer || id === 'mode') restart(); else draw();
+        if (answer || id === 'mode' || id === 'version') restart(); else draw();
       });
   for (const [key, text] of Object.entries({0: 'A', 1: 'B', none: 'Can\'t tell'}))
     button($('answers'), text, key, () => {
       answer = key === 'none' ? 'none' : (key === '1') === flipped ? 'right' : 'wrong';
-      score[answer]++;
+      scores[state.version][answer]++;
       draw();
       $('next').focus();
     });

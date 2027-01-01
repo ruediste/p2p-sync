@@ -1,6 +1,6 @@
 The photos in this directory are not covered by the license of the project.
 They are licensed under CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
-They were cropped, and compressed for the versions named "smaller".
+They were cropped, and compressed for the versions named "smaller" and "smallest".
 
 f008, f031, f060: FloreView dataset, LESC, University of Florence, https://lesc.dinfo.unifi.it/FloreView/
                   D11_L1S4C2.jpg, D29_L6S1C2.jpg, D46_L5S5C2.jpg
