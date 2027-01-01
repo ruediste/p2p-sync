@@ -422,7 +422,7 @@ The transfer of a unit other than that of a profile can take long, as it can con
 
 After a local change, and after merging operations of another device, a device notifies all connected peers which prove that they host a profile which may access the unit. Devices which are just being removed are notified too, so they find out soon. It uses the protocol `/p2p-sync/unit-changed/1.0.0`: the `UnitChangedProto` contains the id of the unit and the `ReceivedClocks`, the response is empty.
 
-- Changes are combined for half a second. There is at most one notification per peer in progress.
+- Changes are combined for half a second. There is at most one notification per peer in progress. It contains the clocks which caused it, as later changes cause another one.
 - Notifications are independent of the cycle, so neither a running transfer nor a slow peer delays them.
 - The receiving device compares the clocks with its own. If it is not missing anything, it does nothing. Thus the notifications end once all devices are up to date.
 - A notification is only a hint. It contains no operations, and both devices prove that they host the profile when retrieving. If it is lost, the operations are retrieved in the next cycle.

@@ -45,10 +45,17 @@ public final class SyncNotificationAppCtrl {
     private boolean changed;
     private boolean stopped;
     /**
-     * The units for which a peer has to be notified, with the connection to be
-     * used. Contains a peer as long as a thread is sending notifications to it.
+     * The units for which a peer has to be notified. Contains a peer as long as a thread
+     * is sending notifications to it.
      */
-    private final Map<PeerId, Map<FullGuid, Connection>> pending = new HashMap<>();
+    private final Map<PeerId, Map<FullGuid, Notification>> pending = new HashMap<>();
+
+    /**
+     * @param clocks those which caused the notification. Later ones cause another one, and
+     *               would be sent twice if they were used already
+     */
+    private record Notification(Connection connection, Map<ParticipantId, Long> clocks) {
+    }
 
     public SyncNotificationAppCtrl(Device device, DeviceNetwork network, SyncService service,
             ProfileProofProtocol profileProofs, UnitChangedProtocol protocol) {
@@ -131,19 +138,19 @@ public final class SyncNotificationAppCtrl {
         notified = current;
         for (Connection connection : network.connections()) {
             for (FullGuid unit : changedUnits)
-                notify(connection, unit);
+                notify(unit, new Notification(connection, current.get(unit)));
         }
     }
 
-    private synchronized void notify(Connection connection, FullGuid unit) {
-        PeerId peer = connection.secureSession().getRemoteId();
+    private synchronized void notify(FullGuid unit, Notification notification) {
+        PeerId peer = notification.connection.secureSession().getRemoteId();
         var units = pending.get(peer);
         if (units == null) {
             units = new HashMap<>();
             pending.put(peer, units);
             AppThreads.start("sync-notification-peer", () -> sendPending(peer));
         }
-        units.put(unit, connection);
+        units.put(unit, notification);
     }
 
     /**
@@ -152,7 +159,7 @@ public final class SyncNotificationAppCtrl {
      */
     private void sendPending(PeerId peer) {
         while (true) {
-            Map.Entry<FullGuid, Connection> next;
+            Map.Entry<FullGuid, Notification> next;
             synchronized (this) {
                 var units = pending.get(peer).entrySet().iterator();
                 if (stopped || !units.hasNext()) {
@@ -164,13 +171,13 @@ public final class SyncNotificationAppCtrl {
                 units.remove();
             }
             try {
-                var clocks = service.receivedClocks().get(next.getKey());
+                var connection = next.getValue().connection;
                 // The unit might have been removed. The profiles can have changed, so the proofs
                 // made when connecting are not sufficient
-                if (clocks != null && !profileProofs.hostedProfiles(next.getValue(),
+                if (service.receivedClocks().containsKey(next.getKey()) && !profileProofs.hostedProfiles(connection,
                         service.notifiedProfiles(next.getKey()))
                         .isEmpty())
-                    protocol.send(next.getValue(), next.getKey(), clocks);
+                    protocol.send(connection, next.getKey(), next.getValue().clocks);
             } catch (RuntimeException e) {
                 // the peer retrieves the changes in its next cycle
                 if (!isStopped())

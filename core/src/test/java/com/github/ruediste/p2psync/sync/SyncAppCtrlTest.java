@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -284,6 +285,45 @@ public class SyncAppCtrlTest {
         assertTrue(count < 10, count + " notifications");
         Thread.sleep(1200);
         assertEquals(count, notifications.size());
+    }
+
+    /**
+     * Keeps a peer busy with a notification, while two changes are made: one which is noticed
+     * during this time, and one just before the peer answers. Verifies that no notification is
+     * sent twice with the same clocks, and that the last one contains both changes.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void sameClocksAreNotNotifiedTwice() throws Exception {
+        Device a = start("a");
+        var requested = new CountDownLatch(1);
+        var answer = new CountDownLatch(1);
+        var notifications = new CopyOnWriteArrayList<Map<ParticipantId, Long>>();
+        Host peer = startPeer(stream -> {
+            requested.countDown();
+            respondEmpty(stream);
+        }, notification -> {
+            notifications.add(AuthorClocksHelper.fromProto(notification.getClocksList()));
+            try {
+                answer.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        a.network().peerFound(SimulatedPeer.info(peer));
+        assertTrue(requested.await(10, TimeUnit.SECONDS));
+        createContact(a, "1");
+        waitFor("the first notification", () -> notifications.size() == 1);
+        createContact(a, "2");
+        Thread.sleep(800); // longer than the time within which changes are combined
+        createContact(a, "3");
+        answer.countDown();
+
+        var clocks = a.read(() -> a.profileSyncUnit(alice).receivedClocks());
+        waitFor("the latest clocks", () -> notifications.getLast().equals(clocks));
+        Thread.sleep(1200);
+        assertEquals(Set.copyOf(notifications).size(), notifications.size());
+        assertEquals(clocks, notifications.getLast());
     }
 
     /**
