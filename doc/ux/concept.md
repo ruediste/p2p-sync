@@ -14,7 +14,8 @@ The code and the technical documentation use the same terms as both apps, so nob
 | profile ID               | contact code. The digits are in the details              |
 | access key               | access key: "gives full access to your profile"          |
 | import a profile         | use your existing profile on this device                 |
-| outbox, not delivered    | waiting for Ben's device                                 |
+| waiting, in the outbox   | waiting for Ben's device                                 |
+| not delivered            | Not delivered. Ben has blocked you.                      |
 | no other device found    | none of your other devices can be reached                |
 | viewer, editor, manager  | can view, can change, can change and invite              |
 | add files, save a copy   | add files, save a copy                                   |

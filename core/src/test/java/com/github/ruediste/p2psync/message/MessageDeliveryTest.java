@@ -384,8 +384,10 @@ public class MessageDeliveryTest {
             transfer.send(2, file, 0, 1_300_000);
         }
         waitFor("received data saved", () -> {
-            var state = b.read(() -> b.profileSyncUnit(bob).messages.partialMessages.state(message.key()));
-            return state != null && state.getOffset() == 1_300_000;
+            // blocking does not remove the data of a message being received at the moment
+            var partial = b.profileSyncUnit(bob).messages.partialMessages;
+            var state = b.read(() -> partial.state(message.key()));
+            return state != null && state.getOffset() == 1_300_000 && !partial.receptions.isActive(message.key());
         });
         block(b, bob, sender, true);
         assertEquals(Set.of(), partialMessages(b, bob));
