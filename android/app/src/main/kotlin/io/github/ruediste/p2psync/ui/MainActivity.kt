@@ -155,6 +155,8 @@ private val TABS = listOf(
     Tab("devices", R.string.my_devices, R.drawable.ic_devices),
 )
 
+private enum class TermsState { NEW, CHANGED, ACCEPTED }
+
 @Composable
 private fun Main(app: P2pSyncApp, phone: PhoneDevice, shared: SharedContent?, onSharedHandled: () -> Unit) {
     val ui = remember(phone) { Ui(app, phone, SnackbarHostState()) }
@@ -167,11 +169,26 @@ private fun Main(app: P2pSyncApp, phone: PhoneDevice, shared: SharedContent?, on
             return@CompositionLocalProvider
         }
         // null while reading
+        val terms by deviceValue<TermsState?>(initial = null) {
+            if (device.terms.isAccepted) TermsState.ACCEPTED
+            else if (device.terms.isChanged) TermsState.CHANGED else TermsState.NEW
+        }
+        if (terms != TermsState.ACCEPTED) {
+            terms?.let { TermsScreen(it == TermsState.CHANGED) }
+            return@CompositionLocalProvider
+        }
         val hasProfile by deviceValue<Boolean?>(initial = null) { currentProfile() != null }
         when (hasProfile) {
             null -> {}
             false -> SetupScreen()
-            true -> Navigation(shared, onSharedHandled)
+            true -> {
+                val decided by deviceValue<Boolean?>(initial = null) { app.settings.isSyncIntervalDecided }
+                when (decided) {
+                    null -> {}
+                    false -> BackgroundQuestion()
+                    true -> Navigation(shared, onSharedHandled)
+                }
+            }
         }
     }
 }
@@ -219,6 +236,9 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         }
         composable("contact?id={id}", listOf(navArgument("id") { type = NavType.StringType; nullable = true })) {
             ContactScreen(it.arguments?.getString("id")?.let(FullGuid::fromHex), navigation)
+        }
+        composable("blocked") {
+            DetailScreen(stringResource(R.string.blocked_people), back) { BlockedScreen(it) }
         }
         composable("addContact") { AddContactScreen(navigation) }
         composable("files/{folder}") { FilesScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), back) }

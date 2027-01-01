@@ -1,0 +1,3 @@
+photo,format,width,height,original_bytes,outcome,quality,score,bytes,search_steps,verify_steps,decode_ms,search_ms,verify_ms,max_memory_mb,metadata
+H002.jpg,avif420,4032,3024,3924954,REDUCED,76,80.329,1699487,6,2,68,22824,21244,470,true
+H005.jpg,avif420,4032,3024,4452482,REDUCED,75,80.572,2009005,6,1,119,25131,10753,469,true

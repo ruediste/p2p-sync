@@ -1,5 +1,6 @@
 package io.github.ruediste.p2psync.background
 
+import android.app.NotificationManager
 import android.app.Service
 import android.app.job.JobParameters
 import android.app.job.JobService
@@ -7,31 +8,54 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import com.github.ruediste.p2psync.sync.SyncWindowRules
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.platform.Notifications
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Keeps the process and the phone running during a sync window. */
+/**
+ * Keeps the process and the phone running during a sync window. The notification tells which devices
+ * are connected, and lets the user end the window.
+ */
 class SyncWindowService : Service() {
     private var job: Job? = null
+
+    /** The user has ended the window, possibly before it was opened. */
+    @Volatile
+    private var ended = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(Notifications.SYNC_ID, Notifications.sync(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        val app = P2pSyncApp.of(this)
+        if (intent?.action == ACTION_END) {
+            ended = true
+            cancelWindow(app)
+            // the window could have ended just before
+            if (job?.isActive != true)
+                stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(Notifications.SYNC_ID, Notifications.sync(this, emptyList()),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (job?.isActive == true)
             return START_NOT_STICKY
-        val app = P2pSyncApp.of(this)
+        ended = false
         val lock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "p2psync:window")
         lock.acquire(SyncWindowRules.MAX_DURATION.plusMinutes(1).toMillis())
         job = app.scope.launch(Dispatchers.IO) {
+            val notification = launch { showConnected(app) }
             try {
-                SyncScheduler.runWindow(app)
+                SyncScheduler.runWindow(app) { ended }
             } finally {
+                // it would reappear if it was updated after the service has stopped
+                notification.cancelAndJoin()
                 if (lock.isHeld)
                     lock.release()
                 stopSelf()
@@ -40,10 +64,36 @@ class SyncWindowService : Service() {
         return START_NOT_STICKY
     }
 
-    /** The time Android allows per day has been used up, for example by several updates of the clock. */
+    /** Keeps the notification up to date. */
+    private suspend fun showConnected(app: P2pSyncApp) {
+        val manager = getSystemService(NotificationManager::class.java)
+        val phone = app.awaitDevice() ?: return
+        var shown = emptyList<String>()
+        while (true) {
+            delay(1000)
+            val connected = try {
+                phone.device.status.connected()
+            } catch (e: RuntimeException) {
+                Log.d(P2pSyncApp.TAG, "Could not update the notification", e)
+                continue // for example, the network has just been stopped
+            }
+            if (connected != shown && !ended) {
+                shown = connected
+                manager.notify(Notifications.SYNC_ID, Notifications.sync(this, connected))
+            }
+        }
+    }
+
+    /** Android does not limit the time of this type at the moment. If it did, it would stop the app otherwise. */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        ended = true
         cancelWindow(P2pSyncApp.of(this))
         stopSelf()
+    }
+
+    companion object {
+        /** Ends the open window. */
+        const val ACTION_END = "end"
     }
 }
 

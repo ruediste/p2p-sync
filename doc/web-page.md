@@ -6,9 +6,10 @@ After a push to `main` which changes them, the workflow [web.yml](../.github/wor
 
 ## Rules
 
-- **Permanent addresses:** `/privacy` and `/delete` are entered in the Play Console, and the app links to `/privacy`. Do not change them. `/terms` is reserved for the terms of use ([#4](https://github.com/ruediste/p2p-sync/issues/4)).
+- **Permanent addresses:** `/privacy` and `/delete` are entered in the Play Console, and the app links to `/privacy` and `/terms`. Do not change them.
 - **No tracking:** no cookies, analytics or scripts, and no fonts or images from other servers. The privacy policy promises this.
-- **Privacy policy:** [privacy.md](../web/privacy.md) is the only source of the text. The Android build converts it to plain text and includes it in the app. Only headings, lists and links are supported there, otherwise the build fails. Links have to be absolute. Adjust the date in the text with each change.
+- **Privacy policy and terms of use:** [privacy.md](../web/privacy.md) and [terms.md](../web/terms.md) are the only sources of the texts. The builds include them in `core`, and `LegalTexts` converts them to plain text for the Android app and the desktop application. Only headings, lists and links are supported there, otherwise `TermsServiceTest` fails. Links have to be absolute, or point to a heading of the same page. Adjust the date in the text with each change.
+- **Changed terms:** if the terms of use are changed substantially, increase `TermsService.VERSION`. Both apps then ask the user to accept them again. The accepted version is stored in the database of the device.
 - **Screenshots:** only use invented data.
 
 ## Preview

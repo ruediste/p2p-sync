@@ -68,12 +68,14 @@ public final class ContactsPage extends Page {
     }
 
     private final ProfileActions actions;
+    private final BlockActions blockActions;
     private final JLabel owner = Theme.subheading("");
 
     private final DefaultListModel<Contact> listModel = new DefaultListModel<>();
     private final JList<Contact> list = new JList<>(listModel);
     private final JLabel emptyList = Theme.muted("No contacts yet.");
     private final JButton newContact = Theme.primaryButton("Add contact");
+    private final JButton showBlocked = Theme.ghostButton("Blocked people\u2026");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
     private final JLabel unavailable = Theme.muted("<html><div>Your contacts are not available on "
             + "this device yet. They are downloaded once another one of your devices is running and can be "
@@ -91,6 +93,7 @@ public final class ContactsPage extends Page {
     private final ContactForm form = new ContactForm("contact");
     private final JButton save = Theme.primaryButton("Save");
     private final JButton sendMessage = Theme.secondaryButton("Send message");
+    private final JButton block = Theme.secondaryButton("");
     private final JButton delete = Theme.dangerButton("Delete\u2026");
 
     private Detail shownDetail = Detail.CODES;
@@ -106,6 +109,7 @@ public final class ContactsPage extends Page {
         super(NAME, "Contacts", "The people you exchange messages and folders with. They are the same on all your "
                 + "devices.");
         this.actions = actions;
+        blockActions = new BlockActions(actions);
         sendMessage.setName("sendMessageToContact");
         sendMessage.addActionListener(event -> {
             if (selected != null && selected.profileId() != null)
@@ -118,7 +122,9 @@ public final class ContactsPage extends Page {
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
         header.add(owner, BorderLayout.WEST);
-        header.add(newContact, BorderLayout.EAST);
+        showBlocked.setName("showBlocked");
+        showBlocked.addActionListener(event -> blockActions.showList(actions.currentProfile()));
+        header.add(ProfileActions.row(showBlocked, newContact), BorderLayout.EAST);
         header.setMaximumSize(new Dimension(Integer.MAX_VALUE, header.getPreferredSize().height));
         content.add(left(header));
         content.add(Box.createVerticalStrut(14));
@@ -196,7 +202,11 @@ public final class ContactsPage extends Page {
         save.addActionListener(event -> save());
         delete.setName("deleteContact");
         delete.addActionListener(event -> deleteSelected());
-        card.add(ProfileActions.row(save, sendMessage, delete));
+        block.setName("blockContact");
+        block.addActionListener(event -> blockSelected());
+        card.add(ProfileActions.row(save, sendMessage));
+        card.add(Box.createVerticalStrut(8));
+        card.add(ProfileActions.row(block, delete));
         return card;
     }
 
@@ -304,6 +314,7 @@ public final class ContactsPage extends Page {
         unavailable.setVisible(config != null && !available);
         masterDetail.setVisible(available);
         newContact.setVisible(available);
+        showBlocked.setVisible(available && !read(unit -> unit.blocked.list()).isEmpty());
         if (!available) {
             listModel.clear();
             selected = null;
@@ -381,6 +392,8 @@ public final class ContactsPage extends Page {
         detailHeading.setText(contact.displayName());
         save.setText("Save");
         sendMessage.setVisible(contact.profileId() != null);
+        block.setVisible(contact.profileId() != null && !contact.profileId().equals(actions.currentProfile()));
+        block.setText(isBlocked(contact) ? "Unblock" : "Block\u2026");
         delete.setVisible(true);
         revalidate();
         repaint();
@@ -403,6 +416,7 @@ public final class ContactsPage extends Page {
         save.setText("Add contact");
         save.setEnabled(actions.currentProfile() != null);
         sendMessage.setVisible(false);
+        block.setVisible(false);
         delete.setVisible(false);
         revalidate();
         repaint();
@@ -448,6 +462,21 @@ public final class ContactsPage extends Page {
         showContact(contact);
         actions.changed();
         list.ensureIndexIsVisible(list.getSelectedIndex());
+    }
+
+    private boolean isBlocked(Contact contact) {
+        return contact.profileId() != null && read(unit -> unit.blocked.contains(contact.profileId()));
+    }
+
+    private void blockSelected() {
+        Contact contact = selected;
+        if (contact == null || contact.profileId() == null)
+            return;
+        // the resulting change event refreshes the button
+        if (isBlocked(contact))
+            blockActions.unblock(actions.currentProfile(), contact.profileId(), contact.displayName());
+        else
+            blockActions.block(actions.currentProfile(), contact.profileId(), contact.displayName());
     }
 
     private void deleteSelected() {

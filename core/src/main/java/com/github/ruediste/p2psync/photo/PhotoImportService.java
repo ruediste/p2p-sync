@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -25,7 +26,7 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoEntryProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoStorageProto;
 
-/** Copies files into the library, and converts them if necessary. */
+/** Copies files into the library, and converts or reduces them if necessary. */
 final class PhotoImportService {
     private static final Logger LOG = LoggerFactory.getLogger(PhotoImportService.class);
     private static final int COPY_BYTES = 1024 * 1024;
@@ -44,9 +45,11 @@ final class PhotoImportService {
      * @param backup      whether photos which have been deleted are ignored. Otherwise, they
      *                    are restored
      * @param mayCompress see {@link PhotoSource#convert}
+     * @param mayReduce   whether photos can be reduced, which takes several seconds for each.
+     *                    Otherwise, those which would be are postponed
      */
-    Batch start(PhotoCollection target, boolean backup, boolean mayCompress) {
-        return new Batch(target, backup, mayCompress);
+    Batch start(PhotoCollection target, boolean backup, boolean mayCompress, boolean mayReduce) {
+        return new Batch(target, backup, mayCompress, mayReduce);
     }
 
     private record Prepared(Writer writer, PhotoHash fullHash, PhotoProto photo, byte[] thumbnail) {
@@ -64,16 +67,18 @@ final class PhotoImportService {
         private final PhotoCollection target;
         private final boolean backup;
         private final boolean mayCompress;
+        private final boolean mayReduce;
         private final List<Prepared> prepared = new ArrayList<>();
         private long preparedBytes;
         /** What has to be installed for the files which could not be added. */
         final Set<String> missingLibraries = new TreeSet<>();
         private final Set<PhotoHash> added = new HashSet<>();
 
-        private Batch(PhotoCollection target, boolean backup, boolean mayCompress) {
+        private Batch(PhotoCollection target, boolean backup, boolean mayCompress, boolean mayReduce) {
             this.target = target;
             this.backup = backup;
             this.mayCompress = mayCompress;
+            this.mayReduce = mayReduce;
         }
 
         private PhotoSyncUnit unit() {
@@ -194,12 +199,35 @@ final class PhotoImportService {
             }
             if (!source.canDecode(format))
                 return AddResult.UNREADABLE;
+            var quality = quality();
+            if (format == PhotoFormat.JPEG && quality.isReduced()) {
+                if (!mayReduce)
+                    return AddResult.POSTPONED;
+                byte[] reduced = source.reduce(full.data(), quality);
+                if (reduced != null) {
+                    full = start(writers, reduced.length);
+                    write(reduced, full);
+                    fullHash = full.hash();
+                }
+            }
             // the source can keep a copy while the same one is used
             var data = full.data();
             var photo = describe(source, format, data, hash, fullHash, file.name(), file.modifiedAt());
             byte[] thumbnail = source.createPreview(format, data, PhotoSource.THUMBNAIL_PIXELS);
             prepared.add(new Prepared(full, fullHash, photo, thumbnail));
             return AddResult.ADDED;
+        }
+
+        /** The setting of the library also applies to photos which are only added to an album. */
+        private PhotoQuality quality() {
+            return device.photos.quality(target.profile());
+        }
+
+        private void write(byte[] data, Writer writer) throws IOException {
+            if (!contents.hasSpaceFor(data.length))
+                throw new NoSpaceException();
+            for (int offset = 0; offset < data.length; offset += COPY_BYTES)
+                writer.write(Arrays.copyOfRange(data, offset, Math.min(data.length, offset + COPY_BYTES)));
         }
 
         private PhotoSource.Conversion convert(PhotoSource source, PhotoData data, String name, Writer target)
@@ -214,7 +242,7 @@ final class PhotoImportService {
                 public void write(byte[] bytes, int offset, int length) throws IOException {
                     if (!contents.hasSpaceFor(length))
                         throw new NoSpaceException();
-                    target.write(java.util.Arrays.copyOfRange(bytes, offset, offset + length));
+                    target.write(Arrays.copyOfRange(bytes, offset, offset + length));
                 }
             });
         }
@@ -340,7 +368,7 @@ final class PhotoImportService {
         var fullHash = photo.fullHash();
         // Only trusts the own one. A wrong one could prevent the backup of another photo
         var original = photo.addedBy().equals(profile) ? photo.id() : fullHash;
-        try (var batch = start(PhotoCollection.library(profile), false, false)) {
+        try (var batch = start(PhotoCollection.library(profile), false, false, false)) {
             var known = device.read(() -> PhotoContentService.entries(batch.unit(), original));
             if (batch.restoreExisting(known))
                 return AddResult.PRESENT;

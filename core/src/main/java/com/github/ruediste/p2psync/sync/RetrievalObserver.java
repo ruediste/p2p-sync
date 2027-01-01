@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.sync;
 import java.util.Set;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 
 /**
  * Is told by the {@link SyncService} how retrieving the operations from a device
@@ -27,6 +28,10 @@ interface RetrievalObserver {
      *              is therefore asked for them
      */
     default void hosted(Set<FullGuid> units) {
+    }
+
+    /** Called when the other device has told which participant of a unit it is. */
+    default void participant(FullGuid unit, ParticipantId participant) {
     }
 
     /**

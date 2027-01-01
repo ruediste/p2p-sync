@@ -2,8 +2,10 @@ package com.github.ruediste.p2psync.photo;
 
 import java.awt.event.KeyEvent;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import javax.swing.Box;
 import javax.swing.ButtonGroup;
@@ -44,6 +46,7 @@ final class PhotoSettingsDialog extends JDialog {
     private final transient ProfileId profile;
     private final transient Overview overview;
     private final Map<PhotoKeep, JRadioButton> keep = new EnumMap<>(PhotoKeep.class);
+    private final Map<PhotoQuality, JRadioButton> quality = new LinkedHashMap<>();
     private final JComboBox<Choice<PhotoPreviews>> previews = new JComboBox<>();
     private final JComboBox<Choice<Long>> cache = new JComboBox<>();
 
@@ -70,6 +73,15 @@ final class PhotoSettingsDialog extends JDialog {
         keep.get(overview.keep()).setSelected(true);
 
         panel.add(Box.createVerticalStrut(16));
+        panel.add(left(Theme.subheading("Quality of new photos, on all devices")));
+        var qualities = new ButtonGroup();
+        // another device may have chosen one which this version does not offer
+        Stream.concat(PhotoQuality.CHOICES.stream(), Stream.of(overview.quality())).distinct()
+                .forEach(value -> quality.put(value, addOption(panel, qualities, "quality" + value.targetScore(),
+                        PhotoTexts.quality(value), PhotoTexts.explanation(value))));
+        quality.get(overview.quality()).setSelected(true);
+
+        panel.add(Box.createVerticalStrut(16));
         panel.add(left(Theme.subheading("Viewing without connection")));
         panel.add(Box.createVerticalStrut(8));
         PREVIEWS.forEach(previews::addItem);
@@ -78,7 +90,7 @@ final class PhotoSettingsDialog extends JDialog {
         previews.setName("photoPreviews");
         panel.add(left(Theme.formField("Download previews", previews)));
         long cacheBytes = contents.cacheBytes();
-        java.util.stream.Stream.concat(CACHE_SIZES.stream(), java.util.stream.Stream.of(cacheBytes)).distinct()
+        Stream.concat(CACHE_SIZES.stream(), Stream.of(cacheBytes)).distinct()
                 .sorted().map(size -> new Choice<>(size, cacheSize(size))).forEach(choice -> {
                     cache.addItem(choice);
                     if (choice.value == cacheBytes)
@@ -117,17 +129,21 @@ final class PhotoSettingsDialog extends JDialog {
     }
 
     private void addKeep(JPanel panel, ButtonGroup group, PhotoKeep value, String text, String explanation) {
+        keep.put(value, addOption(panel, group, "keep" + value, text, explanation));
+    }
+
+    private static JRadioButton addOption(JPanel panel, ButtonGroup group, String name, String text, String explanation) {
         var button = new JRadioButton(text);
-        button.setName("keep" + value);
+        button.setName(name);
         button.setFont(Theme.BODY);
         button.setOpaque(false);
         group.add(button);
-        keep.put(value, button);
         JLabel label = Theme.muted(explanation);
         label.setBorder(new EmptyBorder(0, 24, 0, 0));
         panel.add(Box.createVerticalStrut(8));
         panel.add(left(button));
         panel.add(left(label));
+        return button;
     }
 
     private PhotoKeep selectedKeep() {
@@ -174,6 +190,10 @@ final class PhotoSettingsDialog extends JDialog {
             var photos = actions.device.photos;
             var preview = previews.getItemAt(previews.getSelectedIndex()).value;
             photos.setSettings(profile, settings -> settings.withPreviews(preview));
+            quality.forEach((value, button) -> {
+                if (button.isSelected() && !value.equals(overview.quality()))
+                    photos.setQuality(profile, value);
+            });
             if (selected != overview.keep())
                 photos.setKeep(profile, selected);
             long bytes = cache.getItemAt(cache.getSelectedIndex()).value;

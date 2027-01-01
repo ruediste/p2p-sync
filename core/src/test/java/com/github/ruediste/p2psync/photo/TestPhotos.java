@@ -59,6 +59,16 @@ public final class TestPhotos {
             return Conversion.DONE;
         }
 
+        /** Files of more than 4000 bytes get smaller. The result depends on the score. */
+        @Override
+        public byte[] reduce(PhotoData jpeg, PhotoQuality quality) {
+            return jpeg.size() <= 4000 ? null : reduced(jpeg.read(0, Integer.MAX_VALUE), quality);
+        }
+
+        static byte[] reduced(byte[] file, PhotoQuality quality) {
+            return jpeg(4000, 3000, 2000, Arrays.hashCode(file) + quality.targetScore());
+        }
+
         static byte[] converted(byte[] file) {
             return jpeg(100, 100, 3000, Arrays.hashCode(file));
         }
@@ -135,7 +145,7 @@ public final class TestPhotos {
         unit.participants().stream().sorted(Comparator.comparing(device -> device.id()))
                 .forEach(device -> lines.add(device.id() + " " + unit.holdings.keep(device.id()) + " "
                 + unit.holdings.hasNoSpace(device.id())));
-        lines.add("smaller " + unit.photos.isSmallerFiles());
+        lines.add(unit.photos.quality().toString());
         return String.join("\n", lines);
     }
 

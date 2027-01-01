@@ -37,10 +37,17 @@ class Settings(context: Context) {
         get() = preferences.getString("currentProfile", null)?.let { ProfileId.fromBytes(HexFormat.of().parseHex(it)) }
         set(value) = change { putString("currentProfile", value?.hex()) }
 
-    /** The time between two sync windows, `null` to not synchronize in the background. */
+    /** Whether the user has decided about synchronizing in the background. */
+    val isSyncIntervalDecided: Boolean
+        get() = preferences.contains("syncIntervalMinutes")
+
+    /**
+     * The time between two sync windows, `null` to not synchronize in the background. This is also
+     * the case until the user has agreed.
+     */
     var syncInterval: Duration?
         get() {
-            val stored = preferences.getLong("syncIntervalMinutes", 30)
+            val stored = preferences.getLong("syncIntervalMinutes", 0)
             return SyncWindowRules.INTERVALS.firstOrNull { it.toMinutes() == stored }
         }
         set(value) = change { putLong("syncIntervalMinutes", value?.toMinutes() ?: 0) }

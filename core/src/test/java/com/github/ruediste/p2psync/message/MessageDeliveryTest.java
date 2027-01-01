@@ -227,6 +227,71 @@ public class MessageDeliveryTest {
         assertEquals(1, outboxSize(a, alice));
     }
 
+    private static void setBlocked(Device device, ProfileId owner, ProfileId person, boolean blocked) {
+        device.modify(() -> {
+            var list = device.profileSyncUnit(owner).blocked;
+            if (blocked)
+                list.block(person, "Somebody");
+            else
+                list.unblock(person);
+            return null;
+        });
+    }
+
+    /**
+     * Sends a message with an invitation to a person who has blocked the sender. Verifies
+     * that it does not arrive, that the sender is told the same as if the device of the
+     * recipient was not ready yet, that others can still send messages, and that it is
+     * delivered after unblocking.
+     */
+    @Test
+    void messagesOfBlockedPeopleAreNotAccepted() throws Exception {
+        Device a = start("a.db");
+        Device b = start("b.db");
+        ProfileId alice = a.createProfile("Alice");
+        ProfileId carol = a.createProfile("Carol");
+        ProfileId bob = b.createProfile("Bob");
+        setBlocked(b, bob, alice, true);
+        Message message = TestMessages.send(a, alice, bob, "hello", List.of(), TestMessages.invite("join"));
+        TestMessages.send(a, carol, bob, "from carol");
+        introduce(a, b);
+        waitFor("message of the other sender delivered", () -> outboxSize(a, carol) == 0);
+        waitFor("delivery attempted", () -> a.messageDelivery().status(message) != null
+                && a.messageDelivery().status(message).lastError().startsWith("The data of the recipient"));
+        assertEquals(List.of("from carol"), inbox(b, bob));
+        assertEquals(1, outboxSize(a, alice));
+
+        setBlocked(b, bob, alice, false);
+        a.messageDelivery().peerAvailable();
+        waitFor("message delivered", () -> outboxSize(a, alice) == 0);
+        assertEquals(2, inbox(b, bob).size());
+    }
+
+    /**
+     * Blocks a profile of the same device, whose messages are delivered without the
+     * network. Verifies that the message waits until the sender is unblocked, and that a
+     * message received before remains.
+     */
+    @Test
+    void blockingOnTheSameDevice() throws Exception {
+        Device a = start("a.db");
+        ProfileId alice = a.createProfile("Alice");
+        ProfileId bob = a.createProfile("Bob");
+        TestMessages.send(a, alice, bob, "before");
+        waitFor("message delivered", () -> inbox(a, bob).size() == 1);
+        setBlocked(a, bob, alice, true);
+        TestMessages.send(a, alice, bob, "blocked");
+        TestMessages.send(a, bob, alice, "answer");
+        waitFor("message in the other direction delivered", () -> inbox(a, alice).size() == 1);
+        assertEquals(List.of("before"), inbox(a, bob));
+        assertEquals(1, outboxSize(a, alice));
+
+        setBlocked(a, bob, alice, false);
+        a.messageDelivery().peerAvailable();
+        waitFor("message delivered", () -> outboxSize(a, alice) == 0);
+        assertEquals(2, inbox(a, bob).size());
+    }
+
     private static Connection connect(Device device, Device peer) {
         return device.network().connect(peer.network().self().getPeerId());
     }

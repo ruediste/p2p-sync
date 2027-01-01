@@ -25,6 +25,17 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // all phones with Android 14, and the emulator
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    // the encoder for reduced photos. The result depends on the version, which F-Droid has to use too
+    ndkVersion = "30.0.16248370"
+    externalNativeBuild {
+        cmake {
+            path = file("../../native/CMakeLists.txt")
+            version = "3.31.6"
+        }
     }
 
     signingConfigs {
@@ -125,30 +136,3 @@ val checkFreeDependencies = tasks.register("checkFreeDependencies") {
 }
 tasks.named("check") { dependsOn(checkFreeDependencies) }
 tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkFreeDependencies) }
-
-/** Creates the privacy policy shown in the app from the one of the web page, so there is only one source. */
-abstract class PrivacyPolicyTask : DefaultTask() {
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val source: RegularFileProperty
-
-    @get:OutputDirectory
-    abstract val assets: DirectoryProperty
-
-    @TaskAction
-    fun convert() {
-        val page = source.get().asFile.readText()
-        val text = page.replace(Regex("\\A---\n.*?\n---\n", RegexOption.DOT_MATCHES_ALL), "")
-            .replace(Regex("^#+ ", RegexOption.MULTILINE), "")
-            .replace(Regex("^- ", RegexOption.MULTILINE), "• ")
-            .replace(Regex("\\[([^]]+)]\\(([^)]+)\\)"), "$1 ($2)")
-        check(!Regex("[*_`{}\\[\\]]|^---", RegexOption.MULTILINE).containsMatchIn(text)) {
-            "The privacy policy uses formatting which is not converted to plain text"
-        }
-        assets.file("privacy.txt").get().asFile.writeText(text)
-    }
-}
-val privacyPolicy = tasks.register<PrivacyPolicyTask>("privacyPolicy") {
-    source = rootProject.file("../web/privacy.md")
-}
-androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(privacyPolicy, PrivacyPolicyTask::assets) }

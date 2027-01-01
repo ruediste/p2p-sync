@@ -1,5 +1,7 @@
 package io.github.ruediste.p2psync
 
+import android.app.Notification
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.core.content.edit
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,6 +28,7 @@ import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.Message.FileAttachment
 import com.github.ruediste.p2psync.sync.SyncWindowRules
 import io.github.ruediste.p2psync.background.SyncScheduler
+import io.github.ruediste.p2psync.platform.Notifications
 import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider
 import io.github.ruediste.p2psync.platform.SharedFolderDocumentsProvider.DocumentId
 import io.github.ruediste.p2psync.ui.MainActivity
@@ -50,14 +54,18 @@ class AppTest {
     private val device = app.awaitDeviceBlocking()!!.device
     private lateinit var profile: ProfileId
     private var previousProfile: ProfileId? = null
+    private val wasDecided = app.settings.isSyncIntervalDecided
     private var scenario: ActivityScenario<MainActivity>? = null
 
     @Before
     fun setUp() {
         PlatformTest.permitLocalNetwork()
+        device.terms.accept()
         previousProfile = app.settings.currentProfile
         profile = device.createProfile("App test")
         app.settings.currentProfile = profile
+        if (!wasDecided)
+            app.settings.syncInterval = null // otherwise, the user is asked first
     }
 
     @After
@@ -65,7 +73,12 @@ class AppTest {
         scenario?.close()
         device.removeProfile(profile)
         app.settings.currentProfile = previousProfile
+        if (!wasDecided)
+            forgetSyncInterval()
     }
+
+    private fun forgetSyncInterval() =
+        app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit(commit = true) { remove("syncIntervalMinutes") }
 
     private fun launch(intent: Intent = Intent(app, MainActivity::class.java)) {
         scenario = ActivityScenario.launch(intent)
@@ -184,6 +197,55 @@ class AppTest {
         compose.waitUntilAtLeastOneExists(hasContentDescription("Back"), 10_000)
         compose.onNodeWithContentDescription("Back").press()
         compose.waitUntil(10_000) { device.addDevice.state() is AddDeviceAppCtrl.Idle }
+    }
+
+    /**
+     * Opens the app without having accepted the terms. Verifies that they are shown instead of
+     * the messages, and that the app can be used after accepting them.
+     */
+    @Test
+    fun termsAreAcceptedFirst() {
+        device.modifying { device.setAcceptedTerms(0) }
+        launch()
+        waitForText("Terms of use")
+        compose.onNodeWithText("Messages").assertDoesNotExist()
+        compose.onNodeWithText("Accept").press()
+        waitForText("Messages")
+        assertTrue(device.terms.isAccepted)
+    }
+
+    /**
+     * Starts the app without having decided about the background. Verifies that nothing is
+     * scheduled until the user agrees, and that the question does not appear again.
+     */
+    @Test
+    fun backgroundRequiresConsent() {
+        val previous = app.settings.syncInterval
+        try {
+            forgetSyncInterval()
+            SyncScheduler.schedule(app)
+            launch()
+            waitForText("Synchronize in the background?")
+            assertNull(SyncScheduler.nextWindow(app))
+            assertTrue(app.getSystemService(android.app.job.JobScheduler::class.java).allPendingJobs.isEmpty())
+            compose.onNodeWithText("Synchronize in the background").press()
+            waitForText("Contacts")
+            assertEquals(Duration.ofMinutes(30), app.settings.syncInterval)
+            assertTrue(app.getSystemService(android.app.job.JobScheduler::class.java).allPendingJobs.isNotEmpty())
+        } finally {
+            app.settings.syncInterval = previous
+            SyncScheduler.schedule(app)
+        }
+    }
+
+    /**
+     * Verifies that the notification of a window names the connected devices, and offers to end it.
+     */
+    @Test
+    fun windowNotificationNamesDevices() {
+        val notification = Notifications.sync(app, listOf("Bob", "Laptop"))
+        assertEquals("Connected to Bob, Laptop", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(listOf("Stop"), notification.actions.map { it.title.toString() })
     }
 
     /** Verifies that the next window is on the common grid, and that it can be switched off. */

@@ -23,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.github.ruediste.p2psync.contact.BlockedStore;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.DeviceState;
 import com.github.ruediste.p2psync.device.TestDevices;
@@ -168,6 +169,7 @@ public class MergeTest {
             var lines = new ArrayList<String>();
             var ids = unit().shortParticipantIds;
             unit().contacts.list().forEach(contact -> lines.add("contact " + contact));
+            unit().blocked.list().forEach(person -> lines.add(person.toString()));
             MessageStore store = messages();
             for (var key : store.outbox)
                 lines.add(
@@ -662,6 +664,40 @@ public class MergeTest {
         assertEquals(a.state(), b.state());
         assertEquals(0, a.messages().unreadCount());
         assertFalse(b.messages().contains(MessageBox.INBOX, key));
+    }
+
+    /**
+     * Blocks and unblocks a person on two devices, and receives a message on the one which
+     * does not know about it yet. Verifies that the later change wins, that the message
+     * remains, as the sender got the receipt already, and that no device accepts further
+     * ones, also after a restart.
+     */
+    @Test
+    void blockedPeopleAreMerged() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        a.device.modify(() -> a.unit().blocked.block(bob, "Bob"));
+        receive(b, bobsMessages.get(1), 100);
+        a.sync(b);
+        b.sync(a);
+        assertEquals(a.state(), b.state());
+        receive(a, bobsMessages.get(2), 200);
+        receive(b, bobsMessages.get(2), 200);
+        assertEquals(1, a.messages().unreadCount());
+        assertEquals(1, b.messages().unreadCount());
+
+        b.device.modify(() -> b.unit().blocked.unblock(bob));
+        a.sync(b);
+        assertFalse(a.unit().blocked.contains(bob));
+        receive(a, bobsMessages.get(2), 300);
+        assertEquals(2, a.messages().unreadCount());
+
+        a.device.modify(() -> a.unit().blocked.block(bob, "x".repeat(2000)));
+        a.restart();
+        assertEquals(List.of(new BlockedStore.Blocked(bob, "x".repeat(1000))), a.unit().blocked.list());
+        assertThrows(IllegalArgumentException.class,
+                () -> a.device.modify(() -> a.unit().blocked.block(alice, "Alice")));
+        checkStorage();
     }
 
     // ------------------------------------------------------------------

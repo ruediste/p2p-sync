@@ -77,6 +77,7 @@ public class ProfileDevicesUiIT {
         device.modify(() -> device.profileSyncUnit(alice).contacts
                 .create(ContactProto.newBuilder().setFirstName("Bob").build()));
 
+        device.terms.accept();
         app = new DesktopApp(device, closed::countDown);
         app.showWindow();
         server = SwingDriveServer.start(0, app::frame, app::saveInput);

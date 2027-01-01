@@ -6,7 +6,7 @@ P2P Sync exchanges messages, contacts and folders directly between your devices 
 • Everything works offline. Changes are merged when the devices meet
 • All connections are encrypted and authenticated
 
-Devices find each other in the same network, such as the Wi-Fi at home. They cannot be reached over the internet or mobile data. To save the battery, all phones connect at the same times in the background, so two phones meet even if no computer is running.
+Devices find each other in the same network, such as the Wi-Fi at home. They cannot be reached over the internet or mobile data. If you agree, all phones connect at the same times in the background, so two phones meet even if no computer is running, without using much battery.
 
 A version for Linux computers is available at https://github.com/ruediste/p2p-sync
 

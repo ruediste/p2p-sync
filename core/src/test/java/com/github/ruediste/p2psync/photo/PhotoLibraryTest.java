@@ -174,7 +174,7 @@ class PhotoLibraryTest extends PhotoReplicas {
         a.device.photos.delete(alice, List.of(original));
         settle();
         b.device.photos.restore(alice, List.of(original));
-        a.device.modify(() -> a.unit().setSmallerFiles(true)); // the purge is the later operation
+        a.device.modify(() -> a.unit().setQuality(PhotoQuality.SMALLER)); // the purge is the later operation
         a.device.photos.purge(alice, List.of(original));
         assertNull(a.entry(original));
         assertTrue(isStored(a.device, original));

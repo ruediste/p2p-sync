@@ -61,6 +61,7 @@ import com.github.ruediste.p2psync.profile.ProfilesPage;
 import com.github.ruediste.p2psync.status.DevicesPage;
 import com.github.ruediste.p2psync.status.StatusHint;
 import com.github.ruediste.p2psync.status.StatusLine;
+import com.github.ruediste.p2psync.terms.TermsPage;
 
 /**
  * Single-window desktop application: a sidebar with the current profile and the
@@ -151,6 +152,7 @@ public final class DesktopApp implements AutoCloseable {
 
     private JPanel buildContent() {
         actions = new ProfileActions(device, this::frame, this::status, this::profilesChanged);
+        addPage(new TermsPage(actions, this::profilesChanged));
         addPage(new SetupPage(actions, () -> showPage(UseExistingPage.NAME)));
         // the pages open each other
         var messagesPage = new AtomicReference<MessagesPage>();
@@ -272,11 +274,18 @@ public final class DesktopApp implements AutoCloseable {
         currentProfileButton.setText(current == null ? "No profile" : ProfileActions.displayName(current));
         currentProfileButton.setEnabled(current != null);
         boolean hasProfiles = !device.profileConfigurations().isEmpty();
+        if (!device.terms.isAccepted()) {
+            navButtons.values().forEach(button -> button.setEnabled(false));
+            currentProfileButton.setEnabled(false);
+            showPage(TermsPage.NAME);
+            return;
+        }
         navButtons.values().forEach(button -> button.setEnabled(hasProfiles));
         if (!hasProfiles) {
             if (!UseExistingPage.NAME.equals(currentPage))
                 showPage(SetupPage.NAME);
-        } else if (currentPage == null || currentPage.equals(SetupPage.NAME))
+        } else if (currentPage == null || currentPage.equals(SetupPage.NAME)
+                || currentPage.equals(TermsPage.NAME))
             showPage(MessagesPage.NAME);
         refreshStatusLine();
     }

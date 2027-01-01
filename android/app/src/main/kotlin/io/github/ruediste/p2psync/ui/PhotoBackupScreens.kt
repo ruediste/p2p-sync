@@ -45,6 +45,7 @@ import com.github.ruediste.p2psync.photo.PhotoOverviewService.Failure
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.OtherDevice
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.Overview
 import com.github.ruediste.p2psync.photo.PhotoPreviews
+import com.github.ruediste.p2psync.photo.PhotoQuality
 import com.github.ruediste.p2psync.photo.PhotoSettings.Originals
 import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Remaining
 import io.github.ruediste.p2psync.R
@@ -187,6 +188,19 @@ private fun Option(tag: String, text: String, explanation: String, selected: Boo
         }
     }
 
+/** Another device may have chosen a quality which this version does not offer. */
+@Composable
+private fun QualitySection(selected: PhotoQuality, onSelect: (PhotoQuality) -> Unit) =
+    Section(stringResource(R.string.quality_of_new_photos)) {
+        for (quality in (PhotoQuality.CHOICES + selected).distinct())
+            Option("quality${quality.targetScore()}", when {
+                !quality.isReduced -> stringResource(R.string.quality_best)
+                quality in PhotoQuality.CHOICES -> stringResource(R.string.quality_smaller)
+                else -> stringResource(R.string.quality_smaller_other, quality.targetScore())
+            }, stringResource(if (quality.isReduced) R.string.quality_smaller_help else R.string.quality_best_help),
+                quality == selected) { onSelect(quality) }
+    }
+
 /** Says that passing on to a single device is no backup. */
 @Composable
 private fun OnlyOneCopyDialog(device: String, navigation: NavController, onDismiss: () -> Unit,
@@ -234,6 +248,7 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
     }
     var selected by remember { mutableStateOf<Set<String>?>(null) }
     var keep by remember { mutableStateOf<PhotoKeep?>(null) }
+    var quality by remember { mutableStateOf<PhotoQuality?>(null) }
     var removing by remember { mutableStateOf<Boolean?>(null) }
     var confirming by remember { mutableStateOf(false) }
     // only once, not to replace what the user has chosen
@@ -243,6 +258,8 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
         if (selected == null)
             selected = if (overview.settings.backup()) overview.settings.albums()
                 else available.filter { it.camera }.map { it.id }.toSet()
+        if (quality == null)
+            quality = overview.quality
         if (removing == null)
             removing = overview.settings.originals().remove()
         if (keep == null)
@@ -262,10 +279,14 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
             val available = albums ?: return@ScrollColumn
             val chosen = selected ?: return@ScrollColumn
             val choice = keep ?: return@ScrollColumn
+            val chosenQuality = quality ?: return@ScrollColumn
             val remove = removing ?: return@ScrollColumn
             val destinations = overview.destinations()
             fun save(backup: Boolean, oneOtherDevice: Boolean) {
                 ui.run(R.string.action_failed) {
+                    // first, as the backup starts immediately
+                    if (backup)
+                        ui.device.photos.setQuality(state.profile, chosenQuality)
                     ui.device.photos.setSettings(state.profile) {
                         val originals = it.originals()
                         it.withBackup(backup, chosen).withOneOtherDevice(oneOtherDevice).withOriginals(
@@ -295,6 +316,7 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
                         choice == PhotoKeep.IMPORTED) { keep = PhotoKeep.IMPORTED }
                 }
             }
+            QualitySection(chosenQuality) { quality = it }
             CheckRow(stringResource(R.string.remove_originals_option), remove, "removeOriginals") { removing = it }
             if (remove)
                 Muted(stringResource(if (choice == PhotoKeep.NONE) R.string.remove_originals_help
@@ -385,6 +407,9 @@ fun PhotoSettingsScreen(navigation: NavController, onBack: () -> Unit) {
                 Option("keepNone", stringResource(R.string.keep_none), stringResource(
                     if (possible) R.string.pass_on_help else R.string.pass_on_disabled),
                     overview.keep == PhotoKeep.NONE, possible) { select(PhotoKeep.NONE) }
+            }
+            QualitySection(overview.quality) {
+                ui.run(R.string.action_failed) { ui.device.photos.setQuality(state.profile, it) }
             }
             Section(stringResource(R.string.backup_of_phone)) {
                 Text(stringResource(if (overview.settings.backup()) R.string.backup_on else R.string.backup_off))

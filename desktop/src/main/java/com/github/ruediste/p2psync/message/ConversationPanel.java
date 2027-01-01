@@ -34,6 +34,7 @@ import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
+import com.github.ruediste.p2psync.contact.BlockActions;
 import com.github.ruediste.p2psync.contact.ContactCode;
 import com.github.ruediste.p2psync.folder.ReplaceCopyDialog;
 import com.github.ruediste.p2psync.folder.SharedFolderInfo;
@@ -69,15 +70,19 @@ final class ConversationPanel extends JPanel {
      * @param messages the latest first
      */
     private record Content(List<ConversationMessage> messages, boolean hasOlder, PersonName name,
-            Set<SharedFolderInvite> accepted) {
+            boolean blocked, Set<SharedFolderInvite> accepted) {
     }
 
     private final ProfileActions actions;
+    private final BlockActions blockActions;
     final DraftForm form;
 
     private final JLabel heading = Theme.subheading("");
     private final JLabel notInContacts = Theme.muted("Not in your contacts");
+    private final JLabel blocked = Theme.muted("<html><div>Blocked. New messages of this person do "
+            + "not arrive.</div></html>");
     private final JButton addToContacts = Theme.secondaryButton("Add to contacts");
+    private final JButton block = Theme.ghostButton("");
     private final JPanel messages = new MessagesColumn();
     private final JScrollPane scroll = Theme.scroll(messages);
 
@@ -98,6 +103,7 @@ final class ConversationPanel extends JPanel {
     ConversationPanel(ProfileActions actions) {
         super(new BorderLayout(0, 10));
         this.actions = actions;
+        blockActions = new BlockActions(actions);
         form = new DraftForm(actions);
         setOpaque(false);
 
@@ -107,13 +113,24 @@ final class ConversationPanel extends JPanel {
         notInContacts.setToolTipText("The name was chosen by the sender. Everybody can choose any name.");
         addToContacts.setName("addToContacts");
         addToContacts.addActionListener(event -> addToContacts());
+        blocked.setName("personBlocked");
+        blocked.setForeground(Theme.DANGER);
+        block.setName("blockPerson");
+        block.addActionListener(event -> {
+            if (content.blocked)
+                blockActions.unblock(profile, person, content.name.name());
+            else
+                blockActions.block(profile, person, content.name.name());
+        });
         JPanel top = new JPanel(new BorderLayout(8, 0));
         top.setOpaque(false);
         JPanel names = Theme.column();
         names.add(heading);
         names.add(notInContacts);
         top.add(names, BorderLayout.CENTER);
-        top.add(addToContacts, BorderLayout.EAST);
+        JPanel buttons = ProfileActions.row(addToContacts, block);
+        top.add(buttons, BorderLayout.EAST);
+        top.add(blocked, BorderLayout.SOUTH);
         add(top, BorderLayout.NORTH);
 
         messages.setName("messages");
@@ -204,7 +221,8 @@ final class ConversationPanel extends JPanel {
                     accepted.add(invite);
             }
         }
-        return new Content(shown, page.size() > PAGE_SIZE, read(unit -> new PersonNames(unit).get(person)), accepted);
+        return new Content(shown, page.size() > PAGE_SIZE, read(unit -> new PersonNames(unit).get(person)),
+                read(unit -> unit.blocked.contains(person)), accepted);
     }
 
     private void markRead() {
@@ -243,6 +261,9 @@ final class ConversationPanel extends JPanel {
         boolean unknown = content.name.kind() == Kind.NOT_IN_CONTACTS;
         notInContacts.setVisible(unknown);
         addToContacts.setVisible(unknown);
+        blocked.setVisible(content.blocked);
+        block.setVisible(content.name.kind() != Kind.MYSELF);
+        block.setText(content.blocked ? "Unblock" : "Block\u2026");
         messages.removeAll();
         if (content.hasOlder)
             messages.add(pageButton("olderMessages", "Show older messages",

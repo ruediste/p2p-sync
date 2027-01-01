@@ -14,6 +14,7 @@ import javax.swing.Timer;
 
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
+import com.github.ruediste.p2psync.terms.TermsPage;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
 
@@ -52,6 +53,10 @@ public final class ProfilesPage extends Page {
         content.add(section("Add a profile"));
         content.add(Box.createVerticalStrut(10));
         content.add(left(actions.addProfileCard("profiles-", useExisting)));
+        content.add(Box.createVerticalStrut(28));
+        content.add(section("About"));
+        content.add(Box.createVerticalStrut(10));
+        content.add(left(TermsPage.links(actions)));
     }
 
     @Override

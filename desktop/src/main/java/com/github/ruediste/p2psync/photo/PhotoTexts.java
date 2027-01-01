@@ -12,6 +12,17 @@ public final class PhotoTexts {
         return count == 1 ? "1 photo" : count + " photos";
     }
 
+    static String quality(PhotoQuality quality) {
+        if (!quality.isReduced())
+            return "Best quality";
+        return PhotoQuality.CHOICES.contains(quality) ? "Smaller files" : "Smaller files, quality " + quality.targetScore();
+    }
+
+    static String explanation(PhotoQuality quality) {
+        return quality.isReduced() ? "They look practically the same. Videos stay as they are."
+                : "Photos are stored exactly as they were taken.";
+    }
+
     /**
      * What happens when a device is removed, {@code null} if no photo is concerned.
      *

@@ -343,9 +343,8 @@ public final class PhotoStore {
     }
 
     /** Whether photos are reduced when adding them. */
-    public boolean isSmallerFiles() {
-        var value = settings.get(SETTINGS_KEY);
-        return value != null && value.getSmallerFiles();
+    public PhotoQuality quality() {
+        return PhotoQuality.fromProto(settings.get(SETTINGS_KEY));
     }
 
     static List<PhotoHash> fullHashes(PhotoEntryProto entry) {
@@ -364,7 +363,9 @@ public final class PhotoStore {
     // Applying operations
     // ------------------------------------------------------------------
 
+    /** @throws IllegalArgumentException if the settings are not valid */
     void applySettings(PhotoSettingsProto operation) {
+        PhotoQuality.fromProto(operation);
         settings.put(SETTINGS_KEY, operation);
     }
 

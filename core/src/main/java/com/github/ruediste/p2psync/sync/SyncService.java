@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -189,7 +190,7 @@ public final class SyncService {
                     nextMerge.set(end + Math.max(MERGE_INTERVAL_NANOS, (end - start) * MERGE_PAUSE_FACTOR));
                 }
                 yieldIfNecessary(unit, observer);
-            });
+            }, participant -> observer.participant(id, participant));
         } catch (RuntimeException e) {
             // not a failure of the other device
             if (device.read(() -> device.findAnyUnit(id)) != unit)
@@ -493,6 +494,7 @@ public final class SyncService {
      */
     public SyncResult retrieve(Connection connection, FullGuid id) {
         return retrieve(connection, id, (operations, bytes, keepAlive) -> {
+        }, participant -> {
         });
     }
 
@@ -504,7 +506,9 @@ public final class SyncService {
         void written(int operations, long bytes, Runnable keepAlive);
     }
 
-    private SyncResult retrieve(Connection connection, FullGuid id, WriteListener listener) {
+    /** @param participantListener is told which participant the other device is */
+    private SyncResult retrieve(Connection connection, FullGuid id, WriteListener listener,
+            Consumer<ParticipantId> participantListener) {
         OperationBasedSyncUnit<?> unit = device.read(() -> device.findAnyUnit(id));
         if (unit == null)
             throw new IllegalArgumentException("Unknown unit " + id);
@@ -515,7 +519,7 @@ public final class SyncService {
             Set<ProfileId> hosted = profileProofs.hostedProfiles(connection, profiles);
             if (hosted.isEmpty())
                 return new SyncResult(Status.NOT_HOSTED, 0);
-            var receiver = new Receiver(unit, listener);
+            var receiver = new Receiver(unit, listener, participantListener);
             var result = protocol.request(connection, profiles, receiver.request(), receiver::receive);
             if (result.status() == Status.NOT_HOSTED && unit instanceof ProfileSyncUnit profileUnit)
                 profileProofs.forgetProof(connection, profileUnit.owner);
@@ -562,6 +566,7 @@ public final class SyncService {
     private final class Receiver {
         private final OperationBasedSyncUnit<?> unit;
         private final WriteListener listener;
+        private final Consumer<ParticipantId> participantListener;
         /**
          * The clock value up to which the operations of each author have been received.
          */
@@ -602,9 +607,11 @@ public final class SyncService {
         /** The size of {@link #changes} before the operation was started. */
         private int changesBefore;
 
-        Receiver(OperationBasedSyncUnit<?> unit, WriteListener listener) {
+        Receiver(OperationBasedSyncUnit<?> unit, WriteListener listener,
+                Consumer<ParticipantId> participantListener) {
             this.unit = unit;
             this.listener = listener;
+            this.participantListener = participantListener;
             receivedClocks = read(unit::receivedClocks);
             incompleteOperations = read(unit::incompleteOperations);
             baseSnapshot = read(unit::baseSnapshot);
@@ -675,6 +682,8 @@ public final class SyncService {
         private void readState(SyncStartProto state) throws InvalidDataException {
             available = clocks(state);
             peer = author(state);
+            if (peer != null)
+                participantListener.accept(peer);
             try {
                 removals = ParticipantStore.fromProto(state.getRemovalsList());
             } catch (IllegalArgumentException e) {

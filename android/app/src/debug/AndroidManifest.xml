@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- the photo test -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
     <application>
         <!-- can only be used by adb -->
         <receiver
@@ -11,5 +14,22 @@
                 <action android:name="io.github.ruediste.p2psync.OPEN_WINDOW" />
             </intent-filter>
         </receiver>
+
+        <!-- the test of reducing the size of photos, see spikes/photo-reduction. Started by adb or by its icon -->
+        <activity
+            android:name=".photo.PhotoTestActivity"
+            android:exported="true"
+            android:label="Photo test"
+            android:launchMode="singleTask"
+            android:taskAffinity=".phototest">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".photo.PhotoTestService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

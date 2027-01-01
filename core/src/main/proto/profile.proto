@@ -33,6 +33,8 @@ message ProfileSyncUnitOperationProto {
     // the albums, in the same way as the folders
     SharedFolderListSetOperationProto    albumListSet          = 17;
     SharedFolderListRemoveOperationProto albumListRemove       = 18;
+    BlockOperationProto                  block                 = 19;
+    UnblockOperationProto                unblock               = 20;
   }
 }
 

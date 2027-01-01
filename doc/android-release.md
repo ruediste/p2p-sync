@@ -15,9 +15,9 @@ Needed for both:
 
 Also needed for Google Play:
 
-- [ ] **Blocking users** ([#1](https://github.com/ruediste/p2p-sync/issues/1)). The [policy for user-generated content](https://support.google.com/googleplay/android-developer/answer/9876937) requires that users can be blocked in apps with direct messages. The app does not have this yet.
-- [ ] **Terms of use** ([#4](https://github.com/ruediste/p2p-sync/issues/4)). The same policy requires that users accept terms before they can create content. The app does not have this yet.
-- [ ] **Type of the background service** ([#6](https://github.com/ruediste/p2p-sync/issues/6)). The sync windows use the type `dataSync`, which Google [only allows](https://support.google.com/googleplay/android-developer/answer/13392821) for work started by the user, so a rejection is likely. `connectedDevice` is planned instead, and works technically. The reviewers still decide whether they accept it.
+- [x] **Blocking users** ([#1](https://github.com/ruediste/p2p-sync/issues/1)). The [policy for user-generated content](https://support.google.com/googleplay/android-developer/answer/9876937) requires that users can be blocked in apps with direct messages, see [Blocked People](messages.md#blocked-people).
+- [ ] **Terms of use** ([#4](https://github.com/ruediste/p2p-sync/issues/4)). The same policy requires that users accept terms before they can create content. The app asks for it on the first start, see [Web Page](web-page.md#rules). Consider a legal review of the [text](../web/terms.md).
+- [ ] **Video of the background service** ([#6](https://github.com/ruediste/p2p-sync/issues/6)). The sync windows use the type `connectedDevice`, as Google [only allows](https://support.google.com/googleplay/android-developer/answer/13392821) `dataSync` for work started by the user. The reviewers decide whether they accept it, and require a video, see [Answers for Google Play](#answers-for-google-play).
 
 ## Setup
 
@@ -224,11 +224,11 @@ For the page _App content_ of the Play Console. Check that they are still correc
 
   The page does not mention direct connections between devices, so this is our interpretation.
 - **Deleting data:** the app does not let users create an account. Accounts which are [created and used offline](https://support.google.com/googleplay/android-developer/answer/13327111) do not count. If an address is asked for nevertheless, use `https://ruediste.github.io/p2p-sync/delete`.
-- **Child safety:** the [standards](https://support.google.com/googleplay/android-developer/answer/14747720) apply to the categories _Social_ and _Dating_, and to anonymous and random chats. Choose the category _Communication_.
-- **Foreground service** (see the [open question](#before-the-first-release) about its type):
-  - _What it does:_ synchronizes messages, contacts and files with the other devices of the user in the local network, at times chosen by the user on the page _Access and permissions_. It takes about 90 seconds and shows a notification.
+- **Child safety:** the [standards](https://support.google.com/googleplay/android-developer/answer/14747720) apply to the categories _Social_ and _Dating_, and to anonymous and random chats. Choose the category _Communication_, so they do not apply. The [terms of use](https://ruediste.github.io/p2p-sync/terms) prohibit the abuse nevertheless, and tell where to report it.
+- **Foreground service** of the type `connectedDevice`:
+  - _What it does:_ connects to the other devices of the user and of their contacts in the local network, and exchanges messages, contacts and files with them. The user has to agree first, and chooses the interval on the page _Access and permissions_. It usually takes about 90 seconds. The notification names the connected devices, and contains a button to stop it.
   - _If it is deferred or interrupted:_ there is no server storing the data. Devices only receive it if they are connected at the same time, so messages would arrive much later or not at all.
-  - _Video:_ required. Show how the interval is chosen on the page _Access and permissions_, and the notification and the received message on a second phone.
+  - _Video:_ required. Show the question after creating a profile and the page _Access and permissions_, then how a message is sent on one phone, and the notification with the connected device, its button and the received message on the other one.
 - **Exact alarms:** the app uses `SCHEDULE_EXACT_ALARM`, which the user has to allow, and not the restricted `USE_EXACT_ALARM`. If asked: the devices only find each other if they connect at the same time.
 - **Camera:** scans the QR code of the profile shown on another device. Images are neither stored nor sent.
 

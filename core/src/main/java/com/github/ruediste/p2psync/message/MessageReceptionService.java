@@ -102,6 +102,8 @@ public final class MessageReceptionService {
                 device.modify(() -> markDelivered(known));
                 return;
             }
+            if (isBlocked(recipient, key.sender()))
+                return;
             MessageProto object = modify(recipient, store -> {
                 // the message or the sender might have been removed
                 ProfileSyncUnit sender = device.findProfileSyncUnit(key.sender());
@@ -185,6 +187,8 @@ public final class MessageReceptionService {
             MessageReceipt known = read(recipient, store -> store.receipt(key));
             if (known != null)
                 return new Received(known);
+            if (isBlocked(recipient, key.sender()))
+                return MessageStore.BLOCKED;
             DeliveryRejectionProto rejection = new PartReceiver(reception).receive(chunks, responses);
             ReceiveResult result = rejection == null ? complete(reception) : new Rejected(rejection);
             if (result instanceof Rejected)
@@ -338,6 +342,11 @@ public final class MessageReceptionService {
                 return false;
             }
         }
+    }
+
+    /** Checked before receiving the content. {@link MessageStore#receive} checks it again afterwards. */
+    private boolean isBlocked(ProfileId recipient, ProfileId sender) {
+        return device.read(() -> device.profileSyncUnit(recipient).blocked.contains(sender));
     }
 
     /** Moves a partial message, which has been verified, to the inbox. */

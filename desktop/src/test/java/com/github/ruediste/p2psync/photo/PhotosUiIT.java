@@ -59,6 +59,7 @@ class PhotosUiIT {
         device.photoContents.setSource(source);
         device.start(tempDir.resolve("device.db").toString());
         alice = device.createProfile("Alice");
+        device.terms.accept();
         app = new DesktopApp(device, closed::countDown);
         app.showWindow();
         server = SwingDriveServer.start(0, app::frame, app::saveInput);
@@ -138,12 +139,14 @@ class PhotosUiIT {
         ui.click("openPhotoSettings");
         ui.click("keepNONE");
         ui.select("photoPreviews", "All photos");
+        ui.click("quality85");
         ui.click("savePhotoSettings");
         ui.waitForDialog("No other device keeps all photos");
         assertEquals(PhotoKeep.ALL, device.photoOverview.overview(alice).keep());
         ui.clickText("Change anyway");
         waitFor(() -> device.photoOverview.overview(alice).keep() == PhotoKeep.NONE);
         waitFor(() -> device.photos.settings(alice).previews() == PhotoPreviews.ALL);
+        waitFor(() -> device.photos.quality(alice).equals(PhotoQuality.SMALLER));
 
         ui.click("nav-devices");
         ui.click("devicesDetails");

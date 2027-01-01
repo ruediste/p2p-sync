@@ -34,6 +34,7 @@ public final class PhotoOverviewService {
     /**
      * The state of the library.
      *
+     * @param quality        whether photos are reduced when adding them
      * @param count          the number of photos which are not deleted
      * @param bytes          the size of all full files
      * @param missingBytes   of the full files this device does not store
@@ -44,7 +45,7 @@ public final class PhotoOverviewService {
      * @param onlyOtherNames the names of the devices storing these
      * @param failures       the number of files of the gallery which cannot be backed up
      */
-    public record Overview(PhotoKeep keep, PhotoSettings settings, List<OtherDevice> others, int count, long bytes,
+    public record Overview(PhotoKeep keep, PhotoQuality quality, PhotoSettings settings, List<OtherDevice> others, int count, long bytes,
             long missingBytes, Set<PhotoHash> notBackedUp, Set<PhotoHash> onlyOther, Set<String> onlyOtherNames,
             int failures) {
         /** The devices photos can be passed on to. */
@@ -126,7 +127,7 @@ public final class PhotoOverviewService {
             }
             return settings.backup() ? device.photoSources().failures(unit.id).size() : 0;
         });
-        return new Overview(keep, settings, List.copyOf(others), count, bytes, missingBytes, notBackedUp, onlyOther,
+        return new Overview(keep, device.read(unit.photos::quality), settings, List.copyOf(others), count, bytes, missingBytes, notBackedUp, onlyOther,
                 names, failures);
     }
 

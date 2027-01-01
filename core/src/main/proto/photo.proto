@@ -113,7 +113,8 @@ enum PhotoKeepProto {
 
 // also a state entry, by a constant key
 message PhotoSettingsProto {
-  bool smallerFiles = 1; // reduce photos
+  // the score reduced photos have to reach, 0 if photos are not reduced. See PhotoQuality
+  uint32 targetScore = 1;
 }
 
 // also a state entry, by the short participant ID
