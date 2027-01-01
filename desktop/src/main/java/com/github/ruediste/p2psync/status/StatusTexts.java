@@ -34,7 +34,7 @@ public final class StatusTexts {
             case NONE -> "";
             case TO_RECEIVE -> "Update the app to receive further changes. Your changes are still sent to your other "
                     + "devices.";
-            case TO_JOIN -> "Update the app on this device to use your profile.";
+            case TO_JOIN -> "Update the app on this computer to use your profile.";
         };
     }
 

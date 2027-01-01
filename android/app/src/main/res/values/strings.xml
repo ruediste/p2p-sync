@@ -61,8 +61,8 @@
     <string name="on_date">on %1$s</string>
     <string name="device_outdated">Uses an older version of the app</string>
     <string name="update_to_receive">Update the app to receive further changes. Your changes are still sent to your other devices.</string>
-    <string name="update_to_join">Update the app on this device to use your profile.</string>
-    <string name="update_to_join_unit">Update the app on this device to use this %1$s.</string>
+    <string name="update_to_join">Update the app on this phone to use your profile.</string>
+    <string name="update_to_join_unit">Update the app on this phone to use this %1$s.</string>
     <string name="update_first">Available after updating the app</string>
     <string name="hint_no_wifi">No Wi-Fi. New messages arrive as soon as you are connected.</string>
     <string name="hint_metered">This Wi-Fi has limited data and is not used, so no messages arrive.</string>

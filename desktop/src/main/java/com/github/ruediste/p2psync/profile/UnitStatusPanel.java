@@ -173,7 +173,7 @@ public final class UnitStatusPanel extends JPanel {
         var lines = new StringBuilder("<html><div>").append(additionalText.get());
         var update = actions.device.status.requiredUpdate(unitId);
         if (update == RequiredUpdate.TO_JOIN)
-            lines.append("Update the app on this device to use this ").append(type).append(".<br>");
+            lines.append("Update the app on this computer to use this ").append(type).append(".<br>");
         else if (update == RequiredUpdate.TO_RECEIVE)
             lines.append(Theme.escape(StatusTexts.update(update))).append("<br>");
         else if (joining)
