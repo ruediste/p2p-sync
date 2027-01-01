@@ -6,7 +6,7 @@ package com.github.ruediste.p2psync.proto;
 import "common.proto";
 import "contact.proto";
 import "draft.proto";
-import "shared_folder.proto";
+import "sharing.proto";
 import "libp2p.proto";
 import "message.proto";
 import "unit.proto";
@@ -28,11 +28,11 @@ message ProfileSyncUnitOperationProto {
     DraftAddAttachmentOperationProto     draftAddAttachment    = 12;
     DraftRemoveAttachmentOperationProto  draftRemoveAttachment = 13;
     DraftDeleteOperationProto            draftDelete           = 14;
-    SharedFolderListSetOperationProto    folderListSet         = 15;
-    SharedFolderListRemoveOperationProto folderListRemove      = 16;
+    SharedUnitListSetOperationProto    folderListSet         = 15;
+    SharedUnitListRemoveOperationProto folderListRemove      = 16;
     // the albums, in the same way as the folders
-    SharedFolderListSetOperationProto    albumListSet          = 17;
-    SharedFolderListRemoveOperationProto albumListRemove       = 18;
+    SharedUnitListSetOperationProto    albumListSet          = 17;
+    SharedUnitListRemoveOperationProto albumListRemove       = 18;
     BlockOperationProto                  block                 = 19;
     UnblockOperationProto                unblock               = 20;
     BlockChangeOperationProto            blockChange           = 21;

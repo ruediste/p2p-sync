@@ -23,13 +23,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.TestDevices;
-import com.github.ruediste.p2psync.folder.SharedFolderRole;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
 import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Addition;
 import com.github.ruediste.p2psync.proto.Photo.PhotoStorageProto;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberSetOperationProto;
+import com.github.ruediste.p2psync.proto.Sharing.SharedUnitMemberSetOperationProto;
+import com.github.ruediste.p2psync.sharing.SharedUnitRole;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
@@ -61,7 +61,7 @@ class PhotoAlbumMergeTest {
         }
 
         /** Joins the album. */
-        Replica(PhotoKeep keep, SharedFolderRole role) {
+        Replica(PhotoKeep keep, SharedUnitRole role) {
             path = start(keep);
             profile = device.createProfile("Person");
             setRole(replicas.get(0), profile, role);
@@ -169,8 +169,8 @@ class PhotoAlbumMergeTest {
         }
     }
 
-    private static void setRole(Replica replica, ProfileId member, SharedFolderRole role) {
-        replica.device.modify(() -> replica.unit().recordSetMember(replica.profile, SharedFolderMemberSetOperationProto
+    private static void setRole(Replica replica, ProfileId member, SharedUnitRole role) {
+        replica.device.modify(() -> replica.unit().recordSetMember(replica.profile, SharedUnitMemberSetOperationProto
                 .newBuilder().setProfileId(member.toProto()).setRole(role.toProto()).build()));
     }
 
@@ -220,8 +220,8 @@ class PhotoAlbumMergeTest {
     void randomChanges(long seed) {
         var random = new Random(seed);
         new Replica(PhotoKeep.ALL);
-        var bob = new Replica(PhotoKeep.NONE, SharedFolderRole.EDITOR);
-        new Replica(PhotoKeep.NONE, SharedFolderRole.VIEWER);
+        var bob = new Replica(PhotoKeep.NONE, SharedUnitRole.EDITOR);
+        new Replica(PhotoKeep.NONE, SharedUnitRole.VIEWER);
         new Replica(PhotoKeep.ALL, bob);
         for (int step = 0; step < 400; step++) {
             var replica = replicas.get(random.nextInt(4));
@@ -232,7 +232,7 @@ class PhotoAlbumMergeTest {
                 case 4 -> replica.device.modify(() -> replica.unit().restore(replica.profile, originals));
                 case 5 -> replica.device.modify(() -> replica.unit().purge(replica.profile, originals));
                 case 6 -> setRole(replica, replicas.get(random.nextInt(4)).profile,
-                        SharedFolderRole.values()[random.nextInt(3)]);
+                        SharedUnitRole.values()[random.nextInt(3)]);
                 case 7 -> replica.device.modify(() -> {
                     if (replica.unit().needsAcknowledgment())
                         replica.unit().acknowledge(1);
@@ -242,7 +242,7 @@ class PhotoAlbumMergeTest {
         }
         syncAll();
         assertTrue(replicas.get(0).device.photos.timeline(replicas.get(0).collection()).size() > 1);
-        new Replica(PhotoKeep.NONE, SharedFolderRole.VIEWER);
+        new Replica(PhotoKeep.NONE, SharedUnitRole.VIEWER);
         syncAll();
     }
 
@@ -263,8 +263,8 @@ class PhotoAlbumMergeTest {
     @Test
     void onlyOwnPhotosCanBeDeleted() {
         var alice = new Replica(PhotoKeep.ALL);
-        var bob = new Replica(PhotoKeep.ALL, SharedFolderRole.EDITOR);
-        var carol = new Replica(PhotoKeep.ALL, SharedFolderRole.VIEWER);
+        var bob = new Replica(PhotoKeep.ALL, SharedUnitRole.EDITOR);
+        var carol = new Replica(PhotoKeep.ALL, SharedUnitRole.VIEWER);
         alice.addFile(1);
         bob.addFile(2);
         carol.add(hash(photo(3)), 3, false);
@@ -307,7 +307,7 @@ class PhotoAlbumMergeTest {
     @Test
     void photosOfOthersAreNotReplaced() {
         var alice = new Replica(PhotoKeep.ALL);
-        var bob = new Replica(PhotoKeep.ALL, SharedFolderRole.EDITOR);
+        var bob = new Replica(PhotoKeep.ALL, SharedUnitRole.EDITOR);
         var original = hash(photo(1));
         alice.add(original, 10, false);
         bob.sync(alice);
@@ -334,7 +334,7 @@ class PhotoAlbumMergeTest {
     void devicesOfOthersDoNotCount() {
         var alice = new Replica(PhotoKeep.ALL);
         new Replica(PhotoKeep.ALL, alice);
-        var phone = new Replica(PhotoKeep.NONE, SharedFolderRole.EDITOR);
+        var phone = new Replica(PhotoKeep.NONE, SharedUnitRole.EDITOR);
         assertEquals(PhotoKeep.NONE, phone.device.read(() -> phone.unit().keep()));
         phone.addFile(1);
         var photo = hash(photo(1));
@@ -395,8 +395,8 @@ class PhotoAlbumMergeTest {
     @Test
     void expiredPhotosArePurgedByPermittedDevices() {
         var alice = new Replica(PhotoKeep.ALL);
-        var bob = new Replica(PhotoKeep.ALL, SharedFolderRole.EDITOR);
-        var carol = new Replica(PhotoKeep.ALL, SharedFolderRole.VIEWER);
+        var bob = new Replica(PhotoKeep.ALL, SharedUnitRole.EDITOR);
+        var carol = new Replica(PhotoKeep.ALL, SharedUnitRole.VIEWER);
         bob.addFile(1);
         bob.device.photos.delete(bob.collection(), List.of(hash(photo(1))));
         syncAll();

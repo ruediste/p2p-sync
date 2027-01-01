@@ -37,15 +37,15 @@ import javax.swing.KeyStroke;
 import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 
-import com.github.ruediste.p2psync.folder.ReplaceCopyDialog;
-import com.github.ruediste.p2psync.folder.SharedFolderInfo;
-import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.Overview;
 import com.github.ruediste.p2psync.photo.PhotoService.LibraryInfo;
 import com.github.ruediste.p2psync.photo.PhotoService.State;
 import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.sharing.ReplaceCopyDialog;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
+import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.ui.Background;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
@@ -62,14 +62,14 @@ public final class PhotosPage extends Page {
      * @param canAdd   whether photos can be added
      * @param overview {@code null} if the library is not available or not shown
      */
-    private record Content(PhotoCollection collection, SharedFolderInfo album, List<SharedFolderInfo> albums,
+    private record Content(PhotoCollection collection, SharedUnitInfo album, List<SharedUnitInfo> albums,
             LibraryInfo info, List<PhotoStore.Position> photos, boolean canAdd, boolean previews, Overview overview) {
         ProfileId profile() {
             return collection.profile();
         }
 
         boolean isAvailable() {
-            return album == null ? info.state() == State.AVAILABLE : album.state() == SharedFolderInfo.State.AVAILABLE;
+            return album == null ? info.state() == State.AVAILABLE : album.state() == SharedUnitInfo.State.AVAILABLE;
         }
     }
 
@@ -279,7 +279,7 @@ public final class PhotosPage extends Page {
     private Content read(ProfileId profile, FullGuid selected) {
         var photos = actions.device.photos;
         var albums = actions.device.albums.list(profile).stream()
-                .sorted(Comparator.comparing(SharedFolderInfo::label, String.CASE_INSENSITIVE_ORDER)).toList();
+                .sorted(Comparator.comparing(SharedUnitInfo::label, String.CASE_INSENSITIVE_ORDER)).toList();
         var info = albums.stream().filter(existing -> existing.id().equals(selected)).findFirst().orElse(null);
         var collection = new PhotoCollection(profile, info == null ? null : selected);
         return new Content(collection, info, albums, photos.info(profile), photos.timeline(collection),
@@ -333,7 +333,7 @@ public final class PhotosPage extends Page {
         }
         save.setVisible(current != null);
         delete.setVisible(current != null);
-        replace.setVisible(isAlbum ? current.album.state() == SharedFolderInfo.State.REPLACEABLE
+        replace.setVisible(isAlbum ? current.album.state() == SharedUnitInfo.State.REPLACEABLE
                 : current != null && current.info.state() == State.REPLACEABLE);
         if (previous != null && current != null && previous.equals(current))
             return;
@@ -416,7 +416,7 @@ public final class PhotosPage extends Page {
         };
     }
 
-    private static String albumText(SharedFolderInfo.State state, int count) {
+    private static String albumText(SharedUnitInfo.State state, int count) {
         return switch (state) {
             case AVAILABLE -> count == 0 ? "There are no photos yet. Select some of your photos and add them to this album."
                     : count == 1 ? "1 photo" : count + " photos";

@@ -53,10 +53,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavController
 import com.github.ruediste.p2psync.contact.BlockedStore.Blocked
 import com.github.ruediste.p2psync.contact.ContactCode
-import com.github.ruediste.p2psync.folder.SharedFolderInfo
-import com.github.ruediste.p2psync.folder.SharedFolderInvite
 import com.github.ruediste.p2psync.folder.SharedFolderStore
-import com.github.ruediste.p2psync.folder.SharedUnitType
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.ConversationMessage
 import com.github.ruediste.p2psync.message.ConversationMessage.State
@@ -68,6 +65,9 @@ import com.github.ruediste.p2psync.message.SendResult
 import com.github.ruediste.p2psync.profile.PersonNames
 import com.github.ruediste.p2psync.profile.PersonNames.Kind
 import com.github.ruediste.p2psync.profile.PersonNames.PersonName
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo
+import com.github.ruediste.p2psync.sharing.SharedUnitInvitation
+import com.github.ruediste.p2psync.sharing.SharedUnitType
 import io.github.ruediste.p2psync.R
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -332,7 +332,7 @@ private fun SaveButton(profile: ProfileId, message: ConversationMessage, part: I
 private fun SaveToFolderButton(profile: ProfileId, message: ConversationMessage, file: FileAttachment) {
     val ui = LocalUi.current
     var choosing by remember { mutableStateOf(false) }
-    val folders by deviceValue(initial = emptyList<SharedFolderInfo>()) { device.folders.list(profile).filter { it.writable() } }
+    val folders by deviceValue(initial = emptyList<SharedUnitInfo>()) { device.folders.list(profile).filter { it.writable() } }
     if (folders.isEmpty())
         return
     OutlinedButton(onClick = { choosing = true }) { Text(stringResource(R.string.save_to_folder)) }
@@ -356,7 +356,7 @@ private fun SaveToFolderButton(profile: ProfileId, message: ConversationMessage,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Invite(profile: ProfileId, invite: SharedFolderInvite, person: String, received: Boolean) {
+private fun Invite(profile: ProfileId, invite: SharedUnitInvitation, person: String, received: Boolean) {
     val ui = LocalUi.current
     var confirm by remember { mutableStateOf(false) }
     var postponed by rememberSaveable { mutableStateOf(false) }

@@ -25,6 +25,7 @@ import com.github.ruediste.p2psync.filesystem.VirtualFileSystemException;
 import com.github.ruediste.p2psync.filesystem.VirtualFileSystemException.Error;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.sharing.SharedUnitListStore;
 import com.github.ruediste.p2psync.storage.FileTree;
 import com.github.ruediste.p2psync.sync.DataPart;
 
@@ -123,7 +124,7 @@ public final class SharedFolderFileSystem implements VirtualFileSystem {
         var labels = new LinkedHashMap<ProfileId, String>();
         for (var profile : device.localProfiles()) {
             String label = profile.config().getProfileName().replace('/', '_').replace('\0', '_').strip();
-            labels.put(profile.id(), SharedFolderListStore.isValidLabel(label) ? label : "profile");
+            labels.put(profile.id(), SharedUnitListStore.isValidLabel(label) ? label : "profile");
         }
         return named(List.copyOf(labels.keySet()), labels::get, Set.of());
     }

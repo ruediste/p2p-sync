@@ -44,10 +44,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.github.ruediste.p2psync.folder.SharedUnitType
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.photo.PhotoHash
+import com.github.ruediste.p2psync.sharing.SharedUnitType
 import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.P2pSyncApp.DeviceState
 import io.github.ruediste.p2psync.PhoneDevice

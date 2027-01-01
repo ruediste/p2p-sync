@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.folder;
+package com.github.ruediste.p2psync.sharing;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
@@ -7,7 +7,7 @@ import java.util.stream.Collectors;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
-import com.github.ruediste.p2psync.proto.Message.SharedFolderInviteProto;
+import com.github.ruediste.p2psync.proto.Message.SharedUnitInvitationProto;
 
 /**
  * Invites the recipient of a message to a shared folder or an album. The sender has added
@@ -18,7 +18,7 @@ import com.github.ruediste.p2psync.proto.Message.SharedFolderInviteProto;
  * @param role    informational
  * @param members some of the members, from whose devices the folder can be joined
  */
-public record SharedFolderInvite(FullGuid folder, String label, SharedFolderRole role, Set<ProfileId> members,
+public record SharedUnitInvitation(FullGuid folder, String label, SharedUnitRole role, Set<ProfileId> members,
         SharedUnitType type) {
     public static final int MAX_MEMBERS = 20;
 
@@ -26,33 +26,33 @@ public record SharedFolderInvite(FullGuid folder, String label, SharedFolderRole
      * @throws IllegalArgumentException if there are too many members, or the label
      *                                  is too long
      */
-    public SharedFolderInvite {
+    public SharedUnitInvitation {
         Objects.requireNonNull(folder, "folder");
         Objects.requireNonNull(role, "role");
         Objects.requireNonNull(type, "type");
         members = Set.copyOf(members);
         if (members.size() > MAX_MEMBERS)
             throw new IllegalArgumentException("Too many members");
-        if (label.getBytes(StandardCharsets.UTF_8).length > SharedFolderListStore.MAX_LABEL_BYTES)
+        if (label.getBytes(StandardCharsets.UTF_8).length > SharedUnitListStore.MAX_LABEL_BYTES)
             throw new IllegalArgumentException("The name of the folder is too long");
     }
 
     /** @throws IllegalArgumentException if it is malformed */
-    public static SharedFolderInvite fromProto(SharedFolderInviteProto proto) {
-        return new SharedFolderInvite(FullGuid.fromProto(proto.getFolderId()), proto.getLabel(),
-                SharedFolderRole.fromProto(proto.getRole()),
+    public static SharedUnitInvitation fromProto(SharedUnitInvitationProto proto) {
+        return new SharedUnitInvitation(FullGuid.fromProto(proto.getFolderId()), proto.getLabel(),
+                SharedUnitRole.fromProto(proto.getRole()),
                 proto.getMembersList().stream().map(ProfileId::fromProto).collect(Collectors.toSet()),
                 SharedUnitType.fromProto(proto.getType()));
     }
 
-    public SharedFolderInviteProto toProto() {
-        return SharedFolderInviteProto.newBuilder().setFolderId(folder.toProto()).setLabel(label)
+    public SharedUnitInvitationProto toProto() {
+        return SharedUnitInvitationProto.newBuilder().setFolderId(folder.toProto()).setLabel(label)
                 .setRole(role.toProto()).setType(type.toProto())
                 .addAllMembers(members.stream().sorted().map(ProfileId::toProto).toList()).build();
     }
 
     /** The label, if it can be used as name of a folder. */
     public String safeLabel() {
-        return SharedFolderListStore.isValidLabel(label) ? label : type == SharedUnitType.ALBUM ? "Album" : "Shared folder";
+        return SharedUnitListStore.isValidLabel(label) ? label : type == SharedUnitType.ALBUM ? "Album" : "Shared folder";
     }
 }

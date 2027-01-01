@@ -26,16 +26,16 @@ import org.junit.jupiter.api.io.TempDir;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
-import com.github.ruediste.p2psync.folder.SharedFolderInfo.State;
-import com.github.ruediste.p2psync.folder.SharedFolderInvite;
-import com.github.ruediste.p2psync.folder.SharedFolderRole;
-import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
 import com.github.ruediste.p2psync.photo.PhotoService.AddObserver;
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo.State;
+import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
+import com.github.ruediste.p2psync.sharing.SharedUnitRole;
+import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 
@@ -106,14 +106,14 @@ class PhotoAlbumTest {
         }
     }
 
-    private static SharedFolderInvite invite(Device device, ProfileId profile) {
+    private static SharedUnitInvitation invite(Device device, ProfileId profile) {
         return device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 10)).stream()
                 .flatMap(message -> message.message().attachments().stream())
                 .filter(InviteAttachment.class::isInstance).map(attachment -> ((InviteAttachment) attachment).invite())
                 .findFirst().orElse(null);
     }
 
-    private void join(Device device, ProfileId profile, SharedFolderRole role) throws InterruptedException {
+    private void join(Device device, ProfileId profile, SharedUnitRole role) throws InterruptedException {
         a.albums.invite(alice, album, profile, role, "");
         waitFor("the invitation", () -> invite(device, profile) != null);
         assertEquals(SharedUnitType.ALBUM, invite(device, profile).type());
@@ -153,7 +153,7 @@ class PhotoAlbumTest {
      */
     @Test
     void photosAreShared() throws Exception {
-        join(b, bob, SharedFolderRole.EDITOR);
+        join(b, bob, SharedUnitRole.EDITOR);
         assertEquals("Trip", b.albums.list(bob).get(0).label());
         assertEquals(1, b.photos.timeline(album(bob)).size());
         assertEquals(0, b.photos.timeline(bob).size());
@@ -184,7 +184,7 @@ class PhotoAlbumTest {
      */
     @Test
     void accessIsLimited() throws Exception {
-        join(b, bob, SharedFolderRole.VIEWER);
+        join(b, bob, SharedUnitRole.VIEWER);
         assertThrows(IllegalStateException.class,
                 () -> b.photos.add(album(bob), List.of(TestPhotos.file(photo(3), 3))));
         // the album does not contain it
@@ -219,7 +219,7 @@ class PhotoAlbumTest {
         // does not retrieve the photos of others
         a.photos.setKeep(alice, PhotoKeep.IMPORTED);
         waitFor("the setting", () -> a.read(() -> a.findAlbum(album).keep()) == PhotoKeep.IMPORTED);
-        join(b, bob, SharedFolderRole.EDITOR);
+        join(b, bob, SharedUnitRole.EDITOR);
         b.photos.add(album(bob), List.of(TestPhotos.file(photo(3), 3), TestPhotos.file(photo(4), 4)));
         var saved = hash(photo(3));
         var notSaved = hash(photo(4));
@@ -253,7 +253,7 @@ class PhotoAlbumTest {
     void photosOfMemberWhoLeft() throws Exception {
         a.photos.setKeep(alice, PhotoKeep.IMPORTED);
         waitFor("the setting", () -> a.read(() -> a.findAlbum(album).keep()) == PhotoKeep.IMPORTED);
-        join(b, bob, SharedFolderRole.EDITOR);
+        join(b, bob, SharedUnitRole.EDITOR);
         b.photos.add(album(bob), List.of(TestPhotos.file(photo(3), 3)));
         waitFor("the photo of bob", () -> a.photos.timeline(album(alice)).size() == 2);
         b.albums.remove(bob, album);
@@ -268,7 +268,7 @@ class PhotoAlbumTest {
      */
     @Test
     void previewsInAdvance() throws Exception {
-        join(b, bob, SharedFolderRole.VIEWER);
+        join(b, bob, SharedUnitRole.VIEWER);
         assertFalse(b.albums.isPreviewsInAdvance(album));
         b.albums.setPreviewsInAdvance(album, true);
         waitFor("the preview", () -> b.read(() -> b.photoContentStore().isHeld(album, hash(photo(1)), Kind.DISPLAY)));
@@ -282,7 +282,7 @@ class PhotoAlbumTest {
      */
     @Test
     void leavingAndRemoving() throws Exception {
-        join(b, bob, SharedFolderRole.EDITOR);
+        join(b, bob, SharedUnitRole.EDITOR);
         b.photos.add(album(bob), List.of(TestPhotos.file(photo(3), 3)));
         var c = start("c", PhotoKeep.ALL);
         c.importAccessKey(a.exportAccessKey(alice));
@@ -311,7 +311,7 @@ class PhotoAlbumTest {
      */
     @Test
     void profileIsRemoved() throws Exception {
-        join(b, bob, SharedFolderRole.EDITOR);
+        join(b, bob, SharedUnitRole.EDITOR);
         assertTrue(b.folders.removal(bob).passOn());
         b.folders.startRemovingProfile(bob);
         waitFor("removing the profile", () -> b.read(() -> b.allUnits().count()) == 0);

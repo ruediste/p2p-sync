@@ -28,14 +28,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
-import com.github.ruediste.p2psync.folder.SharedFolderInfo;
-import com.github.ruediste.p2psync.folder.SharedFolderInvite;
-import com.github.ruediste.p2psync.folder.SharedFolderRole;
-import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
+import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
+import com.github.ruediste.p2psync.sharing.SharedUnitRole;
+import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.ui.DesktopApp;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
@@ -528,7 +528,7 @@ class PhotosUiIT {
         ui.select("photoPlaces", label);
     }
 
-    private static SharedFolderInvite invite(Device device, ProfileId profile) {
+    private static SharedUnitInvitation invite(Device device, ProfileId profile) {
         return device.read(() -> device.profileSyncUnit(profile).messages.inbox(null, 10)).stream()
                 .flatMap(message -> message.message().attachments().stream())
                 .filter(InviteAttachment.class::isInstance).map(attachment -> ((InviteAttachment) attachment).invite())
@@ -569,7 +569,7 @@ class PhotosUiIT {
             ui.click("albumMembers");
             ui.waitForText("member-0", "You");
             ui.select("inviteContact", "Bob");
-            ui.select("inviteRole", SharedFolderRole.EDITOR.label(SharedUnitType.ALBUM));
+            ui.select("inviteRole", SharedUnitRole.EDITOR.label(SharedUnitType.ALBUM));
             ui.click("inviteMember");
             ui.waitForText("memberDevices-1", "Has not accepted");
             waitFor(() -> invite(other, bob) != null);
@@ -605,7 +605,7 @@ class PhotosUiIT {
             ui.clickText("Save photos and remove");
             waitFor(() -> ui.query("member-1").isEmpty());
             ui.click("closeAlbumMembers");
-            waitFor(() -> other.albums.list(bob).getFirst().state() == SharedFolderInfo.State.EXCLUDED);
+            waitFor(() -> other.albums.list(bob).getFirst().state() == SharedUnitInfo.State.EXCLUDED);
             assertEquals(2, device.photos.timeline(alice).size());
             ui.click("removeAlbum");
             ui.waitForDialog("All its photos remain in your own photos");
@@ -629,7 +629,7 @@ class PhotosUiIT {
         var album = device.albums.create(alice, "Trip");
         try (var other = new Device()) {
             var bob = connectBob(other);
-            device.albums.invite(alice, album, bob, SharedFolderRole.EDITOR, "");
+            device.albums.invite(alice, album, bob, SharedUnitRole.EDITOR, "");
             waitFor(() -> invite(other, bob) != null);
             other.albums.accept(bob, invite(other, bob));
             waitFor(() -> other.photos.canAdd(PhotoCollection.album(bob, album)));
@@ -671,7 +671,7 @@ class PhotosUiIT {
             var album = other.albums.create(bob, "Trip");
             var first = addPhoto(other, PhotoCollection.album(bob, album), Color.RED);
             var second = addPhoto(other, PhotoCollection.album(bob, album), Color.GREEN);
-            other.albums.invite(bob, album, alice, SharedFolderRole.EDITOR, "Have a look");
+            other.albums.invite(bob, album, alice, SharedUnitRole.EDITOR, "Have a look");
             ui.click("nav-messages");
             ui.waitForText("conversations", "Have a look");
             ui.select("conversations", "Have a look");

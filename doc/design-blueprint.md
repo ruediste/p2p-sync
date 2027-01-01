@@ -13,9 +13,10 @@ them. Each slice has its own package:
 - `message`: messages and drafts
 - `contact`: contact list
 - `profile`: the profiles of the device, and `ProfileSyncUnit` containing the data of a profile
-- `folder`: shared folders with their files and members, and the file system providing access to
-  them. `SharedFolderSyncUnit` contains the data of a folder. Members and invitations are also used
-  by `photo`
+- `sharing`: what shared folders and albums have in common: members, invitations, and the list of
+  each profile. `SharedSyncUnit` is the basis of their sync units
+- `folder`: shared folders with their files, and the file system providing access to them.
+  `SharedFolderSyncUnit` contains the data of a folder
 - `photo`: the photo library of a profile, albums shared with others, and the transfer of the full files, which are not part of
   the replicated state. See [Photos](photos.md)
 - `device`: the device itself and its network connections

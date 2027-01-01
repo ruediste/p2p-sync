@@ -14,15 +14,15 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.folder.SharedFolderInvite;
-import com.github.ruediste.p2psync.folder.SharedFolderRole;
-import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.OutgoingKey;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
+import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
+import com.github.ruediste.p2psync.sharing.SharedUnitRole;
+import com.github.ruediste.p2psync.sharing.SharedUnitType;
 
 /**
  * Sends messages in tests the same way as the UI does: by creating and sending
@@ -36,7 +36,7 @@ public final class TestMessages {
     public static InviteAttachment invite(String label) {
         var profile = ProfileId.fromBytes(new byte[ProfileId.LENGTH]);
         return new InviteAttachment(
-                new SharedFolderInvite(ProfileSyncUnit.syncUnitId(profile), label, SharedFolderRole.EDITOR,
+                new SharedUnitInvitation(ProfileSyncUnit.syncUnitId(profile), label, SharedUnitRole.EDITOR,
                         Set.of(profile), SharedUnitType.FOLDER));
     }
 

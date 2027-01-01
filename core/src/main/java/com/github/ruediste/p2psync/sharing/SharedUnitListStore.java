@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.folder;
+package com.github.ruediste.p2psync.sharing;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -10,9 +10,9 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderListEntryProto;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderListRemoveOperationProto;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderListSetOperationProto;
+import com.github.ruediste.p2psync.proto.Sharing.SharedUnitListEntryProto;
+import com.github.ruediste.p2psync.proto.Sharing.SharedUnitListRemoveOperationProto;
+import com.github.ruediste.p2psync.proto.Sharing.SharedUnitListSetOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -26,11 +26,11 @@ import com.github.ruediste.p2psync.sync.StateCheck;
  * {@link ProfileSyncUnit}. As it is replicated, all devices of the profile know the
  * folders, also those which are not downloaded.
  */
-public final class SharedFolderListStore {
+public final class SharedUnitListStore {
     public static final int MAX_LABEL_BYTES = 255;
 
-    private static final BTreeConfig<FullGuid, SharedFolderListEntryProto> CONFIG = BTreeConfig.create(Area.META,
-            FullGuid.KEY_TYPE, SharedFolderListEntryProto.parser());
+    private static final BTreeConfig<FullGuid, SharedUnitListEntryProto> CONFIG = BTreeConfig.create(Area.META,
+            FullGuid.KEY_TYPE, SharedUnitListEntryProto.parser());
 
     /** The slots of a block referencing the list. */
     public static final class Slots {
@@ -49,7 +49,7 @@ public final class SharedFolderListStore {
      * @param members the members known from the invitation, empty if there was none
      */
     public record Folder(FullGuid id, String label, Set<ProfileId> members) {
-        private static Folder of(FullGuid id, SharedFolderListEntryProto entry) {
+        private static Folder of(FullGuid id, SharedUnitListEntryProto entry) {
             return new Folder(id, entry.getLabel(),
                     entry.getMembersList().stream().map(ProfileId::fromProto).collect(Collectors.toSet()));
         }
@@ -57,9 +57,9 @@ public final class SharedFolderListStore {
 
     private final ProfileSyncUnit unit;
     private final SharedUnitType type;
-    private final BTree<FullGuid, SharedFolderListEntryProto> folders;
+    private final BTree<FullGuid, SharedUnitListEntryProto> folders;
 
-    public SharedFolderListStore(DataStorage storage, ProfileSyncUnit unit, SharedUnitType type) {
+    public SharedUnitListStore(DataStorage storage, ProfileSyncUnit unit, SharedUnitType type) {
         this.unit = unit;
         this.type = type;
         folders = new BTree<>(storage, CONFIG, 0);
@@ -78,8 +78,8 @@ public final class SharedFolderListStore {
         checks.add(new StateCheck<>(folders, id -> isValid(folders.get(id))));
     }
 
-    private static boolean isValid(SharedFolderListEntryProto entry) {
-        return isValidLabel(entry.getLabel()) && entry.getMembersCount() <= SharedFolderInvite.MAX_MEMBERS
+    private static boolean isValid(SharedUnitListEntryProto entry) {
+        return isValidLabel(entry.getLabel()) && entry.getMembersCount() <= SharedUnitInvitation.MAX_MEMBERS
                 && entry.getMembersList().stream().allMatch(member -> member.getData().size() == ProfileId.LENGTH);
     }
 
@@ -121,17 +121,17 @@ public final class SharedFolderListStore {
             throw new IllegalArgumentException("Invalid name");
         var existing = get(id);
         if (existing == null || !existing.label.equals(label) || !existing.members.containsAll(members))
-            record(SharedFolderListSetOperationProto.newBuilder().setFolderId(id.toProto()).setLabel(label)
+            record(SharedUnitListSetOperationProto.newBuilder().setFolderId(id.toProto()).setLabel(label)
                     .addAllMembers(members.stream().sorted().map(ProfileId::toProto).toList()).build());
     }
 
-    private void record(SharedFolderListSetOperationProto set) {
+    private void record(SharedUnitListSetOperationProto set) {
         var operation = ProfileSyncUnitOperationProto.newBuilder();
         unit.record((type == SharedUnitType.FOLDER ? operation.setFolderListSet(set) : operation.setAlbumListSet(set))
                 .build());
     }
 
-    private void record(SharedFolderListRemoveOperationProto remove) {
+    private void record(SharedUnitListRemoveOperationProto remove) {
         var operation = ProfileSyncUnitOperationProto.newBuilder();
         unit.record((type == SharedUnitType.FOLDER ? operation.setFolderListRemove(remove)
                 : operation.setAlbumListRemove(remove)).build());
@@ -140,7 +140,7 @@ public final class SharedFolderListStore {
     /** Removes a folder from the list. Does nothing if it is missing. */
     public void remove(FullGuid id) {
         if (folders.contains(id))
-            record(SharedFolderListRemoveOperationProto.newBuilder().setFolderId(id.toProto()).build());
+            record(SharedUnitListRemoveOperationProto.newBuilder().setFolderId(id.toProto()).build());
     }
 
     /**
@@ -161,10 +161,10 @@ public final class SharedFolderListStore {
         return true;
     }
 
-    private void apply(SharedFolderListSetOperationProto set) {
+    private void apply(SharedUnitListSetOperationProto set) {
         var id = FullGuid.fromProto(set.getFolderId());
         var existing = folders.get(id);
-        var entry = SharedFolderListEntryProto.newBuilder().setLabel(set.getLabel()).addAllMembers(
+        var entry = SharedUnitListEntryProto.newBuilder().setLabel(set.getLabel()).addAllMembers(
                 set.getMembersCount() == 0 && existing != null ? existing.getMembersList() : set.getMembersList())
                 .build();
         if (isValid(entry))

@@ -24,8 +24,13 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.MessageKey;
-import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.message.SendResult;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.sharing.SharedSyncUnit;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
+import com.github.ruediste.p2psync.sharing.SharedUnitListStore;
+import com.github.ruediste.p2psync.sharing.SharedUnitService;
+import com.github.ruediste.p2psync.sharing.SharedUnitType;
 
 /**
  * Manages the shared folders of the profiles, and which of them are downloaded to
@@ -43,7 +48,7 @@ public final class SharedFolderService extends SharedUnitService<SharedFolderSyn
     }
 
     @Override
-    protected SharedFolderListStore listOf(ProfileSyncUnit unit) {
+    protected SharedUnitListStore listOf(ProfileSyncUnit unit) {
         return unit.folders;
     }
 
@@ -102,7 +107,7 @@ public final class SharedFolderService extends SharedUnitService<SharedFolderSyn
     /**
      * Selects a folder to be downloaded or not. The files of a folder which is
      * deselected are removed once another device has received the last changes. They
-     * are lost if there is none, see {@link SharedFolderInfo#otherDevices()}.
+     * are lost if there is none, see {@link SharedUnitInfo#otherDevices()}.
      *
      * @throws IllegalStateException if all folders are downloaded
      */
@@ -175,7 +180,7 @@ public final class SharedFolderService extends SharedUnitService<SharedFolderSyn
     }
 
     @Override
-    boolean applyChanges(boolean change) {
+    protected boolean applyChanges(boolean change) {
         boolean changes = super.applyChanges(change);
         for (var profile : device.localProfiles()) {
             if (profile.config().getRemoving())

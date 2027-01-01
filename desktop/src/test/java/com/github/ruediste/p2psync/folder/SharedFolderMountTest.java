@@ -48,6 +48,7 @@ import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.fuse.FuseMount;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.sharing.SharedUnitRole;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
@@ -380,7 +381,7 @@ class SharedFolderMountTest {
     void readerCannotChange() throws Exception {
         var bob = device.createProfile("Bob");
         device.modify(() -> {
-            unit(device).setMember(alice, bob, SharedFolderRole.VIEWER);
+            unit(device).setMember(alice, bob, SharedUnitRole.VIEWER);
             device.profileSyncUnit(bob).folders.set(folder, "From Alice");
         });
         Files.writeString(root.resolve("file"), "content");

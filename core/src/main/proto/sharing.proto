@@ -1,0 +1,52 @@
+// Members and lists of shared folders and albums, see doc/shared-folder-storage.md
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "common.proto";
+
+// What a member of a folder or an album can do
+enum SharedUnitRoleProto {
+  SHARED_UNIT_ROLE_UNSPECIFIED = 0;
+  VIEWER                       = 1; // can read the files
+  EDITOR                       = 2; // can also change files
+  MANAGER                      = 3; // can also change the members
+}
+
+// Adds a member or changes the role. Only for managers. Has no effect if there would not
+// be a manager afterwards
+message SharedUnitMemberSetOperationProto {
+  ProfileIdProto      profileId = 1;
+  SharedUnitRoleProto role      = 2;
+}
+
+// Removes a member. Only for managers, but everybody can leave. Has no effect if there
+// would not be a manager, or a device of another member, afterwards
+message SharedUnitMemberRemoveOperationProto {
+  ProfileIdProto profileId = 1;
+}
+
+// state entry: a member of a folder or an album, by profile id
+message SharedUnitMemberProto {
+  SharedUnitRoleProto role = 1;
+}
+
+// The folders and the albums of a profile, part of the PROFILE sync unit
+
+// state entry: a folder or an album the profile takes part in, by the id of its sync unit
+message SharedUnitListEntryProto {
+  string label = 1;
+  // The members at the time of the invitation, from whose devices the folder can be joined
+  repeated ProfileIdProto members = 2;
+}
+
+message SharedUnitListSetOperationProto {
+  GuidProto folderId = 1;
+  string    label    = 2;
+  // see SharedUnitListEntryProto, only when accepting an invitation
+  repeated ProfileIdProto members = 3;
+}
+
+message SharedUnitListRemoveOperationProto {
+  GuidProto folderId = 1;
+}

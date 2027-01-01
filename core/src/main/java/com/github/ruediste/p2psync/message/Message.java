@@ -7,12 +7,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Stream;
 
-import com.github.ruediste.p2psync.folder.SharedFolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileNames;
 import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
+import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.sync.DataPart;
 
@@ -46,7 +46,7 @@ public record Message(MessageKey key, String senderName, ProfileId recipient, lo
             return switch (proto.getContentCase()) {
                 case FILE -> new FileAttachment(proto.getFile().getName(), proto.getFile().getMediaType(),
                         DataPart.fromProto(proto.getFile().getContent()), part);
-                case FOLDERINVITE -> new InviteAttachment(SharedFolderInvite.fromProto(proto.getFolderInvite()));
+                case FOLDERINVITE -> new InviteAttachment(SharedUnitInvitation.fromProto(proto.getFolderInvite()));
                 default -> throw new IllegalArgumentException("Unknown attachment type");
             };
         }
@@ -93,7 +93,7 @@ public record Message(MessageKey key, String senderName, ProfileId recipient, lo
     }
 
     /** An invitation to a shared folder. */
-    public record InviteAttachment(SharedFolderInvite invite) implements Attachment {
+    public record InviteAttachment(SharedUnitInvitation invite) implements Attachment {
     }
 
     public Message {

@@ -31,6 +31,7 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.TestMessages;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
 
 /**
  * Tests creating, selecting and removing folders on two devices of a profile, which
@@ -105,9 +106,9 @@ class SharedFolderServiceTest {
         return device.read(() -> device.allFolders().anyMatch(unit -> unit.id.equals(folder)));
     }
 
-    private static SharedFolderInfo.State state(Device device, ProfileId profile, FullGuid folder) {
+    private static SharedUnitInfo.State state(Device device, ProfileId profile, FullGuid folder) {
         return device.folders.list(profile).stream().filter(info -> info.id().equals(folder)).findFirst()
-                .map(SharedFolderInfo::state).orElse(null);
+                .map(SharedUnitInfo::state).orElse(null);
     }
 
     /**
@@ -148,20 +149,20 @@ class SharedFolderServiceTest {
     void onlySelectedFoldersAreDownloaded() throws Exception {
         var first = a.folders.create(alice, "first");
         startSecond();
-        waitFor(() -> state(b, alice, first) == SharedFolderInfo.State.AVAILABLE);
+        waitFor(() -> state(b, alice, first) == SharedUnitInfo.State.AVAILABLE);
         assertThrows(IllegalStateException.class, () -> b.folders.select(first, false));
         b.folders.setOnlySelected(true);
-        assertEquals(SharedFolderInfo.State.AVAILABLE, state(b, alice, first));
+        assertEquals(SharedUnitInfo.State.AVAILABLE, state(b, alice, first));
 
         var second = a.folders.create(alice, "second");
         a.folders.addFile(alice, second, SharedFolderStore.ROOT, file("1", "content"));
-        waitFor(() -> state(b, alice, second) == SharedFolderInfo.State.NOT_DOWNLOADED);
+        waitFor(() -> state(b, alice, second) == SharedUnitInfo.State.NOT_DOWNLOADED);
         b.folders.select(second, true);
         waitFor(() -> names(b, second).equals(List.of("1")));
 
         b.folders.addFile(alice, second, SharedFolderStore.ROOT, file("2", "content"));
         b.folders.select(second, false);
-        waitFor(() -> state(b, alice, second) == SharedFolderInfo.State.NOT_DOWNLOADED);
+        waitFor(() -> state(b, alice, second) == SharedUnitInfo.State.NOT_DOWNLOADED);
         // the first device has received the file, but might not have merged it yet
         waitFor(() -> names(a, second).equals(List.of("1", "2")));
         waitFor(() -> !a.folders.list(alice).getLast().otherDevices() || !a.folders.list(alice).getFirst()
@@ -171,9 +172,9 @@ class SharedFolderServiceTest {
         waitFor(() -> names(b, second).equals(List.of("1", "2", "3")));
 
         var third = b.folders.create(alice, "third");
-        assertEquals(SharedFolderInfo.State.AVAILABLE, state(b, alice, third));
+        assertEquals(SharedUnitInfo.State.AVAILABLE, state(b, alice, third));
         b.folders.setOnlySelected(false);
-        waitFor(() -> state(a, alice, third) == SharedFolderInfo.State.AVAILABLE);
+        waitFor(() -> state(a, alice, third) == SharedUnitInfo.State.AVAILABLE);
     }
 
     /**
@@ -186,7 +187,7 @@ class SharedFolderServiceTest {
     void removingProfilePassesOnFolders() throws Exception {
         var folder = a.folders.create(alice, "folder");
         startSecond();
-        waitFor(() -> state(b, alice, folder) == SharedFolderInfo.State.AVAILABLE);
+        waitFor(() -> state(b, alice, folder) == SharedUnitInfo.State.AVAILABLE);
         b.stopNetwork();
         a.stopNetwork();
         b.folders.addFile(alice, folder, SharedFolderStore.ROOT, file("last", "content"));
@@ -219,7 +220,7 @@ class SharedFolderServiceTest {
             device.stopNetwork();
             device.folders.setOnlySelected(true);
             device.folders.select(folder, false);
-            assertEquals(SharedFolderInfo.State.LEAVING, state(device, alice, folder));
+            assertEquals(SharedUnitInfo.State.LEAVING, state(device, alice, folder));
         }
         startNetworks();
         waitFor(() -> devices.stream().filter(device -> hasUnit(device, folder)).count() == 1);
@@ -255,7 +256,7 @@ class SharedFolderServiceTest {
         a.modify(() -> a.profileSyncUnit(bob).folders.set(folder, "of alice"));
         a.folders.startRemovingProfile(bob);
         assertEquals(1, a.profileConfigurations().size());
-        assertEquals(SharedFolderInfo.State.AVAILABLE, state(a, alice, folder));
+        assertEquals(SharedUnitInfo.State.AVAILABLE, state(a, alice, folder));
         a.folders.remove(alice, folder);
         assertFalse(hasUnit(a, folder));
     }

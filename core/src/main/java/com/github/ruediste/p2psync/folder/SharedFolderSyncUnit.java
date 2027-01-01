@@ -6,18 +6,22 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
-import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.MessageBox;
 import com.github.ruediste.p2psync.message.MessageKey;
 import com.github.ruediste.p2psync.message.MessageStore;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberRemoveOperationProto;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberSetOperationProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderOperationProto;
+import com.github.ruediste.p2psync.proto.Sharing.SharedUnitMemberRemoveOperationProto;
+import com.github.ruediste.p2psync.proto.Sharing.SharedUnitMemberSetOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.CommonOperationProto;
+import com.github.ruediste.p2psync.sharing.SharedSyncUnit;
+import com.github.ruediste.p2psync.sharing.SharedUnitMemberStore;
+import com.github.ruediste.p2psync.sharing.SharedUnitProfiles;
+import com.github.ruediste.p2psync.sharing.SharedUnitRole;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.BlockType;
@@ -39,7 +43,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * <p>
  * Several profiles of this device can take part in a folder. The operations contain
  * the profile which made the change, and are signed by this profile. They are only
- * applied if the profile has the necessary role, see {@link SharedFolderRole}.
+ * applied if the profile has the necessary role, see {@link SharedUnitRole}.
  */
 public final class SharedFolderSyncUnit extends SharedSyncUnit<SharedFolderSyncUnit.StateBlock> {
     private static final int DATA_PART = 1;
@@ -54,7 +58,7 @@ public final class SharedFolderSyncUnit extends SharedSyncUnit<SharedFolderSyncU
     private final BlobPartMap<Long> pending;
 
     private SharedFolderSyncUnit(DataStorage storage, FullGuid id, ParticipantId participantId,
-            SharedFolderProfiles profiles) {
+            SharedUnitProfiles profiles) {
         super(SyncUnitType.SHARED_FOLDER, storage, StateBlock.STATE_TYPE, id, participantId, profiles);
         this.storage = storage;
         files = new SharedFolderStore(storage, this);
@@ -67,7 +71,7 @@ public final class SharedFolderSyncUnit extends SharedSyncUnit<SharedFolderSyncU
      * @param joining    whether the folder exists on other devices already
      * @param deviceName the name of this device shown to the user
      */
-    public static SharedFolderSyncUnit create(DataStorage storage, FullGuid id, SharedFolderProfiles profiles,
+    public static SharedFolderSyncUnit create(DataStorage storage, FullGuid id, SharedUnitProfiles profiles,
             boolean joining, String deviceName) {
         var unit = new SharedFolderSyncUnit(storage, id, ParticipantId.generate(), profiles);
         if (!joining)
@@ -77,7 +81,7 @@ public final class SharedFolderSyncUnit extends SharedSyncUnit<SharedFolderSyncU
     }
 
     /** Loads a sync unit saved by {@link #save}. */
-    public static SharedFolderSyncUnit load(DataStorage storage, FullGuid id, SharedFolderProfiles profiles,
+    public static SharedFolderSyncUnit load(DataStorage storage, FullGuid id, SharedUnitProfiles profiles,
             long rootBlockOffset) {
         var rootBlock = storage.readBlock(rootBlockOffset, RootBlock.TYPE);
         var unit = new SharedFolderSyncUnit(storage, id, participantId(rootBlock.common), profiles);
@@ -146,12 +150,12 @@ public final class SharedFolderSyncUnit extends SharedSyncUnit<SharedFolderSyncU
     }
 
     @Override
-    protected void recordSetMember(ProfileId profile, SharedFolderMemberSetOperationProto operation) {
+    protected void recordSetMember(ProfileId profile, SharedUnitMemberSetOperationProto operation) {
         record(SharedFolderOperationProto.newBuilder().setMemberSet(operation).build(), profile, null);
     }
 
     @Override
-    protected void recordRemoveMember(ProfileId profile, SharedFolderMemberRemoveOperationProto operation) {
+    protected void recordRemoveMember(ProfileId profile, SharedUnitMemberRemoveOperationProto operation) {
         record(SharedFolderOperationProto.newBuilder().setMemberRemove(operation).build(), profile, null);
     }
 
@@ -246,7 +250,7 @@ public final class SharedFolderSyncUnit extends SharedSyncUnit<SharedFolderSyncU
         static final SlotBlockType<StateBlock> TYPE = new SlotBlockType<>(Area.DATA, false, StateBlock::new);
         static final StateType<StateBlock> STATE_TYPE = new StateType<>(TYPE);
 
-        final SharedFolderMemberStore.Slots members = new SharedFolderMemberStore.Slots(this);
+        final SharedUnitMemberStore.Slots members = new SharedUnitMemberStore.Slots(this);
         final SharedFolderStore.Slots files = new SharedFolderStore.Slots(this);
 
         @Override

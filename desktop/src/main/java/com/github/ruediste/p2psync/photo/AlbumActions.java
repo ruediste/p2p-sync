@@ -7,10 +7,10 @@ import javax.swing.DefaultListCellRenderer;
 import javax.swing.JComboBox;
 import javax.swing.JOptionPane;
 
-import com.github.ruediste.p2psync.folder.SharedFolderInfo;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
 import com.github.ruediste.p2psync.ui.Background;
 import com.github.ruediste.p2psync.ui.Theme;
 
@@ -92,7 +92,7 @@ final class AlbumActions {
         }, error -> actions.reportError("Could not add the photos", error));
     }
 
-    void rename(ProfileId profile, SharedFolderInfo album) {
+    void rename(ProfileId profile, SharedUnitInfo album) {
         var name = JOptionPane.showInputDialog(actions.frame(), "Name of the album", "Rename album",
                 JOptionPane.PLAIN_MESSAGE, null, null, album.label());
         if (name != null)
@@ -109,13 +109,13 @@ final class AlbumActions {
     }
 
     /** Asks whether the photos of others have to be saved first. */
-    void remove(ProfileId profile, SharedFolderInfo album) {
+    void remove(ProfileId profile, SharedUnitInfo album) {
         Background.run(() -> actions.device.albums.notInLibrary(profile, album.id()),
                 notSaved -> remove(profile, album, notSaved),
                 error -> actions.reportError("Could not remove the album", error));
     }
 
-    private void remove(ProfileId profile, SharedFolderInfo album, List<PhotoHash> notSaved) {
+    private void remove(ProfileId profile, SharedUnitInfo album, List<PhotoHash> notSaved) {
         boolean save = !notSaved.isEmpty();
         Object[] options = save ? new Object[] { "Save photos and remove", "Remove album", "Cancel" }
                 : new Object[] { "Remove album", "Cancel" };

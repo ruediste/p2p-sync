@@ -7,17 +7,17 @@ import java.util.function.Consumer;
 
 import com.github.ruediste.p2psync.contact.BlockedStore;
 import com.github.ruediste.p2psync.contact.ContactStore;
-import com.github.ruediste.p2psync.folder.SharedFolderListStore;
-import com.github.ruediste.p2psync.folder.SharedUnitType;
-import com.github.ruediste.p2psync.identity.ParticipantId;
+import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
-import com.github.ruediste.p2psync.identity.TimestampP2P;
+import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.MessageStore;
 import com.github.ruediste.p2psync.message.PartialMessageStore;
-import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
+import com.github.ruediste.p2psync.sharing.SharedUnitListStore;
+import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.BlockType;
 import com.github.ruediste.p2psync.storage.DataStorage;
@@ -59,9 +59,9 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     public final BlockedStore blocked;
     public final MessageStore messages;
     /** The shared folders the owner takes part in. */
-    public final SharedFolderListStore folders;
+    public final SharedUnitListStore folders;
     /** The albums the owner takes part in. */
-    public final SharedFolderListStore albums;
+    public final SharedUnitListStore albums;
 
     private final DataStorage storage;
 
@@ -76,8 +76,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         contacts = new ContactStore(storage, this);
         blocked = new BlockedStore(storage, this);
         messages = new MessageStore(storage, this);
-        folders = new SharedFolderListStore(storage, this, SharedUnitType.FOLDER);
-        albums = new SharedFolderListStore(storage, this, SharedUnitType.ALBUM);
+        folders = new SharedUnitListStore(storage, this, SharedUnitType.FOLDER);
+        albums = new SharedUnitListStore(storage, this, SharedUnitType.ALBUM);
     }
 
     /**
@@ -289,8 +289,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
 
         final ContactStore.Slots contacts = new ContactStore.Slots(this);
         final MessageStore.Slots messages = new MessageStore.Slots(this);
-        final SharedFolderListStore.Slots folders = new SharedFolderListStore.Slots(this);
-        final SharedFolderListStore.Slots albums = new SharedFolderListStore.Slots(this);
+        final SharedUnitListStore.Slots folders = new SharedUnitListStore.Slots(this);
+        final SharedUnitListStore.Slots albums = new SharedUnitListStore.Slots(this);
         final BlockedStore.Slots blocked = new BlockedStore.Slots(this);
 
         @Override

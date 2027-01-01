@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.folder;
+package com.github.ruediste.p2psync.sharing;
 
 import java.util.Set;
 
@@ -7,7 +7,7 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 
 /** The profiles of this device, as needed by the folders or the albums. */
-public interface SharedFolderProfiles {
+public interface SharedUnitProfiles {
     /** The access key of a profile of this device, {@code null} if there is no such profile. */
     PrivKey accessKey(ProfileId profile);
 

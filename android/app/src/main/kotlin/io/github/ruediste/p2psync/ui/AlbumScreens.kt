@@ -52,8 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.github.ruediste.p2psync.device.DeviceHaltedException
-import com.github.ruediste.p2psync.folder.SharedFolderInfo
-import com.github.ruediste.p2psync.folder.SharedFolderInfo.State
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.photo.PhotoAlbumService.Album
@@ -63,12 +61,14 @@ import com.github.ruediste.p2psync.photo.PhotoService.AddObserver
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult
 import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile
 import com.github.ruediste.p2psync.photo.PhotoStore
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo.State
 import io.github.ruediste.p2psync.R
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // ----------------------------------------------------------------------
 // List
@@ -128,7 +128,7 @@ fun AlbumList(navigation: NavController) {
 // Album
 // ----------------------------------------------------------------------
 
-private class AlbumContent(val collection: PhotoCollection, val info: SharedFolderInfo,
+private class AlbumContent(val collection: PhotoCollection, val info: SharedUnitInfo,
     val photos: List<PhotoStore.Position>, val canAdd: Boolean, val previews: Boolean)
 
 /** The photos of an album. Pressing one for some time starts selecting several of them. */
@@ -252,7 +252,7 @@ fun AlbumScreen(album: FullGuid, navigation: NavController, onBack: () -> Unit) 
 
 /** Offers to save the photos which are not in the library. */
 @Composable
-private fun RemoveAlbumDialog(profile: ProfileId, album: SharedFolderInfo, onDismiss: () -> Unit) {
+private fun RemoveAlbumDialog(profile: ProfileId, album: SharedUnitInfo, onDismiss: () -> Unit) {
     val ui = LocalUi.current
     SaveFirstDialog(profile, album.id(), { ui.device.albums.notInLibrary(profile, album.id()) },
         stringResource(R.string.remove_album_title, album.label()), stringResource(R.string.remove_album_text),
@@ -387,8 +387,8 @@ fun saveToLibrary(ui: Ui, profile: ProfileId, album: FullGuid, photos: List<Phot
 
 /** The albums photos can be added to, `null` while loading. */
 @Composable
-private fun targets(profile: ProfileId): List<SharedFolderInfo>? {
-    val result by deviceValue<List<SharedFolderInfo>?>(initial = null) {
+private fun targets(profile: ProfileId): List<SharedUnitInfo>? {
+    val result by deviceValue<List<SharedUnitInfo>?>(initial = null) {
         device.albums.list(profile).filter { device.photos.canAdd(PhotoCollection.album(profile, it.id())) }
     }
     return result

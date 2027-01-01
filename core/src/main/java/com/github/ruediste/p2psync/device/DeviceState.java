@@ -10,22 +10,22 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import com.github.ruediste.p2psync.folder.SharedFolderListStore;
-import com.github.ruediste.p2psync.folder.SharedFolderProfiles;
 import com.github.ruediste.p2psync.folder.SharedFolderSyncUnit;
 import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
-import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
 import com.github.ruediste.p2psync.photo.PhotoContentStore;
 import com.github.ruediste.p2psync.photo.PhotoSourceStore;
 import com.github.ruediste.p2psync.photo.PhotoSyncUnit;
+import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Device.DeviceConfigurationProto;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationsProto;
+import com.github.ruediste.p2psync.sharing.SharedUnitListStore;
+import com.github.ruediste.p2psync.sharing.SharedUnitProfiles;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTree.NodeBlock;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
@@ -76,11 +76,11 @@ public class DeviceState {
     private List<LocalProfile> localProfiles;
 
     /** Passed to the folders. */
-    final SharedFolderProfiles folderProfiles = profiles(unit -> unit.folders);
-    final SharedFolderProfiles albumProfiles = profiles(unit -> unit.albums);
+    final SharedUnitProfiles folderProfiles = profiles(unit -> unit.folders);
+    final SharedUnitProfiles albumProfiles = profiles(unit -> unit.albums);
 
-    private SharedFolderProfiles profiles(Function<ProfileSyncUnit, SharedFolderListStore> list) {
-        return new SharedFolderProfiles() {
+    private SharedUnitProfiles profiles(Function<ProfileSyncUnit, SharedUnitListStore> list) {
+        return new SharedUnitProfiles() {
             @Override
             public PrivKey accessKey(ProfileId profile) {
                 return DeviceState.this.accessKey(profile);

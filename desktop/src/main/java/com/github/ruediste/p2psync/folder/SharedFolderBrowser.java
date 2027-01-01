@@ -35,6 +35,7 @@ import javax.swing.SwingWorker;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
@@ -146,7 +147,7 @@ final class SharedFolderBrowser extends JPanel {
     }
 
     /** @param folders those of the profile */
-    void refresh(ProfileId profile, List<SharedFolderInfo> folders) {
+    void refresh(ProfileId profile, List<SharedUnitInfo> folders) {
         this.profile = profile;
         var info = folders.stream().filter(existing -> existing.id().equals(folder)
                 && existing.readable()).findFirst();

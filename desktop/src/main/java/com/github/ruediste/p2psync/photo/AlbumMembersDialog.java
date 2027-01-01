@@ -12,11 +12,11 @@ import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.folder.SharedFolderMembersPanel;
-import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.sharing.SharedUnitMembersPanel;
+import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /** Shows and changes the members of an album. */
@@ -25,7 +25,7 @@ final class AlbumMembersDialog extends JDialog {
 
     private final transient ProfileActions actions;
     private final transient ProfileId profile;
-    private final SharedFolderMembersPanel members;
+    private final SharedUnitMembersPanel members;
     private final transient Consumer<Device> changedListener = ignored -> SwingUtilities.invokeLater(this::refresh);
 
     AlbumMembersDialog(ProfileActions actions, AlbumActions albumActions, ProfileId profile, FullGuid album) {
@@ -34,7 +34,7 @@ final class AlbumMembersDialog extends JDialog {
         this.profile = profile;
         setName("albumMembersDialog");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        members = new SharedFolderMembersPanel(actions, SharedUnitType.ALBUM, albumActions::removeMember);
+        members = new SharedUnitMembersPanel(actions, SharedUnitType.ALBUM, albumActions::removeMember);
         members.show(album);
         JButton close = Theme.secondaryButton("Close");
         close.setName("closeAlbumMembers");

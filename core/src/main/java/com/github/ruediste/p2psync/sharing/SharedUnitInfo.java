@@ -1,5 +1,6 @@
-package com.github.ruediste.p2psync.folder;
+package com.github.ruediste.p2psync.sharing;
 
+import com.github.ruediste.p2psync.folder.SharedFolderService;
 import com.github.ruediste.p2psync.identity.FullGuid;
 
 /**
@@ -14,8 +15,8 @@ import com.github.ruediste.p2psync.identity.FullGuid;
  * @param writable     whether the profile can change the files on this device
  * @param members      the number of members, 0 if not known
  */
-public record SharedFolderInfo(FullGuid id, String label, State state, boolean selected, boolean otherDevices,
-        SharedFolderRole role, boolean writable, int members) {
+public record SharedUnitInfo(FullGuid id, String label, State state, boolean selected, boolean otherDevices,
+        SharedUnitRole role, boolean writable, int members) {
     public enum State {
         /** Only on other devices. */
         NOT_DOWNLOADED,

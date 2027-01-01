@@ -58,7 +58,7 @@ The attachment list describes all attachments in order. There are two kinds:
   hash of the content. The content is stored in a separate part: the first file is part 2, the second one part 3,
   and so on.
 - **Structured attachment**: small data interpreted by the application, stored directly
-  in the entry. The only one is the `SharedFolderInvite`, an invitation to a
+  in the entry. The only one is the `SharedUnitInvitation`, an invitation to a
   [shared folder](shared-folder-storage.md#inviting). It contains the id of the folder,
   its label, the role, and some of the members, whose devices can supply the folder.
 
@@ -739,7 +739,7 @@ classDiagram
     }
     class InviteAttachment {
         Invitation to a shared folder
-        +SharedFolderInvite invite
+        +SharedUnitInvitation invite
     }
     class MessageReceipt {
         Proof of the delivery, signed by the recipient
@@ -800,7 +800,7 @@ classDiagram
 | `MessageKey`       | Referring to a message everywhere, as the message id is only unique per sender. Key of `inboxIndex` and `partialMessages`                    | none; the fields `sender` and `id` or `messageId` of several messages                           |
 | `Attachment`       | Handling all kinds of attachments the same way, in messages and drafts                                                                       | `MessageAttachmentProto`                                                                        |
 | `FileAttachment`   | Showing and saving a file. `part` tells where its data is stored, `safeName` suggests a file name                                            | `FileAttachmentProto`; `part` is not stored, but derived from the position in the list          |
-| `InviteAttachment` | Showing the invitation and accepting it, see `SharedFolderInvite`                                                                            | `SharedFolderInviteProto`                                                                       |
+| `InviteAttachment` | Showing the invitation and accepting it, see `SharedUnitInvitation`                                                                            | `SharedUnitInvitationProto`                                                                       |
 | `Draft`            | Listing and editing drafts. `MessageService.sendDraft` turns it into a `Message` with the same id                                            | `DraftProto`; the text preview is read from part 1                                              |
 | `DraftAttachment`  | Removing a single attachment, and referring to its file when the draft is sent                                                               | `DraftAttachmentProto`                                                                          |
 | `InboxMessage`     | Showing the inbox, ordered by receive time, with unread messages highlighted                                                                 | `MessageProto`, and the state in `InboxIndexEntryProto`                                         |
@@ -836,7 +836,7 @@ classDiagram
     class MessageAttachmentProto {
         Entry of an attachment list, one of the following
         +FileAttachmentProto file
-        +SharedFolderInviteProto folderInvite
+        +SharedUnitInvitationProto folderInvite
     }
     class FileAttachmentProto {
         Describes a file, the data is in its own part
@@ -844,11 +844,11 @@ classDiagram
         +string mediaType
         +DataPartProto content
     }
-    class SharedFolderInviteProto {
+    class SharedUnitInvitationProto {
         Complete content of an invitation
         +GuidProto folderId
         +string label
-        +SharedFolderRoleProto role
+        +SharedUnitRoleProto role
         +repeated ProfileIdProto members
     }
     class SignedMessageReceiptProto {
@@ -886,7 +886,7 @@ classDiagram
     MessageProto --> "*" MessageAttachmentProto
     MessageProto --> "0..1" SignedMessageReceiptProto
     MessageAttachmentProto --> FileAttachmentProto
-    MessageAttachmentProto --> SharedFolderInviteProto
+    MessageAttachmentProto --> SharedUnitInvitationProto
     SignedMessageReceiptProto --> MessageReceiptProto : serialized in receipt
     DraftProto --> "*" DraftAttachmentProto : by id
     DraftAttachmentProto --> MessageAttachmentProto

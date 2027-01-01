@@ -1,6 +1,6 @@
 # Nomenclature Review January 2027
 
-Compares the code, both apps, the documentation, the web page and the open issues with the [terms of the concept](concept.md#terms), see [#19](https://github.com/ruediste/p2p-sync/issues/19). **Status:** proposal, nothing of it has been changed yet.
+Compares the code, both apps, the documentation, the web page and the open issues with the [terms of the concept](concept.md#terms), see [#19](https://github.com/ruediste/p2p-sync/issues/19). **Status:** approved and implemented completely. "Now" describes the state before.
 
 ## Summary
 
@@ -10,8 +10,6 @@ The big change is complete: _user_ for a profile, _node_ for a device, _inbox_ a
 2. **The code** has two ambiguous names: `SharedFolder…` is also used for albums, and _blocked_ means both a person and a device after an error.
 3. **The concept** does not define the terms of the photos and of deleting, which were added later.
 4. **Three open issues** use the old terms.
-
-Recommended: approve all of it. The proposals can also be approved one by one, using their numbers.
 
 ## Texts of the Apps
 

@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.folder;
+package com.github.ruediste.p2psync.sharing;
 
 import java.util.Comparator;
 import java.util.HashSet;
@@ -9,6 +9,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.folder.SharedFolderService;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.SendResult;
@@ -35,7 +36,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
     // Differences
     // ------------------------------------------------------------------
 
-    protected abstract SharedFolderListStore listOf(ProfileSyncUnit unit);
+    protected abstract SharedUnitListStore listOf(ProfileSyncUnit unit);
 
     /** See {@link Device#findFolder}. */
     protected abstract U find(FullGuid id);
@@ -67,7 +68,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
     // ------------------------------------------------------------------
 
     /** All folders of a profile, also those which are not downloaded. */
-    public List<SharedFolderInfo> list(ProfileId profile) {
+    public List<SharedUnitInfo> list(ProfileId profile) {
         return device.read(() -> {
             var profileUnit = device.findProfileSyncUnit(profile);
             return profileUnit == null ? List.of()
@@ -75,27 +76,27 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
         });
     }
 
-    private SharedFolderInfo info(ProfileId profile, SharedFolderListStore.Folder folder) {
+    private SharedUnitInfo info(ProfileId profile, SharedUnitListStore.Folder folder) {
         var unit = all().filter(candidate -> candidate.id.equals(folder.id())).findFirst().orElse(null);
         var state = state(profile, unit);
-        boolean available = state == SharedFolderInfo.State.AVAILABLE;
-        return new SharedFolderInfo(folder.id(), folder.label(), state, isSelected(folder.id()),
+        boolean available = state == SharedUnitInfo.State.AVAILABLE;
+        return new SharedUnitInfo(folder.id(), folder.label(), state, isSelected(folder.id()),
                 available && unit.hasOtherParticipants(), available ? unit.members.role(profile) : null,
                 available && unit.canWrite(profile), available ? unit.members.profiles().size() : 0);
     }
 
     /** @param unit {@code null} if the folder is not on this device */
-    private static SharedFolderInfo.State state(ProfileId profile, SharedSyncUnit<?> unit) {
+    private static SharedUnitInfo.State state(ProfileId profile, SharedSyncUnit<?> unit) {
         if (unit == null)
-            return SharedFolderInfo.State.NOT_DOWNLOADED;
+            return SharedUnitInfo.State.NOT_DOWNLOADED;
         if (unit.isJoining())
-            return SharedFolderInfo.State.JOINING;
+            return SharedUnitInfo.State.JOINING;
         if (unit.hasLeft())
-            return SharedFolderInfo.State.LEAVING;
+            return SharedUnitInfo.State.LEAVING;
         if (unit.isAccessRestored() && unit.needsReplacementConfirmation())
-            return SharedFolderInfo.State.REPLACEABLE;
-        return unit.isExcluded() || unit.members.role(profile) == null ? SharedFolderInfo.State.EXCLUDED
-                : SharedFolderInfo.State.AVAILABLE;
+            return SharedUnitInfo.State.REPLACEABLE;
+        return unit.isExcluded() || unit.members.role(profile) == null ? SharedUnitInfo.State.EXCLUDED
+                : SharedUnitInfo.State.AVAILABLE;
     }
 
     /**
@@ -124,7 +125,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
     }
 
     static void checkLabel(String label) {
-        if (!SharedFolderListStore.isValidLabel(label))
+        if (!SharedUnitListStore.isValidLabel(label))
             throw new IllegalArgumentException("The name must not be empty, too long, or contain a slash");
     }
 
@@ -168,7 +169,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
      * device or the
      * profile is not a member.
      */
-    public List<SharedFolderMember> members(ProfileId profile, FullGuid folder) {
+    public List<SharedUnitMember> members(ProfileId profile, FullGuid folder) {
         return device.read(() -> {
             var unit = find(folder);
             if (unit == null || unit.isExcluded() || unit.members.role(profile) == null)
@@ -177,7 +178,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
             return unit.members.profiles().stream()
                     .sorted(Comparator.comparing((ProfileId member) -> !member.equals(profile))
                             .thenComparing(Comparator.naturalOrder()))
-                    .map(member -> new SharedFolderMember(member, unit.members.role(member),
+                    .map(member -> new SharedUnitMember(member, unit.members.role(member),
                             devices.stream().filter(other -> other.profiles().contains(member) && !other.removing())
                                     .map(Participant::name).toList()))
                     .toList();
@@ -195,7 +196,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
      *
      * @throws IllegalArgumentException if the profile may not do this
      */
-    public void invite(ProfileId profile, FullGuid folder, ProfileId invited, SharedFolderRole role, String text) {
+    public void invite(ProfileId profile, FullGuid folder, ProfileId invited, SharedUnitRole role, String text) {
         var invite = device.modify(() -> {
             var unit = require(folder);
             var label = listOf(device.profileSyncUnit(profile)).get(folder).label();
@@ -206,8 +207,8 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
             // the sender is always contained
             var members = Stream.concat(Stream.of(profile), unit.members.profiles().stream()
                     .filter(member -> !member.equals(profile) && !member.equals(invited)).sorted())
-                    .limit(SharedFolderInvite.MAX_MEMBERS).collect(Collectors.toSet());
-            return new SharedFolderInvite(folder, label, unit.members.role(invited), members, type);
+                    .limit(SharedUnitInvitation.MAX_MEMBERS).collect(Collectors.toSet());
+            return new SharedUnitInvitation(folder, label, unit.members.role(invited), members, type);
         });
         var draft = device.drafts.create(profile, invited, text);
         device.drafts.addInvite(profile, draft, invite);
@@ -216,10 +217,10 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
     }
 
     /** Whether the folder is in the list of the profile, and still accessible. */
-    public boolean isAccepted(ProfileId profile, SharedFolderInvite invite) {
+    public boolean isAccepted(ProfileId profile, SharedUnitInvitation invite) {
         return list(profile).stream().anyMatch(folder -> folder.id().equals(invite.folder())
-                && folder.state() != SharedFolderInfo.State.EXCLUDED
-                && folder.state() != SharedFolderInfo.State.REPLACEABLE);
+                && folder.state() != SharedUnitInfo.State.EXCLUDED
+                && folder.state() != SharedUnitInfo.State.REPLACEABLE);
     }
 
     /**
@@ -251,7 +252,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
      * Adds the folder to the list of the profile, and downloads it to this device. See
      * {@link #needsReplacementConfirmation}, which should be checked before.
      */
-    public void accept(ProfileId profile, SharedFolderInvite invite) {
+    public void accept(ProfileId profile, SharedUnitInvitation invite) {
         if (invite.type() != type)
             throw new IllegalArgumentException("Not an invitation of this type");
         device.modify(() -> {
@@ -265,7 +266,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
     }
 
     /** @throws IllegalArgumentException if the profile may not do this */
-    public void setRole(ProfileId profile, FullGuid folder, ProfileId member, SharedFolderRole role) {
+    public void setRole(ProfileId profile, FullGuid folder, ProfileId member, SharedUnitRole role) {
         device.modify(() -> {
             var unit = require(folder);
             if (unit.members.role(member) == null)
@@ -307,7 +308,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
      * @param change whether to make the changes, or only to check whether there are
      *               any
      */
-    boolean applyChanges(boolean change) {
+    protected boolean applyChanges(boolean change) {
         boolean changes = false;
         var wanted = new HashSet<FullGuid>();
         boolean complete = true;
@@ -318,7 +319,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
             if (unit == null)
                 complete = false; // its folders are not known yet
             else
-                listOf(unit).list().stream().map(SharedFolderListStore.Folder::id).filter(this::isSelected)
+                listOf(unit).list().stream().map(SharedUnitListStore.Folder::id).filter(this::isSelected)
                         .forEach(wanted::add);
         }
         for (FullGuid id : wanted) {

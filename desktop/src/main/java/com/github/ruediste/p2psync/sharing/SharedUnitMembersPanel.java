@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.folder;
+package com.github.ruediste.p2psync.sharing;
 
 import java.awt.Component;
 import java.util.LinkedHashMap;
@@ -26,7 +26,7 @@ import com.github.ruediste.p2psync.ui.Theme;
  * contacts, change the roles and remove members. Not visible if no folder is
  * shown. Must be used on the EDT.
  */
-public final class SharedFolderMembersPanel extends JPanel {
+public final class SharedUnitMembersPanel extends JPanel {
     private static final long serialVersionUID = 1L;
 
     /** A contact which can be invited. */
@@ -38,7 +38,7 @@ public final class SharedFolderMembersPanel extends JPanel {
     }
 
     /** What is shown, to find out whether something has changed. */
-    private record Shown(ProfileId profile, String label, List<SharedFolderMember> members, boolean canManage,
+    private record Shown(ProfileId profile, String label, List<SharedUnitMember> members, boolean canManage,
             Map<ProfileId, String> names) {
     }
 
@@ -60,13 +60,13 @@ public final class SharedFolderMembersPanel extends JPanel {
     private transient Shown shown;
 
     /** Shows the members of folders. */
-    public SharedFolderMembersPanel(ProfileActions actions) {
+    public SharedUnitMembersPanel(ProfileActions actions) {
         this(actions, SharedUnitType.FOLDER, (profile, folder, member, name, remove) -> confirmRemoval(actions, name,
                 remove));
     }
 
     /** @param type of what is shared */
-    public SharedFolderMembersPanel(ProfileActions actions, SharedUnitType type,
+    public SharedUnitMembersPanel(ProfileActions actions, SharedUnitType type,
             RemovalConfirmation removalConfirmation) {
         this.actions = actions;
         this.type = type;
@@ -85,9 +85,9 @@ public final class SharedFolderMembersPanel extends JPanel {
     }
 
     /** @param folders those of the profile */
-    public void refresh(ProfileId profile, List<SharedFolderInfo> folders) {
+    public void refresh(ProfileId profile, List<SharedUnitInfo> folders) {
         var info = folders.stream().filter(existing -> existing.id().equals(folder)
-                && existing.state() == SharedFolderInfo.State.AVAILABLE).findFirst();
+                && existing.state() == SharedUnitInfo.State.AVAILABLE).findFirst();
         setVisible(info.isPresent());
         if (info.isEmpty()) {
             folder = null;
@@ -150,7 +150,7 @@ public final class SharedFolderMembersPanel extends JPanel {
         repaint();
     }
 
-    private void addMember(int index, SharedFolderMember member) {
+    private void addMember(int index, SharedUnitMember member) {
         var name = plain(Theme.subheading(""), name(member.profile()));
         name.setName("member-" + index);
         boolean self = member.profile().equals(shown.profile);
@@ -160,7 +160,7 @@ public final class SharedFolderMembersPanel extends JPanel {
             role.addActionListener(event -> {
                 if (role.getSelectedItem() != member.role())
                     run("Could not change the role", () -> service.setRole(shown.profile, folder,
-                            member.profile(), (SharedFolderRole) role.getSelectedItem()));
+                            member.profile(), (SharedUnitRole) role.getSelectedItem()));
             });
             JButton remove = Theme.dangerButton("Remove\u2026");
             remove.setName("removeMember-" + index);
@@ -177,15 +177,15 @@ public final class SharedFolderMembersPanel extends JPanel {
         add(left(devices));
     }
 
-    private JComboBox<SharedFolderRole> roles(SharedFolderRole selected) {
-        var result = new JComboBox<>(SharedFolderRole.values());
+    private JComboBox<SharedUnitRole> roles(SharedUnitRole selected) {
+        var result = new JComboBox<>(SharedUnitRole.values());
         result.setRenderer(new DefaultListCellRenderer() {
             private static final long serialVersionUID = 1L;
 
             @Override
             public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected,
                     boolean focused) {
-                return super.getListCellRendererComponent(list, ((SharedFolderRole) value).label(type), index, isSelected,
+                return super.getListCellRendererComponent(list, ((SharedUnitRole) value).label(type), index, isSelected,
                         focused);
             }
         });
@@ -205,7 +205,7 @@ public final class SharedFolderMembersPanel extends JPanel {
         var contact = new JComboBox<>(invitees);
         contact.setName("inviteContact");
         contact.setMaximumSize(contact.getPreferredSize());
-        var role = roles(SharedFolderRole.EDITOR);
+        var role = roles(SharedUnitRole.EDITOR);
         role.setName("inviteRole");
         JButton invite = Theme.primaryButton("Invite");
         invite.setName("inviteMember");
@@ -213,14 +213,14 @@ public final class SharedFolderMembersPanel extends JPanel {
             var invitee = (Invitee) contact.getSelectedItem();
             String label = shown.label;
             if (run("Could not invite " + invitee.name, () -> service.invite(shown.profile, folder,
-                    invitee.profile, (SharedFolderRole) role.getSelectedItem(),
+                    invitee.profile, (SharedUnitRole) role.getSelectedItem(),
                     "I would like to share the " + noun() + " \"" + label + "\" with you.")))
                 actions.status("Invited " + invitee.name + " to the " + noun() + " \"" + label + "\"");
         });
         add(left(Theme.formField("Invite a contact", ProfileActions.row(contact, role, invite))));
     }
 
-    private void remove(SharedFolderMember member) {
+    private void remove(SharedUnitMember member) {
         var profile = shown.profile;
         var unit = folder;
         removalConfirmation.ask(profile, unit, member.profile(), name(member.profile()), () -> {

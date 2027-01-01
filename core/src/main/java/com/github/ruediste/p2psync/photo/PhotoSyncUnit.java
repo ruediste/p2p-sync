@@ -8,10 +8,6 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-import com.github.ruediste.p2psync.folder.SharedFolderMemberStore;
-import com.github.ruediste.p2psync.folder.SharedFolderProfiles;
-import com.github.ruediste.p2psync.folder.SharedFolderRole;
-import com.github.ruediste.p2psync.folder.SharedSyncUnit;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -30,9 +26,13 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoPurgeOperationProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoPurgeProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoRestoreOperationProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoStorageProto;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberRemoveOperationProto;
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderMemberSetOperationProto;
+import com.github.ruediste.p2psync.proto.Sharing.SharedUnitMemberRemoveOperationProto;
+import com.github.ruediste.p2psync.proto.Sharing.SharedUnitMemberSetOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.CommonOperationProto;
+import com.github.ruediste.p2psync.sharing.SharedSyncUnit;
+import com.github.ruediste.p2psync.sharing.SharedUnitMemberStore;
+import com.github.ruediste.p2psync.sharing.SharedUnitProfiles;
+import com.github.ruediste.p2psync.sharing.SharedUnitRole;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.BlockType;
@@ -70,7 +70,7 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
     private final DataStorage storage;
 
     private PhotoSyncUnit(SyncUnitType type, DataStorage storage, FullGuid id, ParticipantId participantId,
-            SharedFolderProfiles profiles) {
+            SharedUnitProfiles profiles) {
         super(type, storage, StateBlock.STATE_TYPE, id, participantId, profiles);
         this.storage = storage;
         owner = type == SyncUnitType.PHOTO_LIBRARY ? owner(id) : null;
@@ -109,13 +109,13 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
      * @param joining    whether the album exists on other devices already
      * @param deviceName the name of this device shown to the user
      */
-    public static PhotoSyncUnit createAlbum(DataStorage storage, FullGuid id, SharedFolderProfiles profiles,
+    public static PhotoSyncUnit createAlbum(DataStorage storage, FullGuid id, SharedUnitProfiles profiles,
             boolean joining, String deviceName) {
         return create(SyncUnitType.PHOTO_ALBUM, storage, id, profiles, joining, deviceName);
     }
 
     private static PhotoSyncUnit create(SyncUnitType type, DataStorage storage, FullGuid id,
-            SharedFolderProfiles profiles, boolean joining, String deviceName) {
+            SharedUnitProfiles profiles, boolean joining, String deviceName) {
         var unit = new PhotoSyncUnit(type, storage, id, ParticipantId.generate(), profiles);
         if (!joining)
             unit.members.initialize(creator(id));
@@ -130,13 +130,13 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
     }
 
     /** Loads an album saved by {@link #save}. */
-    public static PhotoSyncUnit loadAlbum(DataStorage storage, FullGuid id, SharedFolderProfiles profiles,
+    public static PhotoSyncUnit loadAlbum(DataStorage storage, FullGuid id, SharedUnitProfiles profiles,
             long rootBlockOffset) {
         return load(SyncUnitType.PHOTO_ALBUM, storage, id, profiles, rootBlockOffset);
     }
 
     private static PhotoSyncUnit load(SyncUnitType type, DataStorage storage, FullGuid id,
-            SharedFolderProfiles profiles, long rootBlockOffset) {
+            SharedUnitProfiles profiles, long rootBlockOffset) {
         RootBlock rootBlock = storage.readBlock(rootBlockOffset, RootBlock.TYPE);
         var unit = new PhotoSyncUnit(type, storage, id, participantId(rootBlock.common), profiles);
         unit.load(rootBlock.common);
@@ -148,7 +148,7 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
     // ------------------------------------------------------------------
 
     /** The owner is the only member of a library. */
-    private record LibraryProfiles(ProfileId owner, PrivKey accessKey) implements SharedFolderProfiles {
+    private record LibraryProfiles(ProfileId owner, PrivKey accessKey) implements SharedUnitProfiles {
         private LibraryProfiles {
             Objects.requireNonNull(accessKey, "accessKey");
         }
@@ -222,8 +222,8 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
     /** Whether a profile may delete, restore and purge a photo. */
     boolean mayModify(PhotoEntryProto photo, ProfileId profile) {
         var role = members.role(profile);
-        return isLibrary() || role == SharedFolderRole.MANAGER
-                || role == SharedFolderRole.EDITOR && profile.toProto().equals(photo.getAddedBy());
+        return isLibrary() || role == SharedUnitRole.MANAGER
+                || role == SharedUnitRole.EDITOR && profile.toProto().equals(photo.getAddedBy());
     }
 
     /**
@@ -464,12 +464,12 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
     }
 
     @Override
-    protected void recordSetMember(ProfileId profile, SharedFolderMemberSetOperationProto operation) {
+    protected void recordSetMember(ProfileId profile, SharedUnitMemberSetOperationProto operation) {
         record(profile, PhotoOperationProto.newBuilder().setMemberSet(operation));
     }
 
     @Override
-    protected void recordRemoveMember(ProfileId profile, SharedFolderMemberRemoveOperationProto operation) {
+    protected void recordRemoveMember(ProfileId profile, SharedUnitMemberRemoveOperationProto operation) {
         record(profile, PhotoOperationProto.newBuilder().setMemberRemove(operation));
     }
 
@@ -519,7 +519,7 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
                         operation.getHold().getKeep());
                 case LOST -> photos.applyLost(author, operation.getLost().getFullHashesList());
                 case SETTINGS -> {
-                    if (isLibrary() || members.role(profile) == SharedFolderRole.MANAGER)
+                    if (isLibrary() || members.role(profile) == SharedUnitRole.MANAGER)
                         photos.applySettings(operation.getSettings());
                 }
                 case MEMBERSET -> {
@@ -608,7 +608,7 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
         static final SlotBlockType<StateBlock> TYPE = new SlotBlockType<>(Area.DATA, false, StateBlock::new);
         static final StateType<StateBlock> STATE_TYPE = new StateType<>(TYPE);
 
-        final SharedFolderMemberStore.Slots members = new SharedFolderMemberStore.Slots(this);
+        final SharedUnitMemberStore.Slots members = new SharedUnitMemberStore.Slots(this);
         final PhotoStore.Slots photos = new PhotoStore.Slots(this);
         final PhotoHoldingStore.Slots holdings = new PhotoHoldingStore.Slots(this);
 

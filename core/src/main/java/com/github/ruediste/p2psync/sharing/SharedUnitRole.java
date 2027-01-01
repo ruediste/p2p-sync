@@ -1,28 +1,28 @@
-package com.github.ruediste.p2psync.folder;
+package com.github.ruediste.p2psync.sharing;
 
-import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderRoleProto;
+import com.github.ruediste.p2psync.proto.Sharing.SharedUnitRoleProto;
 
 /** What a member of a folder or an album can do. Each role includes the previous ones. */
-public enum SharedFolderRole {
+public enum SharedUnitRole {
     /** Can read the files, or view and save the photos. */
-    VIEWER(SharedFolderRoleProto.VIEWER),
+    VIEWER(SharedUnitRoleProto.VIEWER),
     /** Can change files, or add photos, and delete the own ones. */
-    EDITOR(SharedFolderRoleProto.EDITOR),
+    EDITOR(SharedUnitRoleProto.EDITOR),
     /** Can change the members, and delete all photos. */
-    MANAGER(SharedFolderRoleProto.MANAGER);
+    MANAGER(SharedUnitRoleProto.MANAGER);
 
-    private final SharedFolderRoleProto proto;
+    private final SharedUnitRoleProto proto;
 
-    SharedFolderRole(SharedFolderRoleProto proto) {
+    SharedUnitRole(SharedUnitRoleProto proto) {
         this.proto = proto;
     }
 
-    public SharedFolderRoleProto toProto() {
+    public SharedUnitRoleProto toProto() {
         return proto;
     }
 
     /** @throws IllegalArgumentException if the role is unknown */
-    public static SharedFolderRole fromProto(SharedFolderRoleProto proto) {
+    public static SharedUnitRole fromProto(SharedUnitRoleProto proto) {
         for (var role : values()) {
             if (role.proto == proto)
                 return role;

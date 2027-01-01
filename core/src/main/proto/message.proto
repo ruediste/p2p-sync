@@ -4,7 +4,7 @@ syntax = "proto3";
 package com.github.ruediste.p2psync.proto;
 
 import "common.proto";
-import "shared_folder.proto";
+import "sharing.proto";
 import "libp2p.proto";
 
 // The message object, part 0 of a message. Part 1 is the text, followed by a
@@ -34,7 +34,7 @@ message MessageProto {
 message MessageAttachmentProto {
   oneof content {
     FileAttachmentProto     file         = 1;
-    SharedFolderInviteProto folderInvite = 2;
+    SharedUnitInvitationProto folderInvite = 2;
   }
 }
 
@@ -52,10 +52,10 @@ enum SharedUnitTypeProto {
   SHARED_UNIT_ALBUM  = 1; // of photos
 }
 
-message SharedFolderInviteProto {
+message SharedUnitInvitationProto {
   GuidProto             folderId = 1;
   string                label    = 2; // the name the sender uses
-  SharedFolderRoleProto role     = 3; // informational
+  SharedUnitRoleProto role     = 3; // informational
   // some of the members, from whose devices the folder can be joined
   repeated ProfileIdProto members = 4;
   SharedUnitTypeProto     type    = 5;

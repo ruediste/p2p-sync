@@ -7,7 +7,7 @@ The user interface is designed for family and friends without technical knowledg
 | [Users and Key Tasks](users-and-tasks.md) | for whom the app is, the principles, and what has to be possible |
 | [Review December 2026](review-2026-12.md) | problems found in the desktop and Android apps, by severity      |
 | [Concept](concept.md)                 | proposed terms, navigation, and sketches, including the photos   |
-| [Nomenclature January 2027](nomenclature-2027-01.md) | remaining inconsistent terms, and proposed changes to be approved |
+| [Nomenclature January 2027](nomenclature-2027-01.md) | remaining inconsistent terms, and the changes made |
 
 ## Process
 
@@ -63,6 +63,7 @@ Severity:
 | 2026-12-31 | A photo is backed up if two devices store it. The app never relies on the files in the gallery, but always has its own copy. |
 | 2026-12-31 | The phone either [passes photos on](../photos.md#passing-on-to-other-devices) to two other devices, or [keeps them](../photos.md#keeping-on-this-phone). In both cases, the originals can be removed from the gallery. |
 | 2026-12-31 | Users can choose that [one other device](../photos.md#one-other-device) is enough for passing photos on. They are warned that this is not a backup. |
+| 2027-01-01 | The remaining inconsistent terms are replaced as proposed in the [nomenclature review](nomenclature-2027-01.md). |
 
 ## Open Questions
 

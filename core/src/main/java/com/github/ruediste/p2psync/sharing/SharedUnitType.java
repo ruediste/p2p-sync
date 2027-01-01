@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.folder;
+package com.github.ruediste.p2psync.sharing;
 
 import com.github.ruediste.p2psync.proto.Message.SharedUnitTypeProto;
 

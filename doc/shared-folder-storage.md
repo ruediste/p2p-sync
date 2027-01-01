@@ -6,7 +6,7 @@ This document describes how users access the files, who may do what, how concurr
 
 ## Folders of a Profile
 
-Each profile has a list of folders. It is part of the [`PROFILE` sync unit](core-concepts.md#profile-sync-units), so all devices of the profile know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this profile (`SharedFolderListStore`).
+Each profile has a list of folders. It is part of the [`PROFILE` sync unit](core-concepts.md#profile-sync-units), so all devices of the profile know it. For each folder, it contains the id of the sync unit and a label, which is only seen by this profile (`SharedUnitListStore`).
 
 Not every device has to download all folders. A local setting of the device, which is not replicated, defines whether it downloads all folders of its profiles or only the selected ones. When changing from all to selected, those downloaded so far are selected, so nothing is removed. A folder created or accepted on a device is always selected there.
 
@@ -20,7 +20,7 @@ A device stores each folder once, also if several of its profiles are members.
 
 ## Members and Roles
 
-The members and their roles are part of the state of the folder (`SharedFolderMemberStore`):
+The members and their roles are part of the state of the folder (`SharedUnitMemberStore`):
 
 | Role    | Read files | Change files | Change members |
 | ------- | ---------- | ------------ | -------------- |
@@ -34,7 +34,7 @@ Every member is technically able to author any operation. Therefore, each device
 
 ### Inviting
 
-A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `SharedFolderInvite` attachment. It contains the id, the label and the role, and up to 20 members including the sender. It also contains the type of the unit, as [albums](photos.md#albums) are shared in the same way. After accepting the invitation, the folder is added to the list of the profile, and the devices of the profile join it.
+A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `SharedUnitInvitation` attachment. It contains the id, the label and the role, and up to 20 members including the sender. It also contains the type of the unit, as [albums](photos.md#albums) are shared in the same way. After accepting the invitation, the folder is added to the list of the profile, and the devices of the profile join it.
 
 A device which joins does not know the members yet. It retrieves the folder from any device which proves to host one of the members listed in the invitation. Thus joining also works if the sender is offline. Other contacts are not asked, as they should not learn about the folder.
 

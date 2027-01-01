@@ -28,6 +28,7 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.SharedFolder.FileMoveOperationProto;
 import com.github.ruediste.p2psync.proto.SharedFolder.SharedFolderOperationProto;
+import com.github.ruediste.p2psync.sharing.SharedUnitRole;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.StorageCheck;
@@ -492,7 +493,7 @@ class SharedFolderMergeTest {
                     case 2 -> replica.merge();
                     case 3 -> replica.device.modify(() -> unit.truncate(1 + random.nextInt(20)));
                     case 4, 5, 6 -> replica.device.modify(
-                            () -> unit.setMember(profile, member, pick(random, List.of(SharedFolderRole.values()))));
+                            () -> unit.setMember(profile, member, pick(random, List.of(SharedUnitRole.values()))));
                     case 7 -> {
                         // otherwise, devices could be left without profiles. These are not
                         // synchronized anymore, which is not checked when transferring the
@@ -519,7 +520,7 @@ class SharedFolderMergeTest {
         syncAll();
         assertTrue(refused > 0 && refused < 400, "refused: " + refused);
         String expected = replicas.getFirst().state();
-        assertTrue(expected.contains(SharedFolderRole.MANAGER.toString()), expected);
+        assertTrue(expected.contains(SharedUnitRole.MANAGER.toString()), expected);
         for (Replica replica : replicas) {
             for (Replica other : replicas)
                 assertEquals(replicas.getFirst().unit().participantProfiles(other.unit().participantId),
@@ -544,7 +545,7 @@ class SharedFolderMergeTest {
         assertEquals(List.of(), a.names(SharedFolderStore.ROOT));
         var b = new Replica("b");
         assertEquals(a.state(), b.state());
-        assertEquals(SharedFolderRole.MANAGER, b.unit().members.role(alice));
+        assertEquals(SharedUnitRole.MANAGER, b.unit().members.role(alice));
     }
 
     /**

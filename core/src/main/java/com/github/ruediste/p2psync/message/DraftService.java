@@ -11,11 +11,11 @@ import java.util.NoSuchElementException;
 import java.util.function.Function;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.folder.SharedFolderInvite;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
+import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
 
@@ -118,7 +118,7 @@ public final class DraftService {
      * @throws NoSuchElementException   if the draft does not exist
      * @throws IllegalArgumentException if the draft has too many attachments
      */
-    public FullGuid addInvite(ProfileId owner, FullGuid draftId, SharedFolderInvite invite) {
+    public FullGuid addInvite(ProfileId owner, FullGuid draftId, SharedUnitInvitation invite) {
         return device.modify(() -> device.profileSyncUnit(owner).messages.drafts.addAttachment(draftId,
                 new InviteAttachment(invite)));
     }

@@ -4,6 +4,7 @@ syntax = "proto3";
 package com.github.ruediste.p2psync.proto;
 
 import "common.proto";
+import "sharing.proto";
 import "unit.proto";
 
 // The operations of a SHARED_FOLDER sync unit. All times are in nanoseconds since
@@ -17,8 +18,8 @@ message SharedFolderOperationProto {
     FileModifyOperationProto modify = 4;
     FileMoveOperationProto   move   = 5;
     FileDeleteOperationProto delete = 6;
-    SharedFolderMemberSetOperationProto    memberSet    = 7;
-    SharedFolderMemberRemoveOperationProto memberRemove = 8;
+    SharedUnitMemberSetOperationProto    memberSet    = 7;
+    SharedUnitMemberRemoveOperationProto memberRemove = 8;
   }
 }
 
@@ -77,49 +78,4 @@ message FileMoveOperationProto {
 message FileDeleteOperationProto {
   GuidProto id        = 1;
   int64     timeNanos = 2;
-}
-
-enum SharedFolderRoleProto {
-  SHARED_FOLDER_ROLE_UNSPECIFIED = 0;
-  VIEWER                  = 1; // can read the files
-  EDITOR                  = 2; // can also change files
-  MANAGER                 = 3; // can also change the members
-}
-
-// Adds a member or changes the role. Only for managers. Has no effect if there would not
-// be a manager afterwards
-message SharedFolderMemberSetOperationProto {
-  ProfileIdProto        profileId = 1;
-  SharedFolderRoleProto role      = 2;
-}
-
-// Removes a member. Only for managers, but everybody can leave. Has no effect if there
-// would not be a manager, or a device of another member, afterwards
-message SharedFolderMemberRemoveOperationProto {
-  ProfileIdProto profileId = 1;
-}
-
-// state entry: a member of a folder, by profile id
-message SharedFolderMemberProto {
-  SharedFolderRoleProto role = 1;
-}
-
-// The folders of a profile, part of the PROFILE sync unit
-
-// state entry: a folder the profile takes part in, by the id of its sync unit
-message SharedFolderListEntryProto {
-  string label = 1;
-  // The members at the time of the invitation, from whose devices the folder can be joined
-  repeated ProfileIdProto members = 2;
-}
-
-message SharedFolderListSetOperationProto {
-  GuidProto folderId = 1;
-  string    label    = 2;
-  // see SharedFolderListEntryProto, only when accepting an invitation
-  repeated ProfileIdProto members = 3;
-}
-
-message SharedFolderListRemoveOperationProto {
-  GuidProto folderId = 1;
 }

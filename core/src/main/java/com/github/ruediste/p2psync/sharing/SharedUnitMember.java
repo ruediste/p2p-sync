@@ -1,4 +1,4 @@
-package com.github.ruediste.p2psync.folder;
+package com.github.ruediste.p2psync.sharing;
 
 import java.util.List;
 
@@ -11,5 +11,5 @@ import com.github.ruediste.p2psync.identity.ProfileId;
  *              empty
  *              if the member has not accepted the invitation yet
  */
-public record SharedFolderMember(ProfileId profile, SharedFolderRole role, List<String> devices) {
+public record SharedUnitMember(ProfileId profile, SharedUnitRole role, List<String> devices) {
 }

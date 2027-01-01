@@ -37,9 +37,6 @@ import javax.swing.border.EmptyBorder;
 import com.github.ruediste.p2psync.contact.BlockActions;
 import com.github.ruediste.p2psync.contact.BlockedStore.Blocked;
 import com.github.ruediste.p2psync.contact.ContactCode;
-import com.github.ruediste.p2psync.folder.ReplaceCopyDialog;
-import com.github.ruediste.p2psync.folder.SharedFolderInfo;
-import com.github.ruediste.p2psync.folder.SharedFolderInvite;
 import com.github.ruediste.p2psync.folder.SharedFolderStore;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.ConversationMessage.State;
@@ -51,6 +48,9 @@ import com.github.ruediste.p2psync.profile.PersonNames.Kind;
 import com.github.ruediste.p2psync.profile.PersonNames.PersonName;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.sharing.ReplaceCopyDialog;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
+import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
 import com.github.ruediste.p2psync.ui.Background;
 import com.github.ruediste.p2psync.ui.Theme;
 
@@ -72,7 +72,7 @@ final class ConversationPanel extends JPanel {
      * @param blocked  {@code null} if the person is not blocked
      */
     private record Content(List<ConversationMessage> messages, boolean hasOlder, PersonName name,
-            Blocked blocked, Set<SharedFolderInvite> accepted) {
+            Blocked blocked, Set<SharedUnitInvitation> accepted) {
     }
 
     private final ProfileActions actions;
@@ -218,7 +218,7 @@ final class ConversationPanel extends JPanel {
         // one more, to find out whether there is another page
         var page = read(unit -> unit.messages.messages(person, pageStarts.peek(), PAGE_SIZE + 1));
         var shown = page.subList(0, Math.min(page.size(), PAGE_SIZE));
-        var accepted = new HashSet<SharedFolderInvite>();
+        var accepted = new HashSet<SharedUnitInvitation>();
         for (ConversationMessage message : shown) {
             for (Attachment attachment : message.message().attachments()) {
                 if (!message.isOutgoing() && attachment instanceof InviteAttachment(var invite)
@@ -330,7 +330,7 @@ final class ConversationPanel extends JPanel {
                             saveButton("saveAttachment", message, file.part(), file.safeName()),
                             saveToFolderButton(message, file)));
                 }
-                case InviteAttachment(SharedFolderInvite invite) -> addInvite(bubble, message, invite);
+                case InviteAttachment(SharedUnitInvitation invite) -> addInvite(bubble, message, invite);
             }
         }
         JLabel status = Theme.muted(status(message));
@@ -448,7 +448,7 @@ final class ConversationPanel extends JPanel {
         }
     }
 
-    private void addInvite(JPanel bubble, ConversationMessage message, SharedFolderInvite invite) {
+    private void addInvite(JPanel bubble, ConversationMessage message, SharedUnitInvitation invite) {
         JTextArea text = new JTextArea(message.isOutgoing()
                 ? MessageTexts.describeSent(invite, content.name.name())
                 : MessageTexts.describeReceived(invite, content.name.name()));
@@ -480,7 +480,7 @@ final class ConversationPanel extends JPanel {
         bubble.add(Box.createVerticalStrut(4));
     }
 
-    private void join(SharedFolderInvite invite) {
+    private void join(SharedUnitInvitation invite) {
         var service = actions.device.sharedUnits(invite.type());
         try {
             if (service.needsReplacementConfirmation(invite.folder())) {
@@ -540,13 +540,13 @@ final class ConversationPanel extends JPanel {
     /** Saves an attachment in the root directory of a shared folder. */
     private void saveToFolder(ConversationMessage message, FileAttachment file) {
         ProfileId owner = profile;
-        var folders = actions.device.folders.list(owner).stream().filter(SharedFolderInfo::writable).toList();
+        var folders = actions.device.folders.list(owner).stream().filter(SharedUnitInfo::writable).toList();
         if (folders.isEmpty()) {
             actions.reportRejection("Could not save the attachment",
                     "There is no folder on this computer which you can change");
             return;
         }
-        var choice = new JComboBox<>(folders.stream().map(SharedFolderInfo::label).toArray(String[]::new));
+        var choice = new JComboBox<>(folders.stream().map(SharedUnitInfo::label).toArray(String[]::new));
         choice.setName("targetFolder");
         if (JOptionPane.showConfirmDialog(actions.frame(), choice, "Save to folder", JOptionPane.OK_CANCEL_OPTION,
                 JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION)

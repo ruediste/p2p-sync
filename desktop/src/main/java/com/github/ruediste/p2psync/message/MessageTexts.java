@@ -15,12 +15,12 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 
-import com.github.ruediste.p2psync.folder.SharedFolderInvite;
 import com.github.ruediste.p2psync.message.ConversationMessage.State;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /** How messages, drafts and their attachments are described. */
@@ -60,19 +60,19 @@ final class MessageTexts {
     }
 
     /** @param person the name of the recipient */
-    static String describeSent(SharedFolderInvite invite, String person) {
+    static String describeSent(SharedUnitInvitation invite, String person) {
         return "Invitation to the " + noun(invite) + " " + invite.safeLabel() + ". " + person + " "
                 + invite.role().description(invite.type()) + ".";
     }
 
     /** @param person the name of the sender */
-    static String describeReceived(SharedFolderInvite invite, String person) {
+    static String describeReceived(SharedUnitInvitation invite, String person) {
         return person + " invites you to the " + noun(invite) + " " + invite.safeLabel() + ". You "
                 + invite.role().description(invite.type()) + ".";
     }
 
     /** Such as "folder". */
-    static String noun(SharedFolderInvite invite) {
+    static String noun(SharedUnitInvitation invite) {
         return switch (invite.type()) {
             case FOLDER -> "folder";
             case ALBUM -> "album";

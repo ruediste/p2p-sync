@@ -9,10 +9,6 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.folder.SharedFolderInfo;
-import com.github.ruediste.p2psync.folder.SharedFolderListStore;
-import com.github.ruediste.p2psync.folder.SharedUnitService;
-import com.github.ruediste.p2psync.folder.SharedUnitType;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -20,6 +16,10 @@ import com.github.ruediste.p2psync.photo.PhotoService.AddObserver;
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult;
 import com.github.ruediste.p2psync.photo.PhotoTransferService.TransferObserver;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
+import com.github.ruediste.p2psync.sharing.SharedUnitListStore;
+import com.github.ruediste.p2psync.sharing.SharedUnitService;
+import com.github.ruediste.p2psync.sharing.SharedUnitType;
 
 /**
  * The albums of the profiles of this device, see {@code doc/photos.md}. An album contains
@@ -35,7 +35,7 @@ public final class PhotoAlbumService extends SharedUnitService<PhotoSyncUnit> {
     }
 
     @Override
-    protected SharedFolderListStore listOf(ProfileSyncUnit unit) {
+    protected SharedUnitListStore listOf(ProfileSyncUnit unit) {
         return unit.albums;
     }
 
@@ -74,12 +74,12 @@ public final class PhotoAlbumService extends SharedUnitService<PhotoSyncUnit> {
      * @param photos the number of photos which are not in the recycle bin
      * @param cover  the latest photo, {@code null} if there is none
      */
-    public record Album(SharedFolderInfo info, int photos, PhotoHash cover) {
+    public record Album(SharedUnitInfo info, int photos, PhotoHash cover) {
     }
 
     /** The albums of a profile by name. Counts the photos, so it can take a moment. */
     public List<Album> albums(ProfileId profile) {
-        return list(profile).stream().sorted(java.util.Comparator.comparing(SharedFolderInfo::label,
+        return list(profile).stream().sorted(java.util.Comparator.comparing(SharedUnitInfo::label,
                 String.CASE_INSENSITIVE_ORDER)).map(info -> {
                     var timeline = photos.timeline(PhotoCollection.album(profile, info.id()));
                     return new Album(info, timeline.size(), timeline.isEmpty() ? null : timeline.get(0).original());
@@ -92,14 +92,14 @@ public final class PhotoAlbumService extends SharedUnitService<PhotoSyncUnit> {
      * @param photos    their ids in the album
      * @param mayDelete whether the profile may delete all of them there
      */
-    public record Containing(SharedFolderInfo album, List<PhotoHash> photos, boolean mayDelete) {
+    public record Containing(SharedUnitInfo album, List<PhotoHash> photos, boolean mayDelete) {
     }
 
     /** The albums which contain photos of the library. */
     public List<Containing> containing(ProfileId profile, List<PhotoHash> originals) {
         var result = new ArrayList<Containing>();
         for (var info : list(profile)) {
-            if (info.state() != SharedFolderInfo.State.AVAILABLE)
+            if (info.state() != SharedUnitInfo.State.AVAILABLE)
                 continue;
             var contained = device.read(() -> {
                 var album = find(info.id());
