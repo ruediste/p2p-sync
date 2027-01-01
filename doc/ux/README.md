@@ -7,6 +7,7 @@ The user interface is designed for family and friends without technical knowledg
 | [Users and Key Tasks](users-and-tasks.md) | for whom the app is, the principles, and what has to be possible |
 | [Review December 2026](review-2026-12.md) | problems found in the desktop and Android apps, by severity      |
 | [Concept](concept.md)                 | proposed terms, navigation, and sketches, including the photos   |
+| [Nomenclature January 2027](nomenclature-2027-01.md) | remaining inconsistent terms, and proposed changes to be approved |
 
 ## Process
 
