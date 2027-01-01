@@ -62,6 +62,23 @@ public final class StatusService {
     }
 
     /**
+     * Whether a profile can use a function which requires the given unit version. Nothing is
+     * known while the unit is not available on this device, or paused.
+     */
+    public VersionAvailability versionAvailability(FullGuid unitId, int version, ProfileId profile) {
+        return device.read(() -> {
+            var unit = device.findAnyUnit(unitId);
+            if (unit == null || unit.isJoining() || unit.hasLeft() || unit.isUpdateRequired())
+                return VersionAvailability.UNKNOWN;
+            if (unit.unitVersion() >= version)
+                return new VersionAvailability(true, List.of(), false);
+            return new VersionAvailability(false,
+                    unit.devicesNotSupporting(version).stream().map(Participant::name).sorted().toList(),
+                    unit.canActivateVersion(version, profile));
+        });
+    }
+
+    /**
      * Whether the device has the data of the profile. Another one is already known
      * while it is downloading it, and could be lost before it has finished.
      */

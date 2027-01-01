@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -238,8 +237,9 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     /** Replaced in tests only. */
     private OperationConverter converter = this::convertOperation;
     /**
-     * The highest unit version another device has activated which was not supported when the
-     * operation was received, 0 if there is none. See {@link #isPaused()}.
+     * The unit version activated by the first operation which was not merged as this device did
+     * not support it, 0 if there is none. Determined when completing a merge. See
+     * {@link #isPaused()} and {@link #pausedAt()}.
      */
     private int activatedVersion;
 
@@ -643,22 +643,51 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         return isPaused() || isExcluded() && !supports(exclusion.getRequirement());
     }
 
-    /** Has to be called when an operation activating an unsupported version is received. */
-    final void pause(int version) {
-        if (version <= activatedVersion)
-            return;
+    /** For tests. */
+    final void simulatePause(int version) {
         activatedVersion = version;
         changed = true;
     }
 
     /**
-     * The version activated by an operation if this device does not support it. Everything
-     * from this operation on can only be received after an update.
+     * The operation activating the version this device does not support, {@code null} if the
+     * unit is not paused. It has been received, but is not merged, and neither are the later
+     * operations of other devices received. Merging an earlier operation can show that it has no
+     * effect, for example as its author was not a manager anymore.
      */
-    final OptionalInt unsupportedActivation(ByteString data) {
-        var common = commonOperation(data);
-        int version = common == null ? 0 : common.getVersionActivate().getUnitVersion();
-        return version > supportedVersion ? OptionalInt.of(version) : OptionalInt.empty();
+    final TimestampP2P pausedAt() {
+        if (!isPaused())
+            return null;
+        for (var entry : operations.receiveStates) {
+            if (isWaiting(entry.value))
+                return entry.key;
+        }
+        return null;
+    }
+
+    /** Whether an operation can only be merged after an update. */
+    private boolean isWaiting(OperationReceiveStateProto state) {
+        return state.getRequiredVersion() > supportedVersion;
+    }
+
+    /**
+     * Whether an operation activates a version this device does not support, provided that its
+     * author may do this. This is only known once all operations before have been merged.
+     */
+    final boolean isUnsupportedActivation(ByteString data) {
+        return activatedVersion(commonOperation(data)) > supportedVersion;
+    }
+
+    private static int activatedVersion(CommonOperationProto common) {
+        return common == null ? 0 : common.getVersionActivate().getUnitVersion();
+    }
+
+    /**
+     * Whether an operation was authored for a unit version this device does not support. It
+     * possibly cannot be verified.
+     */
+    final boolean isUnsupported(ByteString data) {
+        return authoredVersion(data) > supportedVersion;
     }
 
     /**
@@ -682,9 +711,27 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * @param profile the owner of the unit, or a manager if it is shared
      */
     public final void activateVersion(int version, ProfileId profile) {
-        if (version <= unitVersion() || version > supportedVersion)
+        if (!canActivateVersion(version, profile))
             throw new IllegalArgumentException("The version " + version + " cannot be activated");
         recordCommon(ParticipantStore.versionActivateOperation(version), profile);
+    }
+
+    /** See {@link #activateVersion}. False if the version is active already. */
+    public final boolean canActivateVersion(int version, ProfileId profile) {
+        return version > unitVersion() && version <= supportedVersion && version <= announcedVersion()
+                && !joining && !hasLeft() && !isExcluded() && participantStore.isActive(participantId)
+                && accessKey(profile) != null
+                && isEffective(participantId, profile, ParticipantStore.versionActivateOperation(version));
+    }
+
+    /**
+     * The devices which prevent a unit version from becoming active, as they do not support it.
+     * Includes devices being removed, as their operations can still arrive.
+     */
+    public final List<Participant> devicesNotSupporting(int version) {
+        var awaited = new HashSet<>(participantStore.awaited());
+        return participants().stream().filter(participant -> awaited.contains(participant.id())
+                && participantStore.supportedVersion(participant.id()) < version).toList();
     }
 
     /**
@@ -874,6 +921,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         activeMerger = null;
         operations.log.setRootOffset(0);
         operations.receiveStates.rootOffset = 0;
+        activatedVersion = 0;
         receivedClocks.rootOffset = 0;
         truncatedClocks.rootOffset = 0;
         snapshotTree.rootOffset = 0;
@@ -1261,6 +1309,9 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         for (var older = snapshotTree.lowerEntry(last); older != null; older = snapshotTree.lowerEntry(last))
             snapshotTree.remove(older.key);
         incompleteOperations().keySet().forEach(operations::discardReceive);
+        for (var waiting = pausedAt(); waiting != null; waiting = pausedAt())
+            operations.receiveStates.remove(waiting); // the operation itself is removed below
+        activatedVersion = 0;
         for (int i = 0; i < maxOperations; i++) {
             TimestampP2P next = operations.log.higherKey(null);
             if (next == null)
@@ -1622,6 +1673,15 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      */
     public final void completeReceive(TimestampP2P timestamp) {
         operations.completeReceive(timestamp);
+        // the operation could show that a later activation has no effect
+        if (isPaused()) {
+            var waiting = new ArrayList<TimestampP2P>();
+            operations.receiveStates.floorIterator(timestamp).forEachRemaining(entry -> {
+                if (isWaiting(entry.value))
+                    waiting.add(entry.key);
+            });
+            waiting.forEach(later -> operations.setRequiredVersion(later, 0));
+        }
         changed = true;
         receivedClocks.put(timestamp.participantId(), timestamp.counter());
         // local operations have to be later than all operations known when they are
@@ -1684,7 +1744,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     // ------------------------------------------------------------------
 
     /**
-     * Whether there are complete operations of other devices which are not merged.
+     * Whether there are complete operations of other devices which are not merged. Does not
+     * consider those which require an update, see {@link #isPaused()}.
      */
     public final boolean canMerge() {
         return firstReady() != null;
@@ -1702,11 +1763,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
 
     /**
      * The first complete operation which is not merged, {@code null} if there is
-     * none.
+     * none. See {@link #canMerge()}.
      */
     private TimestampP2P firstReady() {
         for (var entry : operations.receiveStates) {
-            if (entry.value.getReady())
+            if (entry.value.getReady() && !isWaiting(entry.value))
                 return entry.key;
         }
         return null;
@@ -1732,6 +1793,10 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * the replay has been completed, so a merge can be abandoned at any time, for
      * example because the application is closed. The next one starts the replay
      * again.
+     *
+     * <p>
+     * An operation activating an unsupported version is skipped, and remains not merged until the
+     * application is updated, see {@link #isPaused()}. The merge then replays from there.
      */
     public final class OperationMerger {
         /**
@@ -1761,6 +1826,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             boolean more = step(maxOperations);
             if (!more) {
                 activeMerger = null;
+                updateActivatedVersion();
                 advanceBaseSnapshot();
             }
             return more;
@@ -1797,7 +1863,9 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
                 if (count++ == maxOperations)
                     return true;
                 operations.receiveStates.remove(timestamp);
-                applyAndCount(timestamp);
+                int requiredVersion = applyAndCount(timestamp);
+                if (requiredVersion > 0)
+                    setRequiredVersion(timestamp, requiredVersion);
             }
             return false;
         }
@@ -1817,7 +1885,10 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
                 var state = operations.receiveStates.get(timestamp);
                 if (state != null && !state.getReady())
                     continue;
-                applyAndCount(timestamp);
+                int requiredVersion = applyAndCount(timestamp);
+                // can differ from the previous result
+                if (requiredVersion > 0 || state != null && state.getRequiredVersion() > 0)
+                    setRequiredVersion(timestamp, requiredVersion);
                 count++;
             }
             replayPosition = timestamp;
@@ -1891,7 +1962,27 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         return lastApplied;
     }
 
-    private void applyAndCount(TimestampP2P timestamp) {
+    private void setRequiredVersion(TimestampP2P timestamp, int version) {
+        operations.setRequiredVersion(timestamp, version);
+        // determined exactly once the merge is completed
+        activatedVersion = Math.max(activatedVersion, version);
+    }
+
+    private void updateActivatedVersion() {
+        activatedVersion = 0;
+        for (var entry : operations.receiveStates) {
+            if (isWaiting(entry.value)) {
+                activatedVersion = entry.value.getRequiredVersion();
+                return;
+            }
+        }
+    }
+
+    /**
+     * @return 0 if the operation has been applied. Otherwise, it activates the returned version,
+     *         which this device does not support, and nothing has been changed
+     */
+    private int applyAndCount(TimestampP2P timestamp) {
         var operation = operations.get(timestamp);
         int unitVersion = unitVersion();
         int authoredVersion = authoredVersion(operation.getData());
@@ -1912,6 +2003,9 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         if (authoredVersion > unitVersion
                 || common != null && !isEffective(timestamp.participantId(), profile, common))
             common = CommonOperationProto.getDefaultInstance();
+        int activated = activatedVersion(common);
+        if (activated > supportedVersion && participantStore.canActivate(timestamp.participantId(), activated))
+            return activated;
         if (participantStore.apply(timestamp, profile, common) && common == null)
             applyOperation(timestamp, profile, data);
         participantStore.updateUnitVersion();
@@ -1922,6 +2016,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         lastApplied = timestamp;
         if (++operationsSinceSnapshot >= SNAPSHOT_INTERVAL)
             createSnapshot(timestamp);
+        return 0;
     }
 
     // ------------------------------------------------------------------
@@ -2061,8 +2156,12 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     /** The latest snapshot before which no operation can arrive anymore. */
     private TimestampP2P latestStableSnapshot() {
         // all timestamps with the stable clock value are lower than this
-        var result = snapshotTree.lowerEntry(
-                new TimestampP2P(stableClock() + 1, ParticipantId.fromBytes(new byte[ParticipantId.LENGTH])));
+        var limit = new TimestampP2P(stableClock() + 1, ParticipantId.fromBytes(new byte[ParticipantId.LENGTH]));
+        // everything after it is replayed once the application is updated
+        var pausedAt = pausedAt();
+        if (pausedAt != null && pausedAt.compareTo(limit) < 0)
+            limit = pausedAt;
+        var result = snapshotTree.lowerEntry(limit);
         // there is none if a device has been added which has not authored anything yet
         return result == null ? baseSnapshot() : result.key;
     }
@@ -2073,7 +2172,9 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * no snapshot of it yet.
      */
     private boolean isStateStable() {
-        return operationsSinceSnapshot > 0 && lastApplied().counter() <= stableClock();
+        var pausedAt = pausedAt();
+        return operationsSinceSnapshot > 0 && lastApplied().counter() <= stableClock()
+                && (pausedAt == null || lastApplied().compareTo(pausedAt) < 0);
     }
 
     /** Reads the state of an existing snapshot from the storage. */

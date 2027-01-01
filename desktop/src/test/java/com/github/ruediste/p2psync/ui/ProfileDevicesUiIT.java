@@ -15,6 +15,7 @@ import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -31,8 +32,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.AccessKeyQrCode;
+import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.status.StatusTexts;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.util.QrCodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
@@ -196,6 +200,30 @@ public class ProfileDevicesUiIT {
         ui.waitForText("profileSyncStatus-0", "Update the app to receive further changes");
         ui.click("nav-messages");
         ui.waitForText("statusHint", "Update the app to receive further changes");
+    }
+
+    /**
+     * A function requires a version which the other device does not support. Verifies that the
+     * notice names it, that nothing happens if the confirmation is canceled, and that the
+     * version is active after confirming it.
+     */
+    @Test
+    void versionIsActivatedAfterConfirmation() throws Exception {
+        device.modify(() -> TestSyncUnits.update(device.profileSyncUnit(alice), 2));
+        FullGuid unit = device.read(() -> device.profileSyncUnit(alice).id);
+        var availability = device.status.versionAvailability(unit, 2, alice);
+        assertEquals("Available once the app is updated on: " + other.name(), StatusTexts.unavailable(availability));
+        var actions = new ProfileActions(device, app::frame, status -> {
+        }, () -> {
+        });
+        for (String answer : List.of("Cancel", "OK")) {
+            assertEquals(1, device.read(() -> device.profileSyncUnit(alice).unitVersion()));
+            SwingUtilities.invokeLater(() -> actions.activateVersion(unit, 2, alice));
+            ui.waitForDialog("These devices will not receive any changes until the app is updated there: "
+                    + other.name());
+            ui.clickText(answer);
+        }
+        waitFor(() -> device.status.versionAvailability(unit, 2, alice).available());
     }
 
     /**

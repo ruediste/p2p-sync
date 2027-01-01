@@ -147,6 +147,15 @@ public final class OperationList implements Iterable<OperationList.Entry> {
         receiveStates.put(timestamp, OperationReceiveStateProto.newBuilder().setReady(true).build());
     }
 
+    /**
+     * Keeps a complete operation out of the current state until the given unit version is
+     * supported, 0 if it is ready to be merged.
+     */
+    void setRequiredVersion(TimestampP2P timestamp, int version) {
+        receiveStates.put(timestamp,
+                OperationReceiveStateProto.newBuilder().setReady(true).setRequiredVersion(version).build());
+    }
+
     /** Removes an operation which is being received. */
     public void discardReceive(TimestampP2P timestamp) {
         checkReceiving(timestamp);

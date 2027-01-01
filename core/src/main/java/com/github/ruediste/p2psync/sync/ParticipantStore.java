@@ -146,6 +146,11 @@ public final class ParticipantStore {
                 .ifPresent(version -> unitVersion = Math.max(unitVersion, version));
     }
 
+    /** Whether a device can activate a version: it takes part, and has announced to support it. */
+    boolean canActivate(ParticipantId author, int version) {
+        return isActive(author) && version <= supportedVersion(author);
+    }
+
     /** The version a device has announced, 0 if it is not known. */
     int supportedVersion(ParticipantId id) {
         ParticipantProto participant = entries.get(id);
@@ -531,7 +536,7 @@ public final class ParticipantStore {
         if (operation != null && operation.hasParticipantProfileRemove() && isActive(participant))
             removeProfile(author, operation.getParticipantProfileRemove());
         if (operation != null && operation.hasVersionActivate() && isActive(participant)
-                && operation.getVersionActivate().getUnitVersion() <= participant.getSupportedVersion())
+                && canActivate(author, operation.getVersionActivate().getUnitVersion()))
             unitVersion = Math.max(unitVersion, operation.getVersionActivate().getUnitVersion());
         if (operation != null)
             completeRemovals();

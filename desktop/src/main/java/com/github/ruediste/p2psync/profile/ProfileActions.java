@@ -28,6 +28,8 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
 import com.github.ruediste.p2psync.photo.PhotoTexts;
+import com.github.ruediste.p2psync.status.StatusTexts;
+import com.github.ruediste.p2psync.status.VersionAvailability;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.Participant;
 import com.github.ruediste.p2psync.ui.QrCodeComponent;
@@ -252,6 +254,24 @@ public final class ProfileActions {
         if (answer == JOptionPane.OK_OPTION)
             changeDevices("Could not remove the device", "Removed the device \"" + unitDevice.name() + "\"", unitId,
                     unit -> unit.removeParticipant(unitDevice.id(), currentProfile()));
+    }
+
+    /**
+     * Activates a unit version after a confirmation, although some devices do not support it
+     * yet. To be offered next to a function which requires it, if
+     * {@link VersionAvailability#canActivate()}.
+     */
+    public void activateVersion(FullGuid unitId, int version, ProfileId profile) {
+        var availability = device.status.versionAvailability(unitId, version, profile);
+        if (!availability.canActivate())
+            return; // active in the meantime, or not allowed anymore
+        int answer = JOptionPane.showConfirmDialog(frame.get(),
+                "<html><b>Use the new function now?</b><br><br><div style='width: 300px'>"
+                        + Theme.escape(StatusTexts.activationConsequence(availability)) + "</div></html>",
+                "Use now", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer == JOptionPane.OK_OPTION)
+            changeDevices("Could not make the function available", "The function is available now", unitId,
+                    unit -> unit.activateVersion(version, profile));
     }
 
     private void changeDevices(String failure, String success, FullGuid unitId,

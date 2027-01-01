@@ -26,6 +26,9 @@ message OperationReceiveStateProto {
 	// up to where the operation has been retrieved
   uint32 part   = 2;
   uint64 offset = 3; // within the part
+	// Only if ready: the unit version which the operation activates, if this device did not support
+	// it when merging. The operation is merged once the device supports the version
+  uint32 requiredVersion = 4;
 }
 
 // The part of an operation object which is the same for all sync units. The operation

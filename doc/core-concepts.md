@@ -342,6 +342,7 @@ Retrieved data is written directly to the `OperationList`, so it does not have t
 
 - **receiving**: contains the part number and the offset within the part up to which the operation has been retrieved.
 - **ready**: the operation is complete and its signature has been verified, but it has not been merged yet.
+- **ready, with a required version**: the operation activates a unit version this device does not support, see [Pausing](#pausing). It is merged after an update.
 
 A transfer can be interrupted at any position in any part of an operation. The remaining data is requested from the same or another peer, starting at the position in the receive state. No further operations of a device are retrieved until its incomplete operation has been retrieved completely.
 
@@ -504,7 +505,7 @@ The versions of message attachments are independent of these, see [Messages](mes
 
 There is no time limit for devices which are not used anymore. They have to be removed by the user.
 
-**Activation by the user.** A `VERSION_ACTIVATE` activates a version supported by its author, although other devices do not support it. Only the owner of a profile or photo library, and the managers of a shared folder or album can do this. The devices which do not support it [pause](#pausing). No user interface records it yet. The format of this operation must never change, as outdated devices have to read it.
+**Activation by the user.** A `VERSION_ACTIVATE` activates a version supported by its author, although other devices do not support it. Only the owner of a profile or photo library, and the managers of a shared folder or album can do this. The devices which do not support it [pause](#pausing). Both apps have the texts and the confirmation for this (`StatusService.versionAvailability`), but no user interface offers it yet, as there is no function requiring a later version. The format of this operation must never change, as outdated devices have to read it.
 
 See `ParticipantStore.updateUnitVersion`.
 
@@ -523,12 +524,15 @@ Before an operation is applied, it is converted to the latest format in memory, 
 
 ### Pausing
 
-A device which receives a `VERSION_ACTIVATE` it does not support pauses the unit (`OperationBasedSyncUnit.isPaused`):
+A device pauses the unit if a `VERSION_ACTIVATE` it does not support has an effect (`OperationBasedSyncUnit.isPaused`). Whether the author may activate the version is decided by the rules before the activation, which the device knows. An activation by anybody else is ignored.
 
-- It discards this operation without adding it to the `ReceivedClocks`, and keeps those before. The transfer ends with `UPDATE_REQUIRED`, which is not a failure of the peer. As the operations are sent in the order of their timestamps, it receives nothing after the activation from any device, even changes it would understand: an incomplete state could mislead the user.
+- The author is checked when merging the operation, as the members at its position are only known then. The transfer therefore ends after receiving such an operation (`MERGE_REQUIRED`), and continues after the merge if the unit is not paused.
+- The operation is kept in the log, but not merged (`requiredVersion` in the `OperationReceiveStateProto`). The later ones are not received from any device, even changes the device would understand: an incomplete state could mislead the user. The transfer ends with `UPDATE_REQUIRED`, which is not a failure of the peer.
+- An earlier operation can arrive later and change the result, for example if the author was not a manager anymore. The activation is checked again whenever such an operation is merged. This can end the pause, or pause the unit although it has already merged later operations.
+- The base snapshot remains before the activation, so everything after it can be replayed.
 - Its own changes are still recorded and sent. Other units are not affected.
 - Nothing is deleted based on what other devices have, as this is not known anymore: no originals are removed from the gallery, and photos are not removed from the recycle bin or from this device.
-- After the update, it receives the missing operations as usual. The others keep them, as they have not been acknowledged. Until then, their logs grow, and the removal of a lost device is not completed.
+- After the update, the activation is merged, which replays the own changes made since. The missing operations are received as usual. The others keep them, as they have not been acknowledged. Until then, their logs grow, and the removal of a lost device is not completed.
 
 ### Joining with Different Versions
 
@@ -551,8 +555,8 @@ An optional field which an outdated device ignores also changes the result of an
 
 ## Known Limitations
 
-- A member with a modified application can pause the devices of others by activating a version which does not exist. This also works without being allowed to activate versions: the paused device cannot check this, as the rules could have changed with the later version.
-
+- A manager with a modified application can pause the devices of the other members by activating a version which does not exist. They can also remove all files and members.
+- If a manager activates a version while another one withdraws their role, the activation can turn out to have no effect. The changes made with the activated version until then have no effect either.
 - If a manager removes a profile before knowing all devices of the shared folder, the removal can be completed without the missing ones. If one of these has removed the manager before, the excluded device has already dropped its history and remains excluded. It joins again after the profile has been removed and invited again.
 - If two devices of a profile receive the same message before synchronizing, each issues a receipt with its own receive time. The earlier operation determines the time shown.
 - Everybody who has the access key can author any operation, also in the name of another device. This cannot be prevented by synchronization.

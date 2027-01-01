@@ -178,7 +178,7 @@ public final class TestSyncUnits {
 
     /** Simulates that a version which is not supported has been activated by another device. */
     public static void pause(OperationBasedSyncUnit<?> unit) {
-        unit.pause(unit.supportedVersion() + 1);
+        unit.simulatePause(unit.supportedVersion() + 1);
     }
 
     /** Describes the active devices and their acknowledgments. */

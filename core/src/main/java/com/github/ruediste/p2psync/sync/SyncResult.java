@@ -68,6 +68,11 @@ public record SyncResult(Status status, int operations, Removal removal, UnitReq
          * or to join the unit. Not a failure of the other device.
          */
         UPDATE_REQUIRED,
+        /**
+         * The remaining operations can only be received after merging those received so far, as
+         * they depend on whether another device has activated an unsupported unit version.
+         */
+        MERGE_REQUIRED,
         /** Operations are being retrieved from another device already. */
         BUSY;
 

@@ -38,6 +38,18 @@ public final class StatusTexts {
         };
     }
 
+    /** Shown instead of a function which requires a later version. Empty if there is nothing to tell. */
+    public static String unavailable(VersionAvailability version) {
+        return version.available() || version.outdated().isEmpty() ? ""
+                : "Available once the app is updated on: " + String.join(", ", version.outdated());
+    }
+
+    /** What happens if the version is activated nevertheless. */
+    public static String activationConsequence(VersionAvailability version) {
+        return "These devices will not receive any changes until the app is updated there: "
+                + String.join(", ", version.outdated()) + ". This cannot be undone.";
+    }
+
     public static String state(Participant device) {
         return device.outdated() ? syncState(device) + ". Uses an older version of the app" : syncState(device);
     }

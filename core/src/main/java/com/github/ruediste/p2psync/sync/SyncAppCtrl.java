@@ -351,8 +351,8 @@ public final class SyncAppCtrl {
                     case PROFILE_REMOVED -> state.rejections.put(unit,
                             "The profile does not have access anymore");
                     case UPDATE_REQUIRED -> state.joinOutdated.add(unit);
-                    case INVALID, BUSY -> {
-                        // the peer is skipped, or the operations are retrieved by someone else
+                    case INVALID, BUSY, MERGE_REQUIRED -> {
+                        // the peer is skipped, the operations are retrieved by someone else, or later
                     }
                 }
             }

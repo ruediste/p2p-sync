@@ -182,7 +182,7 @@ public final class SyncService {
                 }
             }
             var nextMerge = new AtomicLong(System.nanoTime() + MERGE_INTERVAL_NANOS);
-            result = retrieve(connection, id, (operations, bytes, keepAlive) -> {
+            WriteListener listener = (operations, bytes, keepAlive) -> {
                 observer.received(id, operations, bytes);
                 long start = System.nanoTime();
                 if (start - nextMerge.get() > 0) {
@@ -191,7 +191,11 @@ public final class SyncService {
                     nextMerge.set(end + Math.max(MERGE_INTERVAL_NANOS, (end - start) * MERGE_PAUSE_FACTOR));
                 }
                 yieldIfNecessary(unit, observer);
-            }, participant -> observer.participant(id, participant));
+            };
+            // each transfer receives at least one operation, unless it is the last one
+            while ((result = retrieve(connection, id, listener, participant -> observer.participant(id, participant)))
+                    .status() == Status.MERGE_REQUIRED)
+                merge(id);
         } catch (RuntimeException e) {
             // not a failure of the other device
             if (device.read(() -> device.findAnyUnit(id)) != unit)
@@ -515,16 +519,14 @@ public final class SyncService {
     }
 
     /**
-     * An operation activates a unit version which is not supported, see
-     * {@link OperationBasedSyncUnit#isPaused()}.
+     * Ends receiving operations, as it depends on a unit version which is not supported whether
+     * there are more, see {@link OperationBasedSyncUnit#isPaused()}.
      */
-    private static final class UpdateRequiredException extends Exception {
+    private static final class UnsupportedVersionException extends Exception {
         private static final long serialVersionUID = 1L;
-        final int version;
 
-        UpdateRequiredException(int version) {
+        UnsupportedVersionException() {
             super(null, null, false, false);
-            this.version = version;
         }
     }
 
@@ -597,6 +599,8 @@ public final class SyncService {
         private final Map<TimestampP2P, OperationReceiveStateProto> incompleteOperations;
         /** No operation up to this one can be merged anymore. */
         private final TimestampP2P baseSnapshot;
+        /** See {@link OperationBasedSyncUnit#pausedAt()}. No later operation is received. */
+        private final TimestampP2P pausedAt;
         private SyncProtocol.ResponseReader<SyncResponseProto> responseReader;
         /** What the other device has. */
         private Map<ParticipantId, Long> available;
@@ -626,6 +630,8 @@ public final class SyncService {
         private boolean currentWritten;
         /** Part 0 of the operation. */
         private final ByteArrayOutputStream object = new ByteArrayOutputStream();
+        /** Whether the operation possibly pauses the unit. */
+        private boolean unsupportedActivation;
         /** {@code null} until the object is complete and its signature verified. */
         private DataPartsVerifier verifier;
         /** The size of {@link #changes} before the operation was started. */
@@ -639,6 +645,7 @@ public final class SyncService {
             receivedClocks = read(unit::receivedClocks);
             incompleteOperations = read(unit::incompleteOperations);
             baseSnapshot = read(unit::baseSnapshot);
+            pausedAt = read(unit::pausedAt);
         }
 
         SyncRequestProto request() {
@@ -678,18 +685,29 @@ public final class SyncService {
                         throw new InvalidDataException("Operations of author " + entry.getKey() + " are missing");
                 }
                 write();
+                if (read(unit::isPaused))
+                    return unsupportedVersion();
                 return new SyncResult(Status.COMPLETED, count, null, requirement);
-            } catch (UpdateRequiredException e) {
+            } catch (UnsupportedVersionException e) {
                 discardCurrent();
-                changes.add(() -> unit.pause(e.version));
                 write();
-                return new SyncResult(Status.UPDATE_REQUIRED, count, null, requirement);
+                return unsupportedVersion();
             } catch (InvalidDataException e) {
                 LOG.debug("Received invalid data", e);
                 discardCurrent();
                 write();
                 return new SyncResult(Status.INVALID, count);
             }
+        }
+
+        /** Merging could show that no update is required. */
+        private SyncResult unsupportedVersion() {
+            return new SyncResult(mustMerge() ? Status.MERGE_REQUIRED : Status.UPDATE_REQUIRED, count, null,
+                    requirement);
+        }
+
+        private boolean mustMerge() {
+            return count > 0 || read(unit::canMerge);
         }
 
         private SyncResult rejection(SyncResponseProto response) throws InvalidDataException {
@@ -762,7 +780,7 @@ public final class SyncService {
             }
         }
 
-        private void add(OperationChunkProto chunk) throws InvalidDataException, UpdateRequiredException {
+        private void add(OperationChunkProto chunk) throws InvalidDataException, UnsupportedVersionException {
             TimestampP2P timestamp;
             try {
                 timestamp = TimestampP2P.fromProto(chunk.getTimestamp());
@@ -798,12 +816,14 @@ public final class SyncService {
             receivedBytes += data.length;
             if (chunk.getLastOfOperation())
                 complete();
+            if (current == null && unsupportedActivation)
+                throw new UnsupportedVersionException();
             if (bufferedBytes >= WRITE_BYTES || changes.size() >= MAX_CHANGES)
                 write();
         }
 
         private void start(TimestampP2P timestamp, OperationChunkProto chunk)
-                throws InvalidDataException, UpdateRequiredException {
+                throws InvalidDataException, UnsupportedVersionException {
             long clock = timestamp.counter();
             ParticipantId author = timestamp.participantId();
             if (previous != null && timestamp.compareTo(previous) <= 0)
@@ -812,6 +832,8 @@ public final class SyncService {
                 throw new InvalidDataException("The operation was not requested, or not announced");
             if (timestamp.compareTo(baseSnapshot) <= 0)
                 throw new InvalidDataException("The operation is not after the base snapshot");
+            if (pausedAt != null && timestamp.compareTo(pausedAt) > 0)
+                throw new UnsupportedVersionException();
             var state = incompleteOperations.get(timestamp);
             boolean continued = state != null && chunk.getPart() == state.getPart()
                     && chunk.getOffset() == state.getOffset();
@@ -833,12 +855,13 @@ public final class SyncService {
             changesBefore = changes.size();
             object.reset();
             verifier = null;
+            unsupportedActivation = false;
             if (continued)
                 resume();
         }
 
         /** Reads the data back which is needed to verify the remaining one. */
-        private void resume() throws InvalidDataException, UpdateRequiredException {
+        private void resume() throws InvalidDataException, UnsupportedVersionException {
             TimestampP2P timestamp = current;
             int objectLength = part == 0 ? (int) offset : OperationList.MAX_OBJECT_BYTES;
             object.writeBytes(read(() -> unit.operations.log.read(timestamp, 0, 0, objectLength)));
@@ -852,7 +875,7 @@ public final class SyncService {
         }
 
         /** Verifies the current operation after all of its data has been received. */
-        private void complete() throws InvalidDataException, UpdateRequiredException {
+        private void complete() throws InvalidDataException, UnsupportedVersionException {
             if (verifier == null)
                 verifyObject();
             if (!verifier.isComplete())
@@ -869,16 +892,17 @@ public final class SyncService {
          * Verifies the signature of the current operation, once its object is complete.
          * Data parts are only accepted afterwards, and have to match the object.
          */
-        private void verifyObject() throws InvalidDataException, UpdateRequiredException {
+        private void verifyObject() throws InvalidDataException, UnsupportedVersionException {
             TimestampP2P timestamp = current;
             try {
                 var operation = SignedOperationProto.parseFrom(object.toByteArray());
                 if (!SignedOperations.verify(timestamp, operation)
                         || !read(() -> unit.acceptsOperationsOf(SignedOperations.profile(operation))))
                     throw new InvalidDataException("The signature of operation " + timestamp + " is not valid");
-                var unsupported = unit.unsupportedActivation(operation.getData());
-                if (unsupported.isPresent())
-                    throw new UpdateRequiredException(unsupported.getAsInt());
+                unsupportedActivation = unit.isUnsupportedActivation(operation.getData());
+                // only valid if the version is active, which is known after merging
+                if (unit.isUnsupported(operation.getData()) && mustMerge())
+                    throw new UnsupportedVersionException();
                 verify(() -> verifier = new DataPartsVerifier(unit.expectedParts(operation.getData())));
             } catch (InvalidProtocolBufferException e) {
                 throw new InvalidDataException("Operation " + timestamp + " is malformed");
