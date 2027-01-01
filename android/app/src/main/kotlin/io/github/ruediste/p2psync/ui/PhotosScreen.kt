@@ -262,6 +262,9 @@ private fun Library(navigation: NavController) {
 private fun onlyHere(ui: Ui, list: PhotoList) = list.info.onlyHere()
     .let { ui.app.resources.getQuantityString(R.plurals.photos_only_here, it, it) }
 
+/** Who added a photo to an album, and what the current profile can do with it. */
+private class AddedBy(val person: PersonName, val mayDelete: Boolean, val canBeSupplied: Boolean)
+
 /** A single photo. The thumbnail is shown until the preview is available. */
 @Composable
 fun PhotoScreen(original: PhotoHash, album: FullGuid?, onBack: () -> Unit) {
@@ -288,14 +291,14 @@ fun PhotoScreen(original: PhotoHash, album: FullGuid?, onBack: () -> Unit) {
             }
         }
     }
-    // who added it to the album, and whether the current profile may delete it
-    val added by produceState<Pair<PersonName, Boolean>?>(null, photo) {
+    val added by produceState<AddedBy?>(null, photo, attempt) {
         val entry = photo
         if (album != null && entry != null)
             value = withContext(Dispatchers.IO) {
                 try {
-                    ui.read(profile) { PersonNames(it).get(entry.addedBy()) } to
-                            ui.device.photos.mayModify(collection, original)
+                    AddedBy(ui.read(profile) { PersonNames(it).get(entry.addedBy()) },
+                        ui.device.photos.mayModify(collection, original),
+                        ui.device.photos.canBeSupplied(collection, original))
                 } catch (e: DeviceBlockedException) {
                     null
                 }
@@ -318,13 +321,15 @@ fun PhotoScreen(original: PhotoHash, album: FullGuid?, onBack: () -> Unit) {
             }
             if (preview.first && preview.second == null)
                 Column(Modifier.padding(16.dp)) {
-                    val person = added?.first
-                    Muted(if (person == null || person.kind() == PersonNames.Kind.MYSELF)
+                    val person = added?.person
+                    Muted(if (added?.canBeSupplied == false)
+                        stringResource(R.string.photo_lost)
+                    else if (person == null || person.kind() == PersonNames.Kind.MYSELF)
                         stringResource(R.string.photo_not_available)
                     else stringResource(R.string.photo_of_other_not_available, person.name()))
                     TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.try_again)) }
                 }
-            added?.first?.let {
+            added?.person?.let {
                 Muted(stringResource(R.string.added_by, ui.describe(it)), Modifier.padding(16.dp, 8.dp))
             }
             if (photo != null)
@@ -339,7 +344,7 @@ fun PhotoScreen(original: PhotoHash, album: FullGuid?, onBack: () -> Unit) {
                         }
                         if (album == null)
                             OutlinedButton(onClick = { deleting = true }) { Text(stringResource(R.string.delete_photos_everywhere)) }
-                        else if (added?.second == true)
+                        else if (added?.mayDelete == true)
                             OutlinedButton(onClick = { deleting = true }) { Text(stringResource(R.string.delete)) }
                     }
                 }
@@ -413,7 +418,7 @@ fun addPhotos(ui: Ui, collection: PhotoCollection, files: List<PhotoFile>) {
                 AddResult.ADDED -> R.plurals.photos_added
                 AddResult.PRESENT -> R.plurals.photos_present
                 AddResult.UNSUPPORTED -> R.plurals.photos_unsupported
-                AddResult.UNREADABLE, AddResult.FAILED, AddResult.MISSING_LIBRARY -> R.plurals.photos_unreadable
+                AddResult.UNREADABLE, AddResult.FAILED, AddResult.UNAVAILABLE, AddResult.MISSING_LIBRARY -> R.plurals.photos_unreadable
                 AddResult.POSTPONED -> R.plurals.photos_postponed
                 AddResult.NO_SPACE -> R.plurals.photos_no_space
             }

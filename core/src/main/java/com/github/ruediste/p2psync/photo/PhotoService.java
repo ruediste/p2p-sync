@@ -357,6 +357,18 @@ public final class PhotoService {
         return fullImage(PhotoCollection.library(profile), photo, observer);
     }
 
+    /**
+     * Whether trying again to retrieve the full file can succeed once another device is
+     * reached. Not the case if the member who has added the photo is not in the album
+     * anymore, and no other device stores it.
+     */
+    public boolean canBeSupplied(PhotoCollection photos, PhotoHash original) {
+        return read(photos, false, unit -> {
+            var entry = unit.photos.entry(original);
+            return entry != null && unit.canBeSupplied(entry);
+        });
+    }
+
     /** Whether the full file is on this device. */
     public boolean isStoredHere(PhotoEntry photo) {
         return contents.fullFile(photo.fullHash()) != null;
@@ -429,7 +441,12 @@ public final class PhotoService {
         /** The file is damaged, or this device cannot decode the format. */
         UNREADABLE,
         /** The file cannot be read anymore. */
-        FAILED, NO_SPACE,
+        FAILED,
+        /**
+         * Only when saving a photo of an album: no device can supply it anymore, see
+         * {@link PhotoService#canBeSupplied}.
+         */
+        UNAVAILABLE, NO_SPACE,
         /** Converting takes long, and has to wait until the battery is being charged. */
         POSTPONED,
         /** See {@link AddObserver#missingLibraries}. */

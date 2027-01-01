@@ -395,13 +395,16 @@ private fun Member(profile: ProfileId, folder: FullGuid, type: SharedUnitType, m
         else
             Text(roleName(ui, member.role(), type))
     }
-    if (removing)
-        ConfirmDialog(stringResource(if (type == SharedUnitType.ALBUM) R.string.remove_album_member_title
-            else R.string.remove_member_title, name), stringResource(if (type == SharedUnitType.ALBUM)
-            R.string.remove_album_member_text else R.string.remove_member_text),
-            stringResource(R.string.remove), { removing = false }) {
-            ui.run(R.string.remove_failed) { ui.device.sharedUnits(type).removeMember(profile, folder, member.profile()) }
+    if (removing) {
+        fun remove() = ui.run(R.string.remove_failed) {
+            ui.device.sharedUnits(type).removeMember(profile, folder, member.profile())
         }
+        if (type == SharedUnitType.ALBUM)
+            RemoveAlbumMemberDialog(profile, folder, member.profile(), name, { removing = false }, ::remove)
+        else
+            ConfirmDialog(stringResource(R.string.remove_member_title, name), stringResource(R.string.remove_member_text),
+                stringResource(R.string.remove), { removing = false }, ::remove)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

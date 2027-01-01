@@ -137,9 +137,12 @@ final class PhotoActions {
     /**
      * Copies photos of an album to the library.
      *
-     * @param completed called if all photos are in the library, can be {@code null}
+     * @param anyway    what the user can choose if some could not be saved, {@code null} if
+     *                  nothing follows
+     * @param completed what follows. Called if all photos are in the library, or if the user
+     *                  chooses so. Can be {@code null}
      */
-    void saveToLibrary(ProfileId profile, FullGuid album, List<PhotoHash> photos, Runnable completed) {
+    void saveToLibrary(ProfileId profile, FullGuid album, List<PhotoHash> photos, String anyway, Runnable completed) {
         if (photos.isEmpty())
             return;
         var dialog = new ProgressDialog(actions.frame(), "Saving photos", "saveProgress", "0 of " + photos(photos.size()));
@@ -158,14 +161,22 @@ final class PhotoActions {
             int saved = (int) results.stream().filter(result -> result == AddResult.ADDED || result == AddResult.PRESENT)
                     .count();
             int noSpace = (int) results.stream().filter(AddResult.NO_SPACE::equals).count();
-            int failed = results.size() - saved - noSpace;
-            if (failed + noSpace > 0)
-                JOptionPane.showMessageDialog(actions.frame(), "<html>" + photos(saved) + " saved."
+            int unavailable = (int) results.stream().filter(AddResult.UNAVAILABLE::equals).count();
+            int failed = results.size() - saved - noSpace - unavailable;
+            if (failed + noSpace + unavailable > 0) {
+                String text = "<html>" + photos(saved) + " saved."
                         + (noSpace == 0 ? "" : "<br>There is not enough space for " + photos(noSpace) + ".")
                         + (failed == 0 ? "" : "<br>" + photos(failed) + " could not be saved. Try again when a device "
                                 + "of the member who added " + (failed == 1 ? "it" : "them") + " can be reached.")
-                        + "</html>", "Saving photos", JOptionPane.WARNING_MESSAGE);
-            else if (!dialog.isCancelled()) {
+                        + (unavailable == 0 ? "" : "<br>" + unavailable(unavailable)) + "</html>";
+                Object[] options = anyway == null || dialog.isCancelled() ? new Object[] { "OK" }
+                        : new Object[] { anyway, "Cancel" };
+                int choice = JOptionPane.showOptionDialog(actions.frame(), text, "Saving photos",
+                        JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options,
+                        options[options.length - 1]);
+                if (options.length > 1 && choice == 0)
+                    completed.run();
+            } else if (!dialog.isCancelled()) {
                 actions.status("Saved " + photos(saved) + " to your photos");
                 if (completed != null)
                     completed.run();
@@ -181,7 +192,17 @@ final class PhotoActions {
     // Saving
     // ------------------------------------------------------------------
 
-    private record Saved(int count, int unavailable) {
+    /** Nobody can supply the full files anymore. */
+    private static String unavailable(int count) {
+        return photos(count) + (count == 1 ? " is" : " are") + " not available anymore, as you do not share the "
+                + "album anymore with the member who added " + (count == 1 ? "it" : "them") + ".";
+    }
+
+    /**
+     * @param failed      the number of photos which could be available later
+     * @param unavailable the number of those which are not available anymore
+     */
+    private record Saved(int count, int failed, int unavailable) {
     }
 
     /** Copies the full files to a directory. */
@@ -197,23 +218,30 @@ final class PhotoActions {
         var dialog = new ProgressDialog(actions.frame(), "Saving photos", "saveProgress", "0 of " + photos(photos.size()));
         Background.run(() -> {
             int saved = 0;
+            int failed = 0;
             int unavailable = 0;
             for (var photo : photos) {
                 if (dialog.isCancelled())
                     break;
                 if (save(collection, photo, directory, dialog::isCancelled))
                     saved++;
-                else if (!dialog.isCancelled())
-                    unavailable++;
-                dialog.show(saved + unavailable + " of " + photos(photos.size()));
+                else if (!dialog.isCancelled()) {
+                    if (actions.device.photos.canBeSupplied(collection, photo))
+                        failed++;
+                    else
+                        unavailable++;
+                }
+                dialog.show(saved + failed + unavailable + " of " + photos(photos.size()));
             }
-            return new Saved(saved, unavailable);
+            return new Saved(saved, failed, unavailable);
         }, result -> {
             dialog.dispose();
-            if (result.unavailable > 0)
-                JOptionPane.showMessageDialog(actions.frame(), "<html>" + photos(result.count) + " saved.<br>"
-                        + photos(result.unavailable) + " could not be saved. Connect to another device which has "
-                        + (result.unavailable == 1 ? "it" : "them") + ", and try again.</html>", "Saving photos",
+            if (result.failed + result.unavailable > 0)
+                JOptionPane.showMessageDialog(actions.frame(), "<html>" + photos(result.count) + " saved."
+                        + (result.failed == 0 ? "" : "<br>" + photos(result.failed) + " could not be saved. Connect to "
+                                + "another device which has " + (result.failed == 1 ? "it" : "them") + ", and try again.")
+                        + (result.unavailable == 0 ? "" : "<br>" + unavailable(result.unavailable)) + "</html>",
+                        "Saving photos",
                         JOptionPane.WARNING_MESSAGE);
         }, error -> {
             dialog.dispose();

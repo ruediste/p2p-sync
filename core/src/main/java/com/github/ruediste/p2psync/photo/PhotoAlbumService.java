@@ -136,6 +136,20 @@ public final class PhotoAlbumService extends SharedUnitService<PhotoSyncUnit> {
         });
     }
 
+    /**
+     * The photos which cannot be retrieved anymore once a member has been removed, as only the
+     * devices of this member have the full files. Without those in the library of the profile.
+     * They should be {@link #saveToLibrary saved} before. The latest first.
+     */
+    public List<PhotoHash> onlyFromMember(ProfileId profile, FullGuid album, ProfileId member) {
+        return device.read(() -> {
+            var unit = find(album);
+            var library = device.findLibrary(profile);
+            return unit == null ? List.of() : unit.onlyFrom(member).stream().filter(original -> library == null
+                    || counterparts(library, PhotoEntry.of(unit.photos.entry(original))).isEmpty()).toList();
+        });
+    }
+
     // ------------------------------------------------------------------
     // Changes
     // ------------------------------------------------------------------
@@ -155,7 +169,8 @@ public final class PhotoAlbumService extends SharedUnitService<PhotoSyncUnit> {
      * necessary, so this can take long.
      *
      * @return the results in the order of the photos, until it was cancelled.
-     *         {@link AddResult#FAILED} if no reachable device has the full file
+     *         {@link AddResult#FAILED} if no reachable device has the full file,
+     *         {@link AddResult#UNAVAILABLE} if trying again cannot help
      */
     public List<AddResult> saveToLibrary(ProfileId profile, FullGuid album, List<PhotoHash> originals,
             AddObserver observer) {
@@ -186,7 +201,7 @@ public final class PhotoAlbumService extends SharedUnitService<PhotoSyncUnit> {
             }
         })) {
             if (file == null)
-                return AddResult.FAILED;
+                return photos.canBeSupplied(album, original) ? AddResult.FAILED : AddResult.UNAVAILABLE;
         } catch (IOException e) {
             return AddResult.NO_SPACE;
         }

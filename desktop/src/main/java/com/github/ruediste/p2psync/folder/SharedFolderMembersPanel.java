@@ -42,17 +42,35 @@ public final class SharedFolderMembersPanel extends JPanel {
             Map<ProfileId, String> names) {
     }
 
+    /** Asks the user before removing a member. */
+    public interface RemovalConfirmation {
+        /**
+         * @param name   of the member
+         * @param remove removes the member, has to be called on the EDT
+         */
+        void ask(ProfileId profile, FullGuid unit, ProfileId member, String name, Runnable remove);
+    }
+
     private final transient ProfileActions actions;
     private final SharedUnitType type;
+    private final transient RemovalConfirmation removalConfirmation;
     private final transient SharedUnitService<?> service;
     /** {@code null} if none is shown. */
     private transient FullGuid folder;
     private transient Shown shown;
 
+    /** Shows the members of folders. */
+    public SharedFolderMembersPanel(ProfileActions actions) {
+        this(actions, SharedUnitType.FOLDER, (profile, folder, member, name, remove) -> confirmRemoval(actions, name,
+                remove));
+    }
+
     /** @param type of what is shared */
-    public SharedFolderMembersPanel(ProfileActions actions, SharedUnitType type) {
+    public SharedFolderMembersPanel(ProfileActions actions, SharedUnitType type,
+            RemovalConfirmation removalConfirmation) {
         this.actions = actions;
         this.type = type;
+        this.removalConfirmation = removalConfirmation;
         service = actions.device.sharedUnits(type);
         setOpaque(false);
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
@@ -203,15 +221,22 @@ public final class SharedFolderMembersPanel extends JPanel {
     }
 
     private void remove(SharedFolderMember member) {
-        String name = name(member.profile());
+        var profile = shown.profile;
+        var unit = folder;
+        removalConfirmation.ask(profile, unit, member.profile(), name(member.profile()), () -> {
+            // can have become unavailable in the meantime
+            if (shown != null)
+                run("Could not remove the member", () -> service.removeMember(profile, unit, member.profile()));
+        });
+    }
+
+    private static void confirmRemoval(ProfileActions actions, String name, Runnable remove) {
         if (JOptionPane.showConfirmDialog(actions.frame(),
-                "<html><b>Remove " + Theme.escape(name) + " from the " + noun() + "?</b><br><br>"
-                        + (type == SharedUnitType.ALBUM ? "The photos" : "The files")
-                        + " already on the devices of this member remain there, but further changes<br>"
+                "<html><b>Remove " + Theme.escape(name) + " from the folder?</b><br><br>"
+                        + "The files already on the devices of this member remain there, but further changes<br>"
                         + "are not exchanged anymore.</html>",
                 "Remove member", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.OK_OPTION)
-            run("Could not remove the member",
-                    () -> service.removeMember(shown.profile, folder, member.profile()));
+            remove.run();
     }
 
     private boolean run(String failure, Runnable action) {

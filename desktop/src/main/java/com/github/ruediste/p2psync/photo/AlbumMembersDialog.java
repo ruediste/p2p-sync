@@ -28,13 +28,13 @@ final class AlbumMembersDialog extends JDialog {
     private final SharedFolderMembersPanel members;
     private final transient Consumer<Device> changedListener = ignored -> SwingUtilities.invokeLater(this::refresh);
 
-    AlbumMembersDialog(ProfileActions actions, ProfileId profile, FullGuid album) {
+    AlbumMembersDialog(ProfileActions actions, AlbumActions albumActions, ProfileId profile, FullGuid album) {
         super(actions.frame(), "Members", true);
         this.actions = actions;
         this.profile = profile;
         setName("albumMembersDialog");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        members = new SharedFolderMembersPanel(actions, SharedUnitType.ALBUM);
+        members = new SharedFolderMembersPanel(actions, SharedUnitType.ALBUM, albumActions::removeMember);
         members.show(album);
         JButton close = Theme.secondaryButton("Close");
         close.setName("closeAlbumMembers");

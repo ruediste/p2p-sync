@@ -495,6 +495,9 @@ An album is created from selected photos. The entries and thumbnails are copied.
 - **Inviting** works as for [folders](shared-folder-storage.md#inviting). The attachment additionally contains the type of the unit, so the conversation shows "Join album".
 - **Little space:** all devices of the members only retrieve the thumbnails, about 3 MB for 200 photos. The [display previews](#display-previews) follow when viewing a photo, or in advance if this is switched on for the album. The full file is only retrieved when saving the photo, or by devices which keep all photos.
 - **Not available:** if no device with the full file or the preview can be reached, the enlarged thumbnail is shown, with the hint that the photo follows once Ben's device can be reached.
+- **Removing a member:** the devices of this member do not supply their photos anymore. If only they have the full file of some photos, and these are not in the own library, the user is told how many, and can save them to the own photos first, remove the member without saving, or cancel. If some cannot be saved, for example because the device is not connected, the app says so and asks again before removing the member. Photos in the recycle bin are not considered. The entry and the thumbnail remain in the album.
+- **A member leaves:** nobody can be asked before, so the full files which only the devices of this member have are not available anymore. The others notice it when they view or save such a photo.
+- **Not available anymore:** if a photo cannot be retrieved, the user does not share the album anymore with the member who added it, and no other device has recorded that it stores the full file, the app says that the photo is not available anymore, instead of suggesting to try again. All connected devices are still asked before, as somebody can have saved the photo. Removing the album remains possible.
 - **Passing on:** a photo which is only in an album is passed on or kept like those in the library. Only the own devices of the user who added it count.
 - **Own backup:** photos of others are not added to the library automatically. "Save to my photos" does this without copying the data on the device. The hash of the received full file is used as the one of the original, as the latter cannot be verified: a wrong one could prevent the backup of another photo.
 - **Shared as it is:** the full file of the library is shared without further changes. It includes all metadata, such as the location where the photo was taken. Nothing is removed.
@@ -668,6 +671,7 @@ Each step can be used and tested on its own.
 - Reduce a photo with a smooth sky and one with many details: both reach the target, with different JPEG qualities.
 - Remove the originals while keeping recent photos and an album: these remain, also a photo taken years ago which was just saved to the gallery.
 - Remove the original of a converted and a reduced photo and save the photo to the gallery again: there is still a single entry.
+- Remove a member with the only copies of some photos: exactly these are offered to be saved before. Those not saved are then reported as not available anymore, also if the member has left on their own.
 - Measure with 50000 entries: joining, showing the timeline, and the first scan on a real phone.
 
 ## Decisions

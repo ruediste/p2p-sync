@@ -268,6 +268,7 @@ fun saveToGallery(ui: Ui, collection: PhotoCollection, photos: Collection<PhotoH
     ui.message(ui.text(R.string.saving_photos))
     ui.run(R.string.saving_failed) {
         var saved = 0
+        var lost = 0
         for (photo in photos) {
             val entry = ui.device.photos.get(collection, photo) ?: continue
             val complete = ui.phone.gallery.save(entry.fileName(), entry.format()) { target ->
@@ -278,11 +279,14 @@ fun saveToGallery(ui: Ui, collection: PhotoCollection, photos: Collection<PhotoH
             }
             if (complete)
                 saved++
+            else if (!ui.device.photos.canBeSupplied(collection, photo))
+                lost++
         }
-        val missing = photos.size - saved
+        val missing = photos.size - saved - lost
         ui.message(listOfNotNull(
-            if (saved > 0 || missing == 0) ui.app.resources.getQuantityString(R.plurals.photos_saved, saved, saved) else null,
-            if (missing > 0) ui.app.resources.getQuantityString(R.plurals.photos_not_saved, missing, missing) else null)
+            if (saved > 0 || missing + lost == 0) ui.app.resources.getQuantityString(R.plurals.photos_saved, saved, saved) else null,
+            if (missing > 0) ui.app.resources.getQuantityString(R.plurals.photos_not_saved, missing, missing) else null,
+            if (lost > 0) ui.app.resources.getQuantityString(R.plurals.album_photos_lost, lost, lost) else null)
             .joinToString(" "))
     }
 }

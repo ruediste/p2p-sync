@@ -253,6 +253,36 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
                 .filter(device -> isCounted(entry, device)).count() >= PhotoHoldingStore.REQUIRED_COPIES;
     }
 
+    /**
+     * Whether a device could still supply the full file of a photo, possibly once it can be
+     * reached. Not the case if the member who has added the photo is not a member anymore,
+     * and no other device stores it.
+     */
+    boolean canBeSupplied(PhotoEntryProto photo) {
+        if (isLibrary())
+            return true;
+        if (isExcluded() && !isAccessRestored())
+            return false;
+        return members.role(ProfileId.fromProto(photo.getAddedBy())) != null
+                || !holdings.holders(PhotoHash.fromProto(photo.getPhoto().getFullHash()), false).isEmpty();
+    }
+
+    /**
+     * The photos of an album nobody can supply anymore once a member has been removed, the
+     * latest first. Without those in the recycle bin.
+     */
+    List<PhotoHash> onlyFrom(ProfileId member) {
+        return photos.timeline(null, Integer.MAX_VALUE).stream().map(PhotoStore.Position::original).filter(original -> {
+            var entry = photos.entry(original);
+            var holders = holdings.holders(PhotoHash.fromProto(entry.getPhoto().getFullHash()), false);
+            // devices with another profile remain
+            if (holders.stream().anyMatch(device -> !participantProfiles(device).equals(Set.of(member))))
+                return false;
+            // the holding could not have been recorded yet
+            return !holders.isEmpty() || member.toProto().equals(entry.getAddedBy());
+        }).toList();
+    }
+
     @Override
     protected boolean hasOnlyCopies(Set<ParticipantId> removed) {
         return !onlyCopies(removed, 1).isEmpty();

@@ -139,6 +139,8 @@ final class PhotoViewer extends JDialog {
     }
 
     private String notAvailable(String action) {
+        if (!actions.device.photos.canBeSupplied(photos, photo.id()))
+            return "The full quality is not available anymore.";
         return addedBy == null || addedBy.kind() == Kind.MYSELF
                 ? "Connect to another device with this photo to " + action + "."
                 : "You can " + action + " once a device of " + addedBy.name() + " can be reached.";

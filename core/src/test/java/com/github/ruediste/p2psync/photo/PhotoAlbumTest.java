@@ -209,6 +209,60 @@ class PhotoAlbumTest {
     }
 
     /**
+     * Bob, whose device is the only one with the full files of two photos, is removed from the
+     * album. Verifies that exactly these are reported before, also if Bob's device cannot be
+     * reached, that one can be saved then, and that the other one is reported as not
+     * available anymore afterwards, instead of suggesting to try again. Finally, the album can be removed.
+     */
+    @Test
+    void photosOfRemovedMember() throws Exception {
+        // does not retrieve the photos of others
+        a.photos.setKeep(alice, PhotoKeep.IMPORTED);
+        waitFor("the setting", () -> a.read(() -> a.findAlbum(album).keep()) == PhotoKeep.IMPORTED);
+        join(b, bob, SharedFolderRole.EDITOR);
+        b.photos.add(album(bob), List.of(TestPhotos.file(photo(3), 3), TestPhotos.file(photo(4), 4)));
+        var saved = hash(photo(3));
+        var notSaved = hash(photo(4));
+        waitFor("the photos of bob", () -> a.photos.timeline(album(alice)).size() == 3);
+        assertEquals(List.of(notSaved, saved), a.albums.onlyFromMember(alice, album, bob));
+        assertEquals(List.of(hash(photo(1))), b.albums.onlyFromMember(bob, album, alice));
+
+        assertEquals(List.of(AddResult.ADDED), a.albums.saveToLibrary(alice, album, List.of(saved), OBSERVER));
+        assertEquals(List.of(notSaved), a.albums.onlyFromMember(alice, album, bob));
+        b.stopNetwork();
+        // can be tried again
+        assertEquals(List.of(AddResult.FAILED), a.albums.saveToLibrary(alice, album, List.of(notSaved), OBSERVER));
+        assertEquals(List.of(notSaved), a.albums.onlyFromMember(alice, album, bob));
+        assertTrue(a.photos.canBeSupplied(album(alice), notSaved));
+
+        a.albums.removeMember(alice, album, bob);
+        assertFalse(a.photos.canBeSupplied(album(alice), notSaved));
+        assertEquals(List.of(AddResult.UNAVAILABLE, AddResult.PRESENT),
+                a.albums.saveToLibrary(alice, album, List.of(notSaved, saved), OBSERVER));
+        assertArrayEquals(photo(3), a.photoContents.fullFile(saved).read(0, 10_000));
+        a.albums.remove(alice, album);
+        waitFor("the removal", () -> a.read(() -> a.findAnyUnit(album)) == null);
+        assertEquals(3, a.photos.timeline(alice).size());
+    }
+
+    /**
+     * Bob adds a photo and leaves the album. Verifies that Alice, who could not be asked
+     * before, is told that the photo is not available anymore.
+     */
+    @Test
+    void photosOfMemberWhoLeft() throws Exception {
+        a.photos.setKeep(alice, PhotoKeep.IMPORTED);
+        waitFor("the setting", () -> a.read(() -> a.findAlbum(album).keep()) == PhotoKeep.IMPORTED);
+        join(b, bob, SharedFolderRole.EDITOR);
+        b.photos.add(album(bob), List.of(TestPhotos.file(photo(3), 3)));
+        waitFor("the photo of bob", () -> a.photos.timeline(album(alice)).size() == 2);
+        b.albums.remove(bob, album);
+        waitFor("leaving", () -> a.read(() -> a.findAlbum(album).members.profiles()).equals(Set.of(alice)));
+        assertEquals(List.of(AddResult.UNAVAILABLE),
+                a.albums.saveToLibrary(alice, album, List.of(hash(photo(3))), OBSERVER));
+    }
+
+    /**
      * Previews are switched on for the album. Verifies that they are downloaded, and
      * remain when others are viewed.
      */

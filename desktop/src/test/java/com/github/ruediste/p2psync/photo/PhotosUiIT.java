@@ -435,12 +435,15 @@ class PhotosUiIT {
 
     /**
      * Creates an album from one of two photos, invites a contact, who joins and adds another photo.
-     * Then deletes the photo from the library and the album, and removes the member and the album, saving the photo of the
-     * contact. Verifies what the page shows, that deleting offers to delete from the album too, and
-     * which photos finally are in the library.
+     * Then deletes the photo from the library and the album, removes the member, saving the photo
+     * only this contact has, and finally the album. Verifies what the page shows, that
+     * deleting offers to delete from the album too, that the photo of the contact is saved
+     * before the removal, and which photos finally are in the library.
      */
     @Test
     void albumIsShared() throws Exception {
+        // does not retrieve the photos of others
+        device.photos.setKeep(alice, PhotoKeep.IMPORTED);
         addPhoto(device, PhotoCollection.library(alice), Color.RED);
         addPhoto(device, PhotoCollection.library(alice), Color.GREEN);
         ui.waitForText("photosState", "2 photos");
@@ -492,18 +495,65 @@ class PhotosUiIT {
 
             ui.click("albumMembers");
             ui.click("removeMember-1");
+            ui.waitForDialog("1 photo is only on the devices of this member");
+            ui.clickText("Cancel");
+            assertEquals(1, device.photos.timeline(alice).size());
+            ui.click("removeMember-1");
             ui.waitForDialog("Remove Bob from the album");
-            ui.clickText("OK");
+            ui.clickText("Save photos and remove");
             waitFor(() -> ui.query("member-1").isEmpty());
             ui.click("closeAlbumMembers");
             waitFor(() -> other.albums.list(bob).getFirst().state() == SharedFolderInfo.State.EXCLUDED);
+            assertEquals(2, device.photos.timeline(alice).size());
             ui.click("removeAlbum");
-            ui.waitForDialog("1 photo is not in your own photos");
-            ui.clickText("Save photos and remove");
+            ui.waitForDialog("All its photos remain in your own photos");
+            ui.clickText("Remove album");
             waitFor(() -> device.albums.list(alice).isEmpty());
             assertEquals(2, device.photos.timeline(alice).size());
             assertEquals(added, device.photos.get(alice, added).id());
             ui.waitForText("photosState", "2 photos");
+        }
+    }
+
+    /**
+     * Removes a member whose device is not connected, and has the only copy of a photo.
+     * Verifies that this is reported and the member is only removed after confirming it
+     * again, that the photo is then reported as not available anymore, and that the album
+     * can still be removed.
+     */
+    @Test
+    void memberWithOnlyCopyIsNotConnected() throws Exception {
+        device.photos.setKeep(alice, PhotoKeep.IMPORTED);
+        var album = device.albums.create(alice, "Trip");
+        try (var other = new Device()) {
+            var bob = connectBob(other);
+            device.albums.invite(alice, album, bob, SharedFolderRole.EDITOR, "");
+            waitFor(() -> invite(other, bob) != null);
+            other.albums.accept(bob, invite(other, bob));
+            waitFor(() -> other.photos.canAdd(PhotoCollection.album(bob, album)));
+            addPhoto(other, PhotoCollection.album(bob, album), Color.YELLOW);
+            openAlbum("Trip");
+            ui.waitForText("photosState", "1 photo");
+            other.stopNetwork();
+
+            ui.click("albumMembers");
+            ui.click("removeMember-1");
+            ui.waitForDialog("1 photo is only on the devices of this member");
+            ui.clickText("Save photos and remove");
+            ui.waitForDialog("Try again when a device of the member who added it can be reached");
+            assertEquals(2, device.albums.members(alice, album).size());
+            ui.clickText("Remove member anyway");
+            waitFor(() -> ui.query("member-1").isEmpty());
+            ui.click("closeAlbumMembers");
+            assertEquals(1, device.albums.members(alice, album).size());
+
+            ui.click("removeAlbum");
+            ui.waitForDialog("1 photo is not in your own photos");
+            ui.clickText("Save photos and remove");
+            ui.waitForDialog("1 photo is not available anymore");
+            ui.clickText("Remove album anyway");
+            waitFor(() -> device.albums.list(alice).isEmpty());
+            assertEquals(0, device.photos.timeline(alice).size());
         }
     }
 

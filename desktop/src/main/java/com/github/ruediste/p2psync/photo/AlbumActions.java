@@ -129,7 +129,8 @@ final class AlbumActions {
         int choice = JOptionPane.showOptionDialog(actions.frame(), text, "Remove album", JOptionPane.DEFAULT_OPTION,
                 JOptionPane.WARNING_MESSAGE, null, options, options[options.length - 1]);
         if (save && choice == 0)
-            photoActions.saveToLibrary(profile, album.id(), notSaved, () -> removeNow(profile, album.id()));
+            photoActions.saveToLibrary(profile, album.id(), notSaved, "Remove album anyway",
+                    () -> removeNow(profile, album.id()));
         else if (choice == (save ? 1 : 0))
             removeNow(profile, album.id());
     }
@@ -139,6 +140,40 @@ final class AlbumActions {
             actions.device.albums.remove(profile, album);
             opener.accept(null);
         });
+    }
+
+    /**
+     * Asks before removing a member, and whether the photos only the devices of this member
+     * have should be saved first.
+     *
+     * @param remove removes the member
+     */
+    void removeMember(ProfileId profile, FullGuid album, ProfileId member, String name, Runnable remove) {
+        Background.run(() -> actions.device.albums.onlyFromMember(profile, album, member),
+                photos -> removeMember(profile, album, name, photos, remove),
+                error -> actions.reportError("Could not remove the member", error));
+    }
+
+    private void removeMember(ProfileId profile, FullGuid album, String name, List<PhotoHash> photos,
+            Runnable remove) {
+        boolean save = !photos.isEmpty();
+        boolean single = photos.size() == 1;
+        Object[] options = save ? new Object[] { "Save photos and remove", "Remove without saving", "Cancel" }
+                : new Object[] { "Remove member", "Cancel" };
+        String text = "<html><b>Remove " + Theme.escape(name) + " from the album?</b><br><br>"
+                + "The photos already on the devices of this member remain there, but further changes<br>"
+                + "are not exchanged anymore."
+                + (save ? "<br><br><b>" + PhotoActions.photos(photos.size()) + (single ? " is" : " are")
+                        + " only on the devices of this member.</b><br>Afterwards, only a small version of "
+                        + (single ? "it" : "them") + " remains in the album. Save " + (single ? "it" : "them")
+                        + " to your own photos to keep " + (single ? "it" : "them") + "." : "")
+                + "</html>";
+        int choice = JOptionPane.showOptionDialog(actions.frame(), text, "Remove member", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.WARNING_MESSAGE, null, options, options[options.length - 1]);
+        if (save && choice == 0)
+            photoActions.saveToLibrary(profile, album, photos, "Remove member anyway", remove);
+        else if (choice == (save ? 1 : 0))
+            remove.run();
     }
 
     private void run(String failure, Runnable action) {

@@ -137,7 +137,7 @@ public final class PhotosPage extends Page {
         newAlbum.setName("newAlbum");
         newAlbum.addActionListener(event -> albumActions.create(shown.profile(), List.of()));
         members.setName("albumMembers");
-        members.addActionListener(event -> new AlbumMembersDialog(actions, shown.profile(), shown.album.id())
+        members.addActionListener(event -> new AlbumMembersDialog(actions, albumActions, shown.profile(), shown.album.id())
                 .setVisible(true));
         rename.setName("renameAlbum");
         rename.addActionListener(event -> albumActions.rename(shown.profile(), shown.album));
@@ -151,7 +151,7 @@ public final class PhotosPage extends Page {
         addToAlbum.addActionListener(event -> albumActions.add(shown.profile(), selected()));
         saveToLibrary.setName("saveToLibrary");
         saveToLibrary.addActionListener(event -> photoActions.saveToLibrary(shown.profile(), shown.album.id(),
-                selected(), null));
+                selected(), null, null));
         state.setName("photosState");
         replace.setName("replacePhotos");
         replace.addActionListener(event -> replace());

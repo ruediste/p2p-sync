@@ -4,6 +4,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.annotation.PluralsRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -31,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +68,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 // ----------------------------------------------------------------------
 // List
@@ -251,29 +254,83 @@ fun AlbumScreen(album: FullGuid, navigation: NavController, onBack: () -> Unit) 
 @Composable
 private fun RemoveAlbumDialog(profile: ProfileId, album: SharedFolderInfo, onDismiss: () -> Unit) {
     val ui = LocalUi.current
+    SaveFirstDialog(profile, album.id(), { ui.device.albums.notInLibrary(profile, album.id()) },
+        stringResource(R.string.remove_album_title, album.label()), stringResource(R.string.remove_album_text),
+        R.plurals.remove_album_not_saved, stringResource(R.string.remove_album), onDismiss) {
+        ui.run(R.string.remove_failed) { ui.device.albums.remove(profile, album.id()) }
+    }
+}
+
+/** Offers to save the photos only the devices of the member have. */
+@Composable
+fun RemoveAlbumMemberDialog(profile: ProfileId, album: FullGuid, member: ProfileId, name: String, onDismiss: () -> Unit,
+    onRemove: () -> Unit) {
+    val ui = LocalUi.current
+    SaveFirstDialog(profile, album, { ui.device.albums.onlyFromMember(profile, album, member) },
+        stringResource(R.string.remove_album_member_title, name), stringResource(R.string.remove_album_member_text),
+        R.plurals.remove_album_member_photos, stringResource(R.string.remove), onDismiss, onRemove)
+}
+
+/**
+ * Confirms a removal after which photos are not available anymore, and offers to save them to the
+ * library first. Asks again if this is not possible for all of them. Saving ends if the user leaves
+ * the screen, and nothing is removed then.
+ *
+ * @param find determines the photos, runs in the background
+ * @param warning contains the number of photos
+ */
+@Composable
+private fun SaveFirstDialog(profile: ProfileId, album: FullGuid, find: () -> List<PhotoHash>, title: String, text: String,
+    @PluralsRes warning: Int, remove: String, onDismiss: () -> Unit, onRemove: () -> Unit) {
+    val ui = LocalUi.current
     val loaded by produceState<List<PhotoHash>?>(null) {
         value = withContext(Dispatchers.IO) {
             try {
-                ui.device.albums.notInLibrary(profile, album.id())
+                find()
             } catch (e: DeviceBlockedException) {
                 null
             }
         }
     }
-    val notSaved = loaded ?: return
-    fun remove() = ui.run(R.string.remove_failed) { ui.device.albums.remove(profile, album.id()) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.remove_album_title, album.label())) },
+    val cancelled = remember { AtomicBoolean() }
+    DisposableEffect(Unit) { onDispose { cancelled.set(true) } }
+    var saving by remember { mutableStateOf(false) }
+    // what could not be saved
+    var problem by remember { mutableStateOf<String?>(null) }
+    val photos = loaded ?: return
+    fun save() {
+        saving = true
+        var result: SaveResult? = null
+        ui.run(R.string.saving_failed, onSuccess = {
+            if (!cancelled.get()) {
+                if (result?.complete == true) {
+                    onDismiss()
+                    onRemove()
+                } else
+                    problem = result?.text
+            }
+        }) {
+            try {
+                result = saveToLibrary(ui, profile, album, photos) { cancelled.get() }
+            } finally {
+                saving = false
+            }
+        }
+    }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
         text = {
-            Text(stringResource(R.string.remove_album_text) + if (notSaved.isEmpty()) "" else "\n\n" +
-                    pluralStringResource(R.plurals.remove_album_not_saved, notSaved.size, notSaved.size))
+            Text(if (saving) stringResource(R.string.saving_to_my_photos)
+                else problem ?: (text + if (photos.isEmpty()) "" else "\n\n" +
+                    pluralStringResource(warning, photos.size, photos.size)))
         },
         confirmButton = {
-            if (notSaved.isNotEmpty())
-                TextButton(onClick = {
-                    onDismiss()
-                    saveToLibrary(ui, profile, album.id(), notSaved, ::remove)
-                }) { Text(stringResource(R.string.save_and_remove)) }
-            TextButton(onClick = { onDismiss(); remove() }) { Text(stringResource(R.string.remove_album)) }
+            if (!saving) {
+                if (photos.isNotEmpty() && problem == null)
+                    TextButton(onClick = ::save) { Text(stringResource(R.string.save_and_remove)) }
+                TextButton(onClick = { onDismiss(); onRemove() }) {
+                    Text(if (problem == null) remove else stringResource(R.string.remove_anyway))
+                }
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
@@ -295,27 +352,33 @@ fun DeleteFromAlbumDialog(album: PhotoCollection, photos: Set<PhotoHash>, onDism
 }
 
 /**
- * Copies photos of an album to the library. Continues if the user leaves the screen.
- *
- * @param onCompleted called if all of them are in the library
+ * @param complete whether all photos are in the library
+ * @param text describes the result
  */
-fun saveToLibrary(ui: Ui, profile: ProfileId, album: FullGuid, photos: List<PhotoHash>, onCompleted: () -> Unit = {}) {
+private class SaveResult(val complete: Boolean, val text: String)
+
+/** Copies photos of an album to the library. Must not be called on the main thread. */
+private fun saveToLibrary(ui: Ui, profile: ProfileId, album: FullGuid, photos: List<PhotoHash>,
+    isCancelled: () -> Boolean): SaveResult {
+    val results = ui.device.albums.saveToLibrary(profile, album, photos, object : AddObserver {
+        override fun progress(added: Int, waiting: Boolean) = Unit
+        override fun isCancelled() = isCancelled()
+    })
+    val saved = results.count { it == AddResult.ADDED || it == AddResult.PRESENT }
+    val noSpace = results.count { it == AddResult.NO_SPACE }
+    val lost = results.count { it == AddResult.UNAVAILABLE }
+    val failed = photos.size - saved - noSpace - lost
+    fun text(id: Int, count: Int) =
+        if (count == 0) null else ui.app.resources.getQuantityString(id, count, count)
+    return SaveResult(saved == photos.size, listOfNotNull(text(R.plurals.saved_to_my_photos, saved),
+        text(R.plurals.photos_no_space, noSpace), text(R.plurals.album_photos_not_saved, failed),
+        text(R.plurals.album_photos_lost, lost)).joinToString(" "))
+}
+
+/** Copies photos of an album to the library. Continues if the user leaves the screen. */
+fun saveToLibrary(ui: Ui, profile: ProfileId, album: FullGuid, photos: List<PhotoHash>) {
     ui.message(ui.text(R.string.saving_to_my_photos))
-    var complete = false
-    ui.run(R.string.saving_failed, onSuccess = { if (complete) onCompleted() }) {
-        val results = ui.device.albums.saveToLibrary(profile, album, photos, object : AddObserver {
-            override fun progress(added: Int, waiting: Boolean) = Unit
-            override fun isCancelled() = false
-        })
-        val saved = results.count { it == AddResult.ADDED || it == AddResult.PRESENT }
-        val noSpace = results.count { it == AddResult.NO_SPACE }
-        val failed = photos.size - saved - noSpace
-        complete = saved == photos.size
-        fun text(id: Int, count: Int) =
-            if (count == 0) null else ui.app.resources.getQuantityString(id, count, count)
-        ui.message(listOfNotNull(text(R.plurals.saved_to_my_photos, saved), text(R.plurals.photos_no_space, noSpace),
-            text(R.plurals.album_photos_not_saved, failed)).joinToString(" "))
-    }
+    ui.run(R.string.saving_failed) { ui.message(saveToLibrary(ui, profile, album, photos) { false }.text) }
 }
 
 // ----------------------------------------------------------------------

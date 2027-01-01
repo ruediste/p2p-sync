@@ -590,6 +590,11 @@
         <item quantity="one">%1$d photo could not be saved. Try again when a device of the member who added it can be reached.</item>
         <item quantity="other">%1$d photos could not be saved. Try again when the devices of the members who added them can be reached.</item>
     </plurals>
+    <plurals name="album_photos_lost">
+        <item quantity="one">%1$d photo is not available anymore, as you do not share the album anymore with the member who added it.</item>
+        <item quantity="other">%1$d photos are not available anymore, as you do not share the album anymore with the members who added them.</item>
+    </plurals>
+    <string name="photo_lost">The full quality is not available anymore, as you do not share the album anymore with the member who added the photo.</string>
     <string name="added_by">Added by %1$s</string>
     <string name="photo_of_other_not_available">The photo follows as soon as a device of %1$s can be reached.</string>
     <plurals name="delete_from_album_title">
@@ -613,6 +618,11 @@
     <string name="role_manager_album">Can add and invite</string>
     <string name="remove_album_member_title">Remove %1$s from the album?</string>
     <string name="remove_album_member_text">The photos already on the devices of this member remain there, but further changes are not exchanged.</string>
+    <plurals name="remove_album_member_photos">
+        <item quantity="one">%1$d photo is only on the devices of this member. Afterwards, only a small version of it remains in the album. Save it to your own photos to keep it.</item>
+        <item quantity="other">%1$d photos are only on the devices of this member. Afterwards, only a small version of them remains in the album. Save them to your own photos to keep them.</item>
+    </plurals>
+    <string name="remove_anyway">Remove anyway</string>
     <string name="invite_album_text">I would like to share the album “%1$s” with you.</string>
     <string name="album_invitation_to">Invitation to the album %1$s</string>
     <string name="album_invitation_received">%1$s invites you to the album %2$s. You %3$s.</string>
