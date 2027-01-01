@@ -115,7 +115,7 @@ class MessageNotifier(private val app: P2pSyncApp, private val phone: PhoneDevic
         }
         app.scope.launch(Dispatchers.IO) {
             phone.version.collect {
-                if (phone.device.blockedBy() == null)
+                if (phone.device.haltedBy() == null)
                     try {
                         update()
                     } catch (e: RuntimeException) {

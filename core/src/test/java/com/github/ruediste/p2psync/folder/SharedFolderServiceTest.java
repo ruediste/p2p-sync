@@ -54,7 +54,7 @@ class SharedFolderServiceTest {
     @AfterEach
     void tearDown() {
         for (Device device : devices) {
-            assertNull(device.blockedBy());
+            assertNull(device.haltedBy());
             device.close();
         }
     }

@@ -422,7 +422,7 @@ public class SyncAppCtrlTest {
         a.network().peerFound(SimulatedPeer.info(peer));
         var service = a.network().sync;
         assertTrue(service.retrieveAll(a.network().connect(peer.peerId()), () -> false));
-        assertNull(a.blockedBy());
+        assertNull(a.haltedBy());
         assertEquals(Map.of(), service.receivedClocks());
     }
 

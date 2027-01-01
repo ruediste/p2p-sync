@@ -57,7 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavController
-import com.github.ruediste.p2psync.device.DeviceBlockedException
+import com.github.ruediste.p2psync.device.DeviceHaltedException
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.photo.PhotoCollection
@@ -104,7 +104,7 @@ private fun loadedImage(vararg keys: Any?, load: () -> Bitmap?): Bitmap? {
         value = withContext(Dispatchers.IO) {
             try {
                 load()
-            } catch (e: DeviceBlockedException) {
+            } catch (e: DeviceHaltedException) {
                 null
             } catch (e: IOException) {
                 null // deleted in the meantime
@@ -286,7 +286,7 @@ fun PhotoScreen(original: PhotoHash, album: FullGuid?, onBack: () -> Unit) {
         value = true to withContext(Dispatchers.IO) {
             try {
                 ui.device.photos.displayPreview(collection, entry)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-            } catch (e: DeviceBlockedException) {
+            } catch (e: DeviceHaltedException) {
                 null
             }
         }
@@ -299,7 +299,7 @@ fun PhotoScreen(original: PhotoHash, album: FullGuid?, onBack: () -> Unit) {
                     AddedBy(ui.read(profile) { PersonNames(it).get(entry.addedBy()) },
                         ui.device.photos.mayModify(collection, original),
                         ui.device.photos.canBeSupplied(collection, original))
-                } catch (e: DeviceBlockedException) {
+                } catch (e: DeviceHaltedException) {
                     null
                 }
             }

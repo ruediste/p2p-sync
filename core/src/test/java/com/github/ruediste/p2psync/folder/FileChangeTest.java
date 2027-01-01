@@ -46,7 +46,7 @@ class FileChangeTest {
 
     @AfterEach
     void tearDown() {
-        assertNull(device.blockedBy());
+        assertNull(device.haltedBy());
         device.close();
     }
 

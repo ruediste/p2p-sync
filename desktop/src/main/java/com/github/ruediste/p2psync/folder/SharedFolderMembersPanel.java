@@ -252,7 +252,7 @@ public final class SharedFolderMembersPanel extends JPanel {
         // restores the components if it failed
         var profile = shown.profile;
         shown = null;
-        if (actions.device.blockedBy() == null)
+        if (actions.device.haltedBy() == null)
             refresh(profile, service.list(profile));
         actions.changed();
         return successful;

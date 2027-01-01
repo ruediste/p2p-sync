@@ -51,7 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import com.github.ruediste.p2psync.device.DeviceBlockedException
+import com.github.ruediste.p2psync.device.DeviceHaltedException
 import com.github.ruediste.p2psync.folder.SharedFolderInfo
 import com.github.ruediste.p2psync.folder.SharedFolderInfo.State
 import com.github.ruediste.p2psync.identity.FullGuid
@@ -287,7 +287,7 @@ private fun SaveFirstDialog(profile: ProfileId, album: FullGuid, find: () -> Lis
         value = withContext(Dispatchers.IO) {
             try {
                 find()
-            } catch (e: DeviceBlockedException) {
+            } catch (e: DeviceHaltedException) {
                 null
             }
         }

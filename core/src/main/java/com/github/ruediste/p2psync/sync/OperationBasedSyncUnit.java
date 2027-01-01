@@ -336,7 +336,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      *
      * <p>
      * An operation which is malformed or not applicable has to be ignored without
-     * changing the state. An exception blocks the device, also after a restart, as
+     * changing the state. An exception halts the device, also after a restart, as
      * the operation remains in the list.
      *
      * @param timestamp identifies the data parts in {@link #operations}

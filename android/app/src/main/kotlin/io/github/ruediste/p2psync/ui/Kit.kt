@@ -60,7 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.github.ruediste.p2psync.identity.ProfileId
-import com.github.ruediste.p2psync.device.DeviceBlockedException
+import com.github.ruediste.p2psync.device.DeviceHaltedException
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto
 import com.github.ruediste.p2psync.profile.PersonNames.Kind
 import com.github.ruediste.p2psync.profile.PersonNames.PersonName
@@ -122,7 +122,7 @@ class Ui(val app: P2pSyncApp, val phone: PhoneDevice, val snackbars: SnackbarHos
                 withContext(Dispatchers.IO) { action() }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: DeviceBlockedException) {
+            } catch (e: DeviceHaltedException) {
                 return@launch // the user has to restart the app
             } catch (e: Exception) {
                 message(text(failure) + ": " + (e.message ?: e.toString()))
@@ -180,7 +180,7 @@ fun <T> deviceValue(vararg keys: Any?, initial: T, poll: Boolean = false, block:
                     result.value = withContext(Dispatchers.IO) { current(ui) }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: DeviceBlockedException) {
+                } catch (e: DeviceHaltedException) {
                     // keep showing what is there
                 } catch (e: RuntimeException) {
                     // for example, the profile has just been removed

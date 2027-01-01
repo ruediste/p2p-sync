@@ -233,7 +233,7 @@ public final class PhotoAlbumService extends SharedUnitService<PhotoSyncUnit> {
     @Override
     public void update() {
         super.update();
-        if (device.blockedBy() != null || device.isClosed())
+        if (device.haltedBy() != null || device.isClosed())
             return;
         while (device.read(() -> device.allAlbums().anyMatch(unit -> nextChange(unit) != null)))
             device.modify(() -> device.allAlbums().map(this::nextChange).filter(Objects::nonNull).toList()

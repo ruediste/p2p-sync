@@ -26,7 +26,7 @@ public final class SharedFolderAccessAppCtrl {
         this.device = device;
         files = new SharedFolderFileSystem(device);
         device.closing.addListener(ignored -> {
-            if (device.blockedBy() == null)
+            if (device.haltedBy() == null)
                 files.recordAll();
         });
     }
@@ -40,7 +40,7 @@ public final class SharedFolderAccessAppCtrl {
     private void run() {
         while (true) {
             synchronized (this) {
-                if (!files.hasOpenFiles() || device.isClosed() || device.blockedBy() != null) {
+                if (!files.hasOpenFiles() || device.isClosed() || device.haltedBy() != null) {
                     thread = null;
                     return;
                 }

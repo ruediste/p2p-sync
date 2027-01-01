@@ -68,7 +68,7 @@ class PhotoAlbumTest {
     @AfterEach
     void tearDown() {
         for (var device : devices) {
-            assertNull(device.blockedBy());
+            assertNull(device.haltedBy());
             String path = device.databaseFile().toString();
             device.close();
             var storage = new DataStorage();

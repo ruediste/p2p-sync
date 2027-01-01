@@ -270,7 +270,7 @@ public final class SharedFolderService extends SharedUnitService<SharedFolderSyn
             }
             return change.recordNew(profile, directory, name, executable, modificationNanos);
         } finally {
-            if (device.blockedBy() == null)
+            if (device.haltedBy() == null)
                 change.discard();
         }
     }

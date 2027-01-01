@@ -81,7 +81,7 @@ public final class DesktopApp implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicBoolean refreshPending = new AtomicBoolean();
 
-    private final JLabel blockedBanner = new JLabel();
+    private final JLabel haltedBanner = new JLabel();
     private final JLabel statusLabel = Theme.muted("Ready");
     /** Whether there is a network the other devices can be reached by. */
     private final BooleanSupplier connected;
@@ -201,7 +201,7 @@ public final class DesktopApp implements AutoCloseable {
             showPage(MessagesPage.NAME);
             status("This computer now uses your profile. Your data is being downloaded.");
         }, () -> showPage(device.profileConfigurations().isEmpty() ? SetupPage.NAME : DevicesPage.NAME)));
-        device.blocked.addListener(ignored -> SwingUtilities.invokeLater(this::showBlocked));
+        device.halted.addListener(ignored -> SwingUtilities.invokeLater(this::showHalted));
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.PAPER);
@@ -210,7 +210,7 @@ public final class DesktopApp implements AutoCloseable {
         main.setBackground(Theme.PAPER);
         pagePanel.setBackground(Theme.PAPER);
         JPanel banners = new JPanel(new BorderLayout());
-        banners.add(buildBlockedBanner(), BorderLayout.NORTH);
+        banners.add(buildHaltedBanner(), BorderLayout.NORTH);
         banners.add(statusLine, BorderLayout.SOUTH);
         main.add(banners, BorderLayout.NORTH);
         main.add(pagePanel, BorderLayout.CENTER);
@@ -219,28 +219,28 @@ public final class DesktopApp implements AutoCloseable {
         return root;
     }
 
-    private JLabel buildBlockedBanner() {
-        blockedBanner.setName("deviceBlocked");
-        blockedBanner.setOpaque(true);
-        blockedBanner.setBackground(Theme.DANGER);
-        blockedBanner.setForeground(Color.WHITE);
-        blockedBanner.setFont(Theme.BODY);
-        blockedBanner.setBorder(new EmptyBorder(12, 18, 12, 18));
-        blockedBanner.setVisible(false);
-        return blockedBanner;
+    private JLabel buildHaltedBanner() {
+        haltedBanner.setName("deviceHalted");
+        haltedBanner.setOpaque(true);
+        haltedBanner.setBackground(Theme.DANGER);
+        haltedBanner.setForeground(Color.WHITE);
+        haltedBanner.setFont(Theme.BODY);
+        haltedBanner.setBorder(new EmptyBorder(12, 18, 12, 18));
+        haltedBanner.setVisible(false);
+        return haltedBanner;
     }
 
     /**
      * Tells the user to restart the application. The shown page remains visible, so
      * unsaved input can be copied, but nothing else can be done with it.
      */
-    private void showBlocked() {
-        Throwable error = device.blockedBy();
+    private void showHalted() {
+        Throwable error = device.haltedBy();
         String detail = error.getMessage() == null ? error.toString() : error.getMessage();
-        blockedBanner.setText("<html><b>An error occurred, please restart P2P Sync.</b><br>"
+        haltedBanner.setText("<html><b>An error occurred, please restart P2P Sync.</b><br>"
                 + "Nothing can be changed or saved until then. Copy text you have not saved yet.<br>"
                 + Theme.escape(detail) + "</html>");
-        blockedBanner.setVisible(true);
+        haltedBanner.setVisible(true);
         navButtons.values().forEach(button -> button.setEnabled(false));
         currentProfileButton.setEnabled(false);
         disableActions(pagePanel);
@@ -266,7 +266,7 @@ public final class DesktopApp implements AutoCloseable {
 
     /** Refreshes all pages and leaves or enters the setup page as needed. */
     private void profilesChanged() {
-        if (device.blockedBy() != null)
+        if (device.haltedBy() != null)
             return;
         shownProfiles = profiles();
         pages.values().forEach(Page::refresh);
@@ -292,7 +292,7 @@ public final class DesktopApp implements AutoCloseable {
 
     /** Only the main pages show it. */
     private void refreshStatusLine() {
-        if (device.blockedBy() != null || closed.get())
+        if (device.haltedBy() != null || closed.get())
             return;
         ProfileId profile = actions.currentProfile();
         Optional<StatusHint> hint = profile == null || !MAIN_PAGES.contains(currentPage) ? Optional.empty()

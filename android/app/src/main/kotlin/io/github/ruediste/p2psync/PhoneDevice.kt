@@ -89,7 +89,7 @@ class PhoneDevice(app: P2pSyncApp) {
         }
         wifi = WifiMonitor(app) { network.restart() }
         device.changed.addListener { changed() }
-        device.blocked.addListener { changed() }
+        device.halted.addListener { changed() }
         photoBackup.changed.addListener { changed() }
         photoBackup.start()
         gallery.observe { photoBackup.scan() }

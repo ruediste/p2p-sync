@@ -42,7 +42,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.github.ruediste.p2psync.device.DeviceBlockedException
+import com.github.ruediste.p2psync.device.DeviceHaltedException
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.photo.PhotoAlbumService.Containing
@@ -119,7 +119,7 @@ class GalleryRemoval(private val ui: Ui, private val scope: CoroutineScope) {
                     ui.message(ui.app.resources.getQuantityString(R.plurals.originals_removed, removed, removed))
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: DeviceBlockedException) {
+            } catch (e: DeviceHaltedException) {
                 // the user has to restart the app
             } catch (e: Exception) {
                 ui.message(ui.text(R.string.action_failed) + ": " + (e.message ?: e.toString()))
@@ -306,7 +306,7 @@ fun DeleteEverywhereDialog(profile: ProfileId, photos: Set<PhotoHash>, removal: 
         value = withContext(Dispatchers.IO) {
             try {
                 ui.device.albums.containing(profile, photos.toList())
-            } catch (e: DeviceBlockedException) {
+            } catch (e: DeviceHaltedException) {
                 null
             }
         }

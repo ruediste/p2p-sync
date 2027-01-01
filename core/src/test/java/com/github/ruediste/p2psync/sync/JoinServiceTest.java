@@ -212,7 +212,7 @@ public class JoinServiceTest {
         for (Device device : devices.values()) {
             assertEquals(List.of("0", "1", "2", "3"), contacts(device));
             assertEquals(2, device.read(() -> TestMessages.outbox(unit(device).messages, null, 10)).size());
-            assertNull(device.blockedBy());
+            assertNull(device.haltedBy());
         }
     }
 
@@ -420,7 +420,7 @@ public class JoinServiceTest {
      * A peer hosting the profile sends a snapshot which violates the protocol, or has
      * missing or modified entries: each chunk is removed, repeated, given another
      * key, and its data is replaced. Verifies that each of them is recognized as
-     * invalid, that nothing is kept, that the device is not blocked, and that it can
+     * invalid, that nothing is kept, that the device is not halted, and that it can
      * join afterwards.
      */
     @Test
@@ -499,7 +499,7 @@ public class JoinServiceTest {
             int index = i;
             assertEquals(SyncResult.Status.INVALID, service.join(connection, unit(b), bytes -> {
             }).status(), () -> "case " + index);
-            assertNull(b.blockedBy());
+            assertNull(b.haltedBy());
             assertEquals(JoinStateProto.getDefaultInstance(), joinState(b));
         }
         sync(b, a);

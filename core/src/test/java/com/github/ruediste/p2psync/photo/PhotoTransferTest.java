@@ -99,7 +99,7 @@ class PhotoTransferTest {
 
     private void sync(Device target, Device source) {
         assertTrue(TestSyncUnits.retrieveAll(target, connect(target, source)));
-        assertNull(target.blockedBy());
+        assertNull(target.haltedBy());
         target.photos.update();
     }
 
@@ -122,7 +122,7 @@ class PhotoTransferTest {
     @AfterEach
     void tearDown() {
         devices.forEach((name, device) -> {
-            assertNull(device.blockedBy());
+            assertNull(device.haltedBy());
             device.close();
             var storage = new DataStorage();
             TestDevices.registerRoots(storage);

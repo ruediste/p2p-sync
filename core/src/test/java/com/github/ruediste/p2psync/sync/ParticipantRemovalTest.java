@@ -101,7 +101,7 @@ public class ParticipantRemovalTest {
 
     private static void sync(Device target, Device source) {
         assertTrue(target.network().sync.retrieveAll(connect(target, source), () -> false));
-        assertNull(target.blockedBy());
+        assertNull(target.haltedBy());
     }
 
     private static void acknowledge(Device device) {

@@ -190,7 +190,7 @@ public final class SharedFoldersPage extends Page {
 
     @Override
     public void refresh() {
-        if (actions.device.blockedBy() != null)
+        if (actions.device.haltedBy() != null)
             return;
         ProfileId profile = actions.currentProfile();
         List<SharedFolderInfo> folders = profile == null ? List.of() : actions.device.folders.list(profile);

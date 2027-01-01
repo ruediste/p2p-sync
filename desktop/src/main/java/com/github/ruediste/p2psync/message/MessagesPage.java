@@ -244,7 +244,7 @@ public final class MessagesPage extends Page {
 
     @Override
     public void refresh() {
-        if (actions.device.blockedBy() != null)
+        if (actions.device.haltedBy() != null)
             return; // keep the content of the form visible
         ProfileId profile = actions.currentProfile();
         boolean available = profile != null && actions.device.hasProfileSyncUnit(profile);

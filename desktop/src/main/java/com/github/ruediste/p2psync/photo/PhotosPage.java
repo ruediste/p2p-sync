@@ -250,7 +250,7 @@ public final class PhotosPage extends Page {
 
     @Override
     public void refresh() {
-        if (!isShowing() || actions.device.blockedBy() != null)
+        if (!isShowing() || actions.device.haltedBy() != null)
             return;
         if (refreshing) {
             refreshAgain = true;

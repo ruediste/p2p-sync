@@ -163,7 +163,7 @@ public final class PhotoBackupAppCtrl {
     }
 
     private void deviceChanged() {
-        if (device.blockedBy() == null && !device.isClosed()) {
+        if (device.haltedBy() == null && !device.isClosed()) {
             var current = readLibraries();
             synchronized (this) {
                 // for example, a library has been joined, or the user has selected other albums
@@ -208,7 +208,7 @@ public final class PhotoBackupAppCtrl {
                 for (var profile : device.read(() -> device.localProfiles().stream().map(local -> local.id()).toList()))
                     scan(profile);
             } catch (RuntimeException e) {
-                if (device.blockedBy() != null || device.isClosed())
+                if (device.haltedBy() != null || device.isClosed())
                     return;
                 LOG.warn("The backup of the photos failed", e);
             } finally {

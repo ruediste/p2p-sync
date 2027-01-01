@@ -166,10 +166,10 @@ private fun Main(app: P2pSyncApp, phone: PhoneDevice, shared: SharedContent?, on
     val ui = remember(phone) { Ui(app, phone, SnackbarHostState()) }
     CompositionLocalProvider(LocalUi provides ui) {
         KeepConnected()
-        val blocked by deviceValueUnchecked { device.blockedBy() }
-        val error = blocked
+        val halted by deviceValueUnchecked { device.haltedBy() }
+        val error = halted
         if (error != null) {
-            Problem(stringResource(R.string.device_blocked), stringResource(R.string.restart_explanation), error.message ?: error.toString())
+            Problem(stringResource(R.string.device_halted), stringResource(R.string.restart_explanation), error.message ?: error.toString())
             return@CompositionLocalProvider
         }
         // null while reading

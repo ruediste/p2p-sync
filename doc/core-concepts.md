@@ -287,7 +287,7 @@ When a new operation is created locally, it is appended to the operation list an
 2. If the current state contains a later operation, remove all snapshots at or after the operation determined, and revert to the latest remaining one. Otherwise, continue with the current state.
 3. Apply all following operations in order. Ready operations lose their receive state, those which are not complete are skipped.
 
-Applying an operation has to be deterministic. Malformed operations are ignored by all devices. As they remain in the list, they must not cause an error: this would block the device again after each restart.
+Applying an operation has to be deterministic. Malformed operations are ignored by all devices. As they remain in the list, they must not cause an error: this would halt the device again after each restart.
 
 #### Participants of a Unit
 

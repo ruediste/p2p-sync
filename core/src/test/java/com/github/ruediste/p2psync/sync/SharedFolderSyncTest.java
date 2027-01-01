@@ -228,7 +228,7 @@ class SharedFolderSyncTest {
     /**
      * Leaves out, repeats, or changes parts of the snapshot of a folder. Verifies
      * that the checks notice it, apart from missing or changed content, and that
-     * no exception is thrown which would block the device.
+     * no exception is thrown which would halt the device.
      */
     @Test
     @Tag("integration") // takes longer than a second
@@ -265,7 +265,7 @@ class SharedFolderSyncTest {
                 changed.set(i, chunks.get(i).toBuilder().setData(ByteString.copyFromUtf8(data)).build());
                 isAccepted(b, changed, clocks); // must not fail
             }
-            assertNull(b.blockedBy());
+            assertNull(b.haltedBy());
         }
         // all but the root directory, the members and the content
         assertTrue(noticed >= chunks.size() - 6, noticed + " of " + chunks.size());

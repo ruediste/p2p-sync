@@ -94,7 +94,7 @@ class SharedFolderMountTest {
     @AfterEach
     void tearDown() {
         for (Device closing : devices) {
-            assertNull(closing.blockedBy());
+            assertNull(closing.haltedBy());
             closing.close();
             var storage = new DataStorage();
             TestDevices.registerRoots(storage);

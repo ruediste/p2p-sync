@@ -390,7 +390,7 @@ public final class PhotoFileSystem implements VirtualFileSystem {
         try {
             result = open.data.read(offset, length);
         } catch (RuntimeException e) {
-            if (device.blockedBy() == null && device.photoContents.fullFile(open.item.photo.fullHash) == null)
+            if (device.haltedBy() == null && device.photoContents.fullFile(open.item.photo.fullHash) == null)
                 throw error(Error.STALE); // removed in the meantime
             throw e;
         }

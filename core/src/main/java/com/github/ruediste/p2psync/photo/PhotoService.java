@@ -164,7 +164,7 @@ public final class PhotoService {
      * removed. Called whenever something has changed.
      */
     public void update() {
-        if (device.blockedBy() != null || device.isClosed())
+        if (device.haltedBy() != null || device.isClosed())
             return;
         while (true) {
             var change = device.read(() -> device.localProfiles().stream().map(this::nextChange)

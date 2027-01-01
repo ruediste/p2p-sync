@@ -36,7 +36,7 @@
     <!-- device -->
     <string name="device_failed">The data could not be opened</string>
     <string name="device_failed_text">Restart the app. If this does not help, the storage of this phone could be full or damaged. Your data is still available on your other devices.</string>
-    <string name="device_blocked">Something went wrong</string>
+    <string name="device_halted">Something went wrong</string>
     <string name="restart_explanation">What you did last could not be saved. Everything saved before is still there. Restart the app to continue.</string>
     <string name="restart">Restart</string>
 

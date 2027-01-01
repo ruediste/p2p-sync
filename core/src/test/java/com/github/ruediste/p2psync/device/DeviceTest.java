@@ -161,7 +161,7 @@ public class DeviceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> device.setProfileName(DeviceProfileConfigs.profileId(DeviceProfileConfigs.generate("other")),
                         "new"));
-        assertNull(device.blockedBy());
+        assertNull(device.haltedBy());
         device.setProfileName(alice, "Alicia");
         assertStorageConsistent();
         assertEquals("Alicia", device.profileConfigurations().get(0).getProfileName());
@@ -195,15 +195,15 @@ public class DeviceTest {
                 });
         for (Runnable modification : failing) {
             device.startNetwork(NetworkConfig.loopback());
-            var blocked = new CompletableFuture<Throwable>();
-            device.blocked.addListener(blocked::complete);
+            var halted = new CompletableFuture<Throwable>();
+            device.halted.addListener(halted::complete);
             assertSame(error, assertThrows(IllegalStateException.class, modification::run));
-            assertSame(error, blocked.get(10, TimeUnit.SECONDS));
-            assertSame(error, device.blockedBy());
+            assertSame(error, halted.get(10, TimeUnit.SECONDS));
+            assertSame(error, device.haltedBy());
             for (Runnable access : List.<Runnable>of(() -> device.read(() -> null), () -> device.save(),
                     () -> device.setProfileName(alice, "new"), () -> device.exportAccessKey(alice),
                     () -> device.startNetwork(NetworkConfig.loopback())))
-                assertSame(error, assertThrows(DeviceBlockedException.class, access::run).getCause());
+                assertSame(error, assertThrows(DeviceHaltedException.class, access::run).getCause());
             for (int i = 0; device.network() != null; i++) {
                 assertTrue(i < 1000, "The network was not stopped");
                 Thread.sleep(10);
@@ -315,7 +315,7 @@ public class DeviceTest {
         assertTrue(joining.isJoining());
         assertThrows(IllegalStateException.class,
                 () -> device.modify(() -> joining.record(ProfileSyncUnitOperationProto.getDefaultInstance())));
-        assertNull(device.blockedBy());
+        assertNull(device.haltedBy());
 
         byte[] aliceExport = device.exportAccessKey(created);
         device.removeProfile(created);

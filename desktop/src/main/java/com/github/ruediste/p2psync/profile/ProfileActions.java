@@ -22,7 +22,7 @@ import javax.swing.filechooser.FileFilter;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 import com.github.ruediste.p2psync.device.Device;
-import com.github.ruediste.p2psync.device.DeviceBlockedException;
+import com.github.ruediste.p2psync.device.DeviceHaltedException;
 import com.github.ruediste.p2psync.folder.ProfileRemoval;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -337,7 +337,7 @@ public final class ProfileActions {
     public void reportError(String message, Exception error) {
         String detail = error.getMessage() == null ? error.toString() : error.getMessage();
         status.accept(message + ": " + detail);
-        if (error instanceof DeviceBlockedException)
+        if (error instanceof DeviceHaltedException)
             return; // the window shows that the application has to be restarted
         showError(message, detail);
     }

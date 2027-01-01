@@ -151,7 +151,7 @@ class SharedFolderMergeTest {
     @AfterEach
     void checkStorage() {
         for (Replica replica : replicas) {
-            assertNull(replica.device.blockedBy());
+            assertNull(replica.device.haltedBy());
             replica.device.close();
             var storage = new DataStorage();
             TestDevices.registerRoots(storage);

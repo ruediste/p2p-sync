@@ -58,7 +58,7 @@ Users access the files through a FUSE mount provided by the device, if enabled o
 - **No change detection.** All local changes pass through the mount and are recorded directly as operations. There is no need to watch or scan a directory.
 - **Random access.** Applications read and write arbitrary ranges of a file. A request only touches the affected blocks, and never loads the whole file into memory.
 - **Locking.** Handling a request acquires the device lock when accessing the device state (see [Device State Locking](core-concepts.md#device-state-locking)). It does not wait for the network.
-- **Errors.** If the device is blocked because of an error, requests return an I/O error. In the directory of a viewer, changes are refused with "permission denied".
+- **Errors.** If the device is halted because of an error, requests return an I/O error. In the directory of a viewer, changes are refused with "permission denied".
 
 The mount uses `libfuse3` directly, by the foreign function API of Java (`FuseMount` in the package `fuse`). No other library is needed. Java has to be started with `--enable-native-access=ALL-UNNAMED` to avoid a warning. This has only been tested on Linux with the x86-64 architecture. If FUSE is not available, files can still be added and saved on the folders page. The remains of a mount after a crash are unmounted at the next start.
 

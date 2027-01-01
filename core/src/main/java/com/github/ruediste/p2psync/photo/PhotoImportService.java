@@ -291,7 +291,7 @@ final class PhotoImportService {
         }
 
         private void discard(List<Writer> writers) {
-            if (device.blockedBy() == null && !device.isClosed())
+            if (device.haltedBy() == null && !device.isClosed())
                 writers.forEach(Writer::discard);
         }
     }

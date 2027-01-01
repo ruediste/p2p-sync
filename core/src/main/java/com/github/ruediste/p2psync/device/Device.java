@@ -70,10 +70,10 @@ public class Device implements AutoCloseable {
     public final Event<Device> changed = new Event<>();
 
     /**
-     * Triggered on a separate thread after the device was blocked, with the error
-     * which occurred. See {@link #blockedBy()}.
+     * Triggered on a separate thread after the device was halted, with the error
+     * which occurred. See {@link #haltedBy()}.
      */
-    public final Event<Throwable> blocked = new Event<>();
+    public final Event<Throwable> halted = new Event<>();
 
     /**
      * Triggered after a profile was imported, on the importing thread without holding
@@ -87,7 +87,7 @@ public class Device implements AutoCloseable {
     private boolean closed;
     /** Whether a modification is running. */
     private boolean modifying;
-    private volatile Throwable blockedBy;
+    private volatile Throwable haltedBy;
 
     final PartialMessageService partialMessages = new PartialMessageService(this);
     /** Receiving messages for the profiles. */
@@ -303,7 +303,7 @@ public class Device implements AutoCloseable {
      * @throws IllegalArgumentException if this device has no such profile
      */
     public synchronized byte[] exportAccessKey(ProfileId profileId) {
-        checkNotBlocked();
+        checkNotHalted();
         return DeviceProfileConfigs.serialize(deviceState.deviceProfileConfigurations.getConfigs(
                 profileIndex(profileId)));
     }
@@ -380,7 +380,7 @@ public class Device implements AutoCloseable {
      * The modification has to validate everything before changing something. An
      * exception thrown before the first change is passed on without consequences.
      * If it is thrown later, or if saving fails, the state in memory is not usable
-     * anymore, so the device is blocked, see {@link #blockedBy()}.
+     * anymore, so the device is halted, see {@link #haltedBy()}.
      *
      * <p>
      * Must not be called by another modification, as this would save the incomplete
@@ -411,20 +411,20 @@ public class Device implements AutoCloseable {
             return result;
         } catch (Throwable e) {
             if (saving || storage.changeCount() != changeCount || deviceState.hasUnsavedChanges())
-                block(e);
+                halt(e);
             throw e;
         } finally {
             modifying = false;
         }
     }
 
-    private void block(Throwable error) {
-        blockedBy = error;
-        LOG.error("A modification failed after changing the device state, the device is blocked", error);
+    private void halt(Throwable error) {
+        haltedBy = error;
+        LOG.error("A modification failed after changing the device state, the device is halted", error);
         // the network cannot be stopped while holding the device lock
-        AppThreads.start("device-blocked", () -> {
+        AppThreads.start("device-halted", () -> {
             try {
-                blocked.trigger(error);
+                halted.trigger(error);
             } finally {
                 stopNetwork();
             }
@@ -432,29 +432,29 @@ public class Device implements AutoCloseable {
     }
 
     /**
-     * The error which blocked the device, or {@code null} if it is working. The state
-     * in memory of a blocked device contains incomplete changes. They must neither be
-     * used nor saved, so every access fails with a {@link DeviceBlockedException} and
+     * The error which halted the device, or {@code null} if it is working. The state
+     * in memory of a halted device contains incomplete changes. They must neither be
+     * used nor saved, so every access fails with a {@link DeviceHaltedException} and
      * the network is stopped. The database still contains the state before the
      * failed modification, which is loaded when the device is started again.
      */
-    public Throwable blockedBy() {
-        return blockedBy;
+    public Throwable haltedBy() {
+        return haltedBy;
     }
 
     public synchronized boolean isClosed() {
         return closed;
     }
 
-    private void checkNotBlocked() {
-        if (blockedBy != null)
-            throw new DeviceBlockedException(blockedBy);
+    private void checkNotHalted() {
+        if (haltedBy != null)
+            throw new DeviceHaltedException(haltedBy);
     }
 
     private void checkOpen() {
         if (closed)
             throw new IllegalStateException("The device has been closed");
-        checkNotBlocked();
+        checkNotHalted();
     }
 
     /** See {@link #modify(Supplier)}. */
@@ -474,7 +474,7 @@ public class Device implements AutoCloseable {
      * even if their PROFILE sync unit is not available yet.
      */
     public synchronized List<PrivKey> hostedAccessKeys(Collection<ProfileId> profileIds) {
-        checkNotBlocked();
+        checkNotHalted();
         return profileIds.stream().filter(profileId -> findProfileIndex(profileId) >= 0)
                 .map(profileId -> deviceState.accessKey(profileId)).toList();
     }
@@ -771,7 +771,7 @@ public class Device implements AutoCloseable {
             synchronized (this) {
                 if (closed || deviceState == null)
                     throw new IllegalStateException("The device is not running");
-                checkNotBlocked();
+                checkNotHalted();
                 key = deviceState.devicePrivateKey;
                 // from now on, the threads of the network use the device as well
                 storage.requireLock(this);

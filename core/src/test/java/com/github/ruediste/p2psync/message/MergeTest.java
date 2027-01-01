@@ -906,7 +906,7 @@ public class MergeTest {
 
     /**
      * Records and receives operations exceeding the maximum size. Verifies that
-     * both are rejected before anything is changed, as the devices are not blocked,
+     * both are rejected before anything is changed, as the devices are not halted,
      * and that a slightly smaller operation is accepted by both.
      */
     @Test
@@ -1174,7 +1174,7 @@ public class MergeTest {
     /**
      * Receives operations of an unknown author which are not after the base
      * snapshot, or partially before the base snapshot has advanced. Verifies that
-     * they are rejected or removed, and that the device is not blocked and continues
+     * they are rejected or removed, and that the device is not halted and continues
      * to merge.
      */
     @Test

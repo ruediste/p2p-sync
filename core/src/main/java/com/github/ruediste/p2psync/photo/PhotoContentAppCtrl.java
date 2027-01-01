@@ -215,7 +215,7 @@ public final class PhotoContentAppCtrl {
                 if (changed || takeContentRequest())
                     retrieve();
             } catch (RuntimeException e) {
-                if (isStopped() || device.blockedBy() != null || device.isClosed())
+                if (isStopped() || device.haltedBy() != null || device.isClosed())
                     return;
                 LOG.warn("Processing the photos failed", e);
             }

@@ -168,7 +168,7 @@ final class SharedFolderBrowser extends JPanel {
     }
 
     private void refreshEntries() {
-        if (folder == null || actions.device.blockedBy() != null)
+        if (folder == null || actions.device.haltedBy() != null)
             return;
         var shown = actions.device.read(() -> {
             var unit = actions.device.findFolder(folder);

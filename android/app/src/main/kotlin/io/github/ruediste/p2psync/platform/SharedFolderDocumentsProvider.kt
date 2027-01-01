@@ -85,7 +85,7 @@ class SharedFolderDocumentsProvider : DocumentsProvider() {
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val result = MatrixCursor(projection ?: ROOT_COLUMNS)
         val device = app.awaitDeviceBlocking()?.device ?: return result
-        if (device.blockedBy() != null)
+        if (device.haltedBy() != null)
             return result
         val free = device.databaseFile().toFile().usableSpace
         for (profile in device.localProfiles()) {
@@ -349,7 +349,7 @@ class SharedFolderDocumentsProvider : DocumentsProvider() {
             app.scope.launch(Dispatchers.IO) {
                 var roots: Any? = null
                 phone.version.collect {
-                    if (phone.device.blockedBy() == null) {
+                    if (phone.device.haltedBy() == null) {
                         val current = phone.device.localProfiles()
                             .map { profile -> profile.id() to phone.device.folders.list(profile.id()).map { Triple(it.id(), it.label(), it.readable() to it.writable()) } }
                         if (current != roots)

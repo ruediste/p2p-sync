@@ -439,7 +439,7 @@ public class SyncServiceTest {
         assertEquals(result(Status.INVALID, 0),
                 b.network().sync.retrieve(b.network().connect(peer.peerId()), ProfileSyncUnit.syncUnitId(alice)));
         assertEquals(before, operations(b));
-        assertNull(b.blockedBy());
+        assertNull(b.haltedBy());
     }
 
     /** Changes a byte of part 1 of an operation in the log. */
@@ -513,7 +513,7 @@ public class SyncServiceTest {
                 b.importAccessKey(aliceAccessKey);
             }
         }
-        assertNull(b.blockedBy());
+        assertNull(b.haltedBy());
         // adding device a, and the contact
         assertEquals(result(Status.COMPLETED, 2), retrieve(b, a));
         assertSameOperations(a, b);

@@ -99,7 +99,7 @@ rollback, so the following rule applies: **validate first, then update.**
 - An exception thrown before the first change has no consequences and is passed on to the
   caller, for example if a draft does not exist anymore.
 - If an exception is thrown after the first change, or if saving fails, the state in memory
-  is incomplete. The device is blocked: it stops the network and refuses every access until
+  is incomplete. The device is halted: it stops the network and refuses every access until
   the application is restarted. The database still contains the state before the failed
   modification.
 
@@ -107,9 +107,9 @@ Data which is not valid is an expected outcome when it comes from another device
 result from what the user entered. Return it as a result instead of throwing an exception,
 such as `SendResult` and `ReceiveResult`. Exceptions are for incorrect use and errors.
 
-`Device` detects changes itself, so a validation which comes too late blocks the device instead
+`Device` detects changes itself, so a validation which comes too late halts the device instead
 of silently saving incomplete changes. This is especially important for data received from
-other devices, as they must not be able to block the device.
+other devices, as they must not be able to halt the device.
 
 A modification must not call `Device.modify` again, as this would save incomplete changes.
 

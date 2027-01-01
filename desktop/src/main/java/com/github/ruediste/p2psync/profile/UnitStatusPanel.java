@@ -82,7 +82,7 @@ public final class UnitStatusPanel extends JPanel {
 
     /** Has to be called regularly. */
     public void refresh() {
-        if (actions.device.blockedBy() != null)
+        if (actions.device.haltedBy() != null)
             return;
         var network = actions.device.network();
         SyncStatus syncStatus = network == null || network.syncCtrl == null ? null

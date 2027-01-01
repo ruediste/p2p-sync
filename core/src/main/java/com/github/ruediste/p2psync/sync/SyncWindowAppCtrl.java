@@ -223,7 +223,7 @@ public final class SyncWindowAppCtrl {
 
     private void awaitIdle(Window window, long start, Duration remaining, Set<PeerId> met) throws InterruptedException {
         long lastTransfer = start;
-        while (!isCancelled(window) && device.blockedBy() == null) {
+        while (!isCancelled(window) && device.haltedBy() == null) {
             long now = clock.nanoTime();
             var network = device.network();
             if (work.isWorking())

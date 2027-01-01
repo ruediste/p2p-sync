@@ -297,7 +297,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
      * has changed.
      */
     public void update() {
-        if (device.blockedBy() != null || device.isClosed() || !device.read(() -> applyChanges(false)))
+        if (device.haltedBy() != null || device.isClosed() || !device.read(() -> applyChanges(false)))
             return;
         device.modify(() -> applyChanges(true));
         device.foldersChanged.trigger(device);

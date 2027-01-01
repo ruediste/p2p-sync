@@ -448,7 +448,7 @@ public class DraftsTest {
     }
 
     private void assertRejected(ByteString operation, MessageKey content) {
-        // caught inside of the modification, as an exception would block the device
+        // caught inside of the modification, as an exception would halt the device
         device.modify(() -> {
             assertThrows(IllegalArgumentException.class, () -> unit().messages.drafts.record(operation, content));
         });

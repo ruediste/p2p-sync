@@ -67,7 +67,7 @@ final class AlbumMembersDialog extends JDialog {
     }
 
     private void refresh() {
-        if (actions.device.blockedBy() != null || actions.device.isClosed())
+        if (actions.device.haltedBy() != null || actions.device.isClosed())
             return;
         members.refresh(profile, actions.device.albums.list(profile));
         if (!members.isVisible())

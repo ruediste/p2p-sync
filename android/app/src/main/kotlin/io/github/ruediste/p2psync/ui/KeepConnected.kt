@@ -50,7 +50,7 @@ fun KeepConnected() {
 
 private const val VISIBLE = "visible"
 
-/** Like [deviceValue], for values which can be read even if the device is blocked. */
+/** Like [deviceValue], for values which can be read even if the device is halted. */
 @Composable
 fun <T> deviceValueUnchecked(block: Ui.() -> T): State<T> {
     val ui = LocalUi.current

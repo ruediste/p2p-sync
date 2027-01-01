@@ -99,7 +99,7 @@ class DraftModel(private val ui: Ui, private val profile: ProfileId, private val
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (ui.device.blockedBy() == null)
+            if (ui.device.haltedBy() == null)
                 ui.message(ui.text(failure) + ": " + (e.message ?: e.toString()))
             false
         }

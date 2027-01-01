@@ -119,7 +119,7 @@ public final class SharedFolderMountAppCtrl {
         unmounted.countDown();
         var closing = mount;
         mount = null;
-        if (device.blockedBy() == null)
+        if (device.haltedBy() == null)
             fileSystem.recordAll();
         closing.close();
     }
@@ -133,7 +133,7 @@ public final class SharedFolderMountAppCtrl {
                     if (changed.getAndSet(false))
                         fileSystem.changedOpenFiles().forEach(mount::invalidate);
                 } catch (RuntimeException e) {
-                    if (device.isClosed() || device.blockedBy() != null)
+                    if (device.isClosed() || device.haltedBy() != null)
                         return;
                     LOG.warn("Updating the open files failed", e);
                 }

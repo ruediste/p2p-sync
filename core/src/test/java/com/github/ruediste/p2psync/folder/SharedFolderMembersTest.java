@@ -64,7 +64,7 @@ class SharedFolderMembersTest {
     @AfterEach
     void tearDown() {
         for (Device device : devices) {
-            assertNull(device.blockedBy());
+            assertNull(device.haltedBy());
             String path = device.databaseFile().toString();
             device.close();
             var storage = new DataStorage();

@@ -305,7 +305,7 @@ public final class ContactsPage extends Page {
 
     @Override
     public void refresh() {
-        if (actions.device.blockedBy() != null)
+        if (actions.device.haltedBy() != null)
             return; // keep the content of the form visible
         var config = actions.currentProfileConfiguration();
         owner.setText(config == null ? "No current profile"
