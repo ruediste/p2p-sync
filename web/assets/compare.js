@@ -12,11 +12,13 @@
     {id: 'f031', name: 'Bars in front of a wall', start: [.6, .5], width: 800, height: 800, original: 2617002, smaller: 963104, smallest: 411189}
   ];
   const choices = {
-    version: {smaller: 'Smaller (85)', smallest: 'Smallest (75)'},
+    version: {smaller: 'No visible difference (85)', smallest: 'No visible difference unless enlarged (75)'},
     zoom: {1: '100%', 2: '200%', 4: '400%'},
     view: {side: 'Side by side', swap: 'Swap in place'},
     mode: {test: 'Guess', labels: 'Show labels'}
   };
+  /** For the photos and the answers, where the names are too long */
+  const labels = {smaller: 'Score 85', smallest: 'Score 75'};
   const directory = new URL('compare/', document.currentScript.src);
   const $ = id => document.getElementById(id);
   const stage = $('stage'), panes = [...stage.children];
@@ -73,7 +75,7 @@
       for (const button of $(id).children) button.setAttribute('aria-pressed', state[id] === button.dataset.key);
     stage.className = state.view;
     panes.forEach((pane, index) => {
-      const letter = 'AB'[index], version = order()[index] === 'original' ? 'Original' : choices.version[state.version];
+      const letter = 'AB'[index], version = order()[index] === 'original' ? 'Original' : labels[state.version];
       const label = guessing() ? letter : state.mode === 'test' ? `${letter}: ${version}` : version;
       pane.querySelector('b').textContent = label;
       pane.setAttribute('aria-label', `${photo().name}, ${label}`);
@@ -90,7 +92,7 @@
     $('answers').hidden = !guessing();
     $('score').textContent = Object.entries(scores).filter(([, {right, wrong, none}]) => right + wrong + none)
       .map(([version, {right, wrong, none}]) =>
-        `${choices.version[version]}: ${right} right, ${wrong} wrong, ${none} can't tell`).join('. ');
+        `${labels[version]}: ${right} right, ${wrong} wrong, ${none} can't tell`).join('. ');
     place();
   }
 
