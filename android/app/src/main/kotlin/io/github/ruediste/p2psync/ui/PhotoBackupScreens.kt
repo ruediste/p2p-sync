@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -188,17 +189,28 @@ private fun Option(tag: String, text: String, explanation: String, selected: Boo
         }
     }
 
-/** Another device may have chosen a quality which this version does not offer. */
+/** @param onCompare `null` if this phone cannot reduce photos */
 @Composable
-private fun QualitySection(selected: PhotoQuality, onSelect: (PhotoQuality) -> Unit) =
+private fun QualitySection(selected: PhotoQuality, onCompare: (() -> Unit)?, onSelect: (PhotoQuality) -> Unit) =
     Section(stringResource(R.string.quality_of_new_photos)) {
-        for (quality in (PhotoQuality.CHOICES + selected).distinct())
-            Option("quality${quality.targetScore()}", when {
-                !quality.isReduced -> stringResource(R.string.quality_best)
-                quality in PhotoQuality.CHOICES -> stringResource(R.string.quality_smaller)
-                else -> stringResource(R.string.quality_smaller_other, quality.targetScore())
-            }, stringResource(if (quality.isReduced) R.string.quality_smaller_help else R.string.quality_best_help),
-                quality == selected) { onSelect(quality) }
+        var entering by rememberSaveable { mutableStateOf(false) }
+        for (quality in PhotoQuality.CHOICES)
+            Option("quality${quality.targetScore()}", qualityName(quality), stringResource(when (quality) {
+                PhotoQuality.BEST -> R.string.quality_best_help
+                PhotoQuality.NO_VISIBLE_DIFFERENCE -> R.string.quality_no_difference_help
+                else -> R.string.quality_unless_enlarged_help
+            }), quality == selected) { onSelect(quality) }
+        // also if it was entered on another device
+        Option("qualityOwn", if (selected.isOwnTarget) qualityName(selected) else stringResource(R.string.quality_own),
+            stringResource(R.string.quality_own_help), selected.isOwnTarget) { entering = true }
+        Muted(stringResource(R.string.quality_note))
+        if (onCompare != null)
+            OutlinedButton(onClick = onCompare, Modifier.testTag("comparePhotos")) { Text(stringResource(R.string.compare_own_photos)) }
+        if (entering)
+            OwnTargetDialog(selected.takeIf { it.isOwnTarget }, stringResource(R.string.ok), { entering = false }) {
+                entering = false
+                onSelect(it)
+            }
     }
 
 /** Says that passing on to a single device is no backup. */
@@ -251,6 +263,8 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
     var quality by remember { mutableStateOf<PhotoQuality?>(null) }
     var removing by remember { mutableStateOf<Boolean?>(null) }
     var confirming by remember { mutableStateOf(false) }
+    val source = remember { reducingSource(ui) }
+    var comparing by rememberSaveable { mutableStateOf(false) }
     // only once, not to replace what the user has chosen
     LaunchedEffect(state != null, albums != null) {
         val overview = state?.overview ?: return@LaunchedEffect
@@ -268,6 +282,15 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
                 overview.destinations().size >= 2 -> PhotoKeep.NONE
                 else -> PhotoKeep.IMPORTED
             }
+    }
+    val compared = quality
+    if (comparing && source != null && compared != null) {
+        // not a destination of its own, so the other choices remain
+        PhotoComparisonScreen(source, compared, { comparing = false }) {
+            quality = it
+            comparing = false
+        }
+        return
     }
     DetailScreen(stringResource(R.string.back_up_photos), onBack) { padding ->
         ScrollColumn(padding) {
@@ -316,7 +339,7 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
                         choice == PhotoKeep.IMPORTED) { keep = PhotoKeep.IMPORTED }
                 }
             }
-            QualitySection(chosenQuality) { quality = it }
+            QualitySection(chosenQuality, if (source == null) null else { { comparing = true } }) { quality = it }
             CheckRow(stringResource(R.string.remove_originals_option), remove, "removeOriginals") { removing = it }
             if (remove)
                 Muted(stringResource(if (choice == PhotoKeep.NONE) R.string.remove_originals_help
@@ -356,6 +379,20 @@ fun PhotoSettingsScreen(navigation: NavController, onBack: () -> Unit) {
     var confirming by remember { mutableStateOf(false) }
     val space by deviceValue<Pair<Long, Long>?>(initial = null) {
         device.photoContents.availableBytes() to device.photoContents.cacheBytes()
+    }
+    val source = remember { reducingSource(ui) }
+    var comparing by rememberSaveable { mutableStateOf(false) }
+    fun setQuality(quality: PhotoQuality) {
+        val profile = state?.profile ?: return
+        ui.run(R.string.action_failed) { ui.device.photos.setQuality(profile, quality) }
+    }
+    val current = state?.overview?.quality
+    if (comparing && source != null && current != null) {
+        PhotoComparisonScreen(source, current, { comparing = false }) {
+            setQuality(it)
+            comparing = false
+        }
+        return
     }
     DetailScreen(stringResource(R.string.photo_settings), onBack) { padding ->
         ScrollColumn(padding) {
@@ -408,9 +445,7 @@ fun PhotoSettingsScreen(navigation: NavController, onBack: () -> Unit) {
                     if (possible) R.string.pass_on_help else R.string.pass_on_disabled),
                     overview.keep == PhotoKeep.NONE, possible) { select(PhotoKeep.NONE) }
             }
-            QualitySection(overview.quality) {
-                ui.run(R.string.action_failed) { ui.device.photos.setQuality(state.profile, it) }
-            }
+            QualitySection(overview.quality, if (source == null) null else { { comparing = true } }, ::setQuality)
             Section(stringResource(R.string.backup_of_phone)) {
                 Text(stringResource(if (overview.settings.backup()) R.string.backup_on else R.string.backup_off))
                 OutlinedButton(onClick = { navigation.navigate("photoBackup") }) {

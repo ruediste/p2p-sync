@@ -61,13 +61,14 @@ public final class PhotoReducer {
      * @param quality       the last quality tried, 0 if none
      * @param size          the size for this quality in bytes, also if it is not used
      * @param score         the score of the worst tile for this quality
+     * @param worst         this tile. Null if the photo was not compared
      * @param searchSteps   the number of qualities tried with some tiles
      * @param verifySteps   the number of qualities tried with the whole photo
      */
-    public record Result(Outcome outcome, byte[] data, int quality, long size, double score, int searchSteps, int verifySteps,
+    public record Result(Outcome outcome, byte[] data, int quality, long size, double score, PhotoTile worst, int searchSteps, int verifySteps,
             long searchMillis, long verifyMillis) {
         private static Result none(Outcome outcome) {
-            return new Result(outcome, null, 0, 0, Double.NaN, 0, 0, 0, 0);
+            return new Result(outcome, null, 0, 0, Double.NaN, null, 0, 0, 0, 0);
         }
     }
 
@@ -117,6 +118,7 @@ public final class PhotoReducer {
         while (true) {
             byte[] data = whole.encode(quality);
             double score = Double.NaN;
+            PhotoTile worst = null;
             Outcome outcome;
             // a higher quality would be even larger
             if (data.length > whole.largestSize)
@@ -124,33 +126,41 @@ public final class PhotoReducer {
             else {
                 verifySteps++;
                 try (var candidate = codec.decode(data, photo)) {
-                    score = verify(photo, candidate, tiles);
+                    var verified = verify(photo, candidate, tiles);
+                    score = verified.score;
+                    worst = verified.tile;
                 }
                 outcome = score >= parameters.target ? Outcome.REDUCED : Outcome.TARGET_NOT_REACHED;
             }
             if (outcome != Outcome.TARGET_NOT_REACHED || quality == codec.highestQuality())
-                return new Result(outcome, outcome == Outcome.REDUCED ? data : null, quality, data.length, score, search.steps,
+                return new Result(outcome, outcome == Outcome.REDUCED ? data : null, quality, data.length, score, worst, search.steps,
                         verifySteps, (searched - start) / 1_000_000, (System.nanoTime() - searched) / 1_000_000);
             int increase = Math.max(1, (int) ((parameters.target - score) / SCORE_PER_QUALITY));
             quality = Math.min(codec.highestQuality(), quality + increase);
         }
     }
 
+    private record TileScore(PhotoTile tile, double score) {
+    }
+
     /**
      * Compares the first tiles, and the others only if those reach the target. If the
      * target is missed, the worst tiles are moved to the front.
      *
-     * @return the score of the worst tile compared
+     * @return the worst tile compared
      */
-    private double verify(PhotoImage photo, PhotoImage candidate, List<PhotoTile> tiles) throws IOException {
-        double worst = 100;
-        for (int from = 0, to; from < tiles.size() && worst >= parameters.target; from = to) {
+    private TileScore verify(PhotoImage photo, PhotoImage candidate, List<PhotoTile> tiles) throws IOException {
+        var worst = new TileScore(null, Double.POSITIVE_INFINITY);
+        for (int from = 0, to; from < tiles.size() && worst.score >= parameters.target; from = to) {
             to = from == 0 ? Math.min(parameters.searchedTiles, tiles.size()) : tiles.size();
             var part = tiles.subList(from, to);
             double[] scores = scores(part, (metric, i) -> metric.score(photo.read(part.get(i)), candidate.read(part.get(i))));
-            worst = Math.min(worst, Arrays.stream(scores).min().getAsDouble());
-            if (worst < parameters.target) {
-                var ordered = worstFirst(scores).stream().map(part::get).toList();
+            var order = worstFirst(scores);
+            int lowest = order.get(0);
+            if (scores[lowest] < worst.score)
+                worst = new TileScore(part.get(lowest), scores[lowest]);
+            if (worst.score < parameters.target) {
+                var ordered = order.stream().map(part::get).toList();
                 tiles.removeAll(ordered);
                 tiles.addAll(0, ordered);
             }

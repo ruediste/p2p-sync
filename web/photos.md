@@ -46,7 +46,7 @@ The number is the score a smaller photo has to reach at least, everywhere in the
 | **No visible difference** (85) | about 45% | Not visible, even when enlarged to 400% |
 | **No visible difference unless enlarged** (75) | about 68%, estimated | Not visible at 100%, but in most photos at 400% |
 
-The app currently only offers 85, with the name _Smaller files_. A choice with 75, and entering your own score, are [planned](https://github.com/ruediste/p2p-sync/issues/22).
+You can also enter your own score, and compare the choices with your own photos in the app before you decide.
 
 ## How it works
 

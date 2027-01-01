@@ -479,7 +479,7 @@ private fun addSharedPhotos(ui: Ui, album: PhotoCollection, uris: List<Uri>) {
     ui.run(R.string.add_photos_failed) { addPhotos(ui, album, uris.map { sharedFile(ui, it) }) }
 }
 
-private fun sharedFile(ui: Ui, uri: Uri): PhotoFile {
+internal fun sharedFile(ui: Ui, uri: Uri): PhotoFile {
     var name = uri.lastPathSegment?.substringAfterLast('/') ?: "photo"
     var size = 0L
     // used if the file does not contain when the photo was taken

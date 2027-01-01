@@ -3,9 +3,12 @@ package com.github.ruediste.p2psync.photo;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Color;
 import java.awt.Container;
+import java.awt.Window;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -146,7 +149,7 @@ class PhotosUiIT {
         ui.clickText("Change anyway");
         waitFor(() -> device.photoOverview.overview(alice).keep() == PhotoKeep.NONE);
         waitFor(() -> device.photos.settings(alice).previews() == PhotoPreviews.ALL);
-        waitFor(() -> device.photos.quality(alice).equals(PhotoQuality.SMALLER));
+        waitFor(() -> device.photos.quality(alice).equals(PhotoQuality.NO_VISIBLE_DIFFERENCE));
 
         ui.click("nav-devices");
         ui.click("devicesDetails");
@@ -154,6 +157,105 @@ class PhotosUiIT {
         ui.waitForDialog("1 photo is only on this device, and is lost.");
         ui.clickText("Cancel");
         assertEquals(1, device.photos.timeline(alice).size());
+    }
+
+    /**
+     * Enters an own target in the photo settings. Verifies that it is stored and shown with
+     * its number, and that an invalid one is refused.
+     */
+    @Test
+    void ownTarget() throws Exception {
+        device.photos.add(alice, List.of(TestImages.file("a.jpg", TestImages.detailedPhoto(300, 300, 1), 0)));
+        ui.click("openPhotoSettings");
+        ui.type("ownTarget", "99");
+        ui.click("savePhotoSettings");
+        ui.waitForDialog("The own target has to be a number from 50 to 95.");
+        ui.clickText("OK");
+        ui.type("ownTarget", "80");
+        ui.click("savePhotoSettings");
+        waitFor(() -> device.photos.quality(alice).equals(new PhotoQuality(80)));
+        // the page shows the change after a moment
+        waitFor(() -> {
+            ui.click("openPhotoSettings");
+            boolean shown = ui.texts("ownTarget").equals(List.of("80"));
+            if (!shown)
+                ui.clickText("Cancel");
+            return shown;
+        });
+        ui.click("quality75");
+        ui.click("savePhotoSettings");
+        waitFor(() -> device.photos.quality(alice).equals(PhotoQuality.UNLESS_ENLARGED));
+    }
+
+    /**
+     * Compares two photos on the disk, and one which is not reduced. Swaps the versions, adds
+     * an own target, answers a blind test, and uses the own target. Verifies the texts, that
+     * the quality is selected in the settings, and that the library is unchanged.
+     */
+    @Test
+    void qualitiesAreCompared() throws Exception {
+        assumeTrue(source.reduction().isPresent(), "No encoder for this computer");
+        device.photos.add(alice, List.of(TestImages.file("a.jpg", TestImages.detailedPhoto(300, 300, 1), 0)));
+        var directory = Files.createDirectory(tempDir.resolve("photos"));
+        var files = List.of(directory.resolve("rotated.jpg"), directory.resolve("large.jpg"), directory.resolve("screen.png"));
+        Files.write(files.get(0), TestImages.withExif(TestImages.detailedPhoto(1000, 700, 2), 6, "2026:05:01 12:00:00", "+02:00"));
+        Files.write(files.get(1), TestImages.detailedPhoto(1600, 1200, 3));
+        Files.write(files.get(2), TestImages.encode(TestImages.image(300, 300, Color.RED, Color.BLUE), "png"));
+
+        ui.click("openPhotoSettings");
+        ui.click("comparePhotos");
+        ui.click("comparisonAdd");
+        ui.chooseFile(files.toArray(Path[]::new));
+        ui.waitForText("comparisonProgress", "Nothing is added to your library.");
+        ui.waitForText("comparisonText", "% saved");
+        ui.waitForText("comparisonTotal", "All 3 photos");
+        var canvas = canvas();
+        waitFor(canvas::isReady);
+        ui.send("POST", "/ui/key", Map.of("name", "comparisonCanvas", "key", "SPACE"));
+        waitFor(canvas::isSwapped);
+        ui.select("comparisonPhoto", "screen.png");
+        ui.waitForText("comparisonText", "never reduced");
+        ui.select("comparisonPhoto", "large.jpg");
+        ui.select("comparisonZoom", "400%");
+
+        ui.type("comparisonTarget", "80");
+        ui.click("comparisonAddTarget");
+        ui.waitForText("comparisonText", "% saved");
+        ui.select("comparisonView", "Side by side");
+        waitFor(canvas::isReady);
+
+        ui.waitForText("comparisonProgress", "Nothing is added to your library.");
+        ui.click("comparisonTest");
+        ui.waitForText("comparisonText", "Question 1 of 6");
+        for (int i = 0; i < 6; i++)
+            ui.click(i % 2 == 0 ? "comparisonCannotTell" : "comparisonFirst");
+        ui.waitForText("comparisonText", "Target 80 at 400%");
+        ui.select("comparisonQuality", "Own target: 80");
+        ui.click("comparisonUse");
+        ui.waitForText("ownTarget", "80");
+        ui.click("savePhotoSettings");
+        waitFor(() -> device.photos.quality(alice).equals(new PhotoQuality(80)));
+        assertEquals(1, device.photos.timeline(alice).size());
+    }
+
+    private static ComparisonCanvas canvas() {
+        for (var window : Window.getWindows()) {
+            var result = window.isShowing() ? findCanvas(window) : null;
+            if (result != null)
+                return result;
+        }
+        throw new AssertionError("No comparison is shown");
+    }
+
+    private static ComparisonCanvas findCanvas(Container container) {
+        for (var component : container.getComponents()) {
+            if (component instanceof ComparisonCanvas canvas)
+                return canvas;
+            var result = component instanceof Container child ? findCanvas(child) : null;
+            if (result != null)
+                return result;
+        }
+        return null;
     }
 
     private void selectPhotos(int count) throws Exception {

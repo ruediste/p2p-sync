@@ -1,10 +1,12 @@
 package com.github.ruediste.p2psync.photo;
 
 import java.awt.event.KeyEvent;
+import java.io.IOException;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import javax.swing.Box;
@@ -16,8 +18,11 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
+import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.Overview;
@@ -47,6 +52,8 @@ final class PhotoSettingsDialog extends JDialog {
     private final transient Overview overview;
     private final Map<PhotoKeep, JRadioButton> keep = new EnumMap<>(PhotoKeep.class);
     private final Map<PhotoQuality, JRadioButton> quality = new LinkedHashMap<>();
+    private final JRadioButton ownQuality;
+    private final JTextField ownTarget = Theme.textField(4);
     private final JComboBox<Choice<PhotoPreviews>> previews = new JComboBox<>();
     private final JComboBox<Choice<Long>> cache = new JComboBox<>();
 
@@ -75,11 +82,42 @@ final class PhotoSettingsDialog extends JDialog {
         panel.add(Box.createVerticalStrut(16));
         panel.add(left(Theme.subheading("Quality of new photos, on all devices")));
         var qualities = new ButtonGroup();
-        // another device may have chosen one which this version does not offer
-        Stream.concat(PhotoQuality.CHOICES.stream(), Stream.of(overview.quality())).distinct()
-                .forEach(value -> quality.put(value, addOption(panel, qualities, "quality" + value.targetScore(),
-                        PhotoTexts.quality(value), PhotoTexts.explanation(value))));
-        quality.get(overview.quality()).setSelected(true);
+        PhotoQuality.CHOICES.forEach(value -> quality.put(value, addOption(panel, qualities, "quality"
+                + value.targetScore(), PhotoTexts.quality(value), PhotoTexts.explanation(value))));
+        ownQuality = addOption(panel, qualities, "qualityOwn", "Own target", "<html>" + PhotoTexts.OWN_TARGET + "</html>");
+        ownTarget.setName("ownTarget");
+        ownTarget.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent event) {
+                ownQuality.setSelected(true);
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent event) {
+                insertUpdate(event);
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent event) {
+                // the text remains the same
+            }
+        });
+        JPanel ownRow = Theme.row(0);
+        ownRow.setBorder(new EmptyBorder(4, 24, 0, 0));
+        ownRow.add(ownTarget);
+        panel.add(left(ownRow));
+        select(overview.quality());
+        panel.add(Box.createVerticalStrut(8));
+        panel.add(left(Theme.muted("<html>" + PhotoTexts.QUALITY_NOTE + "</html>")));
+        var source = contents.source();
+        // the encoder is not available for all computers
+        if (source != null && source.reduction().isPresent()) {
+            var compare = Theme.secondaryButton("Compare with your own photos …");
+            compare.setName("comparePhotos");
+            compare.addActionListener(event -> compare(source));
+            panel.add(Box.createVerticalStrut(8));
+            panel.add(left(compare));
+        }
 
         panel.add(Box.createVerticalStrut(16));
         panel.add(left(Theme.subheading("Viewing without connection")));
@@ -146,12 +184,41 @@ final class PhotoSettingsDialog extends JDialog {
         return button;
     }
 
+    private void select(PhotoQuality value) {
+        if (value.isOwnTarget()) {
+            ownTarget.setText(Integer.toString(value.targetScore()));
+            ownQuality.setSelected(true);
+        } else
+            quality.get(value).setSelected(true);
+    }
+
+    /** Empty if the own target is not valid. */
+    private Optional<PhotoQuality> selectedQuality() {
+        return ownQuality.isSelected() ? PhotoQuality.parseTarget(ownTarget.getText())
+                : quality.entrySet().stream().filter(entry -> entry.getValue().isSelected()).map(Map.Entry::getKey)
+                        .findFirst();
+    }
+
+    private void compare(PhotoSource source) {
+        try {
+            new PhotoComparisonDialog(this, source, selectedQuality().orElse(overview.quality()), this::select)
+                    .setVisible(true);
+        } catch (IOException error) {
+            actions.reportError("Could not compare photos", error);
+        }
+    }
+
     private PhotoKeep selectedKeep() {
         return keep.entrySet().stream().filter(entry -> entry.getValue().isSelected()).findFirst().orElseThrow()
                 .getKey();
     }
 
     private void confirm() {
+        if (selectedQuality().isEmpty()) {
+            JOptionPane.showMessageDialog(this, "The own target has to be a number from " + PhotoQuality.MIN_SCORE
+                    + " to " + PhotoQuality.MAX_SCORE + ".", "Photo settings", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
         var selected = selectedKeep();
         var contents = actions.device.photoContents;
         if (selected == PhotoKeep.ALL && overview.keep() != PhotoKeep.ALL
@@ -190,10 +257,8 @@ final class PhotoSettingsDialog extends JDialog {
             var photos = actions.device.photos;
             var preview = previews.getItemAt(previews.getSelectedIndex()).value;
             photos.setSettings(profile, settings -> settings.withPreviews(preview));
-            quality.forEach((value, button) -> {
-                if (button.isSelected() && !value.equals(overview.quality()))
-                    photos.setQuality(profile, value);
-            });
+            selectedQuality().filter(value -> !value.equals(overview.quality()))
+                    .ifPresent(value -> photos.setQuality(profile, value));
             if (selected != overview.keep())
                 photos.setKeep(profile, selected);
             long bytes = cache.getItemAt(cache.getSelectedIndex()).value;

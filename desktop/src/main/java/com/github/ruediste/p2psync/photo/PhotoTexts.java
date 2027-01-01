@@ -1,7 +1,11 @@
 package com.github.ruediste.p2psync.photo;
 
+import com.github.ruediste.p2psync.photo.BlindTest.Summary;
+import com.github.ruediste.p2psync.photo.JpegReduction.Outcome;
+import com.github.ruediste.p2psync.photo.PhotoComparisonAppCtrl.ComparedPhoto;
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.Overview;
 import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Remaining;
+import com.github.ruediste.p2psync.ui.Theme;
 
 /** Texts about the backup of photos. */
 public final class PhotoTexts {
@@ -13,14 +17,63 @@ public final class PhotoTexts {
     }
 
     static String quality(PhotoQuality quality) {
-        if (!quality.isReduced())
+        if (quality.equals(PhotoQuality.BEST))
             return "Best quality";
-        return PhotoQuality.CHOICES.contains(quality) ? "Smaller files" : "Smaller files, quality " + quality.targetScore();
+        if (quality.equals(PhotoQuality.NO_VISIBLE_DIFFERENCE))
+            return "No visible difference";
+        if (quality.equals(PhotoQuality.UNLESS_ENLARGED))
+            return "No visible difference unless enlarged";
+        return "Own target: " + quality.targetScore();
     }
 
+    /** The savings are the ones of the report in {@code spikes/photo-reduction}. */
     static String explanation(PhotoQuality quality) {
-        return quality.isReduced() ? "They look practically the same. Videos stay as they are."
-                : "Photos are stored exactly as they were taken.";
+        if (quality.equals(PhotoQuality.BEST))
+            return "Photos are stored exactly as they were taken.";
+        if (quality.equals(PhotoQuality.NO_VISIBLE_DIFFERENCE))
+            return "Saves about 45% of the space. Videos stay as they are.";
+        if (quality.equals(PhotoQuality.UNLESS_ENLARGED))
+            return "Saves about 68% of the space. You may see a difference when zooming in.";
+        return OWN_TARGET;
+    }
+
+    static final String OWN_TARGET = "From " + PhotoQuality.MIN_SCORE + " to " + PhotoQuality.MAX_SCORE
+            + ". Higher is closer to the original: at 90, only about 12% of the space is saved.<br>"
+            + "Below 75, differences become easier to see.";
+    static final String QUALITY_NOTE = "This only affects photos added from now on. A lower quality cannot be undone "
+            + "once<br>the original is removed from the phone.";
+
+    /** Why a photo is not reduced. */
+    static String unchanged(Outcome outcome) {
+        return "This photo is stored unchanged: " + switch (outcome) {
+            case NOT_ENOUGH_SAVED -> "less than 20% of the space would be saved.";
+            case ALREADY_REDUCED -> "it has been reduced already.";
+            case NEVER_REDUCED -> "it is of a kind which is never reduced, such as HDR and motion photos, PNG and HEIC.";
+            case INCOMPLETE -> "the end of the file is missing.";
+            case TOO_SMALL -> "it has too few pixels.";
+            case TOO_LARGE -> "it is too large for the memory of this computer.";
+            case TARGET_NOT_REACHED -> "the target cannot be reached.";
+            case REDUCED, FAILED -> "it could not be reduced.";
+        };
+    }
+
+    static String problem(ComparedPhoto photo) {
+        return switch (photo.problem()) {
+            case UNSUPPORTED -> "Only photos can be compared. This file is a video, or has a format which is not supported.";
+            case UNREADABLE -> "This photo could not be read.";
+            case MISSING_LIBRARY -> "Install " + photo.library() + " to compare this photo.";
+        };
+    }
+
+    static String saving(long original, long reduced) {
+        return Theme.size(original) + " → " + Theme.size(reduced) + ", "
+                + PhotoComparisonAppCtrl.saving(original, reduced) + "% saved";
+    }
+
+    /** One line of the result of a blind test. */
+    static String summary(Summary summary) {
+        return "Target " + summary.quality().targetScore() + " at " + summary.zoom() * 100 + "%: " + summary.right()
+                + " right, " + summary.wrong() + " wrong, " + summary.cannotTell() + " can't tell";
     }
 
     /**

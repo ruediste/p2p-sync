@@ -171,7 +171,7 @@ Decided: the backup keeps photos which are deleted on the phone.
 - **Independent of the gallery:** the app has its own copy of each photo, and does not rely on the files in the gallery. Photos which are not imported yet are counted, but not shown.
 - **Two ways:** the phone either only passes the photos on to two other devices, and needs little additional space. The user can choose that one is enough, but then the photos are not backed up, and the app keeps saying so. Or it keeps them, which needs more space, but also works with a single other device.
 - **Formats:** the backup contains JPEG, HEIC, PNG, WebP and AVIF photos, and MP4 videos. These are not converted. Everything else, such as GIF or RAW, is converted when it is added. The app tells how many files could not be converted and thus remain on this phone only.
-- **Smaller files:** when switching on the backup, the user can choose between "Best quality" and "Smaller files", which look practically the same. The resolution remains. The photos in the gallery are not changed.
+- **Smaller files:** when switching on the backup, the user can choose between "Best quality", "No visible difference", "No visible difference unless enlarged" and an own target. They can [compare](#compare-the-quality) them with their own photos first. The resolution remains. The photos in the gallery are not changed.
 
 ### Backup and Photos
 
@@ -243,10 +243,14 @@ If the photos are kept on this phone, those which are not backed up yet can be r
 │                              │
 │ Quality                      │
 │  (•) Best quality            │
-│  ( ) Smaller files           │
-│      Look practically the    │
-│      same. Videos stay as    │
-│      they are.               │
+│  ( ) No visible difference   │
+│      Saves about 45%.        │
+│  ( ) No visible difference   │
+│      unless enlarged         │
+│      Saves about 68%.        │
+│  ( ) Own target              │
+│ [ Compare with your own      │
+│   photos ]                   │
 │                              │
 │ [ Start backup ]             │
 └──────────────────────────────┘
@@ -271,6 +275,32 @@ If the photos are kept on this phone, those which are not backed up yet can be r
 ```
 
 Without any other device, "Pass on" is disabled.
+
+### Compare the Quality
+
+```text
+┌──────────────────────────────┐
+│ ←  Compare the quality       │
+│ [No visible difference] [No… │
+│ [100%] 200%  400%  [Swap] …  │
+│ ┌──────────────────────────┐ │
+│ │ Original                 │ │
+│ │                          │ │
+│ │   tap to swap,           │ │
+│ │   drag to move           │ │
+│ │                          │ │
+│ └──────────────────────────┘ │
+│ 3.1 MB → 1.6 MB, 48% saved   │
+│ All 4 photos: 12 MB → 6.5 MB,│
+│ 46% saved                    │
+│ Nothing is added to your     │
+│ library.                     │
+│ [ Next photo ] [ Blind test ]│
+│ [ Use this quality ]         │
+└──────────────────────────────┘
+```
+
+The user picks some photos first. The view starts where a difference is the most likely. In the blind test, the names and sizes are hidden, and the user answers "Which one is the original?" with "First", "Second" or "Can't tell".
 
 ### Photo Settings
 

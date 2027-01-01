@@ -20,7 +20,6 @@ import android.util.Size
 import com.github.ruediste.p2psync.photo.JpegReduction
 import com.github.ruediste.p2psync.photo.PhotoData
 import com.github.ruediste.p2psync.photo.PhotoFormat
-import com.github.ruediste.p2psync.photo.PhotoQuality
 import com.github.ruediste.p2psync.photo.PhotoSource
 import com.github.ruediste.p2psync.photo.PhotoSource.Conversion
 import com.github.ruediste.p2psync.photo.PhotoSource.Metadata
@@ -34,6 +33,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.util.Optional
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -75,8 +75,8 @@ class AndroidPhotoSource(private val context: Context) : PhotoSource {
     override fun convert(data: PhotoData, name: String, mayCompress: Boolean, target: OutputStream): Conversion =
         PhotoConverter(context, this).convert(data, mayCompress, target)
 
-    override fun reduce(jpeg: PhotoData, quality: PhotoQuality): ByteArray? =
-        if (PhotoEncoder.available) JpegReduction.reduce(jpeg, quality, PhotoReductionPlatform(context)) else null
+    override fun reduction(): Optional<JpegReduction.Platform> =
+        if (PhotoEncoder.available) Optional.of(PhotoReductionPlatform(context)) else Optional.empty()
 
     override fun createPreview(format: PhotoFormat, data: PhotoData, maxPixels: Int): ByteArray = reading {
         val bitmap = if (format == PhotoFormat.MP4) withVideo(data) { videoFrame(it, maxPixels) }

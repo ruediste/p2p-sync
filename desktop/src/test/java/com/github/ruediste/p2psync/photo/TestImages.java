@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Random;
 
 import javax.imageio.ImageIO;
 
@@ -28,6 +29,26 @@ final class TestImages {
         graphics.fillRect(0, 0, width / 4, height);
         graphics.dispose();
         return image;
+    }
+
+    /** An image with a gradient, some shapes and a little noise, in a quality which can be reduced. */
+    static byte[] detailedPhoto(int width, int height, long seed) throws IOException {
+        var random = new Random(seed);
+        var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++) {
+                int noise = random.nextInt(6);
+                image.setRGB(x, y, new Color(60 + 120 * x / width + noise, 90 + 100 * y / height + noise, 170 + noise).getRGB());
+            }
+        var graphics = image.createGraphics();
+        for (int i = 0; i < 60; i++) {
+            graphics.setColor(Color.getHSBColor(random.nextFloat(), 0.5f, 0.8f));
+            graphics.fillOval(random.nextInt(width), random.nextInt(height), 10 + random.nextInt(90), 10 + random.nextInt(90));
+        }
+        graphics.dispose();
+        var out = new ByteArrayOutputStream();
+        Images.writeJpeg(image, 0.99f, out);
+        return out.toByteArray();
     }
 
     static byte[] encode(BufferedImage image, String format) throws IOException {

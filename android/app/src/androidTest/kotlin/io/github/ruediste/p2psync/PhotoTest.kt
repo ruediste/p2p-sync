@@ -128,12 +128,12 @@ class PhotoTest {
     fun photoIsReduced() {
         assertTrue(PhotoEncoder.available)
         val original = largePhoto()
-        val reduced = checkNotNull(source.reduce(PhotoData.of(original), PhotoQuality.SMALLER))
+        val reduced = checkNotNull(source.reduce(PhotoData.of(original), PhotoQuality.NO_VISIBLE_DIFFERENCE))
         assertTrue(reduced.size <= original.size * 0.8)
         val metadata = source.readMetadata(PhotoFormat.JPEG, PhotoData.of(reduced))
         assertEquals(900, metadata.width())
         assertEquals(1200, metadata.height())
-        assertNull(source.reduce(PhotoData.of(reduced), PhotoQuality.SMALLER))
+        assertNull(source.reduce(PhotoData.of(reduced), PhotoQuality.NO_VISIBLE_DIFFERENCE))
         assertNull(source.reduce(PhotoData.of(original), PhotoQuality.BEST))
     }
 

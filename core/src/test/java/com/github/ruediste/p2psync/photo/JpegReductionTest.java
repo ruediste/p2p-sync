@@ -14,17 +14,18 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.github.ruediste.p2psync.photo.JpegReduction.Outcome;
 import com.github.ruediste.p2psync.photo.PhotoReducerTest.MemoryImage;
 import com.github.ruediste.p2psync.photo.PhotoReducerTest.RoundingCodec;
 import com.github.ruediste.p2psync.proto.Photo.PhotoSettingsProto;
 
 /** Uses files with valid headers, whose pixels are supplied by the test. */
 class JpegReductionTest {
-    private static final int WIDTH = 700;
-    private static final int HEIGHT = 520;
+    static final int WIDTH = 700;
+    static final int HEIGHT = 520;
     private static final PhotoImage PHOTO = new MemoryImage(Ssimulacra2Test.original(WIDTH, HEIGHT));
 
-    private static final class TestPlatform implements JpegReduction.Platform {
+    static final class TestPlatform implements JpegReduction.Platform {
         long maxPixels = Long.MAX_VALUE;
         int decoded;
         JpegMetadata written;
@@ -53,11 +54,11 @@ class JpegReductionTest {
         }
     }
 
-    private static byte[] ascii(String text) {
+    static byte[] ascii(String text) {
         return text.getBytes(StandardCharsets.ISO_8859_1);
     }
 
-    private static byte[] segment(int marker, byte[] data) {
+    static byte[] segment(int marker, byte[] data) {
         var out = new ByteArrayOutputStream();
         out.writeBytes(new byte[] { (byte) 0xff, (byte) marker, (byte) (data.length + 2 >> 8), (byte) (data.length + 2) });
         out.writeBytes(data);
@@ -69,7 +70,7 @@ class JpegReductionTest {
                 (byte) components });
     }
 
-    private static byte[] file(int size, int components, byte[] metadata, String appended) {
+    static byte[] file(int size, int components, byte[] metadata, String appended) {
         var out = new ByteArrayOutputStream();
         out.writeBytes(new byte[] { (byte) 0xff, (byte) 0xd8 });
         out.writeBytes(metadata);
@@ -82,7 +83,7 @@ class JpegReductionTest {
     }
 
     private static byte[] reduce(TestPlatform platform, byte[] file) {
-        return JpegReduction.reduce(PhotoData.of(file), PhotoQuality.SMALLER, platform);
+        return JpegReduction.reduce(PhotoData.of(file), PhotoQuality.NO_VISIBLE_DIFFERENCE, platform);
     }
 
     /**
@@ -124,10 +125,60 @@ class JpegReductionTest {
         assertEquals(0, platform.decoded);
     }
 
+    /**
+     * The reasons shown when comparing photos. Each file has one property which prevents
+     * reducing it.
+     */
+    @Test
+    void reasonIsReported() {
+        var platform = new TestPlatform();
+        var none = new byte[0];
+        byte[] marked = JpegMetadata.read(file(1_000_000, 3, none, "")).orElseThrow()
+                .markReduced(PhotoQuality.NO_VISIBLE_DIFFERENCE).addTo(file(1_000_000, 3, none, ""));
+        assertEquals(Outcome.REDUCED, outcome(platform, file(1_000_000, 3, none, "")));
+        assertEquals(Outcome.ALREADY_REDUCED, outcome(platform, marked));
+        assertEquals(Outcome.NEVER_REDUCED, outcome(platform, file(1_000_000, 3, none, "MotionPhoto_Data")));
+        assertEquals(Outcome.NEVER_REDUCED, outcome(platform, file(1_000_000, 3, segment(0xe1, ascii("HDRGainMap")), "")));
+        assertEquals(Outcome.NOT_ENOUGH_SAVED, outcome(platform, file(WIDTH * HEIGHT / 8 - 100, 3, none, "")));
+        platform.maxPixels = 1;
+        assertEquals(Outcome.TOO_LARGE, outcome(platform, file(1_000_000, 3, none, "")));
+    }
+
+    private static Outcome outcome(TestPlatform platform, byte[] file) {
+        try (var reduction = new JpegReduction(PhotoData.of(file), platform)) {
+            return reduction.reduce(PhotoQuality.NO_VISIBLE_DIFFERENCE).outcome();
+        }
+    }
+
+    /** Reducing a photo with several targets decodes it only once. */
+    @Test
+    void photoIsDecodedOnce() {
+        var platform = new TestPlatform();
+        try (var reduction = new JpegReduction(PhotoData.of(file(1_000_000, 3, new byte[0], "")), platform)) {
+            var high = reduction.reduce(PhotoQuality.NO_VISIBLE_DIFFERENCE);
+            var low = reduction.reduce(PhotoQuality.UNLESS_ENLARGED);
+            assertTrue(low.data().length < high.data().length);
+            assertNotNull(low.worst());
+        }
+        assertEquals(1, platform.decoded);
+    }
+
+    /** Only targets in the valid range are accepted from the user, and they are distinguished from the offered ones. */
+    @Test
+    void ownTarget() {
+        assertEquals(new PhotoQuality(80), PhotoQuality.parseTarget(" 80 ").orElseThrow());
+        assertEquals(50, PhotoQuality.parseTarget("50").orElseThrow().targetScore());
+        assertEquals(95, PhotoQuality.parseTarget("95").orElseThrow().targetScore());
+        for (String invalid : List.of("", "0", "49", "96", "80.5", "high"))
+            assertTrue(PhotoQuality.parseTarget(invalid).isEmpty(), invalid);
+        assertTrue(new PhotoQuality(80).isOwnTarget());
+        assertTrue(PhotoQuality.CHOICES.stream().noneMatch(PhotoQuality::isOwnTarget));
+    }
+
     /** Adding a photo must not fail because it cannot be reduced, for example without enough memory. */
     @Test
     void failuresKeepTheOriginal() {
-        assertNull(JpegReduction.reduce(PhotoData.of(file(1_000_000, 3, new byte[0], "")), PhotoQuality.SMALLER,
+        assertNull(JpegReduction.reduce(PhotoData.of(file(1_000_000, 3, new byte[0], "")), PhotoQuality.NO_VISIBLE_DIFFERENCE,
                 new JpegReduction.Platform() {
                     @Override
                     public long maxPixels() {
@@ -149,7 +200,7 @@ class JpegReductionTest {
     /** Any score in the valid range can be stored, also if it is not offered to the user. */
     @Test
     void qualityIsStoredAsScore() {
-        for (var quality : List.of(PhotoQuality.BEST, PhotoQuality.SMALLER, new PhotoQuality(75)))
+        for (var quality : List.of(PhotoQuality.BEST, PhotoQuality.NO_VISIBLE_DIFFERENCE, new PhotoQuality(75)))
             assertEquals(quality, PhotoQuality.fromProto(quality.toProto()));
         assertEquals(PhotoQuality.BEST, PhotoQuality.fromProto(null));
         assertFalse(PhotoQuality.BEST.isReduced());

@@ -166,10 +166,14 @@ Neither Android nor the libraries on the computer can decode every format, and f
 
 ## Reducing the Size
 
-The user can choose to back up smaller files, with a loss of quality which is hardly visible. This is a setting of the library, so it is the same on all devices of the user, including the computer. It is asked when switching on the backup, with _Best quality_ preselected. On a further phone, the current setting is preselected:
+The user can choose to back up smaller files, with a loss of quality. This is a setting of the library, so it is the same on all devices of the user, including the computer. It is asked when switching on the backup, with _Best quality_ preselected. On a further phone, the current setting is preselected:
 
 - **Best quality:** the full file is identical to the original, or [converted](#converting-other-formats) with as little loss as possible.
-- **Smaller files:** photos are compressed more, as long as the difference is hardly visible. Photos of phones need about half of the space. The resolution remains.
+- **No visible difference:** photos are compressed more, with the [target](#choosing-the-compression) 85. About 45% of the space is saved.
+- **No visible difference unless enlarged:** the target is 75, and about 68% of the space is saved. In a blind comparison by one person, no difference was seen at the original size, but in most photos at 400%.
+- **Own target:** a number from 50 to 95. At 90, only about 12% of the space is saved. Below 75, differences become easier to see.
+
+Except for _Best quality_, the resolution remains, and only the compression changes. The savings are those of the 89 photos of the [report](../spikes/photo-reduction/report.md#target-and-size), the one for 75 is interpolated. They are much lower for photos sent by a messenger. The choices can be [compared](#comparing-with-own-photos) using own photos.
 
 | Original                                          | Full file                                                              |
 | ----------------------------------------------- | --------------------------------------------------------------------- |
@@ -186,7 +190,7 @@ The user can choose to back up smaller files, with a loss of quality which is ha
 - Changing the setting only affects photos added afterwards. Those which are reduced already remain so.
 - An album uses the full file of the library. If the photo is not in the library, the setting is applied when adding it to the album.
 - If a photo cannot be reduced, for example because the memory is not sufficient, it is added unchanged.
-- The setting stores the [target](#choosing-the-compression) as a number, 0 for _Best quality_. Further choices only have to be added to `PhotoQuality.CHOICES`. A device which does not know a choice yet applies it as well, and shows the number.
+- The setting stores the [target](#choosing-the-compression) as a number, 0 for _Best quality_. Those offered by name are in `PhotoQuality.CHOICES`. All others are own targets, which every device applies and shows with the number.
 - Files imported on the computer are reduced in the same way. The files on the disk are not changed.
 
 ### Choosing the Compression
@@ -196,7 +200,7 @@ The values are the result of measurements with 99 public photos, see the [report
 Fixed values do not suit all photos: the same JPEG quality leaves visible errors in a smooth sky, and wastes space for a meadow. Therefore, the quality is determined for each photo, by comparing the result with the original using a metric which imitates human vision.
 
 - **Metric:** [SSIMULACRA 2](https://github.com/cloudinary/ssimulacra2). It was developed for judging compressed photos, and returns a value of up to 100, which means identical. According to its authors, an average person does not notice a difference in full size and at normal distance from 80 on when comparing side by side, from 85 on when the images are swapped in place, and from 90 on even when flickering between them.
-- **Target:** at least 85. At 90, only 12% of the space would be saved instead of 45%. According to other metrics, differences can be visible at 85 if a photo is enlarged to twice its size. In a [blind comparison](../spikes/photo-reduction/report.md#limits-of-the-target) of 12 photos by one person, none was seen, also when enlarged.
+- **Target:** 85 is the one without a visible difference. At 90, only 12% of the space would be saved instead of 45%. According to other metrics, differences can be visible at 85 if a photo is enlarged to twice its size. In a [blind comparison](../spikes/photo-reduction/report.md#limits-of-the-target) of 12 photos by one person, none was seen, also when enlarged.
 - **Format:** JPEG created by [mozjpeg](https://github.com/mozilla/mozjpeg) with a chroma subsampling of 4:2:0, on the phone and the computer. It makes the app about 0.3 MB larger. AVIF would save 52% instead of 45%, but takes about twice as long on a phone, and not every program can open it.
 - **Resolution:** always the one of the original. With fewer pixels, most photos cannot reach the target. The others need a higher quality, and their files get larger instead of smaller.
 - **Quality:** the lowest one reaching the target is searched between 50 and 98, starting at 91. If the target cannot be reached, the full file is identical to the original.
@@ -206,6 +210,18 @@ Fixed values do not suit all photos: the same JPEG quality leaves visible errors
 - **Computers without encoder:** it is only included for Linux on x86_64. Others add photos unchanged.
 
 The metric and the search are implemented in Java as part of `core`, so the phone and the computer use the same rules. The metric can be tested without a phone, and needs no additional library.
+
+### Comparing with Own Photos
+
+Before choosing the quality, the user can compare it using own photos: in the photo settings of both apps, and on the phone also when switching on the backup. `PhotoComparisonAppCtrl` reduces the chosen photos with the targets 85 and 75, and with an own target if there is one.
+
+- **Exactly what would be stored:** the same code is used as for the backup (`JpegReduction`). A photo which has to be converted is compared with the converted one, as the target is relative to it. If a photo is not reduced, the reason is shown.
+- **Nothing is added to the library.** The files are in a temporary directory, which is deleted when leaving the comparison.
+- **One photo after the other:** it is decoded once for all targets, and the results appear as they become available. Changing the own target does not repeat the others. After cancelling, the results so far remain.
+- **Pixels:** at 100%, one pixel of the photo is one pixel of the screen. 200% and 400% enlarge the pixels without smoothing. The view starts at the part with the lowest score (`PhotoReducer.Result.worst`), and keeps its position when switching between the targets.
+- **Memory:** only the visible part is decoded, with a margin for moving it (`PhotoPosition`). Both versions are replaced at the same time.
+- **Blind test:** the user has to find the original, without knowing the target. The order of the photos and of the two versions is random (`BlindTest`). The summary shows the answers for each target and enlargement, and is not stored.
+- **Not available** if there is no encoder, which is the case on computers other than Linux on x86_64.
 
 ## Previews
 
@@ -574,6 +590,9 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoOverviewService`   | service                | what is backed up, what the backup waits for, and the consequences of removing a device |
 | `PhotoContentService`    | service                | compares the content with the state, determines what to retrieve and what can be removed, the reserve |
 | `PhotoTransferService`   | service                | retrieves content from another device, answers requests                    |
+| `PhotoComparisonAppCtrl` | application controller | reduces photos for [comparing](#comparing-with-own-photos) the quality, without adding them |
+| `BlindTest`              | helper                 | the questions and the result of a blind test                               |
+| `PhotoPosition`, `PhotoOrientation` | helper      | which part of a photo is visible, and where it is stored                   |
 | `PhotoBackupAppCtrl`     | application controller | when to scan and import, the limit when passing on, and the progress       |
 | `PhotoContentAppCtrl`    | application controller | when to retrieve content and from which device, limits of a window           |
 | `PhotoFileSystem`        | helper                 | the read-only directory for other applications, added to the one of the folders |

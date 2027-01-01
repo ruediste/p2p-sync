@@ -361,16 +361,16 @@ class PhotoBackupTest extends PhotoReplicas {
         awaitStatus(DONE);
         var computer = new Replica(PhotoKeep.ALL);
         settle();
-        computer.device.photos.setQuality(alice, PhotoQuality.SMALLER);
+        computer.device.photos.setQuality(alice, PhotoQuality.NO_VISIBLE_DIFFERENCE);
         settle();
-        assertEquals(PhotoQuality.SMALLER, phone.device.photos.quality(alice));
-        assertEquals(PhotoQuality.SMALLER, overview(phone).quality());
+        assertEquals(PhotoQuality.NO_VISIBLE_DIFFERENCE, phone.device.photos.quality(alice));
+        assertEquals(PhotoQuality.NO_VISIBLE_DIFFERENCE, overview(phone).quality());
 
         gallery.add(CAMERA, after);
         gallery.add(CAMERA, small);
         scan();
         awaitStatus(DONE);
-        byte[] reduced = TestSource.reduced(after, PhotoQuality.SMALLER);
+        byte[] reduced = TestSource.reduced(after, PhotoQuality.NO_VISIBLE_DIFFERENCE);
         assertEquals(hash(before), phone.entry(hash(before)).fullHash());
         assertEquals(hash(small), phone.entry(hash(small)).fullHash());
         assertEquals(hash(reduced), phone.entry(hash(after)).fullHash());
@@ -393,7 +393,7 @@ class PhotoBackupTest extends PhotoReplicas {
         phone = new Replica(PhotoKeep.IMPORTED);
         var unlimited = new AtomicInteger();
         phone.device.photoContents.windowLimit.setUnlimited(() -> unlimited.get() > 0);
-        phone.device.photos.setQuality(alice, PhotoQuality.SMALLER);
+        phone.device.photos.setQuality(alice, PhotoQuality.NO_VISIBLE_DIFFERENCE);
         phone.device.photos.setSettings(alice, settings -> settings.withBackup(true, Set.of(CAMERA)));
         addToGallery(2);
         startBackup();

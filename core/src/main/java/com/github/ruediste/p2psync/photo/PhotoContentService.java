@@ -61,7 +61,7 @@ public final class PhotoContentService {
     }
 
     /** {@code null} if there is none. */
-    PhotoSource source() {
+    public PhotoSource source() {
         return source;
     }
 

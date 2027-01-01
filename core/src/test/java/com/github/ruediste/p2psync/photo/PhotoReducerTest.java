@@ -97,7 +97,10 @@ class PhotoReducerTest {
 
     private static final PhotoImage PHOTO = new MemoryImage(Ssimulacra2Test.original(1100, 700));
 
-    /** The result reaches the target in all tiles, which is checked by calculating the scores again. */
+    /**
+     * The result reaches the target in all tiles, which is checked by calculating the scores again. Also verifies that
+     * the tile reported as the worst one has the lowest of these scores.
+     */
     @Test
     void resultReachesTheTarget() throws Exception {
         var codec = new RoundingCodec(40);
@@ -109,6 +112,7 @@ class PhotoReducerTest {
         double worst = PhotoTiles.all(1100, 700).stream().mapToDouble(tile -> metric.score(PHOTO.read(tile), reduced.read(tile)))
                 .min().getAsDouble();
         assertEquals(worst, result.score(), 1e-9);
+        assertEquals(worst, metric.score(PHOTO.read(result.worst()), reduced.read(result.worst())), 1e-9);
         assertTrue(worst >= 85, "score " + worst);
     }
 

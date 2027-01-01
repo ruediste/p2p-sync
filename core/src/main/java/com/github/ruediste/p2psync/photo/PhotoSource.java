@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.photo;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Optional;
 
 /**
  * The functions for photos provided by the platform. The methods are called without
@@ -61,6 +62,11 @@ public interface PhotoSource {
         return Conversion.UNSUPPORTED;
     }
 
+    /** Needed to reduce photos. Empty if this platform cannot do it. */
+    default Optional<JpegReduction.Platform> reduction() {
+        return Optional.empty();
+    }
+
     /**
      * Makes a JPEG file smaller. The metadata are preserved.
      *
@@ -68,7 +74,7 @@ public interface PhotoSource {
      *         because this platform cannot do it, or not enough space would be saved
      */
     default byte[] reduce(PhotoData jpeg, PhotoQuality quality) {
-        return null;
+        return reduction().map(platform -> JpegReduction.reduce(jpeg, quality, platform)).orElse(null);
     }
 
     enum Conversion {

@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
 
 import javax.imageio.ImageIO;
 
+import com.github.ruediste.p2psync.photo.FilePhotoData;
 import com.github.ruediste.p2psync.photo.PhotoFormat;
 import com.github.ruediste.p2psync.photo.PhotoFormats;
 import com.github.ruediste.p2psync.photo.PhotoSource.Conversion;

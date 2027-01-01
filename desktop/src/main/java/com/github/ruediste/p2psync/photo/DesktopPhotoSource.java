@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.photo;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Path;
+import java.util.Optional;
 
 import com.github.ruediste.p2psync.photo.decoder.PhotoHelper;
 
@@ -55,9 +56,8 @@ public final class DesktopPhotoSource implements PhotoSource, AutoCloseable {
 
     /** Not done by the helper process, as only photos which Java can read are reduced. */
     @Override
-    public byte[] reduce(PhotoData jpeg, PhotoQuality quality) {
-        return MozJpegCodec.instance().map(codec -> JpegReduction.reduce(jpeg, quality, new ReductionPlatform(codec)))
-                .orElse(null);
+    public Optional<JpegReduction.Platform> reduction() {
+        return MozJpegCodec.instance().map(ReductionPlatform::new);
     }
 
     private record ReductionPlatform(PhotoCodec codec) implements JpegReduction.Platform {
