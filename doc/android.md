@@ -54,8 +54,8 @@ Phones do not have their network running all the time. **The user decides** whet
 For two phones to meet, all of them connect at the same times. The rules are defined by `SyncWindowRules`:
 
 - **Times:** every 30 minutes, 1, 2 or 4 hours, counted from midnight UTC. The windows of a longer interval are also windows of the shorter ones.
-- **Duration:** 90 seconds, and longer as long as data is exchanged. A window ends if there was no open stream for 30 seconds, but after 10 minutes at the latest. It also stays open while photos are being [imported](photos.md#large-backups-and-sync-windows). Without charging, at most 200 MB of photos are transferred per window.
-- **Limit:** 5 hours per day in total. Android does not require it, but it protects the battery, for example if another device sends something all the time.
+- **Duration:** 90 seconds, and longer as long as data is exchanged. A window ends if there was no open stream for 30 seconds, but after 10 minutes at the latest, or 2 hours while charging. The limit changes immediately when the phone is plugged in or unplugged: after unplugging, a window which has been open for more than 10 minutes ends. It also stays open while photos are being [imported](photos.md#large-backups-and-sync-windows). Without charging, at most 200 MB of photos are transferred per window.
+- **Limit:** 5 hours per day in total. This also applies while charging. Android does not require it, but it protects the battery, for example if another device sends something all the time.
 - **Skipped** if the battery saver is on, or if there is no suitable network.
 
 At the end, received changes are acknowledged immediately, so the other devices do not have to wait for the next window.
@@ -63,6 +63,8 @@ At the end, received changes are acknowledged immediately, so the other devices 
 The window is a foreground service of the type `connectedDevice` (`SyncWindowService`). Its notification names the connected devices, using the name of the contact for those of other people, and contains a button which ends the window. The type `dataSync` is not suitable, see [Publishing the Android App](android-release.md#answers-for-google-play).
 
 An exact alarm starts the window. The user has to allow exact alarms, and exempt the app from the battery optimization, as Android otherwise blocks the network while the phone is not used. The page _Access and permissions_ shows what is missing, and the last windows. If exact alarms are not allowed, a periodic job is used instead. Another job opens a window while the phone is charging.
+
+Android can stop a job after 10 minutes, so the windows opened by jobs are never longer. If an alarm follows while such a window is open, the one of the service replaces it, and can be long. Otherwise, alarms and jobs have no effect during a window, except that the next ones are scheduled. The service holds a wake lock until the window ends. Android does not limit the duration of services of the type `connectedDevice` at the moment. If it stops the service nevertheless, the window ends, and transfers continue in the next one.
 
 ## Using a Profile on Several Devices
 

@@ -41,6 +41,9 @@ class PhoneDevice(app: P2pSyncApp) {
     val gallery = Gallery(app)
     val photoBackup: PhotoBackupAppCtrl
 
+    private val battery = app.getSystemService(BatteryManager::class.java)
+    val isCharging: Boolean get() = battery.isCharging
+
     private val mutableVersion = MutableStateFlow(0L)
 
     /** Changes each time the data of the device or the state of the network changes. */
@@ -55,8 +58,7 @@ class PhoneDevice(app: P2pSyncApp) {
         device.photoContents.setSource(AndroidPhotoSource(app))
         // the storage of a phone is limited
         device.photos.setDefaultKeep(PhotoKeep.IMPORTED)
-        val battery = app.getSystemService(BatteryManager::class.java)
-        device.photoContents.windowLimit.setUnlimited { MainActivity.isVisible || battery.isCharging }
+        device.photoContents.windowLimit.setUnlimited { MainActivity.isVisible || isCharging }
         try {
             device.start(database.path, name)
         } catch (e: Exception) {

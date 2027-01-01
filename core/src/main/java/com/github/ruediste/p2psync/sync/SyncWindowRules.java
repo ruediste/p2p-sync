@@ -23,6 +23,8 @@ public final class SyncWindowRules {
     /** A window ends if no data has been exchanged for this time. */
     public static final Duration IDLE = Duration.ofSeconds(30);
     public static final Duration MAX_DURATION = Duration.ofMinutes(10);
+    /** While the device is charging, for example to complete the first backup of the photos. */
+    public static final Duration MAX_DURATION_CHARGING = Duration.ofHours(2);
     /** Protects the battery, for example if another device sends something all the time. */
     public static final Duration MAX_PER_DAY = Duration.ofHours(5);
 
@@ -47,11 +49,11 @@ public final class SyncWindowRules {
     }
 
     /**
-     * How long a window starting now can last at most.
+     * How much of {@link #MAX_PER_DAY} is left for a window starting now.
      *
      * @param history the previous windows, those older than a day are ignored
      */
-    public static Duration limit(Instant now, List<Period> history) {
+    public static Duration remaining(Instant now, List<Period> history) {
         var dayAgo = now.minus(Duration.ofDays(1));
         var used = Duration.ZERO;
         for (var period : history) {
@@ -59,9 +61,19 @@ public final class SyncWindowRules {
                 used = used.plus(Duration.between(period.start.isAfter(dayAgo) ? period.start : dayAgo, period.end));
         }
         var remaining = MAX_PER_DAY.minus(used);
-        if (remaining.isNegative())
-            return Duration.ZERO;
-        return remaining.compareTo(MAX_DURATION) < 0 ? remaining : MAX_DURATION;
+        return remaining.isNegative() ? Duration.ZERO : remaining;
+    }
+
+    /**
+     * How long a window can last at most.
+     *
+     * @param remaining see {@link #remaining}, when the window was opened
+     * @param charging  whether the device is charging at the moment, and long
+     *                  windows are possible
+     */
+    public static Duration limit(Duration remaining, boolean charging) {
+        var max = charging ? MAX_DURATION_CHARGING : MAX_DURATION;
+        return remaining.compareTo(max) < 0 ? remaining : max;
     }
 
     /**

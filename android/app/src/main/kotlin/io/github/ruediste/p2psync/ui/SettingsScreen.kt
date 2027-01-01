@@ -110,7 +110,9 @@ fun SettingsScreen(padding: PaddingValues) {
         if (current.windows.isNotEmpty())
             Section(stringResource(R.string.last_windows)) {
                 for (window in current.windows) {
-                    val duration = Duration.between(window.start, window.end).toSeconds()
+                    val seconds = Duration.between(window.start, window.end).toSeconds()
+                    val duration = if (seconds < 120) stringResource(R.string.seconds, seconds)
+                    else stringResource(R.string.minutes, seconds / 60)
                     Text(dateTime(context, window.start.toEpochMilli()))
                     Muted(window.problem ?: pluralStringResource(R.plurals.window_result, window.peers, window.peers, duration))
                 }

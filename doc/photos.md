@@ -444,9 +444,9 @@ A photo missing in the gallery has been deleted by the user, or its original was
 
 ### Large Backups and Sync Windows
 
-If the user has agreed to synchronize in the background, a window lasts at most 10 minutes, and all of them together 5 hours per day. At about 10 MB/s, a window transfers about 6 GB. New photos therefore fit easily, and a first backup of 50 GB takes about one and a half hours. When passing photos on, both other devices have to be reachable during this time, and it takes longer, as the import waits for the holdings after every 100 MB. How much longer has to be measured. To not drain the battery:
+If the user has agreed to synchronize in the background, a [window](android.md#sync-windows) lasts at most 10 minutes, or 2 hours while charging, and all of them together 5 hours per day. At about 10 MB/s, 10 minutes are enough for about 6 GB. New photos therefore fit easily, and a first backup of 50 GB takes about one and a half hours while charging, which fits into a single window. When passing photos on, both other devices have to be reachable during this time, and it takes longer, as the import waits for the holdings after every 100 MB. How much longer has to be measured. To not drain the battery:
 
-- **App open, or charging:** no limit for the amount of data. While charging, a window should last up to 2 hours, within the limit per day. This needs another mechanism of Android than the current one, see [Known gaps](#open-questions). Until then, the 10 minutes apply.
+- **App open, or charging:** no limit for the amount of data. While charging, a window can last up to 2 hours, unless it was opened by a job of Android.
 - **Importing keeps the window open**, also while a photo is hashed or converted and nothing is transferred. Without this, it would end after 30 seconds.
 - **Otherwise:** at most 200 MB of full files per window. Entries and thumbnails are always exchanged.
 
@@ -732,7 +732,6 @@ Known gaps, to be closed before the step concerned:
 | Step | Gap |
 | --- | --- |
 | 2 to 4 | The functions of Android for reading, converting, listing, saving and deleting photos, and the screens of the app, have only been compiled. `PhotoTest` has to be run on a phone, and the backup has to be tried with a real gallery |
-| 3 | Windows of more than 10 minutes while charging are not possible with the current job. The mechanism of Android has to be chosen |
 | 3 | Animated PNG, WebP and AVIF files are not converted, but listed as not supported. Android has no function to read their single images, so another library is needed |
 | 3 | Determining what is backed up reads all entries: about 1.1 s for 20000 photos on a computer. It has to be measured on a phone. If it is too slow there, the numbers have to be updated with each change instead |
 | 3 | The `device.db` never gets smaller. Releasing unused space at its end, or compacting it, could be added later |

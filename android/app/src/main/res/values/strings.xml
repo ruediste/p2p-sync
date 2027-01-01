@@ -715,12 +715,13 @@
     <string name="network_not_permitted">The access to the local network is not allowed</string>
     <string name="background">In the background</string>
     <string name="background_question">Synchronize in the background?</string>
-    <string name="background_question_text">There is no server which stores your messages. They only arrive if both devices are connected at the same time. The app can therefore connect every 30 minutes for a short time while you are not using it, and show a notification meanwhile. This uses some battery.\n\nOtherwise, messages, folders and photos are only synchronized while the app is open.</string>
+    <string name="background_question_text">There is no server which stores your messages. They only arrive if both devices are connected at the same time. The app can therefore connect every 30 minutes for a short time while you are not using it, or longer while charging, and show a notification meanwhile. This uses some battery.\n\nOtherwise, messages, folders and photos are only synchronized while the app is open.</string>
     <string name="background_question_change">You can change this at any time in “My devices”, “Access and permissions”.</string>
     <string name="background_accept">Synchronize in the background</string>
     <string name="background_decline">Only while the app is open</string>
     <string name="background_help">All phones connect at the same times, so they can find each other. The more often, the more battery is used.</string>
     <string name="never">Never</string>
+    <string name="seconds">%1$d s</string>
     <string name="minutes">%1$d min</string>
     <string name="hours">%1$d h</string>
     <string name="next_window">Next time at %1$s</string>
@@ -738,8 +739,8 @@
     <string name="permission_notifications_text">Tells you about new messages.</string>
     <string name="last_windows">Last times in the background</string>
     <plurals name="window_result">
-        <item quantity="one">%1$d device found, %2$d seconds</item>
-        <item quantity="other">%1$d devices found, %2$d seconds</item>
+        <item quantity="one">%1$d device found, %2$s</item>
+        <item quantity="other">%1$d devices found, %2$s</item>
     </plurals>
     <string name="window_battery_saver">Skipped, as the battery saver is on</string>
     <string name="window_no_device">The data could not be opened</string>

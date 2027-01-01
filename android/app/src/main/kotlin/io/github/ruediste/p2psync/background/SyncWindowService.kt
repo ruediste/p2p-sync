@@ -29,6 +29,10 @@ class SyncWindowService : Service() {
     @Volatile
     private var ended = false
 
+    /** The connected devices named by the notification. */
+    @Volatile
+    private var shown = emptyList<String>()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -41,18 +45,22 @@ class SyncWindowService : Service() {
                 stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(Notifications.SYNC_ID, Notifications.sync(this, emptyList()),
+        val active = job?.isActive == true
+        if (!active)
+            shown = emptyList()
+        startForeground(Notifications.SYNC_ID, Notifications.sync(this, shown),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        if (job?.isActive == true)
-            return START_NOT_STICKY
+        if (active)
+            return START_NOT_STICKY // the alarm of the next window, while a long one is open
         ended = false
         val lock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "p2psync:window")
-        lock.acquire(SyncWindowRules.MAX_DURATION.plusMinutes(1).toMillis())
+        // released at the end of the window, the timeout is only a precaution
+        lock.acquire(SyncWindowRules.MAX_DURATION_CHARGING.plusMinutes(5).toMillis())
         job = app.scope.launch(Dispatchers.IO) {
             val notification = launch { showConnected(app) }
             try {
-                SyncScheduler.runWindow(app) { ended }
+                SyncScheduler.runWindow(app, canBeLong = true) { ended }
             } finally {
                 // it would reappear if it was updated after the service has stopped
                 notification.cancelAndJoin()
@@ -68,7 +76,6 @@ class SyncWindowService : Service() {
     private suspend fun showConnected(app: P2pSyncApp) {
         val manager = getSystemService(NotificationManager::class.java)
         val phone = app.awaitDevice() ?: return
-        var shown = emptyList<String>()
         while (true) {
             delay(1000)
             val connected = try {
@@ -91,19 +98,27 @@ class SyncWindowService : Service() {
         stopSelf()
     }
 
+    /** Without the service, the phone must not be kept awake. */
+    override fun onDestroy() {
+        if (job?.isActive == true) {
+            ended = true
+            cancelWindow(P2pSyncApp.of(this))
+        }
+    }
+
     companion object {
         /** Ends the open window. */
         const val ACTION_END = "end"
     }
 }
 
-/** Opens a sync window when Android considers it a good time. */
+/** Opens a sync window when Android considers it a good time. It is short, as Android can stop jobs after 10 minutes. */
 class SyncJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val app = P2pSyncApp.of(this)
         app.scope.launch(Dispatchers.IO) {
             try {
-                SyncScheduler.runWindow(app)
+                SyncScheduler.runWindow(app, canBeLong = false)
             } finally {
                 jobFinished(params, false)
             }
@@ -112,11 +127,15 @@ class SyncJobService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        cancelWindow(P2pSyncApp.of(this))
+        // the service could have replaced the window in the meantime
+        syncWindow(P2pSyncApp.of(this))?.cancelShort()
         return false
     }
 }
 
 private fun cancelWindow(app: P2pSyncApp) {
-    (app.deviceState.value as? P2pSyncApp.DeviceState.Ready)?.device?.syncWindow?.cancel()
+    syncWindow(app)?.cancel()
 }
+
+private fun syncWindow(app: P2pSyncApp) =
+    (app.deviceState.value as? P2pSyncApp.DeviceState.Ready)?.device?.syncWindow

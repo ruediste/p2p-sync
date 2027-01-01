@@ -102,9 +102,10 @@ object SyncScheduler {
     /**
      * Opens a window and waits until it is over. Records the result, also if it is skipped.
      *
+     * @param canBeLong whether the process keeps running for a long window while the phone is charging
      * @param isCancelled whether the user has ended the window before it was opened
      */
-    suspend fun runWindow(app: P2pSyncApp, isCancelled: () -> Boolean = { false }) {
+    suspend fun runWindow(app: P2pSyncApp, canBeLong: Boolean, isCancelled: () -> Boolean = { false }) {
         if (MainActivity.isVisible)
             return // the network is running already
         val obstacle = obstacle(app)
@@ -118,7 +119,8 @@ object SyncScheduler {
             return
         val history = app.settings.windows().map { SyncWindowRules.Period(it.start, it.end) }
         // null if one is open already, or the time per day has been used up
-        val result = phone.syncWindow.run(history) ?: return
+        val result = (if (canBeLong) phone.syncWindow.run(history) { phone.isCharging }
+        else phone.syncWindow.runShort(history)) ?: return
         app.settings.addWindow(
             Settings.Window(result.period().start(), result.period().end(), result.peers(), result.problem())
         )

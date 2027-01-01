@@ -58,15 +58,31 @@ class SyncWindowRulesTest {
      */
     @Test
     void timePerDayIsLimited() {
-        assertEquals(SyncWindowRules.MAX_DURATION, SyncWindowRules.limit(NOW, List.of()));
+        assertEquals(SyncWindowRules.MAX_PER_DAY, SyncWindowRules.remaining(NOW, List.of()));
         var long1 = new Period(NOW.minus(Duration.ofHours(10)), NOW.minus(Duration.ofHours(10)).plusSeconds(17_880));
-        assertEquals(Duration.ofMinutes(2), SyncWindowRules.limit(NOW, List.of(long1)));
+        assertEquals(Duration.ofMinutes(2), SyncWindowRules.remaining(NOW, List.of(long1)));
         var rest = new Period(NOW.minusSeconds(300), NOW);
-        assertEquals(Duration.ZERO, SyncWindowRules.limit(NOW, List.of(long1, rest)));
+        assertEquals(Duration.ZERO, SyncWindowRules.remaining(NOW, List.of(long1, rest)));
         var overlapping = new Period(NOW.minus(Duration.ofHours(30)), NOW.minus(Duration.ofHours(23)));
-        assertEquals(SyncWindowRules.MAX_DURATION, SyncWindowRules.limit(NOW, List.of(overlapping)));
+        assertEquals(SyncWindowRules.MAX_PER_DAY.minusHours(1), SyncWindowRules.remaining(NOW, List.of(overlapping)));
         var old = new Period(NOW.minus(Duration.ofHours(40)), NOW.minus(Duration.ofHours(24)));
-        assertEquals(Duration.ZERO, SyncWindowRules.limit(NOW, List.of(old, long1, rest)));
+        assertEquals(Duration.ZERO, SyncWindowRules.remaining(NOW, List.of(old, long1, rest)));
+    }
+
+    /**
+     * Verifies that a window can be longer while charging, and that the rest of the time per
+     * day limits it in both cases.
+     */
+    @Test
+    void limitDependsOnCharging() {
+        assertEquals(Duration.ofMinutes(10), SyncWindowRules.limit(SyncWindowRules.MAX_PER_DAY, false));
+        assertEquals(Duration.ofHours(2), SyncWindowRules.limit(SyncWindowRules.MAX_PER_DAY, true));
+        var hour = Duration.ofHours(1);
+        assertEquals(Duration.ofMinutes(10), SyncWindowRules.limit(hour, false));
+        assertEquals(hour, SyncWindowRules.limit(hour, true));
+        var minute = Duration.ofMinutes(1);
+        assertEquals(minute, SyncWindowRules.limit(minute, false));
+        assertEquals(minute, SyncWindowRules.limit(minute, true));
     }
 
     /** Verifies the minimum duration, the extension by transfers, and the limit. */
