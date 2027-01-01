@@ -20,6 +20,8 @@ import com.google.protobuf.ByteString;
  */
 final class SnapshotReader implements AutoCloseable {
     final SnapshotIdProto id;
+    /** The unit version contained in the state, 0 before the first operation. */
+    final int unitVersion;
     /**
      * For each author, up to where its operations are contained in the snapshot.
      */
@@ -30,9 +32,10 @@ final class SnapshotReader implements AutoCloseable {
     private final List<SerializedTree> stateTrees;
     private final Runnable onClose;
 
-    SnapshotReader(SnapshotIdProto id, Map<ParticipantId, Long> clocks, ShortParticipantIdMap shortParticipantIds,
-            List<SerializedTree> stateTrees, Runnable onClose) {
+    SnapshotReader(SnapshotIdProto id, int unitVersion, Map<ParticipantId, Long> clocks,
+            ShortParticipantIdMap shortParticipantIds, List<SerializedTree> stateTrees, Runnable onClose) {
         this.id = id;
+        this.unitVersion = unitVersion;
         this.clocks = clocks;
         this.shortParticipantIds = shortParticipantIds;
         lastShortParticipantId = shortParticipantIds.lastShortParticipantId;

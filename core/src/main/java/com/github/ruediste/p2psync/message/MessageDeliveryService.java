@@ -170,13 +170,13 @@ public final class MessageDeliveryService {
             do {
                 MessageCursor after = last;
                 page = device.read(() -> {
-                    ProfileSyncUnit unit = device.findProfileSyncUnit(profile);
+                    ProfileSyncUnit unit = device.findWritableProfileSyncUnit(profile);
                     // the profile might have been removed
                     return unit == null ? List.of() : unit.messages.oldestOutbox(after, PENDING_PAGE_SIZE);
                 });
                 for (Message message : page) {
                     last = MessageCursor.of(message);
-                    if (device.read(() -> device.findProfileSyncUnit(message.recipient()) == null)) {
+                    if (device.read(() -> device.findWritableProfileSyncUnit(message.recipient()) == null)) {
                         if (!action.test(message))
                             return;
                         continue;

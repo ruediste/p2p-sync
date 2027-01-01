@@ -163,7 +163,7 @@ public final class SharedFolderService extends SharedUnitService<SharedFolderSyn
             var copies = unit == null ? ProfileRemoval.Copies.UNKNOWN
                     : unit.hasOtherParticipants() ? ProfileRemoval.Copies.OTHER_DEVICES : ProfileRemoval.Copies.NONE;
             return new ProfileRemoval(copies,
-                    unit != null && (unit.hasOtherParticipants()
+                    unit != null && (unit.hasOtherParticipants() && !unit.isExcluded()
                             || units.stream().anyMatch(SharedSyncUnit::hasOtherParticipants)),
                     units.stream().anyMatch(shared -> shared instanceof SharedFolderSyncUnit
                             && !shared.hasOtherParticipants()));
@@ -197,7 +197,9 @@ public final class SharedFolderService extends SharedUnitService<SharedFolderSyn
      */
     private boolean removeProfile(ProfileId profile, boolean onlyCopy, boolean change) {
         var unit = device.findAnyProfileSyncUnit(profile);
-        if (unit != null && !unit.isJoining() && unit.hasOtherParticipants()) {
+        // a device which has been removed has nothing to pass on
+        boolean member = unit != null && !unit.isJoining() && !unit.isExcluded();
+        if (member && unit.hasOtherParticipants()) {
             // the key is needed until the folders, albums and photos have been passed on
             if (unit.hasLeft() || device.sharedUnitsOnlyOf(profile).findAny().isPresent()
                     || device.findAnyLibrary(profile) != null)
@@ -206,7 +208,7 @@ public final class SharedFolderService extends SharedUnitService<SharedFolderSyn
                 unit.leave();
             return true;
         }
-        if (unit != null && !unit.isJoining() && !onlyCopy) {
+        if (member && !onlyCopy) {
             // the other devices have left concurrently, this is the only one remaining
             if (change)
                 device.cancelProfileRemoving(profile);

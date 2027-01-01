@@ -42,11 +42,15 @@ import com.github.ruediste.p2psync.libp2p.host.HostBuilder;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolDescriptor;
 import com.github.ruediste.p2psync.message.ConversationMessage.State;
+import com.github.ruediste.p2psync.message.Message.Attachment;
+import com.github.ruediste.p2psync.message.Message.FileAttachment;
+import com.github.ruediste.p2psync.message.Message.UnreadableAttachment;
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs;
 import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
 import com.github.ruediste.p2psync.profile.ProfileProofs;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.DeliveryResponseProto;
+import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
 import com.github.ruediste.p2psync.proto.Message.MessageChunkProto;
 import com.github.ruediste.p2psync.proto.Message.MessageOfferProto;
 import com.github.ruediste.p2psync.proto.Message.MessagePositionProto;
@@ -54,6 +58,7 @@ import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.proto.Profile.ProfileProofProto;
 import com.github.ruediste.p2psync.proto.Profile.ProfileProofRequestProto;
 import com.github.ruediste.p2psync.proto.Profile.ProfileProofResponseProto;
+import com.github.ruediste.p2psync.sync.DataPart;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.MessageLite;
 import com.google.protobuf.Parser;
@@ -145,6 +150,58 @@ public class MessageDeliveryTest {
         TestMessages.send(b, bob, alice, "answer");
         waitFor("answer delivered", () -> outboxSize(b, bob) == 0);
         assertEquals(List.of("answer"), inbox(a, alice));
+    }
+
+    /**
+     * Sends a draft with an attachment of a kind which does not exist yet, which has two
+     * data parts, and a file. Verifies that the message is delivered with the content of all
+     * of them, that the recipient sees which attachment requires an update, and that a copy
+     * of the message as a draft can be sent too.
+     */
+    @Test
+    void unknownAttachmentsAreDelivered() throws Exception {
+        Device a = start("a.db");
+        Device b = start("b.db");
+        ProfileId alice = a.createProfile("Alice");
+        ProfileId bob = b.createProfile("Bob");
+        byte[] first = random(20_000);
+        byte[] second = random(10);
+        byte[] file = random(30);
+        var unknown = MessageAttachmentProto.newBuilder().setKindValue(99).setVersion(3)
+                .setContent(ByteString.copyFrom(new byte[] { -1, 1 })).addParts(DataPart.of(first).toProto())
+                .addParts(DataPart.of(second).toProto()).build();
+        FullGuid draftId = a.drafts.create(alice, bob, "text");
+        a.modify(() -> {
+            MessageStore store = a.profileSyncUnit(alice).messages;
+            var partial = store.partialMessages.nextKey();
+            store.partialMessages.write(partial, 1, 0, first, 0);
+            store.partialMessages.write(partial, 2, 0, second, 0);
+            store.drafts.record(DraftOperations.addAttachment(draftId, store.drafts.nextId(),
+                    Attachment.fromProto(unknown, 2)), partial);
+        });
+        a.drafts.addFile(alice, draftId, Files.write(tempDir.resolve("file"), file));
+        Message sent = TestMessages.send(a, alice, draftId);
+        FullGuid copy = a.modify(() -> a.profileSyncUnit(alice).messages.copyToDraft(sent.key()));
+        TestMessages.send(a, alice, copy);
+        introduce(a, b);
+        waitFor("messages delivered", () -> outboxSize(a, alice) == 0);
+
+        var received = b.read(() -> b.profileSyncUnit(bob).messages.inbox(null, 1000));
+        assertEquals(2, received.size());
+        for (var message : received) {
+            var attachments = message.message().attachments();
+            var attachment = assertInstanceOf(UnreadableAttachment.class, attachments.get(0));
+            assertEquals(unknown, attachment.proto());
+            assertTrue(attachment.outdated());
+            assertEquals(4, assertInstanceOf(FileAttachment.class, attachments.get(1)).part());
+            assertArrayEquals(first, content(b, bob, message.message().key(), 2));
+            assertArrayEquals(second, content(b, bob, message.message().key(), 3));
+            assertArrayEquals(file, content(b, bob, message.message().key(), 4));
+        }
+        a.read(() -> {
+            assertEquals(List.of(), TestMessages.drafts(a.profileSyncUnit(alice).messages));
+            return null;
+        });
     }
 
     private static byte[] random(int length) {

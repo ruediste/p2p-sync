@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.photo;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -33,6 +34,7 @@ final class RecycleBinDialog extends JDialog {
     private final JButton restore = Theme.secondaryButton("Restore");
     private final JButton remove = Theme.secondaryButton("Delete now");
     private transient List<DeletedPhoto> photos = List.of();
+    private boolean paused;
     private final transient Consumer<Device> changedListener = ignored -> SwingUtilities.invokeLater(this::refresh);
 
     RecycleBinDialog(ProfileActions actions, PhotoCollection collection) {
@@ -76,7 +78,12 @@ final class RecycleBinDialog extends JDialog {
     }
 
     private void refresh() {
-        Background.run(() -> actions.device.photos.bin(collection), result -> {
+        Background.run(() -> {
+            boolean nowPaused = actions.device.photos.isPaused(collection);
+            return Map.entry(nowPaused, actions.device.photos.bin(collection));
+        }, entry -> {
+            paused = entry.getKey();
+            var result = entry.getValue();
             photos = result;
             list.show(collection, result.stream().map(photo -> new PhotoStore.Position(photo.deletedAt(),
                     photo.original())).toList(), photo -> actions.device.photos.thumbnail(collection, photo), Set.of());
@@ -93,11 +100,14 @@ final class RecycleBinDialog extends JDialog {
     private void update() {
         var selected = Set.copyOf(selected());
         restore.setEnabled(!selected.isEmpty());
-        remove.setEnabled(!selected.isEmpty());
+        remove.setEnabled(!selected.isEmpty() && !paused);
+        remove.setToolTipText(paused ? "Available after updating the app" : null);
         if (photos.isEmpty())
             state.setText("There are no deleted photos.");
         else if (selected.isEmpty())
-            state.setText(PhotoActions.photos(photos.size()) + ". They are removed for good after 30 days.");
+            state.setText(PhotoActions.photos(photos.size()) + (paused
+                    ? ". They are only removed for good after updating the app."
+                    : ". They are removed for good after 30 days."));
         else {
             long next = photos.stream().filter(photo -> selected.contains(photo.original()))
                     .collect(Collectors.summarizingLong(DeletedPhoto::purgeAt)).getMin();

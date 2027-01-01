@@ -43,6 +43,7 @@ import com.github.ruediste.p2psync.profile.DeviceProfileConfigs
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit
+import com.github.ruediste.p2psync.status.RequiredUpdate
 import com.github.ruediste.p2psync.sync.Participant
 import com.github.ruediste.p2psync.sync.SyncStatus
 import io.github.ruediste.p2psync.R
@@ -235,7 +236,7 @@ private fun RemoveProfileDialog(id: ProfileId, name: String, onDismiss: () -> Un
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
-private class UnitState(val joining: Boolean, val devices: List<Participant>, val changeable: Set<Participant>,
+private class UnitState(val joining: Boolean, val update: RequiredUpdate, val devices: List<Participant>, val changeable: Set<Participant>,
     val status: SyncStatus?)
 
 /** Shows how the synchronization of a unit is going, and the devices taking part in it. */
@@ -248,18 +249,22 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
         val profile = currentProfile()
         // must not be read while holding the device lock
         val status = device.network()?.syncCtrl?.status(unitId)
+        val update = device.status.requiredUpdate(unitId)
         device.reading {
             val unit: OperationBasedSyncUnit<*>? = device.findAnyUnit(unitId)
             val devices = if (unit == null || unit.isJoining || unit.hasLeft() || unit.isExcluded) emptyList()
                 else unit.participants()
-            UnitState(unit != null && unit.isJoining, devices,
+            UnitState(unit != null && unit.isJoining, update, devices,
                 devices.filter { !it.removing() && profile != null &&
                     unit!!.canChangeParticipant(it.id(), profile) }.toSet(), status)
         }
     }
     val current = state ?: return
-    if (current.joining)
-        Text(stringResource(R.string.unit_joining, typeName))
+    when {
+        current.update == RequiredUpdate.TO_JOIN -> Text(stringResource(R.string.update_to_join_unit, typeName))
+        current.update == RequiredUpdate.TO_RECEIVE -> Text(stringResource(R.string.update_to_receive))
+        current.joining -> Text(stringResource(R.string.unit_joining, typeName))
+    }
     val status = current.status
     Muted(if (status == null) stringResource(R.string.not_connected)
         else if (status.devices() == 0) stringResource(R.string.no_other_device)
@@ -305,6 +310,8 @@ private fun Device(unitId: FullGuid, device: Participant, changeable: Boolean, t
     Text(if (device.local()) stringResource(R.string.this_device, device.name()) else device.name())
     if (!device.local() && device.acknowledgedMillis() != 0L)
         Muted(stringResource(R.string.last_confirmed, dateTime(ui.app, device.acknowledgedMillis())))
+    if (device.outdated())
+        Muted(stringResource(R.string.device_outdated))
     if (device.removing())
         Muted(stringResource(R.string.device_removing))
     if (changeable)

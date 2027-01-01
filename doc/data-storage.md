@@ -64,6 +64,31 @@ struct InfoBlock {
 };
 ```
 
+### Migration
+
+The format of the file is stable. Its parts have separate versions:
+
+- The **file format version** in the superblock covers everything except for the state of the units: the structures described here, the configuration of the device, and the photo contents.
+- The **state format** of each unit is stored in its entry in the tree of the sync units. It covers the trees and values of the unit, see [Versions](core-concepts.md#versions).
+
+Both are 1 up to now, so there is nothing to migrate yet. When the application is started, it checks them before changing anything. If one of them is later than the supported one, the file is refused with a `NewerVersionException`, and the user is asked to update the application. The same applies if the device has announced a later unit version to the others than the application supports, which happens after a downgrade.
+
+`StateMigrations` converts the units with an earlier state format, step by step from format to format:
+
+- The migration works within the file, as a copy would need too much space for the photos. Existing blocks are not overwritten, so the previous state remains usable until the transaction is committed.
+- Each step of a unit is a transaction of its own. If the migration is interrupted, it continues there the next time.
+- Both apps show the progress (`Device.migrating`).
+
+A migration step has to follow these rules:
+
+- It never changes the meaning of the state. A change of the meaning needs a new unit version.
+- It only converts the base snapshot. The other snapshots and the current state are discarded, and the operations after the base snapshot are marked to be merged again. Without this, each step would have to convert every snapshot.
+- Operations are never converted in the file, as they are signed. This happens when they are applied.
+- A unit which is being joined starts again from the beginning, as its snapshot is incomplete.
+- The entry in the tree of the sync units has to reference the blocks of each earlier format with their own types, so they can be released.
+
+A change of the file format version is migrated before the units, when opening the file. The new structures are written next to the old ones, and the superblock with the new version and the new root block is written last. `EarlierFilesTest` opens files of all earlier versions.
+
 ### Free Space Trees
 
 The free space trees simply keep track of the free areas within the data file. Free space is allocated in chunks. The space managed by a single free space tree is split into equal sized blocks to avoid fragmentation issues. Separate free space trees are maintained different purposes, allowing appropriate block sizes to be used and to group related data.

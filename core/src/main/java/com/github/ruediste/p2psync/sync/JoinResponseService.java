@@ -59,6 +59,13 @@ public final class JoinResponseService {
                     JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_UNIT_UNAVAILABLE).build());
             return;
         }
+        // Otherwise, all devices would wait for the acknowledgments of a device which cannot join
+        if (!access.read(unit, () -> OperationBasedSyncUnit.isMet(unit.requirement(),
+                request.getParticipant().getSupportedVersion(), request.getStateFormat()))) {
+            responseSender.accept(
+                    JoinResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_UPDATE_REQUIRED).build());
+            return;
+        }
         // has to be done before sending anything else
         addParticipant(unit, request.getParticipant(), provenProfiles.apply(access.read(unit, unit::accessProfiles)));
         // removed while joining
@@ -81,7 +88,8 @@ public final class JoinResponseService {
         var author = ParticipantId.fromBytes(added.getParticipantId().toByteArray());
         if (!access.read(unit, () -> unit.participantStore.contains(author)))
             access.modify(unit, () -> profiles.stream().filter(unit.accessProfiles()::contains).sorted().findFirst()
-                    .ifPresent(profile -> unit.addParticipant(author, added.getDeviceName(), profile)));
+                    .ifPresent(profile -> unit.addParticipant(author, added.getDeviceName(), profile,
+                            added.getSupportedVersion())));
     }
 
     private void sendSnapshot(OperationBasedSyncUnit<?> unit, JoinStateProto state,
@@ -91,6 +99,7 @@ public final class JoinResponseService {
                     && access.read(unit, () -> reader.contains(state.getPosition()));
             responseSender.accept(JoinResponseProto.newBuilder().setStart(JoinStartProto.newBuilder()
                     .setSnapshot(reader.id).setContinued(continued).setDeviceName(device.name())
+                    .setUnitVersion(reader.unitVersion).setStateFormat(unit.type.stateFormat)
                     .addAllClocks(AuthorClocksHelper.toProto(reader.clocks))).build());
             SnapshotPositionProto position = continued ? state.getPosition() : null;
             while (true) {

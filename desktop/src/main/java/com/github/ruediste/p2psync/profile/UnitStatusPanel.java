@@ -16,6 +16,8 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.status.RequiredUpdate;
+import com.github.ruediste.p2psync.status.StatusTexts;
 import com.github.ruediste.p2psync.sync.Participant;
 import com.github.ruediste.p2psync.sync.SyncStatus;
 import com.github.ruediste.p2psync.ui.Theme;
@@ -146,7 +148,11 @@ public final class UnitStatusPanel extends JPanel {
     private static String deviceText(Participant unitDevice) {
         var text = new StringBuilder("<html><div><b>").append(Theme.escape(unitDevice.name())).append("</b>");
         if (unitDevice.local())
-            return text.append(" (this computer)</div></html>").toString();
+            text.append(" (this computer)");
+        if (unitDevice.outdated())
+            text.append("<br>Uses an older version of the app");
+        if (unitDevice.local())
+            return text.append("</div></html>").toString();
         if (unitDevice.acknowledgedMillis() != 0)
             text.append("<br>Last up to date: ").append(DATE_TIME.format(
                     Instant.ofEpochMilli(unitDevice.acknowledgedMillis()).atZone(ZoneId.systemDefault())));
@@ -165,7 +171,12 @@ public final class UnitStatusPanel extends JPanel {
             return unit != null && unit.isJoining();
         });
         var lines = new StringBuilder("<html><div>").append(additionalText.get());
-        if (joining)
+        var update = actions.device.status.requiredUpdate(unitId);
+        if (update == RequiredUpdate.TO_JOIN)
+            lines.append("Update the app on this device to use this ").append(type).append(".<br>");
+        else if (update == RequiredUpdate.TO_RECEIVE)
+            lines.append(Theme.escape(StatusTexts.update(update))).append("<br>");
+        else if (joining)
             lines.append("The data of this ").append(type).append(" is not available on this computer yet. It is "
                     + "downloaded from another device with the ").append(type).append(".<br>");
         if (status == null)

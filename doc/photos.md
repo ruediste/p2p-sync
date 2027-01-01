@@ -490,7 +490,7 @@ The user chooses what to **keep in the gallery** nevertheless. Both are local se
 
 ### Deleting Everywhere
 
-After a confirmation, a `delete` moves the photo to the recycle bin of the library. It is not shown anymore, but can be restored for 30 days. A device only counts these from when it has received the `delete`, if this is later than the time in the operation, so a wrong clock cannot purge everything at once. Then one of the devices of the user records a `purge`, and the devices remove the full file and the previews once it is [final](#never-losing-a-photo), also those which are only in the cache. The user can also remove it from the recycle bin immediately.
+After a confirmation, a `delete` moves the photo to the recycle bin of the library. It is not shown anymore, but can be restored for 30 days. A device only counts these from when it has received the `delete`, if this is later than the time in the operation, so a wrong clock cannot purge everything at once. Then one of the devices of the user records a `purge`, and the devices remove the full file and the previews once it is [final](#never-losing-a-photo), also those which are only in the cache. The user can also remove it from the recycle bin immediately. Neither happens while the unit is [paused](core-concepts.md#pausing), as another device could have restored the photo.
 
 The [albums](#albums) use the same operations and rules. The following only applies to the library:
 

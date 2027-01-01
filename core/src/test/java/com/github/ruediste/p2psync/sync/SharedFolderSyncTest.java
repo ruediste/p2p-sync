@@ -242,7 +242,7 @@ class SharedFolderSyncTest {
         Device b = startSecond(a);
         var chunks = new ArrayList<SnapshotChunkProto>();
         var clocks = new HashMap<ParticipantId, Long>();
-        a.modify(() -> unit(a).addParticipant(unit(b).participantId, "b", alice));
+        a.modify(() -> unit(a).addParticipant(unit(b).participantId, "b", alice, 1));
         a.read(() -> {
             try (var reader = baseUnit(a).openBaseSnapshot()) {
                 clocks.putAll(reader.clocks);
@@ -277,7 +277,7 @@ class SharedFolderSyncTest {
     private boolean isAccepted(Device device, List<SnapshotChunkProto> chunks, Map<ParticipantId, Long> clocks) {
         return device.modify(() -> {
             var unit = baseUnit(device);
-            unit.startSnapshot(SnapshotIdProto.getDefaultInstance(), JoinSupplierProto.getDefaultInstance());
+            unit.startSnapshot(SnapshotIdProto.getDefaultInstance(), 1, JoinSupplierProto.getDefaultInstance());
             try {
                 for (var chunk : chunks) {
                     var trees = unit.snapshotTrees();

@@ -224,7 +224,7 @@ public class ParticipantStoreTest {
             ParticipantId unknown = ParticipantId.generate();
             String name = "x".repeat(ParticipantStore.MAX_NAME_BYTES + 1);
 
-            var valid = ParticipantStore.participantAddOperation(ParticipantId.generate(), "name", alice);
+            var valid = ParticipantStore.participantAddOperation(ParticipantId.generate(), "name", alice, 1);
             assertFalse(store.apply(new TimestampP2P(10, unknown), alice, valid)); // the author is not active
             var tooLong = CommonOperationProto.newBuilder().setParticipantAdd(ParticipantAddOperationProto.newBuilder()
                     .setParticipantId(ByteString.copyFrom(unknown.bytes())).setDeviceName(name)
@@ -245,7 +245,7 @@ public class ParticipantStoreTest {
             store.entries.forEach((id, participant) -> remaining.add(id));
             assertEquals(List.of(self), remaining);
             assertThrows(IllegalArgumentException.class,
-                    () -> ParticipantStore.participantAddOperation(unknown, name, alice));
+                    () -> ParticipantStore.participantAddOperation(unknown, name, alice, 1));
         });
     }
 
@@ -314,13 +314,13 @@ public class ParticipantStoreTest {
         b.modify(() -> unit(b).renameParticipant(unit(b).participantId, "0", alice));
         exchangeAll();
         createContact(a, "Bob");
-        assertEquals(List.of(new Participant(unit(a).participantId, a.name(), Set.of(alice), true, false, 0, false),
-                new Participant(unit(b).participantId, "0", Set.of(alice), false, false, 5, true)),
+        assertEquals(List.of(new Participant(unit(a).participantId, a.name(), Set.of(alice), true, false, 0, false, false),
+                new Participant(unit(b).participantId, "0", Set.of(alice), false, false, 5, true, false)),
                 unit(a).participants());
         exchangeAll();
         acknowledge(b, 20);
         exchangeAll();
-        assertEquals(new Participant(unit(b).participantId, "0", Set.of(alice), false, false, 20, false),
+        assertEquals(new Participant(unit(b).participantId, "0", Set.of(alice), false, false, 20, false, false),
                 unit(a).participants().get(1));
         a.modify(() -> unit(a).removeParticipant(unit(b).participantId, alice));
         assertTrue(unit(a).participants().get(1).removing());

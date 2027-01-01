@@ -5,6 +5,14 @@ package com.github.ruediste.p2psync.status;
  * the UX concept.
  */
 public sealed interface StatusHint {
+    /**
+     * The application has to be updated, see {@link StatusService#requiredUpdate}.
+     *
+     * @param update not {@link RequiredUpdate#NONE}
+     */
+    record UpdateRequired(RequiredUpdate update) implements StatusHint {
+    }
+
     /** New messages arrive as soon as there is a connection. */
     record NoNetwork() implements StatusHint {
     }

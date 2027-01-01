@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.ui;
 
+import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.net.NetworkInterface;
 import java.net.SocketException;
@@ -9,7 +10,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.photo.DesktopPhotoSource;
 import com.github.ruediste.p2psync.device.NetworkConfig;
+import com.github.ruediste.p2psync.storage.NewerVersionException;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
+
+import javax.swing.JOptionPane;
 
 /** Starts the single-window desktop application and the SwingDrive bridge. */
 public final class DesktopMain {
@@ -35,14 +39,21 @@ public final class DesktopMain {
         Device device = new Device();
         DesktopPhotoSource photoSource = DesktopPhotoSource.create();
         device.photoContents.setSource(photoSource);
+        var migration = new MigrationWindow();
+        device.migrating.addListener(migration::show);
         try {
             device.start(options.deviceDb());
         } catch (RuntimeException error) {
+            migration.close();
             System.err.println("Could not open the device database " + options.deviceDb() + ": " + error);
+            if (error instanceof NewerVersionException && !GraphicsEnvironment.isHeadless())
+                JOptionPane.showMessageDialog(null, error.getMessage(), "P2P Sync", JOptionPane.ERROR_MESSAGE);
             device.close();
             System.exit(1);
             return;
         }
+
+        migration.close();
 
         AtomicReference<SwingDriveServer> drive = new AtomicReference<>();
         AtomicReference<DesktopApp> desktopApp = new AtomicReference<>();

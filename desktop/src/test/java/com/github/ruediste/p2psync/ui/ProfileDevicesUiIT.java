@@ -33,6 +33,7 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.AccessKeyQrCode;
+import com.github.ruediste.p2psync.sync.TestSyncUnits;
 import com.github.ruediste.p2psync.util.QrCodes;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
@@ -180,6 +181,21 @@ public class ProfileDevicesUiIT {
                     return found;
             }
         return null;
+    }
+
+    /**
+     * This device is updated, and another one then activates a version which is not supported.
+     * Verifies that the other device is shown as outdated, and that both the main page and the
+     * details then ask to update the app, without reporting a problem.
+     */
+    @Test
+    void requiredUpdateIsShown() throws Exception {
+        device.modify(() -> TestSyncUnits.update(device.profileSyncUnit(alice), 2));
+        ui.waitForText("device-0-1", "Uses an older version of the app");
+        device.modify(() -> TestSyncUnits.pause(device.profileSyncUnit(alice)));
+        ui.waitForText("profileSyncStatus-0", "Update the app to receive further changes");
+        ui.click("nav-messages");
+        ui.waitForText("statusHint", "Update the app to receive further changes");
     }
 
     /**

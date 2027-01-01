@@ -27,6 +27,7 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
+import com.github.ruediste.p2psync.message.Message.UnreadableAttachment;
 import com.github.ruediste.p2psync.profile.PersonNames;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
@@ -360,6 +361,7 @@ final class DraftForm extends JPanel {
                 attachments.add(MessageTexts.attachmentRow(switch (attachment.content()) {
                     case FileAttachment file -> MessageTexts.describe(file);
                     case InviteAttachment(var invite) -> "Invitation to the folder " + invite.safeLabel();
+                    case UnreadableAttachment unreadable -> MessageTexts.describe(unreadable);
                 }, removeButton(draft.id(), attachment.id())));
         }
         delete.setVisible(draft != null);

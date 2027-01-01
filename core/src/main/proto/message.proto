@@ -31,18 +31,27 @@ message MessageProto {
   optional SignedMessageRejectionProto rejection = 12;
 }
 
-message MessageAttachmentProto {
-  oneof content {
-    FileAttachmentProto     file         = 1;
-    SharedUnitInvitationProto folderInvite = 2;
-  }
+enum MessageAttachmentKindProto {
+  ATTACHMENT_KIND_UNSPECIFIED = 0;
+  FILE_ATTACHMENT             = 1; // FileAttachmentProto, with the content of the file as the only part
+  INVITATION_ATTACHMENT       = 2; // SharedUnitInvitationProto, without parts
 }
 
-// The n-th file attachment of a message is stored in part n + 1
+// The sender does not know which attachments the devices of the recipient support. Therefore,
+// messages are received, stored and sent without reading the content. It is only read to show
+// or use the attachment. This message must never change
+message MessageAttachmentProto {
+  MessageAttachmentKindProto kind    = 1; // can be unknown
+  uint32                     version = 2; // of the kind, starting at 1. Required to read the content
+  bytes                      content = 3; // the serialized message of the kind
+  // The data belonging to the attachment. The parts of all attachments follow the text of the
+  // message, in order
+  repeated DataPartProto parts = 4;
+}
+
 message FileAttachmentProto {
-  string        name      = 1;
-  string        mediaType = 2;
-  DataPartProto content   = 3;
+  string name      = 1;
+  string mediaType = 2;
 }
 
 // Invites the recipient to a shared folder. The sender has added the recipient to the

@@ -27,6 +27,8 @@ import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
+import com.github.ruediste.p2psync.proto.Unit.UnitRequirementProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
@@ -243,9 +245,10 @@ public class TruncationTest {
             createContact(b, "b" + i);
         sync(a, b);
         Device c = start("c", a);
-        assertEquals(List.of(SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_TRUNCATED).build()),
-                respond(c, b));
-        assertEquals(new SyncResult(Status.TRUNCATED, 0),
+        var requirement = UnitRequirementProto.newBuilder().setUnitVersion(1).setStateFormat(1).build();
+        assertEquals(List.of(SyncResponseProto.newBuilder().setRejected(SyncRejectionProto.SYNC_TRUNCATED)
+                .setRejectedBy(SyncStartProto.newBuilder().setRequirement(requirement)).build()), respond(c, b));
+        assertEquals(new SyncResult(Status.TRUNCATED, 0, null, requirement),
                 b.network().sync.retrieve(connect(b, c), ProfileSyncUnit.syncUnitId(alice)));
         assertEquals(List.of("b0", "b1", "b2"), contacts(b));
 

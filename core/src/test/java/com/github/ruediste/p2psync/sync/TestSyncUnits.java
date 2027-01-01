@@ -129,7 +129,7 @@ public final class TestSyncUnits {
     public static boolean transferSnapshot(OperationBasedSyncUnit<?> source, OperationBasedSyncUnit<?> target,
             JoinSupplierProto supplier) {
         try (var reader = source.openBaseSnapshot()) {
-            target.startSnapshot(reader.id, supplier);
+            target.startSnapshot(reader.id, reader.unitVersion, supplier);
             for (var chunk = reader.next(null); chunk != null; chunk = reader
                     .next(SnapshotReader.positionAfter(chunk)))
                 target.receiveSnapshot(List.of(chunk));
@@ -161,7 +161,24 @@ public final class TestSyncUnits {
 
     /** Adds another device, without any operations of it. */
     public static void addParticipant(OperationBasedSyncUnit<?> unit, ParticipantId author) {
-        unit.addParticipant(author, "test", unit.defaultProfile());
+        unit.addParticipant(author, "test", unit.defaultProfile(), unit.supportedVersion());
+    }
+
+    /** Makes a unit behave like the one of another version of the application. */
+    static void simulateVersion(OperationBasedSyncUnit<?> unit, int version,
+            OperationBasedSyncUnit.OperationConverter converter) {
+        unit.simulateVersion(version, converter);
+    }
+
+    /** Simulates an update of the application to one supporting another version. */
+    public static void update(OperationBasedSyncUnit<?> unit, int version) {
+        simulateVersion(unit, version, (data, fromVersion, unitVersion) -> data);
+        unit.announceVersion();
+    }
+
+    /** Simulates that a version which is not supported has been activated by another device. */
+    public static void pause(OperationBasedSyncUnit<?> unit) {
+        unit.pause(unit.supportedVersion() + 1);
     }
 
     /** Describes the active devices and their acknowledgments. */

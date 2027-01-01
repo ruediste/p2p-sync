@@ -36,6 +36,9 @@
     <!-- device -->
     <string name="device_failed">The data could not be opened</string>
     <string name="device_failed_text">Restart the app. If this does not help, the storage of this phone could be full or damaged. Your data is still available on your other devices.</string>
+    <string name="device_newer">Update the app</string>
+    <string name="device_newer_text">The data on this phone has been saved by a newer version of the app. It has not been changed, and can be used again after updating the app.</string>
+    <string name="migrating">Updating your data. This can take a while.</string>
     <string name="device_halted">Something went wrong</string>
     <string name="restart_explanation">What you did last could not be saved. Everything saved before is still there. Restart the app to continue.</string>
     <string name="restart">Restart</string>
@@ -56,6 +59,11 @@
     <string name="device_up_to_date">Up to date</string>
     <string name="device_behind">Was last up to date %1$s</string>
     <string name="on_date">on %1$s</string>
+    <string name="device_outdated">Uses an older version of the app</string>
+    <string name="update_to_receive">Update the app to receive further changes. Your changes are still sent to your other devices.</string>
+    <string name="update_to_join">Update the app on this device to use your profile.</string>
+    <string name="update_to_join_unit">Update the app on this device to use this %1$s.</string>
+    <string name="update_first">Available after updating the app</string>
     <string name="hint_no_wifi">No Wi-Fi. New messages arrive as soon as you are connected.</string>
     <string name="hint_metered">This Wi-Fi has limited data and is not used, so no messages arrive.</string>
     <string name="hint_not_permitted">The app may not use the local network, so no messages arrive.</string>
@@ -550,6 +558,7 @@
     <string name="delete_everywhere_text">This deletes the photos on all your devices, and in the gallery of this phone. You can restore them from the recycle bin for 30 days.</string>
     <string name="recycle_bin">Recycle bin</string>
     <string name="recycle_bin_empty">There are no deleted photos.</string>
+    <string name="recycle_bin_paused">They are only removed for good after updating the app.</string>
     <string name="recycle_bin_help">Deleted photos are removed for good after 30 days.</string>
     <string name="restore">Restore</string>
     <string name="delete_now">Delete now</string>
@@ -609,6 +618,9 @@
     <string name="invite_text">I would like to share the folder “%1$s” with you.</string>
     <string name="no_candidates">To invite somebody, add their contact code to your contacts first.</string>
     <string name="invitation">Invitation</string>
+    <string name="attachment">Attachment</string>
+    <string name="attachment_outdated">Update the app to open this attachment</string>
+    <string name="attachment_damaged">This attachment is damaged</string>
     <string name="invitation_to">Invitation to the folder %1$s</string>
     <string name="invitation_received">%1$s invites you to the folder %2$s. You %3$s.</string>
     <string name="invitation_sent">Invitation to the folder %2$s. %1$s %3$s.</string>

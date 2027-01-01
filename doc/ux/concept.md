@@ -37,6 +37,8 @@ The code and the technical documentation use the same terms as both apps, so nob
 | purge                    | delete for good: after this, a photo cannot be restored  |
 | discard                  | –. Received data is not used, for example messages of blocked people |
 | blocked                  | blocked. Only refers to people                           |
+| unit version             | –. Other devices "use an older version of the app"       |
+| paused                   | "Update the app to receive further changes"              |
 | halted                   | "An error occurred": the device cannot save anything until the app is restarted |
 
 These terms differ on purpose:
@@ -67,6 +69,8 @@ One line at the top of the main pages, only if there is something to do or to kn
 
 | Situation                        | Text                                                            | Action         |
 | -------------------------------- | --------------------------------------------------------------- | -------------- |
+| app is outdated                  | Update the app to receive further changes. Your changes are still sent to your other devices. | – |
+| app is too old to join           | Update the app on this device to use your profile.              | –              |
 | no Wi-Fi                         | No Wi-Fi. New messages arrive as soon as you are connected.     | –              |
 | permission is missing            | Messages only arrive while the app is open.                     | Change this    |
 | single device                    | Your data is only on this phone.                                | Add a device   |

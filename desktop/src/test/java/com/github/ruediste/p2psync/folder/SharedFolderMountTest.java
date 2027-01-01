@@ -399,7 +399,7 @@ class SharedFolderMountTest {
         var other = start("other");
         TestDevices.importAndJoin(other, device.exportAccessKey(alice), device);
         other.modify(() -> other.joinFolder(folder));
-        device.modify(() -> unit(device).addParticipant(unit(other).participantId, "other", alice));
+        device.modify(() -> unit(device).addParticipant(unit(other).participantId, "other", alice, 1));
         assertTrue(other.modify(() -> TestSyncUnits.transferSnapshot(unit(device), unit(other))));
         sync(device, other);
         other.modify(() -> unit(other).completeJoining());

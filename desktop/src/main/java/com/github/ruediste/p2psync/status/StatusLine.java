@@ -56,6 +56,10 @@ public final class StatusLine extends JPanel {
             return;
         action.setVisible(true);
         switch (shown) {
+            case StatusHint.UpdateRequired required -> {
+                text.setText(StatusTexts.update(required.update()));
+                action.setVisible(false);
+            }
             case StatusHint.NoNetwork ignored -> {
                 text.setText("No network. New messages arrive as soon as you are connected.");
                 action.setVisible(false);

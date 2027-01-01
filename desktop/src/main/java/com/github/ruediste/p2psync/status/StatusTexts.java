@@ -28,7 +28,21 @@ public final class StatusTexts {
         return "\u2713 Your data is on " + count + " devices";
     }
 
+    /** Empty if no update is required. */
+    public static String update(RequiredUpdate update) {
+        return switch (update) {
+            case NONE -> "";
+            case TO_RECEIVE -> "Update the app to receive further changes. Your changes are still sent to your other "
+                    + "devices.";
+            case TO_JOIN -> "Update the app on this device to use your profile.";
+        };
+    }
+
     public static String state(Participant device) {
+        return device.outdated() ? syncState(device) + ". Uses an older version of the app" : syncState(device);
+    }
+
+    private static String syncState(Participant device) {
         if (device.local())
             return "This computer";
         if (!StatusService.hasData(device))

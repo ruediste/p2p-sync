@@ -18,8 +18,9 @@ import com.github.ruediste.p2psync.identity.ProfileId;
  * @param behind             whether the device has not acknowledged the latest
  *                           changes yet. The space of deleted content cannot be
  *                           reused before.
+ * @param outdated           whether another device supports a later unit version
  */
 public record Participant(ParticipantId id, String name, Set<ProfileId> profiles, boolean local, boolean removing,
         long acknowledgedMillis,
-        boolean behind) {
+        boolean behind, boolean outdated) {
 }

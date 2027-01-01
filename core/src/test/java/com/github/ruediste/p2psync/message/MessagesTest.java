@@ -34,8 +34,11 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
+import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
+import com.github.ruediste.p2psync.message.Message.UnreadableAttachment;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.proto.Common.DataPartProto;
 import com.github.ruediste.p2psync.proto.Message.DeliveryRejectionProto;
 import com.github.ruediste.p2psync.proto.Message.InboxStateProto;
 import com.github.ruediste.p2psync.proto.Message.MessageDeliveredOperationProto;
@@ -47,6 +50,7 @@ import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
+import com.google.protobuf.ByteString;
 
 /**
  * Verifies direct messages without a network: signatures of messages and
@@ -258,6 +262,35 @@ public class MessagesTest {
         for (var files : List.of(List.of(second), List.of(first, first), List.of(second, first)))
             assertThrows(IllegalArgumentException.class,
                     () -> new Message(key, "", alice, 7, EMPTY, "", List.copyOf(files)));
+    }
+
+    /**
+     * Reads attachments of an unknown kind, of a later version, and with a content which
+     * does not match the kind, each followed by a file. Verifies that the first ones are
+     * reported as outdated and the last ones as damaged, that none of them makes the message
+     * invalid or is changed, and that the part number of the file is correct.
+     */
+    @Test
+    void attachmentsWhichCannotBeReadAreKept() {
+        var file = new FileAttachment("a", "", DataPart.of(new byte[5]), 2).toProto();
+        var garbage = ByteString.copyFrom(new byte[] { -1, -1, -1 });
+        var unknown = file.toBuilder().setKindValue(99).setContent(garbage).addParts(EMPTY.toProto()).build();
+        var later = file.toBuilder().setVersion(Attachment.FILE_VERSION + 1).build();
+        var invalid = file.toBuilder().setContent(garbage).build();
+        var withoutPart = file.toBuilder().clearParts().build();
+        var base = new Message(fromBob(1, "", 1).key(), "", alice, 7, EMPTY, "", List.of()).toProto();
+        for (var unreadable : List.of(unknown, later, invalid, withoutPart)) {
+            var proto = base.toBuilder().addAttachments(unreadable).addAttachments(file).build();
+            var message = Message.fromProto(proto, "");
+            var attachment = assertInstanceOf(UnreadableAttachment.class, message.attachments().get(0));
+            assertEquals(unreadable == unknown || unreadable == later, attachment.outdated());
+            assertEquals(2 + unreadable.getPartsCount(), message.files().get(0).part());
+            assertEquals(2 + unreadable.getPartsCount(), message.lastPart());
+            assertEquals(proto, message.toProto());
+        }
+        var invalidPart = file.toBuilder().addParts(DataPartProto.getDefaultInstance());
+        assertThrows(IllegalArgumentException.class,
+                () -> Message.fromProto(base.toBuilder().addAttachments(invalidPart).build(), ""));
     }
 
     /**

@@ -43,6 +43,7 @@ import com.github.ruediste.p2psync.message.ConversationMessage.State;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
+import com.github.ruediste.p2psync.message.Message.UnreadableAttachment;
 import com.github.ruediste.p2psync.profile.PersonNames;
 import com.github.ruediste.p2psync.profile.PersonNames.Kind;
 import com.github.ruediste.p2psync.profile.PersonNames.PersonName;
@@ -331,6 +332,8 @@ final class ConversationPanel extends JPanel {
                             saveToFolderButton(message, file)));
                 }
                 case InviteAttachment(SharedUnitInvitation invite) -> addInvite(bubble, message, invite);
+                case UnreadableAttachment unreadable ->
+                    bubble.add(MessageTexts.attachmentRow(MessageTexts.describe(unreadable)));
             }
         }
         JLabel status = Theme.muted(status(message));

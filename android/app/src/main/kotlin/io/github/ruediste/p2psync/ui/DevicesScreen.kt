@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.github.ruediste.p2psync.status.StatusHint
 import com.github.ruediste.p2psync.status.StatusService
+import com.github.ruediste.p2psync.status.RequiredUpdate
 import com.github.ruediste.p2psync.sync.Participant
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.background.SyncScheduler
@@ -34,14 +35,16 @@ import io.github.ruediste.p2psync.platform.WifiMonitor
 @Composable
 fun DevicesScreen(padding: PaddingValues, navigation: NavController) {
     val ui = LocalUi.current
-    val state by deviceValue<List<Participant>?>(initial = null, poll = true) {
-        currentProfile()?.let { device.status.devices(it) }
+    val state by deviceValue<Pair<List<Participant>, RequiredUpdate>?>(initial = null, poll = true) {
+        currentProfile()?.let { device.status.devices(it) to device.status.requiredUpdate(it) }
     }
-    val devices = state ?: return
+    val (devices, update) = state ?: return
     val withData = devices.count(StatusService::hasData)
     ScrollColumn(padding) {
         Section(stringResource(R.string.my_devices)) {
             Text(when {
+                // downloading the data does not work before the update
+                update == RequiredUpdate.TO_JOIN -> stringResource(R.string.update_to_join)
                 withData == 0 -> stringResource(R.string.devices_unavailable)
                 withData > 1 -> pluralStringResource(R.plurals.devices_safe, withData, withData)
                 devices.size == 1 -> stringResource(R.string.devices_single)
@@ -55,6 +58,8 @@ fun DevicesScreen(padding: PaddingValues, navigation: NavController) {
                     !device.behind() -> stringResource(R.string.device_up_to_date)
                     else -> stringResource(R.string.device_behind, ago(ui.app, device.acknowledgedMillis()))
                 })
+                if (device.outdated())
+                    Muted(stringResource(R.string.device_outdated))
             }
             Button(onClick = { navigation.navigate("addDevice") }) { Text(stringResource(R.string.add_device)) }
         }
@@ -83,6 +88,8 @@ private fun Ui.hint(tab: String?): Hint? {
     val hint = device.status.hint(profile, wifi == WifiMonitor.Status.AVAILABLE, permitted, System.currentTimeMillis())
         .orElse(null) ?: return null
     return when (hint) {
+        is StatusHint.UpdateRequired -> Hint(text(
+            if (hint.update() == RequiredUpdate.TO_JOIN) R.string.update_to_join else R.string.update_to_receive))
         is StatusHint.NoNetwork -> Hint(text(R.string.hint_no_wifi))
         is StatusHint.MissingPermission -> Hint(text(R.string.hint_background), R.string.change_this, "settings")
         is StatusHint.SingleDevice ->

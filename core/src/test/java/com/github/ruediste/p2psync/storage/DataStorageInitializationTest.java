@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.storage;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -76,7 +77,8 @@ class DataStorageInitializationTest {
 
     /**
      * Keeps the magic and header shape valid but changes the format version, so
-     * open must reject files whose on-disk layout it cannot interpret.
+     * open must reject files whose on-disk layout it cannot interpret. Verifies that the user
+     * is told to update the app if the version is later, and that the file is not changed.
      */
     @Test
     void rejectsUnsupportedFormatVersion() {
@@ -90,10 +92,16 @@ class DataStorageInitializationTest {
         header.putInt(4096);
         writeFile(path, header.array());
 
-        var exception = openExpectingFailure(path);
+        try (var storage = new DataStorage()) {
+            var exception = assertThrows(NewerVersionException.class, () -> storage.open(path.toString()));
+            assertTrue(exception.getMessage().contains("Update the app"), exception.getMessage());
+        }
+        assertArrayEquals(header.array(), assertDoesNotThrow(() -> Files.readAllBytes(path)));
 
-        assertEquals("Unsupported data storage format version: " + (DataStorage.FORMAT_VERSION + 1),
-                exception.getCause().getMessage());
+        header.putLong(DataStorage.MAGIC.length, 0);
+        writeFile(path, header.array());
+        assertEquals("Unsupported data storage format version: 0",
+                openExpectingFailure(path).getCause().getMessage());
     }
 
     /**

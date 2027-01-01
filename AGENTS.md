@@ -38,9 +38,18 @@ Do not explore the git history unless explicitly instructed to do so. Also do no
 
 This is not an automated test. It is fine to ask the user questions.
 
-## DataStore File Versions
+## Versions
 
-This project is in early development. Do not update the file version number, and do not care about backward compatibility of the DataStore files.
+The format of the `device.db`, the operations and the protocols is stable: files of earlier versions have to be opened, and devices with different versions have to work together. See [Versions](doc/core-concepts.md#versions) for the concept, and [Migration](doc/data-storage.md#migration) for the files.
+
+- **Operations** (a new operation or field, or another result of an existing one): increase `SyncUnitType.supportedVersion`, convert the earlier operations in `convertOperation`, and only use the new function if `unitVersion()` is high enough. An additional optional field counts too, as outdated devices would ignore it.
+- **State of a unit** (trees, slots, keys or values, with the same meaning): increase `SyncUnitType.stateFormat`, and add a step to `StateMigrations`. Joining devices have to convert earlier snapshots too.
+- **Everything else in the file:** increase `DataStorage.FORMAT_VERSION`, and migrate earlier files when opening them.
+- **Message attachments:** add a new kind, or increase the version of the kind.
+- **Protocols:** only add optional fields, otherwise use a new protocol ID.
+- Never reuse or change the meaning of a protobuf field number or a stored id, and never change `VersionActivateOperationProto`.
+- Several changes made before a release can share a single increase.
+- After changing a format, add a file written by the new version to `EarlierFilesTest`. Never replace the existing ones.
 
 ## Interacting with the Running Application
 

@@ -39,7 +39,7 @@ public final class TestDevices {
     public static void importAndJoin(Device device, byte[] accessKey, Device source) {
         ProfileId profile = device.importAccessKey(accessKey);
         var unit = device.findAnyProfileSyncUnit(profile);
-        source.modify(() -> source.profileSyncUnit(profile).addParticipant(unit.participantId, device.name(), profile));
+        source.modify(() -> source.profileSyncUnit(profile).addParticipant(unit.participantId, device.name(), profile, 1));
         device.modify(() -> {
             source.read(() -> TestSyncUnits.transfer(source.profileSyncUnit(profile), unit, Integer.MAX_VALUE));
             TestSyncUnits.merge(unit);

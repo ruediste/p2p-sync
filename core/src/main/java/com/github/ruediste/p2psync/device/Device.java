@@ -122,6 +122,13 @@ public class Device implements AutoCloseable {
     public final AddDeviceAppCtrl addDevice = new AddDeviceAppCtrl(this, Duration.ofMinutes(5));
     /** Adds this device to a profile of another one. */
     public final NewDeviceAppCtrl newDevice = new NewDeviceAppCtrl(this);
+    /**
+     * Triggered by {@link #start} before each unit of a file written by an earlier version of
+     * the application is converted, which can take some time. The device cannot be used yet.
+     */
+    public final Event<MigrationProgress> migrating = new Event<>();
+    /** Replaced in tests only. */
+    StateMigrations stateMigrations = StateMigrations.DEFAULT;
     /** Triggered after this device has started to join or leave folders or albums. */
     public final Event<Device> foldersChanged = new Event<>();
 
@@ -145,7 +152,11 @@ public class Device implements AutoCloseable {
         start(deviceDbFile, hostName());
     }
 
-    /** @param name see {@link #name()} */
+    /**
+     * @param name see {@link #name()}
+     * @throws com.github.ruediste.p2psync.storage.NewerVersionException if the application has
+     *         to be updated to open the file. The device has to be closed if this fails
+     */
     public synchronized void start(String deviceDbFile, String name) {
         this.name = name;
         databaseFile = Path.of(deviceDbFile).toAbsolutePath();
@@ -153,11 +164,14 @@ public class Device implements AutoCloseable {
         deviceState = new DeviceState(storage);
         storage.newFileInitialized.addListener(ignored -> deviceState.initializeNewStorage());
         storage.open(deviceDbFile);
+        stateMigrations.migrate(storage, deviceState, migrating::trigger);
         deviceState.load();
         partialMessages.removeAbandoned(true);
         modifySilently(() -> {
             allFolders().forEach(SharedFolderSyncUnit::removeAllPending);
             deviceState.photoContents.removeUnfinishedImports();
+            units().filter(OperationBasedSyncUnit::needsVersionAnnouncement)
+                    .forEach(OperationBasedSyncUnit::announceVersion);
             return null;
         });
     }
@@ -526,6 +540,15 @@ public class Device implements AutoCloseable {
         return unit == null || !isAvailable(unit) ? null : unit;
     }
 
+    /**
+     * Like {@link #findProfileSyncUnit(ProfileId)}, but {@code null} if nothing can be recorded
+     * as this device has been removed, see {@link OperationBasedSyncUnit#isExcluded()}.
+     */
+    public ProfileSyncUnit findWritableProfileSyncUnit(ProfileId profileId) {
+        ProfileSyncUnit unit = findProfileSyncUnit(profileId);
+        return unit == null || unit.isExcluded() ? null : unit;
+    }
+
     private static boolean isAvailable(OperationBasedSyncUnit<?> unit) {
         return !unit.isJoining() && !unit.hasLeft();
     }
@@ -828,7 +851,9 @@ public class Device implements AutoCloseable {
      *
      * @throws IllegalArgumentException if this device has no such profile
      * @throws IllegalStateException    if the sync unit is not available, see
-     *                                  {@link #hasProfileSyncUnit(ProfileId)}
+     *                                  {@link #hasProfileSyncUnit(ProfileId)}, or if it is
+     *                                  modified although this device has been removed, see
+     *                                  {@link #findWritableProfileSyncUnit}
      */
     public synchronized ProfileSyncUnit profileSyncUnit(ProfileId profileId) {
         ProfileSyncUnit unit = findProfileSyncUnit(profileId);
@@ -837,6 +862,9 @@ public class Device implements AutoCloseable {
             throw new IllegalStateException("The data of profile " + profileId
                     + " is not available on this device yet: the device has not joined the profile's sync unit");
         }
+        // fails before anything has been changed, which would halt the device
+        if (modifying && unit.isExcluded())
+            throw new IllegalStateException("Update the app on this device to use your profile");
         return unit;
     }
 

@@ -63,6 +63,8 @@ public final class SyncAppCtrl {
         final Set<FullGuid> hosted = new HashSet<>();
         /** Why the peer did not send the operations of a unit. */
         final Map<FullGuid, String> rejections = new HashMap<>();
+        /** The units this device cannot join using the peer before it is updated. */
+        final Set<FullGuid> joinOutdated = new HashSet<>();
         /** Which participants of the units the peer is, as far as it has told so. */
         final Map<FullGuid, ParticipantId> participants = new HashMap<>();
     }
@@ -232,12 +234,14 @@ public final class SyncAppCtrl {
         int devices = 0;
         String problem = null;
         String otherProblem = null;
+        boolean joinOutdated = false;
         for (PeerId peer : network.peers()) {
             PeerState state = peerStates.get(peer);
             Skip skip = skips.get(peer);
             String error = skip != null ? skip.error : state != null ? state.rejections.get(unit) : null;
             if (error != null)
                 error = "Device " + peer.toBase58() + ": " + error;
+            joinOutdated |= state != null && state.joinOutdated.contains(unit);
             if (state != null && state.hosted.contains(unit)) {
                 devices++;
                 if (error != null)
@@ -249,7 +253,7 @@ public final class SyncAppCtrl {
         if (devices == 0)
             problem = otherProblem;
         return new SyncStatus(devices, unit.equals(transferUnit) ? transfer : null, lastCompleted.get(unit), problem,
-                supplier.map(value -> lostSupplier(unit, value)).orElse(null));
+                supplier.map(value -> lostSupplier(unit, value)).orElse(null), joinOutdated);
     }
 
     /** Which participants of the units a peer is. Empty if it is not known (yet). */
@@ -346,6 +350,7 @@ public final class SyncAppCtrl {
                             "This device has been removed from the devices, and joins again");
                     case PROFILE_REMOVED -> state.rejections.put(unit,
                             "The profile does not have access anymore");
+                    case UPDATE_REQUIRED -> state.joinOutdated.add(unit);
                     case INVALID, BUSY -> {
                         // the peer is skipped, or the operations are retrieved by someone else
                     }

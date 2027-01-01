@@ -5,6 +5,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings.Global
 import com.github.ruediste.p2psync.device.Device
+import com.github.ruediste.p2psync.device.MigrationProgress
 import com.github.ruediste.p2psync.device.NetworkAppCtrl
 import com.github.ruediste.p2psync.device.NetworkConfig
 import com.github.ruediste.p2psync.folder.SharedFolderAccessAppCtrl
@@ -28,7 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
  * The device of this phone, with everything keeping it running. It remains open as long as the
  * process exists. The storage survives when the process is killed.
  */
-class PhoneDevice(app: P2pSyncApp) {
+class PhoneDevice(app: P2pSyncApp, onMigration: (MigrationProgress) -> Unit) {
     val device = Device()
 
     /** Runs the network while the app is visible, and during sync windows. */
@@ -59,6 +60,7 @@ class PhoneDevice(app: P2pSyncApp) {
         // the storage of a phone is limited
         device.photos.setDefaultKeep(PhotoKeep.IMPORTED)
         device.photoContents.windowLimit.setUnlimited { MainActivity.isVisible || isCharging }
+        device.migrating.addListener { onMigration(it) }
         try {
             device.start(database.path, name)
         } catch (e: Exception) {

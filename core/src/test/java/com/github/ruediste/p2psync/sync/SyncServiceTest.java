@@ -45,6 +45,7 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
+import com.github.ruediste.p2psync.proto.Unit.UnitRequirementProto;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
 import com.google.protobuf.ByteString;
 
@@ -131,8 +132,10 @@ public class SyncServiceTest {
         return target.network().sync.retrieve(connect(target, source), ProfileSyncUnit.syncUnitId(alice));
     }
 
+    /** What the device requires of others depends on the version only. */
     private static SyncResult result(Status status, int operations) {
-        return new SyncResult(status, operations);
+        return new SyncResult(status, operations, null, status == Status.COMPLETED
+                ? UnitRequirementProto.newBuilder().setUnitVersion(1).setStateFormat(1).build() : null);
     }
 
     private void createContact(Device device, String name) {

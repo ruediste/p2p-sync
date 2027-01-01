@@ -48,7 +48,10 @@ public final class DevicesPage extends Page {
             return;
         ProfileId profile = actions.currentProfile();
         List<Participant> devices = profile == null ? List.of() : actions.device.status.devices(profile);
-        summary.setText("<html><div>" + Theme.escape(StatusTexts.summary(devices)) + "</div></html>");
+        // downloading the data does not work before the update
+        RequiredUpdate update = profile == null ? RequiredUpdate.NONE : actions.device.status.requiredUpdate(profile);
+        summary.setText("<html><div>" + Theme.escape(update == RequiredUpdate.TO_JOIN ? StatusTexts.update(update)
+                : StatusTexts.summary(devices)) + "</div></html>");
         devicesPanel.removeAll();
         for (int i = 0; i < devices.size(); i++) {
             Participant device = devices.get(i);
