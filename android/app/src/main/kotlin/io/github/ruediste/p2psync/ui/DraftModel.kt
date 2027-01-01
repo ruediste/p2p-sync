@@ -13,6 +13,7 @@ import com.github.ruediste.p2psync.message.Draft
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment
 import com.github.ruediste.p2psync.message.MessageKey
 import com.github.ruediste.p2psync.message.SendResult
+import com.github.ruediste.p2psync.profile.PersonNames
 import io.github.ruediste.p2psync.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -272,11 +273,10 @@ class DraftModel(private val ui: Ui, private val profile: ProfileId, private val
                             ui.message(ui.text(R.string.send_failed) + ": " + result.reason().text)
                         else -> {
                             clear()
-                            val pending = withContext(Dispatchers.IO) {
-                                ui.read(profile) { it.messages.isPending(MessageKey(profile, id)) }
-                            }
-                            if (pending)
-                                ui.message(ui.text(R.string.message_waiting))
+                            withContext(Dispatchers.IO) {
+                                val name = ui.read(profile) { PersonNames(it).get(person).name() }
+                                ui.sentStatus(profile, MessageKey(profile, id), name)
+                            }?.let { ui.message(it) }
                         }
                     }
                 } finally {

@@ -47,14 +47,22 @@ message ContactDeleteOperationProto {
   GuidProto id = 1;
 }
 
-// Messages of the person are not accepted. The state contains the entries by the profile ID
+// Messages of the person are discarded. The state contains the entries by the profile ID
 message BlockedEntryProto {
-  string name = 1; // when blocking
+  string name         = 1; // when blocking
+  bool   informSender = 2; // when they send a message. Otherwise, it looks delivered to them
 }
 
 message BlockOperationProto {
-  ProfileIdProto person = 1;
-  string         name   = 2;
+  ProfileIdProto person       = 1;
+  string         name         = 2;
+  bool           informSender = 3;
+}
+
+// Changes the choice for a blocked person. Has no effect if the person is not blocked anymore
+message BlockChangeOperationProto {
+  ProfileIdProto person       = 1;
+  bool           informSender = 2;
 }
 
 message UnblockOperationProto {

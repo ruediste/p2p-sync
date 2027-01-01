@@ -32,7 +32,8 @@ public final class MessageDeliveryService {
         /** Whether to end the delivery as soon as possible. */
         boolean isStopped();
 
-        void delivered(Message message);
+        /** The recipient has received the message, or has finally rejected it. */
+        void answered(Message message);
 
         /** The message could not be handed over to a device hosting the recipient. */
         void failed(Message message, String reason);
@@ -118,7 +119,7 @@ public final class MessageDeliveryService {
     }
 
     /**
-     * Returns false if the message was not delivered. This does not affect the
+     * Returns false if the message still has to be delivered. This does not affect the
      * other messages.
      *
      * @throws RuntimeException if the connection was closed
@@ -140,15 +141,17 @@ public final class MessageDeliveryService {
             LOG.info("Transfer of message {} to profile {} using peer {} failed", id, message.recipient(), peer, e);
             return false;
         }
-        if (outcome.receipt() == null) {
+        if (outcome.result() == null) {
             LOG.info("Message {} to profile {} not accepted by peer {}: {}", id, message.recipient(), peer,
                     outcome.error());
             progress.failed(message, outcome.error());
             return false;
         }
-        LOG.info("Delivered message {} to profile {} using peer {}", id, message.recipient(), peer);
-        markDelivered(outcome.receipt());
-        progress.delivered(message);
+        LOG.info("{} message {} to profile {} using peer {}",
+                outcome.result() instanceof ReceiveResult.Received ? "Delivered" : "Rejected:", id,
+                message.recipient(), peer);
+        reception.recordResult(message, outcome.result());
+        progress.answered(message);
         return true;
     }
 
@@ -182,14 +185,5 @@ public final class MessageDeliveryService {
                 }
             } while (page.size() == PENDING_PAGE_SIZE);
         }
-    }
-
-    /** Records the receipt for a message sent by a profile of this device. */
-    private void markDelivered(MessageReceipt receipt) {
-        device.modify(() -> {
-            ProfileSyncUnit unit = device.findProfileSyncUnit(receipt.key().sender());
-            if (unit != null)
-                unit.messages.markDelivered(receipt);
-        });
     }
 }

@@ -22,7 +22,9 @@ public enum SignatureDomain {
     /** Direct messages, signed by the sender */
     MESSAGE,
     /** Receipts of direct messages, signed by the recipient */
-    MESSAGE_RECEIPT;
+    MESSAGE_RECEIPT,
+    /** Final rejections of direct messages, signed by the recipient */
+    MESSAGE_REJECTION;
 
     private final ByteString prefix = ByteString
             .copyFromUtf8("p2p-sync:" + name().toLowerCase(Locale.ROOT).replace('_', '-') + ":v1:");

@@ -16,7 +16,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -179,29 +178,19 @@ fun CheckRow(text: String, checked: Boolean, tag: String, count: Int? = null, on
             Muted(count.toString())
     }
 
-@Composable
-private fun Option(tag: String, text: String, explanation: String, selected: Boolean, enabled: Boolean = true, onSelect: () -> Unit) =
-    Row(Modifier.fillMaxWidth().selectable(selected, enabled, Role.RadioButton, onClick = onSelect).testTag(tag).padding(vertical = 4.dp)) {
-        RadioButton(selected, null, Modifier.padding(end = 12.dp), enabled)
-        Column {
-            Text(text)
-            Muted(explanation)
-        }
-    }
-
 /** @param onCompare `null` if this phone cannot reduce photos */
 @Composable
 private fun QualitySection(selected: PhotoQuality, onCompare: (() -> Unit)?, onSelect: (PhotoQuality) -> Unit) =
     Section(stringResource(R.string.quality_of_new_photos)) {
         var entering by rememberSaveable { mutableStateOf(false) }
         for (quality in PhotoQuality.CHOICES)
-            Option("quality${quality.targetScore()}", qualityName(quality), stringResource(when (quality) {
+            RadioOption("quality${quality.targetScore()}", qualityName(quality), stringResource(when (quality) {
                 PhotoQuality.BEST -> R.string.quality_best_help
                 PhotoQuality.NO_VISIBLE_DIFFERENCE -> R.string.quality_no_difference_help
                 else -> R.string.quality_unless_enlarged_help
             }), quality == selected) { onSelect(quality) }
         // also if it was entered on another device
-        Option("qualityOwn", if (selected.isOwnTarget) qualityName(selected) else stringResource(R.string.quality_own),
+        RadioOption("qualityOwn", if (selected.isOwnTarget) qualityName(selected) else stringResource(R.string.quality_own),
             stringResource(R.string.quality_own_help), selected.isOwnTarget) { entering = true }
         Muted(stringResource(R.string.quality_note))
         if (onCompare != null)
@@ -332,10 +321,10 @@ fun PhotoBackupScreen(navigation: NavController, onBack: () -> Unit) {
                 if (choice == PhotoKeep.ALL)
                     Text(stringResource(R.string.keeps_all))
                 else {
-                    Option("passOn", stringResource(R.string.pass_on), stringResource(
+                    RadioOption("passOn", stringResource(R.string.pass_on), stringResource(
                         if (destinations.isEmpty()) R.string.pass_on_disabled else R.string.pass_on_help),
                         choice == PhotoKeep.NONE, destinations.isNotEmpty()) { keep = PhotoKeep.NONE }
-                    Option("keepHere", stringResource(R.string.keep_here), stringResource(R.string.keep_here_help),
+                    RadioOption("keepHere", stringResource(R.string.keep_here), stringResource(R.string.keep_here_help),
                         choice == PhotoKeep.IMPORTED) { keep = PhotoKeep.IMPORTED }
                 }
             }
@@ -436,12 +425,12 @@ fun PhotoSettingsScreen(navigation: NavController, onBack: () -> Unit) {
                 }
             }
             Section(stringResource(R.string.this_phone_keeps)) {
-                Option("keepAll", stringResource(R.string.keep_all), stringResource(R.string.keep_all_help,
+                RadioOption("keepAll", stringResource(R.string.keep_all), stringResource(R.string.keep_all_help,
                     size(context, overview.bytes), size(context, available)), overview.keep == PhotoKeep.ALL) { select(PhotoKeep.ALL) }
-                Option("keepImported", stringResource(R.string.keep_imported), stringResource(R.string.keep_imported_help),
+                RadioOption("keepImported", stringResource(R.string.keep_imported), stringResource(R.string.keep_imported_help),
                     overview.keep == PhotoKeep.IMPORTED) { select(PhotoKeep.IMPORTED) }
                 val possible = overview.destinations().isNotEmpty() || overview.keep == PhotoKeep.NONE
-                Option("keepNone", stringResource(R.string.keep_none), stringResource(
+                RadioOption("keepNone", stringResource(R.string.keep_none), stringResource(
                     if (possible) R.string.pass_on_help else R.string.pass_on_disabled),
                     overview.keep == PhotoKeep.NONE, possible) { select(PhotoKeep.NONE) }
             }

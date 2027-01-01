@@ -32,9 +32,10 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
     public static final int MAX_CHUNK_BYTES = PartTransferHelper.MAX_CHUNK_BYTES;
 
     /**
-     * The outcome of the delivery of a message: either a valid receipt or an error.
+     * The outcome of the delivery of a message: either an answer which is final and has been
+     * verified, or an error.
      */
-    public record Outcome(MessageReceipt receipt, String error) {
+    record Outcome(ReceiveResult result, String error) {
     }
 
     private final Device device;
@@ -77,7 +78,7 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
      *                                          Nothing is sent in this case.
      * @throws java.util.NoSuchElementException if the message has been deleted
      */
-    public Outcome deliver(Connection connection, Message message) {
+    Outcome deliver(Connection connection, Message message) {
         if (!profileProofs.isProven(connection, message.recipient()))
             throw new IllegalStateException("The peer has not proven that it hosts profile " + message.recipient());
         // Closing the connection wakes this thread, whatever it is waiting for
@@ -150,11 +151,21 @@ public final class MessageProtocol implements ProtocolBinding<P2PStream, Void>, 
             try {
                 MessageReceipt receipt = MessageReceipt.verify(response.getReceipt());
                 if (receipt.confirms(message))
-                    return new Outcome(receipt, null);
+                    return new Outcome(new ReceiveResult.Received(receipt), null);
             } catch (IllegalArgumentException e) {
                 // handled below
             }
             return new Outcome(null, "The receipt of the recipient is not valid");
+        }
+        if (response.hasFinallyRejected()) {
+            try {
+                MessageRejection rejection = MessageRejection.verify(response.getFinallyRejected());
+                if (rejection.concerns(message))
+                    return new Outcome(new ReceiveResult.FinallyRejected(rejection), null);
+            } catch (IllegalArgumentException e) {
+                // handled below
+            }
+            return new Outcome(null, "The rejection of the recipient is not valid");
         }
         if (response.getRejected() == DeliveryRejectionProto.NOT_HOSTED)
             profileProofs.forgetProof(connection, message.recipient());

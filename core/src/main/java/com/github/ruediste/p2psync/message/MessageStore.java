@@ -7,11 +7,13 @@ import java.util.NoSuchElementException;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
+import com.github.ruediste.p2psync.contact.BlockedStore.Blocked;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.message.ConversationMessage.State;
+import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.ConversationMessageKey;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.ConversationTimeKey;
@@ -24,11 +26,14 @@ import com.github.ruediste.p2psync.proto.Message.InboxStateProto;
 import com.github.ruediste.p2psync.proto.Message.MessageBoxProto;
 import com.github.ruediste.p2psync.proto.Message.MessageDeleteOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageDeliveredOperationProto;
+import com.github.ruediste.p2psync.proto.Message.MessageDiscardOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageMarkReadOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.proto.Message.MessageReceiveOperationProto;
+import com.github.ruediste.p2psync.proto.Message.MessageRejectedOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageSendOperationProto;
 import com.github.ruediste.p2psync.proto.Message.OutgoingIndexEntryProto;
+import com.github.ruediste.p2psync.proto.Message.OutgoingStateProto;
 import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
@@ -103,7 +108,7 @@ public final class MessageStore {
      * owner.
      */
     final TypedBlobPartMap<OutgoingKey, MessageProto> outbox;
-    /** The delivered messages, by send time. */
+    /** The messages which have been delivered or finally rejected, by send time. */
     final TypedBlobPartMap<OutgoingKey, MessageProto> sent;
     /** Locates the messages in {@link #outbox} and {@link #sent} by id. */
     final BTree<ShortGuid, OutgoingIndexEntryProto> outgoingIndex;
@@ -171,7 +176,7 @@ public final class MessageStore {
         checks.add(new StateCheck<>(outgoingIndex, id -> {
             shortParticipantIds.toFull(id); // has to exist
             OutgoingIndexEntryProto entry = outgoingIndex.get(id);
-            return (entry.getDelivered() ? sent : outbox).containsObject(new OutgoingKey(entry.getSentAtMillis(), id));
+            return outgoingMap(entry).containsObject(new OutgoingKey(entry.getSentAtMillis(), id));
         }));
         checks.add(new StateCheck<>(inbox, key -> {
             if (!inbox.containsObject(key))
@@ -181,14 +186,13 @@ public final class MessageStore {
             return message.key().equals(key.message())
                     && message.recipient().equals(owner) && !message.toOneself()
                     && conversations.contains(incoming(key)) && DataPart.areStored(message.dataParts(), inbox, key)
-                    && entry != null && entry.getState() != InboxStateProto.DELETED
-                    && entry.getReceivedAtMillis() == key.receivedAtMillis();
+                    && isInInbox(entry) && entry.getReceivedAtMillis() == key.receivedAtMillis();
         }));
         checks.add(new StateCheck<>(inboxIndex, key -> {
             InboxIndexEntryProto entry = inboxIndex.get(key);
             return switch (entry.getState()) {
                 case UNREAD, READ -> inbox.containsObject(new InboxKey(entry.getReceivedAtMillis(), key));
-                case DELETED -> true;
+                case DELETED, DISCARDED, REJECTED -> true;
                 default -> false;
             };
         }));
@@ -199,8 +203,7 @@ public final class MessageStore {
     private boolean isValidConversationMessage(ConversationMessageKey key) {
         if (!key.outgoing()) {
             InboxIndexEntryProto entry = inboxIndex.get(new MessageKey(key.person(), key.messageId()));
-            return entry != null && entry.getState() != InboxStateProto.DELETED
-                    && entry.getReceivedAtMillis() == key.timeMillis();
+            return isInInbox(entry) && entry.getReceivedAtMillis() == key.timeMillis();
         }
         ShortGuid id = shortParticipantIds.findShort(key.messageId());
         OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
@@ -214,14 +217,17 @@ public final class MessageStore {
             return false;
         MessageProto object = messages.readObject(key);
         Message message = Message.fromProto(object, "");
-        if (object.hasReceipt() && !MessageReceipt.parse(object.getReceipt()).confirms(message))
+        if (object.hasReceipt() && !MessageReceipt.parse(object.getReceipt()).confirms(message)
+                || object.hasRejection() && !MessageRejection.parse(object.getRejection()).concerns(message))
             return false;
         OutgoingIndexEntryProto entry = outgoingIndex.get(key.messageId());
         return message.key().equals(new MessageKey(owner, shortParticipantIds.toFull(key.messageId())))
                 && message.sentAtMillis() == key.sentAtMillis()
                 && conversations.contains(outgoing(message))
                 && DataPart.areStored(message.dataParts(), messages, key)
-                && (delivered || !message.toOneself()) && entry != null && entry.getDelivered() == delivered
+                && (delivered || !message.toOneself())
+                && entry != null && outgoingMap(entry) == messages
+                && (entry.getState() == OutgoingStateProto.NOT_DELIVERED) == object.hasRejection()
                 && entry.getSentAtMillis() == key.sentAtMillis();
     }
 
@@ -298,6 +304,33 @@ public final class MessageStore {
         return new SendResult.Sent(message);
     }
 
+    /**
+     * Creates a draft with the content of a message sent before. The content is shared, not
+     * copied.
+     *
+     * @return the id of the draft
+     * @throws NoSuchElementException if the message does not exist anymore
+     */
+    FullGuid copyToDraft(MessageKey key) {
+        Message message = outgoing(key);
+        FullGuid draftId = drafts.nextId();
+        recordDraft(key, Message.TEXT_PART, DraftOperations.create(draftId, message.recipient(), message.text()));
+        for (Attachment attachment : message.attachments()) {
+            ByteString operation = DraftOperations.addAttachment(draftId, drafts.nextId(), attachment);
+            if (attachment instanceof FileAttachment file)
+                recordDraft(key, file.part(), operation);
+            else
+                drafts.record(operation, null);
+        }
+        return draftId;
+    }
+
+    private void recordDraft(MessageKey source, int part, ByteString operation) {
+        MessageKey partial = partialMessages.nextKey();
+        copyContent(MessageBox.OUTGOING, source, part, partialMessages.messages, partial, 1);
+        drafts.record(operation, partial);
+    }
+
     private static ProfileSyncUnitOperationProto parse(ByteString operation) {
         try {
             return ProfileSyncUnitOperationProto.parseFrom(operation);
@@ -341,8 +374,7 @@ public final class MessageStore {
                         message.read() ? State.READ : State.UNREAD);
             }
             var messageKey = new MessageKey(owner, key.messageId());
-            return new ConversationMessage(outgoing(messageKey), key.timeMillis(),
-                    isPending(messageKey) ? State.WAITING : State.DELIVERED);
+            return new ConversationMessage(outgoing(messageKey), key.timeMillis(), outgoingState(messageKey));
         }).toList();
     }
 
@@ -383,7 +415,7 @@ public final class MessageStore {
      */
     public InboxMessage inboxMessage(MessageKey key) {
         InboxIndexEntryProto entry = inboxIndex.get(key);
-        if (entry == null || entry.getState() == InboxStateProto.DELETED)
+        if (!isInInbox(entry))
             return null;
         return new InboxMessage(load(inbox, new InboxKey(entry.getReceivedAtMillis(), key)),
                 entry.getReceivedAtMillis(),
@@ -413,9 +445,34 @@ public final class MessageStore {
 
     /** Whether a message sent by the owner still has to be delivered. */
     public boolean isPending(MessageKey key) {
+        return outgoingState(key) == State.WAITING;
+    }
+
+    /** The state of a message sent by the owner, {@code null} if it does not exist anymore. */
+    public State outgoingState(MessageKey key) {
+        OutgoingIndexEntryProto entry = outgoingEntry(key);
+        return entry == null ? null : switch (entry.getState()) {
+            case WAITING -> State.WAITING;
+            case NOT_DELIVERED -> State.NOT_DELIVERED;
+            default -> State.DELIVERED;
+        };
+    }
+
+    /** {@code null} if the message was not sent by the owner, or does not exist anymore. */
+    private OutgoingIndexEntryProto outgoingEntry(MessageKey key) {
         ShortGuid id = key.sender().equals(owner) ? shortParticipantIds.findShort(key.messageId()) : null;
-        OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
-        return entry != null && !entry.getDelivered();
+        return id == null ? null : outgoingIndex.get(id);
+    }
+
+    /** Where a message sent by the owner is stored. */
+    private TypedBlobPartMap<OutgoingKey, MessageProto> outgoingMap(OutgoingIndexEntryProto entry) {
+        return entry.getState() == OutgoingStateProto.WAITING ? outbox : sent;
+    }
+
+    /** Messages which have been deleted or discarded also have an entry. */
+    private static boolean isInInbox(InboxIndexEntryProto entry) {
+        return entry != null
+                && (entry.getState() == InboxStateProto.UNREAD || entry.getState() == InboxStateProto.READ);
     }
 
     /** Whether a message exists and has not been deleted. */
@@ -485,14 +542,13 @@ public final class MessageStore {
     private <R> R access(MessageBox box, MessageKey key, ContentAccess<R> access) {
         if (box == MessageBox.INBOX) {
             InboxIndexEntryProto entry = inboxIndex.get(key);
-            if (entry != null && entry.getState() != InboxStateProto.DELETED)
+            if (isInInbox(entry))
                 return access.apply(inbox, new InboxKey(entry.getReceivedAtMillis(), key));
         } else {
-            ShortGuid id = key.sender().equals(owner) ? shortParticipantIds.findShort(key.messageId()) : null;
-            OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
+            OutgoingIndexEntryProto entry = outgoingEntry(key);
             if (entry != null)
-                return access.apply(entry.getDelivered() ? sent : outbox,
-                        new OutgoingKey(entry.getSentAtMillis(), id));
+                return access.apply(outgoingMap(entry),
+                        new OutgoingKey(entry.getSentAtMillis(), shortParticipantIds.findShort(key.messageId())));
         }
         throw new NoSuchElementException("The message does not exist anymore");
     }
@@ -503,20 +559,37 @@ public final class MessageStore {
     }
 
     /**
-     * The receipt for a message which has been received before, even if it was
-     * deleted since. It is the same one each time. {@code null} if the message has
-     * not been received.
+     * The answer to a message which has been received before, even if it was deleted or
+     * discarded since. It is the same one each time. {@code null} if the message has not
+     * been received.
      */
-    public MessageReceipt receipt(MessageKey key) {
+    ReceiveResult knownResult(MessageKey key) {
         InboxIndexEntryProto entry = key.sender().equals(owner) ? null : inboxIndex.get(key);
-        return entry == null ? null : MessageReceipt.create(key, entry.getReceivedAtMillis(), unit.accessKey);
+        if (entry == null)
+            return null;
+        return entry.getState() == InboxStateProto.REJECTED
+                ? new ReceiveResult.FinallyRejected(MessageRejection.create(key, unit.accessKey))
+                : new ReceiveResult.Received(MessageReceipt.create(key, entry.getReceivedAtMillis(), unit.accessKey));
     }
 
     /**
-     * The answer to a blocked sender. It is the one of a device which is still being set up,
-     * so the sender does not learn that they are blocked, and tries it again later.
+     * Records that a message of a blocked person is never going to be accepted, by authoring
+     * a {@code MESSAGE_DISCARD} operation, and removes what has been received.
+     *
+     * @param informSender see {@link com.github.ruediste.p2psync.contact.BlockedStore.Blocked}
      */
-    static final ReceiveResult.Rejected BLOCKED = new ReceiveResult.Rejected(DeliveryRejectionProto.UNIT_UNAVAILABLE);
+    ReceiveResult discard(MessageKey key, long receivedAtMillis, boolean informSender) {
+        if (knownResult(key) == null)
+            unit.record(ProfileSyncUnitOperationProto.newBuilder()
+                    .setMessageDiscard(MessageDiscardOperationProto.newBuilder()
+                            .setSender(key.sender().toProto())
+                            .setMessageId(key.messageId().toProto())
+                            .setReceivedAtMillis(receivedAtMillis)
+                            .setInformed(informSender))
+                    .build());
+        partialMessages.remove(key);
+        return knownResult(key);
+    }
 
     /**
      * Receives a message for the owner by authoring a {@code MESSAGE_RECEIVE}
@@ -526,47 +599,71 @@ public final class MessageStore {
      * been received before.
      *
      * @param operation see {@link #receiveOperation(MessageProto, long)}
-     * @return the receipt, or a rejection if the sender is blocked, the message is not addressed to the
+     * @return the receipt, or a rejection if the message is not addressed to the
      *         owner, sent by the owner, or does not match its parts. Nothing is
-     *         changed in the latter case.
+     *         changed in the latter case. If the sender is blocked, the message is
+     *         {@linkplain #discard discarded}.
      */
     ReceiveResult receive(MessageKey key, ByteString operation) {
-        if (receipt(key) == null) {
-            if (unit.blocked.contains(key.sender()))
-                return BLOCKED;
-            Message message = Message.parse(parse(operation).getMessageReceive().getMessage()).orElse(null);
+        if (knownResult(key) == null) {
+            MessageReceiveOperationProto receive = parse(operation).getMessageReceive();
+            Message message = Message.parse(receive.getMessage()).orElse(null);
             if (message == null || !message.key().equals(key) || !message.recipient().equals(owner)
                     || message.toOneself() || !DataPart.areStored(message.dataParts(), partialMessages.messages, key))
                 return new ReceiveResult.Rejected(DeliveryRejectionProto.INVALID);
+            // only checked here and not when applying the operation: a message accepted by a
+            // device which did not know of the blocking remains, as the sender has the receipt
+            Blocked blocked = unit.blocked.get(key.sender());
+            if (blocked != null)
+                return discard(key, receive.getReceivedAtMillis(), blocked.informSender());
             partialMessages.record(operation, key);
         }
-        MessageReceipt receipt = receipt(key);
-        if (receipt == null)
+        ReceiveResult result = knownResult(key);
+        if (result == null)
             throw new IllegalStateException("The message was not received");
         partialMessages.remove(key);
-        return new ReceiveResult.Received(receipt);
+        return result;
     }
 
     /**
      * Records that a message was delivered by authoring a
-     * {@code MESSAGE_DELIVERED} operation. Does nothing if the message is not
-     * pending, for example because it was deleted or delivered by another device.
+     * {@code MESSAGE_DELIVERED} operation. Does nothing if the message was deleted,
+     * or delivered by another device.
      *
      * @param receipt a receipt verified by
      *                {@link MessageReceipt#verify(SignedMessageReceiptProto)}
      * @throws IllegalArgumentException if the receipt is not from the recipient
      */
     public void markDelivered(MessageReceipt receipt) {
-        if (!receipt.key().sender().equals(owner))
+        OutgoingIndexEntryProto entry = outgoingEntry(receipt.key());
+        if (entry == null || entry.getState() == OutgoingStateProto.DELIVERED)
             return;
-        OutgoingKey key = outboxKey(receipt.key().messageId());
-        if (key == null)
-            return;
-        if (!receipt.confirms(load(outbox, key)))
+        if (!receipt.confirms(outgoing(receipt.key())))
             throw new IllegalArgumentException("The receipt is not from the recipient of the message");
         unit.record(ProfileSyncUnitOperationProto.newBuilder()
                 .setMessageDelivered(MessageDeliveredOperationProto.newBuilder().setReceipt(receipt.signed()))
                 .build());
+    }
+
+    /**
+     * Records that the recipient has rejected a message, by authoring a
+     * {@code MESSAGE_REJECTED} operation. It is not delivered anymore. Does nothing if the
+     * message is not pending.
+     *
+     * @param rejection verified by {@link MessageRejection#verify}
+     * @return whether the message was pending
+     * @throws IllegalArgumentException if the rejection is not from the recipient
+     */
+    boolean markRejected(MessageRejection rejection) {
+        OutgoingKey key = rejection.key().sender().equals(owner) ? outboxKey(rejection.key().messageId()) : null;
+        if (key == null)
+            return false;
+        if (!rejection.concerns(load(outbox, key)))
+            throw new IllegalArgumentException("The rejection is not from the recipient of the message");
+        unit.record(ProfileSyncUnitOperationProto.newBuilder()
+                .setMessageRejected(MessageRejectedOperationProto.newBuilder().setRejection(rejection.signed()))
+                .build());
+        return true;
     }
 
     /**
@@ -589,7 +686,7 @@ public final class MessageStore {
      */
     public void deleteInboxMessage(MessageKey key) {
         InboxIndexEntryProto entry = inboxIndex.get(key);
-        if (entry != null && entry.getState() != InboxStateProto.DELETED)
+        if (isInInbox(entry))
             deleteMessage(MessageBoxProto.INBOX, key);
     }
 
@@ -631,7 +728,8 @@ public final class MessageStore {
     private OutgoingKey outboxKey(FullGuid messageId) {
         ShortGuid id = shortParticipantIds.findShort(messageId);
         OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
-        return entry == null || entry.getDelivered() ? null : new OutgoingKey(entry.getSentAtMillis(), id);
+        return entry == null || entry.getState() != OutgoingStateProto.WAITING ? null
+                : new OutgoingKey(entry.getSentAtMillis(), id);
     }
 
     // ------------------------------------------------------------------
@@ -658,7 +756,9 @@ public final class MessageStore {
         switch (operation.getOperationCase()) {
             case MESSAGESEND -> applyMessageSend(timestamp, operation.getMessageSend());
             case MESSAGEDELIVERED -> applyMessageDelivered(operation.getMessageDelivered());
+            case MESSAGEREJECTED -> applyMessageRejected(operation.getMessageRejected());
             case MESSAGERECEIVE -> applyMessageReceive(timestamp, operation.getMessageReceive());
+            case MESSAGEDISCARD -> applyMessageDiscard(operation.getMessageDiscard());
             case MESSAGEMARKREAD -> applyMessageMarkRead(operation.getMessageMarkRead());
             case MESSAGEDELETE -> applyMessageDelete(operation.getMessageDelete());
             case DRAFTADDATTACHMENT -> {
@@ -696,11 +796,11 @@ public final class MessageStore {
         var key = new OutgoingKey(message.sentAtMillis(), id);
         outgoingIndex.put(id, OutgoingIndexEntryProto.newBuilder()
                 .setSentAtMillis(message.sentAtMillis())
-                .setDelivered(message.toOneself())
+                .setState(message.toOneself() ? OutgoingStateProto.DELIVERED : OutgoingStateProto.WAITING)
                 .build());
         // the content is shared, not copied
         TypedBlobPartMap<OutgoingKey, MessageProto> target = message.toOneself() ? sent : outbox;
-        target.writeObject(key, send.getMessage().toBuilder().clearReceipt().clearReceivedAtMillis().build());
+        target.writeObject(key, send.getMessage().toBuilder().clearReceipt().clearRejection().clearReceivedAtMillis().build());
         target.copyFrom(operations.log, timestamp, Message.TEXT_PART, key, Message.TEXT_PART);
         for (int i = 0; i < files.size(); i++)
             drafts.copyFile(files.get(i), target, key, Message.TEXT_PART + 1 + i);
@@ -710,33 +810,70 @@ public final class MessageStore {
 
     private void applyMessageDelivered(MessageDeliveredOperationProto delivered) {
         MessageReceipt receipt = MessageReceipt.verify(delivered.getReceipt());
-        OutgoingKey key = outboxKey(receipt.key().messageId());
-        if (key == null || !receipt.confirms(load(outbox, key)))
+        ShortGuid id = shortParticipantIds.findShort(receipt.key().messageId());
+        OutgoingIndexEntryProto entry = id == null ? null : outgoingIndex.get(id);
+        if (entry == null || entry.getState() == OutgoingStateProto.DELIVERED)
             return;
-        sent.copyFrom(outbox, key, key);
-        sent.writeObject(key, outbox.readObject(key).toBuilder().setReceipt(delivered.getReceipt())
-                .build());
-        outbox.remove(key);
-        outgoingIndex.put(key.messageId(),
-                outgoingIndex.get(key.messageId()).toBuilder().setDelivered(true).build());
+        var key = new OutgoingKey(entry.getSentAtMillis(), id);
+        if (!receipt.confirms(load(outgoingMap(entry), key)))
+            return;
+        // One device of the recipient can accept a message which another one has rejected. It
+        // has arrived in this case, whichever answer was applied first
+        finish(key, entry, OutgoingStateProto.DELIVERED,
+                object -> object.clearRejection().setReceipt(delivered.getReceipt()));
+    }
+
+    private void applyMessageRejected(MessageRejectedOperationProto rejected) {
+        MessageRejection rejection = MessageRejection.verify(rejected.getRejection());
+        OutgoingKey key = outboxKey(rejection.key().messageId());
+        if (key == null || !rejection.concerns(load(outbox, key)))
+            return;
+        finish(key, outgoingIndex.get(key.messageId()), OutgoingStateProto.NOT_DELIVERED,
+                object -> object.setRejection(rejected.getRejection()));
+    }
+
+    /** Moves a message to the sent messages, if it is not there already. */
+    private void finish(OutgoingKey key, OutgoingIndexEntryProto entry, OutgoingStateProto state,
+            UnaryOperator<MessageProto.Builder> change) {
+        if (outgoingMap(entry) == outbox) {
+            sent.copyFrom(outbox, key, key);
+            outbox.remove(key);
+        }
+        sent.writeObject(key, change.apply(sent.readObject(key).toBuilder()).build());
+        outgoingIndex.put(key.messageId(), entry.toBuilder().setState(state).build());
     }
 
     private void applyMessageReceive(TimestampP2P timestamp, MessageReceiveOperationProto receive) {
         Message message = Message.fromProto(receive.getMessage(), "");
-        if (!message.recipient().equals(owner) || message.toOneself() || inboxIndex.contains(message.key()))
+        if (!message.recipient().equals(owner) || message.toOneself())
+            return;
+        InboxIndexEntryProto existing = inboxIndex.get(message.key());
+        // the sender has the receipt, so it has arrived even if another device has discarded it
+        if (existing != null && existing.getState() != InboxStateProto.DISCARDED
+                && existing.getState() != InboxStateProto.REJECTED)
             return;
         long receivedAtMillis = receive.getReceivedAtMillis();
-        putInboxIndex(message.key(), null, InboxIndexEntryProto.newBuilder()
+        putInboxIndex(message.key(), existing, InboxIndexEntryProto.newBuilder()
                 .setReceivedAtMillis(receivedAtMillis)
                 .setState(InboxStateProto.UNREAD)
                 .build());
         var key = new InboxKey(receivedAtMillis, message.key());
-        inbox.writeObject(key, receive.getMessage().toBuilder().clearReceipt().setReceivedAtMillis(receivedAtMillis)
+        inbox.writeObject(key, receive.getMessage().toBuilder().clearReceipt().clearRejection()
+                .setReceivedAtMillis(receivedAtMillis)
                 .build());
         // the content is shared, not copied
         for (int part = 1; part <= message.lastPart(); part++)
             inbox.copyFrom(operations.log, timestamp, part, key, part);
         conversations.received(incoming(key), message.senderName());
+    }
+
+    private void applyMessageDiscard(MessageDiscardOperationProto discard) {
+        var key = new MessageKey(ProfileId.fromProto(discard.getSender()), FullGuid.fromProto(discard.getMessageId()));
+        if (!key.sender().equals(owner) && !inboxIndex.contains(key))
+            putInboxIndex(key, null, InboxIndexEntryProto.newBuilder()
+                    .setReceivedAtMillis(discard.getReceivedAtMillis())
+                    .setState(discard.getInformed() ? InboxStateProto.REJECTED : InboxStateProto.DISCARDED)
+                    .build());
     }
 
     /**
@@ -769,7 +906,7 @@ public final class MessageStore {
             case INBOX -> {
                 var key = new MessageKey(ProfileId.fromProto(delete.getSender()), messageId);
                 InboxIndexEntryProto entry = inboxIndex.get(key);
-                if (entry != null && entry.getState() != InboxStateProto.DELETED) {
+                if (isInInbox(entry)) {
                     var inboxKey = new InboxKey(entry.getReceivedAtMillis(), key);
                     inbox.remove(inboxKey);
                     putInboxIndex(key, entry, entry.toBuilder().setState(InboxStateProto.DELETED).build());
@@ -782,10 +919,7 @@ public final class MessageStore {
                 if (entry != null) {
                     var key = new OutgoingKey(entry.getSentAtMillis(), id);
                     Message message = outgoing(new MessageKey(owner, messageId));
-                    if (entry.getDelivered())
-                        sent.remove(key);
-                    else
-                        outbox.remove(key);
+                    outgoingMap(entry).remove(key);
                     outgoingIndex.remove(id);
                     conversations.deleted(outgoing(message), false);
                 }

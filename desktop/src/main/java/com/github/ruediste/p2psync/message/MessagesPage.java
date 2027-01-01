@@ -98,6 +98,8 @@ public final class MessagesPage extends Page {
         this.actions = actions;
         this.unreadChanged = unreadChanged;
         conversation = new ConversationPanel(actions);
+        actions.device.messages.messageRejected
+                .addListener(message -> SwingUtilities.invokeLater(() -> rejected(message)));
 
         newMessage.setName("newMessage");
         newMessage.addActionListener(event -> chooseRecipient());
@@ -125,6 +127,20 @@ public final class MessagesPage extends Page {
         masterDetail.add(buildMaster(), BorderLayout.WEST);
         masterDetail.add(buildDetail(), BorderLayout.CENTER);
         content.add(left(masterDetail));
+    }
+
+    /** Tells the user that a message was not delivered, unless they see it in the conversation. */
+    private void rejected(Message message) {
+        if (conversation.isShowing() && message.sender().equals(shownProfile)
+                && message.recipient().equals(conversation.person()))
+            return;
+        try {
+            String name = actions.device.read(() -> new PersonNames(
+                    actions.device.profileSyncUnit(message.sender())).get(message.recipient()).name());
+            actions.status("Message to " + name + ": " + MessageTexts.notDelivered(name));
+        } catch (RuntimeException e) {
+            // the profile has been removed, or the device was closed
+        }
     }
 
     private JPanel buildMaster() {
@@ -305,6 +321,7 @@ public final class MessagesPage extends Page {
         return switch (latest.state()) {
             case UNREAD, READ -> text;
             case WAITING -> "You (waiting): " + text;
+            case NOT_DELIVERED -> "You (not delivered): " + text;
             case DELIVERED -> latest.message().toOneself() ? text : "You: " + text;
         };
     }

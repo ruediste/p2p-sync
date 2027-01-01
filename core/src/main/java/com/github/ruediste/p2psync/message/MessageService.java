@@ -57,11 +57,18 @@ public final class MessageService {
      * not block.
      */
     final Event<Message> messageSent = new Event<>();
+    /**
+     * Triggered when this device learns that the recipient has blocked the sender, so the
+     * message is not going to be delivered. Only once for each message, and on a single
+     * device of the sender. Called on the delivering thread, the listeners must not block.
+     */
+    public final Event<Message> messageRejected;
 
     public MessageService(Device device, PartialMessageService partialMessages, MessageReceptionService reception) {
         this.device = device;
         this.partialMessages = partialMessages;
         this.reception = reception;
+        messageRejected = reception.messageRejected;
     }
 
     /**
@@ -87,6 +94,21 @@ public final class MessageService {
             reception.receiveLocally(sent.message());
             messageSent.trigger(sent.message());
         }
+        return result;
+    }
+
+    /**
+     * Sends a copy of a message which was not delivered, as a new message. The existing one
+     * remains. It does not matter whether there is a draft for the person.
+     *
+     * @throws NoSuchElementException if the message does not exist anymore
+     */
+    public SendResult sendAgain(MessageKey key) {
+        ProfileId sender = key.sender();
+        FullGuid draftId = device.modify(() -> device.profileSyncUnit(sender).messages.copyToDraft(key));
+        SendResult result = sendDraft(sender, draftId);
+        if (result instanceof Rejected)
+            device.modify(() -> device.profileSyncUnit(sender).messages.drafts.delete(draftId));
         return result;
     }
 

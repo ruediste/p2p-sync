@@ -59,6 +59,7 @@ private fun Ui.snippet(conversation: Conversation): String {
     val text = snippet(latest.message().textPreview(), latest.message().attachments())
     return when (latest.state()) {
         State.WAITING -> text(R.string.snippet_waiting, text)
+        State.NOT_DELIVERED -> text(R.string.snippet_not_delivered, text)
         State.DELIVERED -> if (latest.message().toOneself()) text else text(R.string.snippet_sent, text)
         else -> text
     }

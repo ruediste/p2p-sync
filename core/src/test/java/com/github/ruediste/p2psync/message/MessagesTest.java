@@ -163,6 +163,10 @@ public class MessagesTest {
         assertThrows(IllegalArgumentException.class,
                 () -> message.withObject(MessageProto.getDefaultInstance()).verify());
 
+        MessageRejection rejection = MessageRejection.create(message.key(), bobKey);
+        assertEquals(rejection, MessageRejection.verify(rejection.signed()));
+        assertThrows(IllegalArgumentException.class, () -> MessageRejection.verify(rejection.signed().toBuilder()
+                .setRejection(MessageRejection.create(other.key(), bobKey).signed().getRejection()).build()));
         MessageReceipt receipt = MessageReceipt.create(message.key(), 7, bobKey);
         assertEquals(receipt, MessageReceipt.verify(receipt.signed()));
         var otherReceipt = MessageReceipt.create(message.key(), 8, bobKey);

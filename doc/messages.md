@@ -20,6 +20,8 @@ the message moves from the outbox to the sent messages.
 - A message to a profile of the same device is delivered immediately, without network. If this
   fails, the message remains in the outbox and is tried again while the network is running.
 - A message to oneself is put into the sent messages right away, and not into the inbox.
+- Messages of [blocked people](#blocked-people) are discarded. The user decides whether the sender
+  is told, or the messages look delivered to them.
 
 ## Message Structure
 
@@ -43,7 +45,7 @@ the transfer:
 | attachment list               | everywhere | yes    |
 | length and hash of the text   | everywhere | yes    |
 | sender public key, signature  | everywhere | no     |
-| receipt                       | sent       | no     |
+| receipt or rejection          | sent       | no     |
 | receive time                  | inbox      | no     |
 
 The fields which are not signed are optional.
@@ -69,6 +71,7 @@ attachment, it is only used as a suggestion, after removing any path.
 | --------------------------- | --------- | ------------------------------------------- |
 | `MessageProto`              | sender    | `p2p-sync:message:v1:` \|\| object hash     |
 | `SignedMessageReceiptProto` | recipient | `p2p-sync:message-receipt:v1:` \|\| receipt |
+| `SignedMessageRejectionProto` | recipient | `p2p-sync:message-rejection:v1:` \|\| rejection |
 
 The object hash is the SHA-256 hash of the message object, serialized with all fields
 removed which are not signed. The object contains the hashes of the text and the files, so
@@ -111,7 +114,7 @@ Only parts below 2 KiB are stored in the entry itself and are actually copied.
 | Map      | Key                              | Part 0                               | Part 1 | Parts 2 and higher |
 | -------- | -------------------------------- | ------------------------------------ | ------ | ------------------ |
 | `outbox` | send time, message id            | `MessageProto`                       | text   | one file each      |
-| `sent`   | send time, message id            | `MessageProto` with the receipt      | text   | one file each      |
+| `sent`   | send time, message id            | `MessageProto` with the receipt or the [rejection](#blocked-people) | text   | one file each      |
 | `inbox`  | receive time, sender, message id | `MessageProto` with the receive time | text   | one file each      |
 
 The parts are those of the [Message Structure](#message-structure). The name, media type and
@@ -124,12 +127,13 @@ id:
 
 | Tree            | Key                | Value                                                                                      |
 | --------------- | ------------------ | ------------------------------------------------------------------------------------------ |
-| `outgoingIndex` | message id         | send time, whether the message was delivered: it is in `sent` if so, otherwise in `outbox` |
-| `inboxIndex`    | sender, message id | receive time, state: unread, read or deleted                                               |
+| `outgoingIndex` | message id         | send time, state: waiting (in `outbox`), delivered or not delivered (both in `sent`) |
+| `inboxIndex`    | sender, message id | receive time, state: unread, read, deleted, discarded or rejected |
 
 A repeated delivery is detected using the `inboxIndex` alone, without reading any
 message. The index entry of a deleted message is kept, so a repeated delivery
-does not bring the message back, and still results in the same receipt.
+does not bring the message back, and still results in the same receipt. The same applies to
+messages of blocked people, which have never been in the `inbox`.
 
 The number of unread messages is stored next to the `inboxIndex` and updated with each
 change of a state, so it is available without reading the index.
@@ -208,7 +212,7 @@ Despite the name, this can also be just the text or a file of a draft:
 
 The partial message is removed after the operation has taken over the data. If this does not
 happen, those of the owner are removed when the device starts. Others are removed if no data
-has been received for 7 days, or if the message is not valid.
+has been received for 7 days, if the message is not valid, or when the sender is blocked.
 
 ### The Path of the Content
 
@@ -297,6 +301,8 @@ application therefore only saves a draft when leaving the form, before sending, 
 | ------------------- | ---------------------------------------------------------------------------------------------- |
 | `MESSAGE_SEND`      | Removes the draft and adds the message to the outbox; if to oneself, to the sent messages      |
 | `MESSAGE_DELIVERED` | Moves the message from the outbox to the sent messages, together with the receipt              |
+| `MESSAGE_REJECTED`  | Moves the message from the outbox to the sent messages as not delivered, together with the rejection |
+| `MESSAGE_DISCARD`   | Remembers that a message of a blocked person is never accepted, and whether the sender was told |
 | `MESSAGE_RECEIVE`   | Adds the message to the inbox as unread, using the receive time of the operation               |
 | `MESSAGE_MARK_READ` | Marks a message of the inbox as read                                                           |
 | `MESSAGE_DELETE`    | Removes a message from the inbox, or from the outbox (canceling the delivery) or sent messages |
@@ -324,6 +330,8 @@ files are data parts, or the operation refers to content stored by an earlier on
 | `MESSAGE_SEND`            | `MessageProto`, ids of the attached files                    | text                                         |                                  |
 | `MESSAGE_RECEIVE`         | `MessageProto`, receive time                                 | text                                         | one file each, as in the message |
 | `MESSAGE_DELIVERED`       | receipt                                                      |                                              |                                  |
+| `MESSAGE_REJECTED`        | rejection                                                    |                                              |                                  |
+| `MESSAGE_DISCARD`         | sender, message id, receive time, whether the sender was told |                                              |                                  |
 | `MESSAGE_MARK_READ`       | sender, message id                                           |                                              |                                  |
 | `MESSAGE_DELETE`          | box (inbox or outgoing), sender, message id                  |                                              |                                  |
 
@@ -355,6 +363,10 @@ Replay is deterministic: all times are taken from the operations. The first
 with an invalid signature, do not involve the owner in the expected role, or refer to a
 missing message are ignored.
 
+If there are both a receipt and a rejection of a message, the receipt wins, whichever comes
+first: one device of the recipient has accepted the message. In the same way, `MESSAGE_RECEIVE`
+wins over `MESSAGE_DISCARD`.
+
 The signature of a message is verified before the operation is created. It is not
 verified again on replay. The other devices of the profile rely on the signature of the
 operation, which covers the data parts too.
@@ -371,10 +383,9 @@ responses are protobuf messages, each preceded by its length (4 bytes, big endia
 1. **Offer.** The sending device sends the id of the message, together with the sender and
    the recipient. The message id is only unique per sender, and the recipient determines
    the PROFILE SyncUnit. The receiving device returns one of the following:
-   - the receipt, if the message has been received before
+   - the receipt or the final rejection, if the message has been received before
    - a reason for rejection, for example if the PROFILE SyncUnit of the recipient is not
-     available. In this case nothing is transferred. If the recipient has
-     [blocked](#blocked-people) the sender, the same reason is returned.
+     available. In this case nothing is transferred, and the message is tried again later.
    - the position (part number, offset) to start from. This is the start of part 0, the
      message object, unless a part of the message has been received before.
 
@@ -391,6 +402,8 @@ responses are protobuf messages, each preceded by its length (4 bytes, big endia
    The hashes of the other parts are calculated while they arrive. The message is also
    rejected as soon as the message object exceeds the limit below, or the length or hash of
    a part does not match the message object.
+   If the sender is [blocked](#blocked-people) and should know, the final rejection is returned
+   after checking the signature.
 3. **Receipt.** The receiving device saves the message and returns the receipt.
 
 To continue an interrupted transfer, the receiving device first reads the data of the current
@@ -415,17 +428,18 @@ reached the maximum number of attachments does not accept more. If several devic
 the limit together, attachments have to be removed before the draft can be sent.
 
 The proof does not show that the device stores the message. Only the receipt does, so a
-message remains in the outbox until a valid receipt has been received.
+message remains in the outbox until a valid receipt or final rejection has been received.
 
 ### Known Limitations
 
 - The limitations of the [Profile Proofs](core-concepts.md#profile-proofs) apply: each device
   which is challenged learns which profiles the sending device has pending messages for.
 - Anybody who knows the profile ID can send messages until being [blocked](#blocked-people),
-  and use another profile afterwards. As the size of a message is not limited, they can fill
+  and use another profile afterwards. Messages which are discarded without informing the sender are
+  still transferred, and need the space until they are complete. As the size of a message is not limited, they can fill
   the storage of a reachable device.
 - An offer is not signed. Everybody who knows the sender, the recipient and the id of a
-  message can thus find out whether it was received, and obtain the receipt.
+  message can thus find out whether it was received, and obtain the receipt or the rejection.
 - A device delivers one message after the other. A large message, or a slow recipient,
   delays the messages to other recipients.
 - Messages are encrypted in transit, but stored unencrypted on the devices.
@@ -433,22 +447,46 @@ message remains in the outbox until a valid receipt has been received.
 ### Blocked People
 
 The profile contains a list of [blocked people](contacts.md#blocked-people). Their messages,
-including invitations, are not accepted:
+including invitations, are discarded. They are never delivered, also not after unblocking. This
+includes messages which were waiting before, as soon as the next attempt is made. When blocking,
+the user chooses what the sender sees, and can change it later for the messages sent from then on:
 
-- `MessageReceptionService` rejects the offer, so nothing is transferred. If the person was
-  blocked during the transfer, the message is rejected at the end.
-- The reason is the same as if the device was still being set up. The sender is not told, but
-  could notice that messages to this person remain waiting.
-- A message received before still gets its receipt, and remains in the inbox.
-- Between two profiles on the same device, the message remains in the outbox as well.
+| Choice                                 | Receiving device                                                                                                | Sender                                                     |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Do not inform the sender (preselected) | receives the message completely, like any other, and returns the receipt. It is discarded instead of being stored | The message looks delivered                                |
+| Inform the sender                      | checks the message object and its signature, and returns a `SignedMessageRejectionProto`                          | The message is shown as not delivered, and not sent again |
 
-The message stays in the outbox of the sender. After unblocking, it is delivered with the next
-[attempt](#delivery), which can take up to one hour if the devices remain connected.
+- **Remembered:** in both cases, `MESSAGE_DISCARD` puts the message into the `inboxIndex`. If it is
+  offered again, by any device of the sender and to any device of the recipient, the answer is the
+  same.
+- **Signed:** as the rejection is final, it is signed by the recipient like the receipt. A device
+  which hosts the recipient is not sufficient, as for the receipt.
+- **Only the sender learns it:** an offer is not signed, so the rejection is only returned once the
+  signature of the message has been verified.
+- **Partial messages** of the person are removed when blocking. A message being received at the
+  moment is discarded at the end. If the transfer of a message is interrupted while the person is
+  blocked and only continues after unblocking, the message is delivered.
+- **Devices which do not know it yet:** blocking is only checked when receiving a message, not when
+  applying an operation. A message accepted by a device which has not received the list yet
+  remains, and appears on all devices of the profile, as the sender already has the receipt.
+- **Same device:** messages between two profiles of a device are treated the same way.
+- Blocking somebody does not concern shared folders and albums: other members continue to have
+  access, see [Shared Folders](shared-folder-storage.md).
 
-A device which has not received the list yet still accepts messages. They appear on all devices
-of the profile, as the sender already has the receipt. Blocking somebody does not concern shared
-folders and albums: other members continue to have access, see
-[Shared Folders](shared-folder-storage.md).
+**The sender** learns of the blocking only when trying to deliver a message, and is not told when
+they are unblocked. They can still write. `MESSAGE_REJECTED` moves the message to the sent messages,
+so no device of the sender tries it again, and all show it as not delivered. The message can be
+deleted or [sent again](#sending-again).
+
+The device which received the rejection tells the user once (`MessageService.messageRejected`),
+unless the conversation is open: on Android with a notification, on the computer in the status line.
+The other devices of the user only show it in the list of the conversations.
+
+### Sending Again
+
+`MessageService.sendAgain` creates a draft with the same text and attachments and sends it, so it is
+a new message with its own id. The content is shared with the existing message, which remains. A
+draft which is being written for the same person is not affected.
 
 ## Delivery
 
@@ -460,7 +498,7 @@ all known devices until the recipients have been found. The pending messages are
 page. Only the recipients are kept in memory, together with the outcome of the last
 attempt, and the reasons why the last 1000 messages failed.
 
-If a message is rejected or its transfer fails, the delivery continues with the next
+If a message cannot be accepted at the moment or its transfer fails, the delivery continues with the next
 message. The reason is shown until the next attempt. Only if the connection is lost, the
 remaining messages for this device wait for the next attempt.
 
@@ -491,6 +529,7 @@ classDiagram
         Signs and sends drafts, saves files
         Announces messages sent
         +sendDraft(sender, draftId) SendResult
+        +sendAgain(message) SendResult
         +saveContent(profile, box, key, part, target)
     }
     class MessageDeliveryAppCtrl {
@@ -527,6 +566,7 @@ classDiagram
         Verifies them and creates the receipts
         ~receive(offer, chunks, responses)
         ~receiveLocally(message)
+        ~recordResult(message, result)
     }
     class PartialMessageService {
         Copies data chunk by chunk, calculating its hash
@@ -547,8 +587,10 @@ classDiagram
         ~send(id, text, operation) SendResult
         +oldestOutbox(after, limit) List~Message~
         +markDelivered(receipt)
+        ~markRejected(rejection) boolean
         ~receive(key, operation) ReceiveResult
-        +receipt(key) MessageReceipt
+        ~discard(key, time, informSender) ReceiveResult
+        ~knownResult(key) ReceiveResult
         +readContent(box, key, part, offset, length) byte[]
     }
     class ProfileSyncUnit {
@@ -601,8 +643,9 @@ classDiagram
     MessageDeliveryAppCtrl --> MessageDeliveryService : deliver
     MessageDeliveryService --> ProfileProofProtocol : hostedProfiles
     MessageDeliveryService --> MessageProtocol : deliver
-    MessageDeliveryService --> MessageReceptionService : receiveLocally
-    MessageDeliveryService --> MessageStore : oldestOutbox, markDelivered
+    MessageDeliveryService --> MessageReceptionService : receiveLocally, recordResult
+    MessageDeliveryService --> MessageStore : oldestOutbox
+    MessageReceptionService --> MessageStore : markDelivered, markRejected
     MessageProtocol --> ProfileProofProtocol : isProven
     MessageProtocol --> MessageReceptionService : receive
     MessageProtocol --> MessageStore : readContent
@@ -643,7 +686,7 @@ classDiagram
 
 A draft which cannot be sent and a message which is rejected are expected outcomes, not
 errors. They are returned as `SendResult.Rejected` and `ReceiveResult.Rejected` with the
-reason, without changing anything.
+reason, without changing anything. `ReceiveResult.FinallyRejected` is the one of a blocked sender.
 
 `MessageStore` contains the other stores. It tells the `ConversationStore` about each change of a
 message or a draft. It contains the two others as sending a message removes its draft and
@@ -763,6 +806,7 @@ classDiagram
 | `InboxMessage`     | Showing the inbox, ordered by receive time, with unread messages highlighted                                                                 | `MessageProto`, and the state in `InboxIndexEntryProto`                                         |
 | `SentMessage`      | Showing the sent messages with the time of the delivery                                                                                      | `MessageProto`; the time is taken from its receipt, or is the send time for messages to oneself |
 | `MessageReceipt`   | Proving the delivery to the sender. `confirms` checks that it belongs to the message and its recipient                                       | `SignedMessageReceiptProto` containing a `MessageReceiptProto`                                  |
+| `MessageRejection` | Telling the sender that a message of a [blocked person](#blocked-people) is never accepted. Checked like the receipt | `SignedMessageRejectionProto` containing a `MessageRejectionProto` |
 | `DeliveryStatus`   | Showing in the outbox why a message has not been delivered yet                                                                               | none; not stored and lost when the network is stopped                                           |
 
 ### Protobuf Messages
@@ -853,6 +897,7 @@ classDiagram
 | `MessageProto`              | `outbox`, `sent`, `inbox`, `partialMessages`, the operations `MESSAGE_SEND` and `MESSAGE_RECEIVE`, and as part 0 of the transfer to the recipient                                               |
 | `MessageAttachmentProto`    | `MessageProto`, `DraftAttachmentProto` and the operation `DRAFT_ADD_ATTACHMENT`. Sending a draft takes it over unchanged                                                                        |
 | `SignedMessageReceiptProto` | the response of the device of the recipient, the operation `MESSAGE_DELIVERED`, and the `MessageProto` in `sent`. The receipt is embedded in serialized form, so the signed bytes do not change |
+| `SignedMessageRejectionProto` | the response of the device of the recipient, the operation `MESSAGE_REJECTED`, and the `MessageProto` in `sent`. Embedded like the receipt |
 | `DraftProto`                | `drafts`; calculated from the draft operations                                                                                                                                                  |
 | `DraftAttachmentProto`      | `draftAttachments`; calculated from the draft operations. `removedBy` marks files kept for a `MESSAGE_SEND` of another device                                                                   |
 | `InboxIndexEntryProto`      | `inboxIndex`; kept for deleted messages to detect repeated deliveries                                                                                                                           |

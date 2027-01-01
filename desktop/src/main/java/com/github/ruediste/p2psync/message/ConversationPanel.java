@@ -35,6 +35,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.contact.BlockActions;
+import com.github.ruediste.p2psync.contact.BlockedStore.Blocked;
 import com.github.ruediste.p2psync.contact.ContactCode;
 import com.github.ruediste.p2psync.folder.ReplaceCopyDialog;
 import com.github.ruediste.p2psync.folder.SharedFolderInfo;
@@ -68,9 +69,10 @@ final class ConversationPanel extends JPanel {
      * What is shown, to find out whether anything has changed.
      *
      * @param messages the latest first
+     * @param blocked  {@code null} if the person is not blocked
      */
     private record Content(List<ConversationMessage> messages, boolean hasOlder, PersonName name,
-            boolean blocked, Set<SharedFolderInvite> accepted) {
+            Blocked blocked, Set<SharedFolderInvite> accepted) {
     }
 
     private final ProfileActions actions;
@@ -79,8 +81,8 @@ final class ConversationPanel extends JPanel {
 
     private final JLabel heading = Theme.subheading("");
     private final JLabel notInContacts = Theme.muted("Not in your contacts");
-    private final JLabel blocked = Theme.muted("<html><div>Blocked. New messages of this person do "
-            + "not arrive.</div></html>");
+    private final JLabel blocked = Theme.muted("");
+    private final JButton changeBlocking = Theme.ghostButton("Change\u2026");
     private final JButton addToContacts = Theme.secondaryButton("Add to contacts");
     private final JButton block = Theme.ghostButton("");
     private final JPanel messages = new MessagesColumn();
@@ -117,7 +119,7 @@ final class ConversationPanel extends JPanel {
         blocked.setForeground(Theme.DANGER);
         block.setName("blockPerson");
         block.addActionListener(event -> {
-            if (content.blocked)
+            if (content.blocked != null)
                 blockActions.unblock(profile, person, content.name.name());
             else
                 blockActions.block(profile, person, content.name.name());
@@ -130,7 +132,10 @@ final class ConversationPanel extends JPanel {
         top.add(names, BorderLayout.CENTER);
         JPanel buttons = ProfileActions.row(addToContacts, block);
         top.add(buttons, BorderLayout.EAST);
-        top.add(blocked, BorderLayout.SOUTH);
+        changeBlocking.setName("changeBlocking");
+        changeBlocking.addActionListener(
+                event -> blockActions.change(profile, person, content.name.name()));
+        top.add(ProfileActions.row(blocked, changeBlocking), BorderLayout.SOUTH);
         add(top, BorderLayout.NORTH);
 
         messages.setName("messages");
@@ -222,7 +227,7 @@ final class ConversationPanel extends JPanel {
             }
         }
         return new Content(shown, page.size() > PAGE_SIZE, read(unit -> new PersonNames(unit).get(person)),
-                read(unit -> unit.blocked.contains(person)), accepted);
+                read(unit -> unit.blocked.get(person)), accepted);
     }
 
     private void markRead() {
@@ -261,9 +266,13 @@ final class ConversationPanel extends JPanel {
         boolean unknown = content.name.kind() == Kind.NOT_IN_CONTACTS;
         notInContacts.setVisible(unknown);
         addToContacts.setVisible(unknown);
-        blocked.setVisible(content.blocked);
+        blocked.setVisible(content.blocked != null);
+        changeBlocking.setVisible(content.blocked != null);
+        if (content.blocked != null)
+            blocked.setText("<html>Blocked. New messages do not arrive.<br>"
+                    + BlockActions.describe(content.blocked.informSender()) + ".</html>");
         block.setVisible(content.name.kind() != Kind.MYSELF);
-        block.setText(content.blocked ? "Unblock" : "Block\u2026");
+        block.setText(content.blocked != null ? "Unblock" : "Block\u2026");
         messages.removeAll();
         if (content.hasOlder)
             messages.add(pageButton("olderMessages", "Show older messages",
@@ -332,6 +341,18 @@ final class ConversationPanel extends JPanel {
         if (message.state() == State.WAITING) {
             bubble.add(status);
             bubble.add(ProfileActions.row(detailsButton(message), delete));
+        } else if (message.state() == State.NOT_DELIVERED) {
+            var notDelivered = new JTextArea(status(message));
+            notDelivered.setName("messageStatus");
+            wrap(notDelivered);
+            notDelivered.setFont(status.getFont());
+            notDelivered.setForeground(Theme.DANGER);
+            notDelivered.setBorder(new EmptyBorder(0, 0, 4, 0));
+            JButton again = Theme.ghostButton("Send again");
+            again.setName("sendAgain");
+            again.addActionListener(event -> sendAgain(message));
+            bubble.add(notDelivered);
+            bubble.add(ProfileActions.row(again, delete));
         } else
             bubble.add(ProfileActions.row(status, delete));
 
@@ -348,6 +369,7 @@ final class ConversationPanel extends JPanel {
         return switch (message.state()) {
             case UNREAD, READ -> time;
             case WAITING -> time + "  waiting for " + content.name.name() + "'s device";
+            case NOT_DELIVERED -> time + "  " + MessageTexts.notDelivered(content.name.name());
             case DELIVERED -> content.name.kind() == Kind.MYSELF ? time : time + "  delivered";
         };
     }
@@ -369,6 +391,27 @@ final class ConversationPanel extends JPanel {
         return details;
     }
 
+    private void sendAgain(ConversationMessage message) {
+        try {
+            // the content is shared with the existing message, so this does not take long
+            switch (actions.device.messages.sendAgain(message.key())) {
+                case SendResult.Sent(Message sent) -> actions.status(MessageTexts.sentStatus(
+                        read(unit -> unit.messages.outgoingState(sent.key())), content.name.name()));
+                case SendResult.Rejected(SendResult.Reason reason) ->
+                    actions.reportRejection("Could not send the message", reason.text);
+            }
+        } catch (RuntimeException error) {
+            actions.reportError("Could not send the message", error);
+        }
+    }
+
+    private static void wrap(JTextArea area) {
+        area.setEditable(false);
+        area.setOpaque(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+    }
+
     private void addText(JPanel bubble, ConversationMessage message) {
         long length = message.message().text().length();
         boolean all = expanded.contains(message.key());
@@ -383,10 +426,7 @@ final class ConversationPanel extends JPanel {
         if (!text.isEmpty()) {
             var area = new JTextArea(length > shown ? text + "\u2026" : text);
             area.setName("messageText");
-            area.setEditable(false);
-            area.setOpaque(false);
-            area.setLineWrap(true);
-            area.setWrapStyleWord(true);
+            wrap(area);
             area.setFont(Theme.BODY);
             area.setForeground(Theme.INK);
             area.setBorder(new EmptyBorder(0, 0, 4, 0));
@@ -459,6 +499,7 @@ final class ConversationPanel extends JPanel {
     private void delete(ConversationMessage message) {
         String question = message.state() == State.WAITING
                 ? "Delete this message? It has not been delivered yet and will not be sent."
+                : message.state() == State.NOT_DELIVERED ? "Delete this message? It has not been delivered."
                 : content.name.kind() == Kind.MYSELF ? "Delete this message?"
                         : "Delete this message from your devices? " + content.name.name() + " keeps it.";
         if (JOptionPane.showConfirmDialog(actions.frame(), question, "Delete message", JOptionPane.OK_CANCEL_OPTION,

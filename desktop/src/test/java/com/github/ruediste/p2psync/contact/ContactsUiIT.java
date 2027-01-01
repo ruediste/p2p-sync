@@ -149,7 +149,8 @@ public class ContactsUiIT {
     /**
      * Blocks a contact and deletes it afterwards. Verifies that the button is only
      * offered for a contact with a profile, that the person remains in the list of the
-     * blocked people, and can be unblocked there.
+     * blocked people, and that the choice whether to inform them can be changed there, as
+     * well as unblocking them.
      */
     @Test
     void contactIsBlockedAndUnblocked() {
@@ -172,6 +173,13 @@ public class ContactsUiIT {
         ui.waitForNoText("contactList", "Carol");
         ui.click("showBlocked");
         ui.waitForText("blockedPerson", "Carol");
+        assertEquals(List.of("Is not informed"), ui.texts("blockedChoice"));
+        ui.click("changeListed");
+        ui.waitForDialog("Carol is blocked");
+        ui.click("blockAndInform");
+        ui.clickText("OK");
+        ui.waitForText("blockedChoice", "Is informed when sending a message");
+        assertTrue(device.read(() -> device.profileSyncUnit(alice).blocked.get(carolId).informSender()));
         ui.click("unblockListed");
         ui.waitForNoText("blockedPerson", "Carol");
         ui.clickText("OK");

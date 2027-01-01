@@ -27,6 +27,8 @@ message MessageProto {
   optional SignedMessageReceiptProto receipt = 10;
   // only in the inbox
   optional int64 receivedAtMillis = 11;
+  // only for sent messages which have been rejected
+  optional SignedMessageRejectionProto rejection = 12;
 }
 
 message MessageAttachmentProto {
@@ -72,6 +74,20 @@ message SignedMessageReceiptProto {
   SignatureProto        signature          = 3; // over "p2p-sync:message-receipt:v1:" || receipt
 }
 
+// The recipient does not accept the message, also not later
+message MessageRejectionProto {
+  ProfileIdProto         sender    = 1;
+  GuidProto              messageId = 2;
+  ProfileIdProto         recipient = 3;
+  DeliveryRejectionProto reason    = 4;
+}
+
+message SignedMessageRejectionProto {
+  bytes                 rejection          = 1; // serialized MessageRejectionProto
+  ProfilePublicKeyProto recipientPublicKey = 2;
+  SignatureProto        signature          = 3; // over "p2p-sync:message-rejection:v1:" || rejection
+}
+
 // state entries
 
 // Progress of a message which is being received
@@ -82,10 +98,16 @@ message PartialMessageStateProto {
   int64  lastReceivedMillis = 3;
 }
 
+enum OutgoingStateProto {
+  WAITING       = 0; // in the outbox
+  DELIVERED     = 1; // in the sent messages
+  NOT_DELIVERED = 2; // in the sent messages, rejected by the recipient
+}
+
 // Locates an outgoing message by its id
 message OutgoingIndexEntryProto {
-  int64 sentAtMillis = 1;
-  bool  delivered    = 2; // whether it is in the sent tree instead of the outbox
+  int64              sentAtMillis = 1;
+  OutgoingStateProto state        = 2;
 }
 
 enum InboxStateProto {
@@ -94,6 +116,9 @@ enum InboxStateProto {
   // The message was removed from the inbox. The index entry remains, so a
   // repeated delivery does not bring the message back.
   DELETED = 2;
+  // The sender was blocked. The message has never been in the inbox, and is not accepted later
+  DISCARDED = 3; // the sender got a receipt
+  REJECTED  = 4; // the sender was told
 }
 
 // Locates a received message by its id
@@ -120,6 +145,18 @@ message MessageSendOperationProto {
 
 message MessageDeliveredOperationProto {
   SignedMessageReceiptProto receipt = 1;
+}
+
+message MessageRejectedOperationProto {
+  SignedMessageRejectionProto rejection = 1;
+}
+
+// A message of a blocked person was not added to the inbox
+message MessageDiscardOperationProto {
+  ProfileIdProto sender           = 1;
+  GuidProto      messageId        = 2;
+  int64          receivedAtMillis = 3;
+  bool           informed         = 4; // whether the sender was told
 }
 
 // The text and the file attachments are the data parts of the operation
@@ -170,6 +207,8 @@ message DeliveryResponseProto {
     // only in response to the offer: the data received before the transfer was interrupted
     // is still being read, another response follows
     bool preparing = 4;
+    // the message is never going to be accepted
+    SignedMessageRejectionProto finallyRejected = 5;
   }
 }
 
@@ -186,4 +225,6 @@ enum DeliveryRejectionProto {
   TOO_LARGE                      = 4;
   // the message is being received on another connection
   BUSY = 5;
+  // The recipient has blocked the sender, and wants them to know. Always signed
+  BLOCKED = 6;
 }

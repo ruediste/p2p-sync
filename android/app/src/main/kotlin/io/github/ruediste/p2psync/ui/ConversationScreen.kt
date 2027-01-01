@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavController
+import com.github.ruediste.p2psync.contact.BlockedStore.Blocked
 import com.github.ruediste.p2psync.contact.ContactCode
 import com.github.ruediste.p2psync.folder.SharedFolderInfo
 import com.github.ruediste.p2psync.folder.SharedFolderInvite
@@ -62,6 +64,7 @@ import com.github.ruediste.p2psync.message.Message
 import com.github.ruediste.p2psync.message.Message.FileAttachment
 import com.github.ruediste.p2psync.message.Message.InviteAttachment
 import com.github.ruediste.p2psync.message.MessageKey
+import com.github.ruediste.p2psync.message.SendResult
 import com.github.ruediste.p2psync.profile.PersonNames
 import com.github.ruediste.p2psync.profile.PersonNames.Kind
 import com.github.ruediste.p2psync.profile.PersonNames.PersonName
@@ -83,7 +86,7 @@ fun conversationRoute(person: ProfileId) = "conversation/${person.hex()}"
 private class ShownMessage(val message: ConversationMessage, val text: String, val isShortened: Boolean, val expanded: Boolean)
 
 /** @param messages the latest first */
-private class MessagesPage(val messages: List<ShownMessage>, val hasOlder: Boolean, val name: PersonName, val blocked: Boolean)
+private class MessagesPage(val messages: List<ShownMessage>, val hasOlder: Boolean, val name: PersonName, val blocked: Blocked?)
 
 private fun Ui.load(profile: ProfileId, person: ProfileId, before: ConversationMessage?, expanded: Set<MessageKey>) =
     read(profile) { unit ->
@@ -95,7 +98,7 @@ private fun Ui.load(profile: ProfileId, person: ProfileId, before: ConversationM
                 if (isExpanded) MAX_SHOWN_TEXT_BYTES else PREVIEW_BYTES)
             val isShortened = it.message().text().length() > bytes.size
             ShownMessage(it, String(bytes, StandardCharsets.UTF_8) + if (isShortened) "…" else "", isShortened, isExpanded)
-        }, messages.size > PAGE_SIZE, PersonNames(unit).get(person), unit.blocked.contains(person))
+        }, messages.size > PAGE_SIZE, PersonNames(unit).get(person), unit.blocked.get(person))
     }
 
 /** The messages exchanged with a person, the latest at the bottom, and the field for writing another one. */
@@ -124,6 +127,14 @@ fun ConversationScreen(person: ProfileId, navigation: NavController) {
                 ui.modify(profile) { unit -> unread.forEach { unit.messages.markRead(it.key()) } }
             }
     }
+    DisposableEffect(Unit) {
+        MainActivity.shownConversation = person
+        onDispose {
+            // the next conversation might have been opened already
+            if (MainActivity.shownConversation == person)
+                MainActivity.shownConversation = null
+        }
+    }
     val scroll = rememberLazyListState()
     LaunchedEffect(starts) { scroll.scrollToItem(0) }
     val latest = page?.messages?.firstOrNull()?.message?.key()
@@ -136,13 +147,13 @@ fun ConversationScreen(person: ProfileId, navigation: NavController) {
     val block = blockPerson(profile, person, page?.name?.name().orEmpty())
     DetailScreen(page?.name?.name()?.let { if (page?.name?.kind() == Kind.MYSELF) stringResource(R.string.myself) else it }
         .orEmpty(), { navigation.popBackStack() }, actions = {
-            if (page?.blocked == false && page?.name?.kind() != Kind.MYSELF)
+            if (page != null && page?.blocked == null && page?.name?.kind() != Kind.MYSELF)
                 TextButton(onClick = block) { Text(stringResource(R.string.block)) }
         }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             val current = page
-            if (current?.blocked == true)
-                BlockedNotice(profile, person, current.name.name())
+            if (current?.blocked != null)
+                BlockedNotice(profile, current.blocked, current.name.name())
             if (current?.name?.kind() == Kind.NOT_IN_CONTACTS)
                 NotInContacts(profile, person)
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), scroll, reverseLayout = true,
@@ -215,19 +226,48 @@ private fun MessageBubble(profile: ProfileId, shown: ShownMessage, name: PersonN
                 val time = shortTime(ui.app, message.timeMillis())
                 val status = when {
                     message.state() == State.WAITING -> stringResource(R.string.status_waiting, time, name.name())
+                    message.state() == State.NOT_DELIVERED ->
+                        stringResource(R.string.status_not_delivered, time, name.name())
                     message.state() == State.DELIVERED && name.kind() != Kind.MYSELF ->
                         stringResource(R.string.status_delivered, time)
                     else -> time
                 }
                 Text(status, Modifier.clickable(onClickLabel = stringResource(R.string.message_details)) { details = true }
                     .padding(vertical = 4.dp).testTag("messageStatus"),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (message.state() == State.NOT_DELIVERED) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (message.state() == State.NOT_DELIVERED)
+                    SendAgainButton(profile, message, name.name())
             }
         }
     }
     if (details)
         MessageDetails(profile, message, name) { details = false }
 }
+
+@Composable
+private fun SendAgainButton(profile: ProfileId, message: ConversationMessage, name: String) {
+    val ui = LocalUi.current
+    OutlinedButton(onClick = {
+        ui.run(R.string.send_failed) {
+            val text = when (val result = ui.device.messages.sendAgain(message.key())) {
+                is SendResult.Rejected -> ui.text(R.string.send_failed) + ": " + result.reason().text
+                is SendResult.Sent -> ui.sentStatus(profile, result.message().key(), name)
+            }
+            if (text != null)
+                ui.app.scope.launch(Dispatchers.Main) { ui.message(text) }
+        }
+    }, Modifier.testTag("sendAgain")) { Text(stringResource(R.string.send_again)) }
+}
+
+/** What to tell the user after sending a message, `null` if it has been delivered. */
+fun Ui.sentStatus(profile: ProfileId, message: MessageKey, name: String): String? =
+    when (read(profile) { it.messages.outgoingState(message) }) {
+        State.WAITING -> text(R.string.message_waiting)
+        State.NOT_DELIVERED -> text(R.string.not_delivered, name)
+        else -> null
+    }
 
 @Composable
 private fun MessageDetails(profile: ProfileId, message: ConversationMessage, name: PersonName, onDismiss: () -> Unit) {
@@ -240,6 +280,7 @@ private fun MessageDetails(profile: ProfileId, message: ConversationMessage, nam
                 Text(when (message.state()!!) {
                     State.UNREAD, State.READ ->
                         stringResource(R.string.received_status, dateTime(ui.app, message.timeMillis()), written)
+                    State.NOT_DELIVERED -> stringResource(R.string.not_delivered_status, written, name.name())
                     State.DELIVERED -> if (name.kind() == Kind.MYSELF) written else stringResource(R.string.sent_status, written)
                     State.WAITING -> {
                         val delivery = remember { ui.device.messageDelivery()?.status(message.message()) }
@@ -259,6 +300,7 @@ private fun MessageDetails(profile: ProfileId, message: ConversationMessage, nam
         ConfirmDialog(stringResource(R.string.delete_message),
             when {
                 message.state() == State.WAITING -> stringResource(R.string.delete_pending)
+                message.state() == State.NOT_DELIVERED -> stringResource(R.string.delete_not_delivered)
                 name.kind() == Kind.MYSELF -> stringResource(R.string.delete_everywhere)
                 else -> stringResource(R.string.delete_message_text, name.name())
             }, stringResource(R.string.delete), onDismiss) {

@@ -5,7 +5,7 @@ permalink: /terms
 ---
 # Terms of use of P2P Sync
 
-Last changed on 31 December 2026
+Last changed on 1 January 2027
 
 These terms apply to the use of the P2P Sync apps for Android and the desktop. They are developed by Ruedi Steinmann. You have to accept the terms before you can create a profile or use an existing one on a device.
 
@@ -42,7 +42,7 @@ If you come across something like this:
 
 ## Blocking others
 
-If you do not want to receive messages from a person, block them in the conversation or in your contacts. New messages and invitations of this person then do not arrive anymore. You can leave shared folders and albums at any time.
+If you do not want to receive messages from a person, block them in the conversation or in your contacts. Messages and invitations this person sends from then on do not arrive, and are lost even if you unblock the person later. You can choose whether the person is informed when they send a message. Otherwise, it looks delivered to them. You can leave shared folders and albums at any time.
 
 ## Your data and your access
 

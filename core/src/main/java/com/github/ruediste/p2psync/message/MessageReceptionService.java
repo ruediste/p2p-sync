@@ -10,9 +10,11 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.contact.BlockedStore.Blocked;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.message.ReceiveResult.FinallyRejected;
 import com.github.ruediste.p2psync.message.ReceiveResult.Received;
 import com.github.ruediste.p2psync.message.ReceiveResult.Rejected;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
@@ -23,6 +25,7 @@ import com.github.ruediste.p2psync.proto.Message.MessageOfferProto;
 import com.github.ruediste.p2psync.proto.Message.MessagePositionProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.sync.DataPartsVerifier;
+import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
@@ -68,6 +71,8 @@ public final class MessageReceptionService {
 
     private final Device device;
     private final PartialMessageService partialMessages;
+    /** See {@link MessageService#messageRejected}. */
+    final Event<Message> messageRejected = new Event<>();
 
     public MessageReceptionService(Device device, PartialMessageService partialMessages) {
         this.device = device;
@@ -79,8 +84,8 @@ public final class MessageReceptionService {
     // ------------------------------------------------------------------
 
     /**
-     * Receives a pending message sent by another profile of this device, and marks it as
-     * delivered. Does nothing if the recipient is not a profile of this device. The
+     * Receives a pending message sent by another profile of this device, and records the
+     * outcome for the sender. Does nothing if the recipient is not a profile of this device. The
      * content is shared between the two profiles, not copied. If the reception fails,
      * the message remains pending and is tried again by
      * {@link MessageDeliveryService}.
@@ -97,13 +102,11 @@ public final class MessageReceptionService {
         if (receptions == null || !receptions.start(key))
             return;
         try {
-            MessageReceipt known = read(recipient, store -> store.receipt(key));
+            ReceiveResult known = read(recipient, store -> store.knownResult(key));
             if (known != null) {
-                device.modify(() -> markDelivered(known));
+                recordResult(message, known);
                 return;
             }
-            if (isBlocked(recipient, key.sender()))
-                return;
             MessageProto object = modify(recipient, store -> {
                 // the message or the sender might have been removed
                 ProfileSyncUnit sender = device.findProfileSyncUnit(key.sender());
@@ -114,12 +117,14 @@ public final class MessageReceptionService {
             if (object == null)
                 return;
             ByteString operation = MessageStore.receiveOperation(object, System.currentTimeMillis());
+            boolean[] informed = { false };
             ReceiveResult result = device.modify(() -> {
                 ReceiveResult received = device.profileSyncUnit(recipient).messages.receive(key, operation);
-                if (received instanceof Received accepted)
-                    markDelivered(accepted.receipt());
+                informed[0] = recordLocked(key.sender(), received);
                 return received;
             });
+            if (informed[0])
+                messageRejected.trigger(message);
             if (result instanceof Rejected rejected) {
                 partialMessages.discard(recipient, key);
                 LOG.warn("Message {} was rejected by profile {} of this device: {}", key.messageId(), recipient,
@@ -133,12 +138,28 @@ public final class MessageReceptionService {
         }
     }
 
-    /** The caller holds the device lock. */
-    private void markDelivered(MessageReceipt receipt) {
+    /**
+     * Records the answer of the recipient for a message sent by a profile of this device.
+     * Does nothing if the message may be sent again.
+     */
+    void recordResult(Message message, ReceiveResult result) {
+        if (device.modify(() -> recordLocked(message.sender(), result)))
+            messageRejected.trigger(message);
+    }
+
+    /**
+     * The caller holds the device lock.
+     *
+     * @return whether the sender learned that the message has been rejected
+     */
+    private boolean recordLocked(ProfileId senderId, ReceiveResult result) {
         // the sender might have been removed in the meantime
-        ProfileSyncUnit sender = device.findProfileSyncUnit(receipt.key().sender());
-        if (sender != null)
-            sender.messages.markDelivered(receipt);
+        ProfileSyncUnit sender = device.findProfileSyncUnit(senderId);
+        if (sender == null)
+            return false;
+        if (result instanceof Received received)
+            sender.messages.markDelivered(received.receipt());
+        return result instanceof FinallyRejected rejected && sender.messages.markRejected(rejected.rejection());
     }
 
     // ------------------------------------------------------------------
@@ -161,6 +182,8 @@ public final class MessageReceptionService {
             response.setReceipt(received.receipt().signed());
         else if (result instanceof Rejected rejected)
             response.setRejected(rejected.reason());
+        else if (result instanceof FinallyRejected rejected)
+            response.setFinallyRejected(rejected.rejection().signed());
         else
             throw new IllegalStateException("Unknown result");
         responses.accept(response.build());
@@ -184,12 +207,13 @@ public final class MessageReceptionService {
         if (!receptions.start(key))
             return new Rejected(DeliveryRejectionProto.BUSY);
         try {
-            MessageReceipt known = read(recipient, store -> store.receipt(key));
+            ReceiveResult known = read(recipient, store -> store.knownResult(key));
             if (known != null)
-                return new Received(known);
-            if (isBlocked(recipient, key.sender()))
-                return MessageStore.BLOCKED;
+                return known;
             DeliveryRejectionProto rejection = new PartReceiver(reception).receive(chunks, responses);
+            if (rejection == DeliveryRejectionProto.BLOCKED)
+                return device.modify(() -> device.profileSyncUnit(recipient).messages.discard(key,
+                        System.currentTimeMillis(), true));
             ReceiveResult result = rejection == null ? complete(reception) : new Rejected(rejection);
             if (result instanceof Rejected)
                 // the data is of no use, start from the beginning the next time
@@ -237,8 +261,14 @@ public final class MessageReceptionService {
         }
 
         DeliveryRejectionProto receive(Supplier<MessageChunkProto> chunks, Consumer<DeliveryResponseProto> responses) {
-            if (part > 0 && !(readObject() && resume(responses)))
-                return DeliveryRejectionProto.INVALID;
+            if (part > 0) {
+                if (!readObject())
+                    return DeliveryRejectionProto.INVALID;
+                if (isInformedSender())
+                    return DeliveryRejectionProto.BLOCKED;
+                if (!resume(responses))
+                    return DeliveryRejectionProto.INVALID;
+            }
             responses.accept(DeliveryResponseProto.newBuilder()
                     .setPosition(MessagePositionProto.newBuilder().setPart(part).setOffset(offset)).build());
             while (message == null || part <= message.lastPart()) {
@@ -278,7 +308,24 @@ public final class MessageReceptionService {
             buffer.writeBytes(data);
             if (chunk.getLastOfPart() || buffer.size() >= PartialMessageService.CHUNK_SIZE)
                 flush(chunk.getLastOfPart());
-            return part > 0 && message == null && !readObject() ? DeliveryRejectionProto.INVALID : null;
+            if (part == 0 || message != null)
+                return null;
+            if (!readObject())
+                return DeliveryRejectionProto.INVALID;
+            return isInformedSender() ? DeliveryRejectionProto.BLOCKED : null;
+        }
+
+        /**
+         * Whether the sender is blocked and should know, so the content is not needed. The
+         * signature has to be verified before, as others must not learn about the blocking.
+         * If the sender should not know, the message is received like any other, and discarded
+         * at the end.
+         */
+        private boolean isInformedSender() {
+            return device.read(() -> {
+                Blocked blocked = device.profileSyncUnit(recipient).blocked.get(key.sender());
+                return blocked != null && blocked.informSender();
+            });
         }
 
         private void flush(boolean endOfPart) {
@@ -344,12 +391,10 @@ public final class MessageReceptionService {
         }
     }
 
-    /** Checked before receiving the content. {@link MessageStore#receive} checks it again afterwards. */
-    private boolean isBlocked(ProfileId recipient, ProfileId sender) {
-        return device.read(() -> device.profileSyncUnit(recipient).blocked.contains(sender));
-    }
-
-    /** Moves a partial message, which has been verified, to the inbox. */
+    /**
+     * Moves a partial message, which has been verified, to the inbox, or discards it if the
+     * sender is blocked.
+     */
     private ReceiveResult complete(Reception reception) {
         MessageKey key = reception.key;
         return device.modify(() -> {

@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.message;
 
 import java.util.ArrayList;
 
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.proto.Message.PartialMessageStateProto;
@@ -134,6 +135,19 @@ public final class PartialMessageStore {
     void remove(MessageKey key) {
         if (messages.remove(key) | states.remove(key))
             unit.markChanged();
+    }
+
+    /**
+     * Removes what has been received from a person. Messages being received at the moment
+     * are discarded once they are complete.
+     */
+    public void removeFrom(ProfileId sender) {
+        var received = new ArrayList<MessageKey>();
+        for (MessageKey key : messages) {
+            if (key.sender().equals(sender) && !receptions.isActive(key))
+                received.add(key);
+        }
+        received.forEach(this::remove);
     }
 
     /**

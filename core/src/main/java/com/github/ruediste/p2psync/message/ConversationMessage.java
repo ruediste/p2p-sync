@@ -16,12 +16,14 @@ public record ConversationMessage(Message message, long timeMillis, State state)
         /** Sent, but not delivered yet. */
         WAITING,
         /** Delivered to a device of the recipient. */
-        DELIVERED
+        DELIVERED,
+        /** The recipient has blocked the owner. The message is not sent again. */
+        NOT_DELIVERED
     }
 
     /** Whether it was sent by the owner. */
     public boolean isOutgoing() {
-        return state == State.WAITING || state == State.DELIVERED;
+        return state != State.UNREAD && state != State.READ;
     }
 
     public MessageKey key() {

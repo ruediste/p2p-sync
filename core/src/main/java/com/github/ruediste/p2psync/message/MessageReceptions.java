@@ -20,6 +20,10 @@ final class MessageReceptions {
         return active.add(key);
     }
 
+    synchronized boolean isActive(MessageKey key) {
+        return active.contains(key);
+    }
+
     synchronized void end(MessageKey key) {
         active.remove(key);
     }

@@ -66,7 +66,7 @@ public final class MessageDeliveryAppCtrl {
         }
 
         @Override
-        public void delivered(Message message) {
+        public void answered(Message message) {
             failures.remove(message.key());
         }
 

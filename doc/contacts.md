@@ -130,14 +130,17 @@ and the protobuf serialized contact as value.
 
 ## Blocked People
 
-The profile also contains the people whose [messages are not accepted](messages.md#blocked-people)
+The profile also contains the people whose [messages are discarded](messages.md#blocked-people)
 (`BlockedStore`). They are identified by their profile ID and do not have to be contacts. The name
 at the time of blocking is stored too, as the contact and the messages can be deleted afterwards.
+The entry also contains whether the person is informed when they send a message.
 
-- `BLOCK`: adds a person with the name. The owner cannot be blocked.
+- `BLOCK`: adds a person with the name and the choice. The owner cannot be blocked.
+- `BLOCK_CHANGE`: changes the choice. It has no effect if the person is not blocked anymore.
 - `UNBLOCK`: removes the person.
 
-If two devices change the same person at the same time, the later operation wins.
+If two devices change the same person at the same time, the later operation wins. This also decides
+which choice applies if both block the person.
 
 ## Conflict Resolution
 
@@ -175,4 +178,5 @@ contact. On Android, the code of the contact can be scanned, and the own one is 
 other apps.
 
 A person is blocked and unblocked in the conversation, or in the contact if it has a profile ID.
-Once somebody is blocked, the contacts offer the list of the blocked people.
+Once somebody is blocked, the contacts offer the list of the blocked people. It also shows whether
+the person is informed, which can be changed there and in the conversation.

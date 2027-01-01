@@ -120,6 +120,10 @@ class MainActivity : ComponentActivity() {
         @Volatile
         var isVisible = false
             private set
+
+        /** The person whose conversation is open, also while the app is not visible. */
+        @Volatile
+        var shownConversation: ProfileId? = null
     }
 }
 

@@ -65,7 +65,7 @@ public final class TestMessages {
                 key -> MessageStore.load(store.outbox, key));
     }
 
-    /** The delivered messages, latest first, page by page. */
+    /** The messages which have been delivered or rejected, latest first, page by page. */
     public static List<SentMessage> sent(MessageStore store, MessageCursor before, int limit) {
         return MessageStore.page(OutgoingKey.of(before, store.shortParticipantIds), limit, store.sent::lowerKey,
                 key -> {
@@ -100,7 +100,7 @@ public final class TestMessages {
                     .add("WAITING " + message.sentAtMillis() + " " + message.key());
         for (SentMessage sent : sent(store, null, Integer.MAX_VALUE))
             expected.computeIfAbsent(sent.message().recipient(), person -> new TreeSet<>())
-                    .add("DELIVERED " + sent.message().sentAtMillis() + " " + sent.message().key());
+                    .add(store.outgoingState(sent.message().key()) + " " + sent.message().sentAtMillis() + " " + sent.message().key());
         for (InboxMessage received : store.inbox(null, Integer.MAX_VALUE)) {
             expected.computeIfAbsent(received.message().sender(), person -> new TreeSet<>())
                     .add((received.read() ? "READ " : "UNREAD ") + received.receivedAtMillis() + " "

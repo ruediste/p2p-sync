@@ -137,10 +137,14 @@ public class ConversationsUiIT {
         assertEquals("Bob", device.read(() -> device.profileSyncUnit(alice).contacts.find(bob)).displayName());
     }
 
+    private static ConversationMessage latest(Device device, ProfileId owner, ProfileId person) {
+        return device.read(() -> device.profileSyncUnit(owner).messages.messages(person, null, 1)).getFirst();
+    }
+
     /**
-     * Blocks a sender who is not in the contacts. Verifies that the next message does not
-     * arrive and that the sender only sees it waiting, and that it arrives after
-     * unblocking and another attempt.
+     * Blocks a sender who is not in the contacts, without changing the preselected choice.
+     * Verifies that the next message does not arrive but looks delivered to the sender, and
+     * that only a message sent after unblocking arrives.
      */
     @Test
     void unknownSenderIsBlocked() throws Exception {
@@ -151,22 +155,39 @@ public class ConversationsUiIT {
         ui.click("blockPerson");
         ui.waitForDialog("Block Bob?");
         ui.clickText("OK");
-        ui.waitForText("personBlocked", "Blocked");
+        ui.waitForText("personBlocked", "Is not informed");
 
         other.messages.sendDraft(bob, other.drafts.create(bob, alice, "Buy this too"));
-        waitFor(() -> other.read(() -> other.profileSyncUnit(bob).messages.messages(alice, null, 1)).getFirst()
-                .state() == ConversationMessage.State.WAITING
-                && other.messageDelivery().status(other.read(() -> other.profileSyncUnit(bob).messages
-                        .messages(alice, null, 1)).getFirst().message()) != null);
+        waitFor(() -> latest(other, bob, alice).state() == ConversationMessage.State.DELIVERED);
         assertEquals(List.of("Buy this"), ui.texts("messageText"));
 
         ui.click("blockPerson");
         waitFor(() -> ui.query("personBlocked").isEmpty());
-        // connecting causes another attempt
-        other.stopNetwork();
-        other.startNetwork(NetworkConfig.loopback());
-        other.network().peerFound(device.network().self());
-        waitFor(() -> ui.texts("messageText").equals(List.of("Buy this", "Buy this too")));
+        other.messages.sendDraft(bob, other.drafts.create(bob, alice, "Hello again"));
+        waitFor(() -> ui.texts("messageText").equals(List.of("Buy this", "Hello again")));
+    }
+
+    /**
+     * Writes to a person who has blocked the user and wants them to know. Verifies that the
+     * reason is shown at the message and in the list, and that the message can be sent again
+     * once the user has been unblocked.
+     */
+    @Test
+    void notDeliveredMessageIsSentAgain() throws Exception {
+        connect();
+        other.modify(() -> other.profileSyncUnit(bob).blocked.block(alice, "Alice", true));
+        device.modify(() -> device.profileSyncUnit(alice).contacts.add(new ContactCode(bob, "Bob")));
+        device.messages.sendDraft(alice, device.drafts.create(alice, bob, "Hello"));
+        ui.waitForText("conversations", "You (not delivered): Hello");
+        ui.select("conversations", "Hello");
+        ui.waitForText("messageStatus", "Not delivered. Bob has blocked you.");
+
+        other.modify(() -> other.profileSyncUnit(bob).blocked.unblock(alice));
+        ui.click("sendAgain");
+        waitFor(() -> ui.texts("messageStatus").size() == 2
+                && ui.texts("messageStatus").getLast().endsWith("delivered"));
+        assertEquals(List.of("Hello", "Hello"), ui.texts("messageText"));
+        assertEquals("Hello", latest(other, bob, alice).message().textPreview());
     }
 
     /**

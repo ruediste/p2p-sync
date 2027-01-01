@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.message.Message
 import com.github.ruediste.p2psync.profile.PersonNames
 import com.github.ruediste.p2psync.profile.PersonNames.Kind
 import io.github.ruediste.p2psync.P2pSyncApp
@@ -72,6 +73,17 @@ object Notifications {
         .setContentIntent(open(context, profile))
         .build()
 
+    /** The recipient has blocked the profile, and wants them to know. */
+    fun notDelivered(context: Context, profile: ProfileId, profileName: String, recipient: String): Notification =
+        NotificationCompat.Builder(context, MESSAGES)
+            .setSmallIcon(R.drawable.ic_mail)
+            .setContentTitle(context.getString(R.string.not_delivered_title, recipient))
+            .setContentText(context.getString(R.string.not_delivered, recipient))
+            .setSubText(profileName)
+            .setAutoCancel(true)
+            .setContentIntent(open(context, profile))
+            .build()
+
     private fun open(context: Context, profile: ProfileId?): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
         if (profile != null)
@@ -86,12 +98,21 @@ object Notifications {
 
 /**
  * Tells the user about unread messages, one notification per profile. It disappears when the messages
- * are read, also on another device.
+ * are read, also on another device. Messages which were not delivered have a notification each.
  */
 class MessageNotifier(private val app: P2pSyncApp, private val phone: PhoneDevice) {
     private val manager = app.getSystemService(NotificationManager::class.java)
 
     fun start() {
+        phone.device.messages.messageRejected.addListener { message ->
+            app.scope.launch(Dispatchers.IO) {
+                try {
+                    notDelivered(message)
+                } catch (e: RuntimeException) {
+                    android.util.Log.w(P2pSyncApp.TAG, "Could not notify about a message", e)
+                }
+            }
+        }
         app.scope.launch(Dispatchers.IO) {
             phone.version.collect {
                 if (phone.device.blockedBy() == null)
@@ -103,6 +124,18 @@ class MessageNotifier(private val app: P2pSyncApp, private val phone: PhoneDevic
                 delay(500) // there are many changes while synchronizing
             }
         }
+    }
+
+    /** Called once for each message, on the device which was told by the recipient. */
+    private fun notDelivered(message: Message) {
+        // the user sees it in the conversation
+        if (MainActivity.isVisible && MainActivity.shownConversation == message.recipient() || !Notifications.arePermitted(app))
+            return
+        val device = phone.device
+        val profile = device.localProfiles().find { it.id() == message.sender() } ?: return
+        val name = device.reading { PersonNames(device.profileSyncUnit(profile.id())).get(message.recipient()).name() }
+        manager.notify("notDelivered-" + message.key().messageId().hex(), 0,
+            Notifications.notDelivered(app, profile.id(), profile.config().profileName, name))
     }
 
     private class Unread(val count: Int, val senders: List<String>, val latest: Long)

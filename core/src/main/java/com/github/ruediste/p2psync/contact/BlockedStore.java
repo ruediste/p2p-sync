@@ -7,6 +7,7 @@ import java.util.List;
 
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.proto.Contact.BlockChangeOperationProto;
 import com.github.ruediste.p2psync.proto.Contact.BlockOperationProto;
 import com.github.ruediste.p2psync.proto.Contact.BlockedEntryProto;
 import com.github.ruediste.p2psync.proto.Contact.UnblockOperationProto;
@@ -20,7 +21,7 @@ import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.github.ruediste.p2psync.sync.StateCheck;
 
 /**
- * The people whose messages are not accepted, in the current state of a
+ * The people whose messages are discarded, in the current state of a
  * {@link ProfileSyncUnit}. They do not have to be contacts. See {@code doc/contacts.md}.
  */
 public final class BlockedStore {
@@ -38,8 +39,13 @@ public final class BlockedStore {
         }
     }
 
-    /** @param name when blocking, as the contact and the messages can be deleted afterwards */
-    public record Blocked(ProfileId person, String name) {
+    /**
+     * @param name         when blocking, as the contact and the messages can be deleted
+     *                     afterwards
+     * @param informSender whether the person is told when they send a message. Otherwise,
+     *                     their messages look delivered to them
+     */
+    public record Blocked(ProfileId person, String name, boolean informSender) {
     }
 
     private final ProfileSyncUnit unit;
@@ -75,22 +81,30 @@ public final class BlockedStore {
         return blocked.contains(person);
     }
 
+    /** {@code null} if the person is not blocked. */
+    public Blocked get(ProfileId person) {
+        BlockedEntryProto entry = blocked.get(person);
+        return entry == null ? null : new Blocked(person, entry.getName(), entry.getInformSender());
+    }
+
     /** Ordered by name. */
     public List<Blocked> list() {
         var result = new ArrayList<Blocked>();
-        blocked.forEach((person, entry) -> result.add(new Blocked(person, entry.getName())));
+        blocked.forEach((person, entry) -> result.add(new Blocked(person, entry.getName(),
+                entry.getInformSender())));
         result.sort(Comparator.comparing(Blocked::name, String.CASE_INSENSITIVE_ORDER));
         return result;
     }
 
     /**
-     * New messages of the person are not accepted anymore. Does nothing if the person is
-     * blocked already.
+     * New messages of the person are discarded. Does nothing if the person is blocked
+     * already, see {@link #setInformSender}.
      *
-     * @param name shown in the list
+     * @param name         shown in the list
+     * @param informSender see {@link Blocked}
      * @throws IllegalArgumentException if it is the owner
      */
-    public void block(ProfileId person, String name) {
+    public void block(ProfileId person, String name, boolean informSender) {
         if (person.equals(unit.owner))
             throw new IllegalArgumentException("You cannot block yourself");
         if (contains(person))
@@ -99,10 +113,23 @@ public final class BlockedStore {
         while (!isValidName(shortened))
             shortened = shortened.substring(0, shortened.offsetByCodePoints(shortened.length(), -1));
         unit.record(ProfileSyncUnitOperationProto.newBuilder()
-                .setBlock(BlockOperationProto.newBuilder().setPerson(person.toProto()).setName(shortened)).build());
+                .setBlock(BlockOperationProto.newBuilder().setPerson(person.toProto()).setName(shortened)
+                        .setInformSender(informSender))
+                .build());
     }
 
-    /** Accepts messages again, including those the person has sent in the meantime. */
+    /**
+     * Changes whether a blocked person is told, which applies to the messages arriving from
+     * now on. Does nothing if the person is not blocked.
+     */
+    public void setInformSender(ProfileId person, boolean informSender) {
+        Blocked existing = get(person);
+        if (existing != null && existing.informSender() != informSender)
+            unit.record(ProfileSyncUnitOperationProto.newBuilder().setBlockChange(BlockChangeOperationProto
+                    .newBuilder().setPerson(person.toProto()).setInformSender(informSender)).build());
+    }
+
+    /** Accepts messages again. Those which have been discarded remain lost. */
     public void unblock(ProfileId person) {
         if (contains(person))
             unit.record(ProfileSyncUnitOperationProto.newBuilder()
@@ -120,8 +147,19 @@ public final class BlockedStore {
             case BLOCK -> {
                 var person = ProfileId.fromProto(operation.getBlock().getPerson());
                 String name = operation.getBlock().getName();
-                if (isValid(person, name))
-                    blocked.put(person, BlockedEntryProto.newBuilder().setName(name).build());
+                if (isValid(person, name)) {
+                    blocked.put(person, BlockedEntryProto.newBuilder().setName(name)
+                            .setInformSender(operation.getBlock().getInformSender()).build());
+                    unit.messages.partialMessages.removeFrom(person);
+                }
+            }
+            case BLOCKCHANGE -> {
+                var person = ProfileId.fromProto(operation.getBlockChange().getPerson());
+                BlockedEntryProto entry = blocked.get(person);
+                // unblocking on another device wins
+                if (entry != null)
+                    blocked.put(person, entry.toBuilder()
+                            .setInformSender(operation.getBlockChange().getInformSender()).build());
             }
             case UNBLOCK -> blocked.remove(ProfileId.fromProto(operation.getUnblock().getPerson()));
             default -> {

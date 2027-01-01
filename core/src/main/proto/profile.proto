@@ -35,6 +35,9 @@ message ProfileSyncUnitOperationProto {
     SharedFolderListRemoveOperationProto albumListRemove       = 18;
     BlockOperationProto                  block                 = 19;
     UnblockOperationProto                unblock               = 20;
+    BlockChangeOperationProto            blockChange           = 21;
+    MessageRejectedOperationProto        messageRejected       = 22;
+    MessageDiscardOperationProto         messageDiscard        = 23;
   }
 }
 

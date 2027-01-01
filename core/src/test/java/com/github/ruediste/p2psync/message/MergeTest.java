@@ -227,7 +227,7 @@ public class MergeTest {
     private void receive(Replica replica, SignedMessage message, long time) {
         replica.device.modify(() -> {
             MessageStore store = replica.messages();
-            if (store.receipt(message.key()) != null)
+            if (store.knownResult(message.key()) != null)
                 return;
             for (int part = 0; part <= message.parts().size(); part++)
                 store.partialMessages.write(message.key(), part, 0, message.part(part), 0);
@@ -254,7 +254,21 @@ public class MergeTest {
         var drafts = device.read(() -> TestMessages.drafts(store));
         String text = "text " + "x".repeat(random.nextInt(4) == 0 ? 5000 : 10) + random.nextInt(1000);
         switch (random.nextInt(15)) {
-            case 0 -> replica.createContact("name " + random.nextInt());
+            case 0 -> {
+                int value = random.nextInt();
+                if (value % 2 == 0)
+                    replica.createContact("name " + value);
+                else
+                    device.modify(() -> {
+                        var blocked = replica.unit().blocked;
+                        boolean informSender = value % 4 > 0;
+                        switch (Math.floorMod(value, 3)) {
+                            case 0 -> blocked.block(bob, "Bob", informSender);
+                            case 1 -> blocked.setInformSender(bob, informSender);
+                            default -> blocked.unblock(bob);
+                        }
+                    });
+            }
             case 1, 2 -> {
                 if (!contacts.isEmpty()) {
                     var contact = pick(random, contacts);
@@ -320,9 +334,15 @@ public class MergeTest {
                 }
                 if (!outbox.isEmpty()) {
                     var key = pick(random, outbox).key();
-                    if (random.nextInt(3) > 0)
-                        device.modify(
-                                () -> store.markDelivered(MessageReceipt.create(key, random.nextInt(1000), bobKey)));
+                    if (random.nextInt(3) > 0) {
+                        int time = random.nextInt(1000);
+                        device.modify(() -> {
+                            if (time % 3 == 0)
+                                store.markRejected(MessageRejection.create(key, bobKey));
+                            else
+                                store.markDelivered(MessageReceipt.create(key, time, bobKey));
+                        });
+                    }
                     else
                         device.modify(() -> store.deleteOutgoingMessage(key.messageId()));
                 }
@@ -418,11 +438,12 @@ public class MergeTest {
      * join in the meantime, each using a single device. Verifies that a
      * device never misses an operation which another one has removed, that all have
      * the
-     * same state in the end, and that a device can join using each of them.
+     * same state in the end, and that a device can join using each of them. The seeds are
+     * chosen such that many operations are removed.
      */
     @Tag("integration")
     @ParameterizedTest
-    @ValueSource(longs = { 1, 2, 3 })
+    @ValueSource(longs = { 21, 25, 28 })
     void truncationDoesNotAffectState(long seed) throws Exception {
         var random = new Random(seed);
         for (String name : List.of("a", "b", "c"))
@@ -670,13 +691,13 @@ public class MergeTest {
      * Blocks and unblocks a person on two devices, and receives a message on the one which
      * does not know about it yet. Verifies that the later change wins, that the message
      * remains, as the sender got the receipt already, and that no device accepts further
-     * ones, also after a restart.
+     * ones, neither after unblocking.
      */
     @Test
     void blockedPeopleAreMerged() {
         var a = new Replica("a");
         var b = new Replica("b");
-        a.device.modify(() -> a.unit().blocked.block(bob, "Bob"));
+        a.device.modify(() -> a.unit().blocked.block(bob, "Bob", false));
         receive(b, bobsMessages.get(1), 100);
         a.sync(b);
         b.sync(a);
@@ -690,13 +711,107 @@ public class MergeTest {
         a.sync(b);
         assertFalse(a.unit().blocked.contains(bob));
         receive(a, bobsMessages.get(2), 300);
+        assertEquals(1, a.messages().unreadCount());
+        receive(a, bobsMessages.get(3), 300);
         assertEquals(2, a.messages().unreadCount());
 
-        a.device.modify(() -> a.unit().blocked.block(bob, "x".repeat(2000)));
+        a.device.modify(() -> a.unit().blocked.block(bob, "x".repeat(2000), true));
         a.restart();
-        assertEquals(List.of(new BlockedStore.Blocked(bob, "x".repeat(1000))), a.unit().blocked.list());
+        assertEquals(List.of(new BlockedStore.Blocked(bob, "x".repeat(1000), true)), a.unit().blocked.list());
         assertThrows(IllegalArgumentException.class,
-                () -> a.device.modify(() -> a.unit().blocked.block(alice, "Alice")));
+                () -> a.device.modify(() -> a.unit().blocked.block(alice, "Alice", false)));
+        checkStorage();
+    }
+
+    /**
+     * Two devices which are not connected choose differently whether to inform a blocked
+     * person, then one of them changes the choice while the other one unblocks the person.
+     * Verifies that the later choice wins on both, and that changing it does not block the
+     * person again.
+     */
+    @Test
+    void concurrentBlockingChoicesAreMerged() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        b.createContact("advances the clock");
+        b.device.modify(() -> b.unit().blocked.block(bob, "Bob", true));
+        a.device.modify(() -> a.unit().blocked.block(bob, "Bob", false));
+        a.sync(b);
+        b.sync(a);
+        for (Replica replica : List.of(a, b))
+            assertTrue(replica.unit().blocked.get(bob).informSender());
+
+        a.device.modify(() -> a.unit().blocked.unblock(bob));
+        b.createContact("advances the clock");
+        b.device.modify(() -> b.unit().blocked.setInformSender(bob, false));
+        a.sync(b);
+        b.sync(a);
+        for (Replica replica : List.of(a, b))
+            assertFalse(replica.unit().blocked.contains(bob));
+    }
+
+    /**
+     * A message of a blocked person is discarded by one device, and accepted by another one
+     * which does not know about the blocking. Verifies that it is in the inbox of both,
+     * whichever operation comes first, and for both choices.
+     */
+    @Test
+    void messageAcceptedByOneDeviceRemains() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        int index = 0;
+        for (boolean informSender : List.of(false, true)) {
+            for (Replica later : List.of(a, b)) {
+                SignedMessage message = bobsMessages.get(index++);
+                a.device.modify(() -> a.unit().blocked.block(bob, "Bob", informSender));
+                later.createContact("advances the clock");
+                later.createContact("advances the clock");
+                receive(a, message, 100 + index);
+                receive(b, message, 100 + index);
+                assertFalse(a.messages().contains(MessageBox.INBOX, message.key()));
+                a.sync(b);
+                b.sync(a);
+                assertEquals(a.state(), b.state());
+                assertTrue(a.messages().contains(MessageBox.INBOX, message.key()));
+                assertEquals(index, a.messages().unreadCount());
+                a.device.modify(() -> a.unit().blocked.unblock(bob));
+                b.sync(a);
+            }
+        }
+        checkStorage();
+    }
+
+    /**
+     * A message sent on one device of the sender is rejected while another one delivers it.
+     * Verifies that both show it as not delivered and do not send it again after the
+     * rejection. If another device of the recipient has accepted it, both show it as
+     * delivered, whichever answer comes first.
+     */
+    @Test
+    void rejectionAppearsOnAllDevicesOfTheSender() {
+        var a = new Replica("a");
+        var b = new Replica("b");
+        Message message = TestMessages.send(a.device, alice, bob, "text");
+        b.sync(a);
+        assertTrue(a.device.modify(() -> a.messages().markRejected(MessageRejection.create(message.key(), bobKey))));
+        b.sync(a);
+        for (Replica replica : List.of(a, b)) {
+            assertEquals(ConversationMessage.State.NOT_DELIVERED, replica.messages().outgoingState(message.key()));
+            assertEquals(List.of(), TestMessages.outbox(replica.messages(), null, 10));
+            assertFalse(replica.device
+                    .modify(() -> replica.messages().markRejected(MessageRejection.create(message.key(), bobKey))));
+        }
+        for (Replica later : List.of(a, b)) {
+            Message other = TestMessages.send(a.device, alice, bob, "other");
+            b.sync(a);
+            later.createContact("advances the clock");
+            a.device.modify(() -> a.messages().markRejected(MessageRejection.create(other.key(), bobKey)));
+            b.device.modify(() -> b.messages().markDelivered(MessageReceipt.create(other.key(), 5, bobKey)));
+            a.sync(b);
+            b.sync(a);
+            assertEquals(a.state(), b.state());
+            assertEquals(ConversationMessage.State.DELIVERED, a.messages().outgoingState(other.key()));
+        }
         checkStorage();
     }
 

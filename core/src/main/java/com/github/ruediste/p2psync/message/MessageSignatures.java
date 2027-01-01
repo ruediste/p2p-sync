@@ -20,7 +20,7 @@ public final class MessageSignatures {
     /** The hash of the object, which contains those of the text and the files. */
     private static ByteString signedData(MessageProto object) {
         return DataPart.sha256(object.toBuilder().clearSenderPublicKey().clearSignature().clearReceipt()
-                .clearReceivedAtMillis().build().toByteArray());
+                .clearReceivedAtMillis().clearRejection().build().toByteArray());
     }
 
     public static MessageProto sign(MessageProto object, PrivKey senderKey) {

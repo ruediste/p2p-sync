@@ -16,6 +16,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 
 import com.github.ruediste.p2psync.folder.SharedFolderInvite;
+import com.github.ruediste.p2psync.message.ConversationMessage.State;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
@@ -100,5 +101,19 @@ final class MessageTexts {
         result.add(row);
         result.add(Box.createVerticalStrut(4));
         return result;
+    }
+
+    /** The person has blocked the owner, and wants them to know. */
+    static String notDelivered(String name) {
+        return "Not delivered. " + name + " has blocked you.";
+    }
+
+    /** Shown after sending a message. */
+    static String sentStatus(State state, String name) {
+        return switch (state) {
+            case WAITING -> "The message is sent when a device of the recipient is found";
+            case NOT_DELIVERED -> notDelivered(name);
+            case null, default -> "The message has been delivered";
+        };
     }
 }

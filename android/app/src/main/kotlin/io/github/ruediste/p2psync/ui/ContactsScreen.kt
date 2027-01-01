@@ -37,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.github.ruediste.p2psync.contact.BlockedStore.Blocked
 import com.github.ruediste.p2psync.contact.Contact
 import com.github.ruediste.p2psync.contact.ContactCode
 import com.github.ruediste.p2psync.identity.FullGuid
@@ -46,6 +47,7 @@ import com.github.ruediste.p2psync.proto.Contact.ContactProto
 import com.github.ruediste.p2psync.util.QrCodes
 import io.github.ruediste.p2psync.R
 import java.util.HexFormat
+import java.util.Optional
 
 @Composable
 fun ContactsScreen(padding: PaddingValues, navigation: NavController) {
@@ -244,12 +246,12 @@ fun ContactScreen(id: FullGuid?, navigation: NavController) {
                     Text(stringResource(R.string.send_message))
                 }
                 val name = stored.second?.displayName().orEmpty()
-                val blocked by deviceValue<Boolean?>(linked, initial = null) { read(profile) { it.blocked.contains(linked) } }
+                val blocked by deviceValue<Optional<Blocked>?>(linked, initial = null) {
+                    Optional.ofNullable(read(profile) { it.blocked.get(linked) })
+                }
                 val block = blockPerson(profile, linked, name)
-                if (blocked == true) {
-                    Text(stringResource(R.string.person_blocked), color = androidx.compose.material3.MaterialTheme.colorScheme.error)
-                    UnblockButton(profile, linked, name)
-                } else if (blocked == false)
+                blocked?.orElse(null)?.let { BlockedNotice(profile, it, name) }
+                if (blocked?.isEmpty == true)
                     OutlinedButton(onClick = block) { Text(stringResource(R.string.block)) }
             }
         }

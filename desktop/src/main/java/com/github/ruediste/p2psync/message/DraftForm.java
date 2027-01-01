@@ -27,6 +27,7 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
+import com.github.ruediste.p2psync.profile.PersonNames;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.ui.Background;
@@ -453,10 +454,11 @@ final class DraftForm extends JPanel {
     private void sent(ProfileId owner, SendResult result) {
         switch (result) {
             case SendResult.Sent(Message message) -> {
-                boolean pending = actions.device.read(() -> actions.device.profileSyncUnit(owner).messages
-                        .isPending(message.key()));
-                actions.status(pending ? "The message is sent when a device of the recipient is found"
-                        : "The message has been delivered");
+                actions.status(actions.device.read(() -> {
+                    var unit = actions.device.profileSyncUnit(owner);
+                    return MessageTexts.sentStatus(unit.messages.outgoingState(message.key()),
+                            new PersonNames(unit).get(message.recipient()).name());
+                }));
                 // the user might be looking at something else in the meantime
                 if (owner.equals(profile) && message.key().messageId().equals(draftId)) {
                     clearDraft();
