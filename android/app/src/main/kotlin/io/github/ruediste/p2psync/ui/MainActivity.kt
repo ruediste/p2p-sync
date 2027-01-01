@@ -8,12 +8,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -70,7 +72,10 @@ class MainActivity : ComponentActivity() {
                 val state by app.deviceState.collectAsStateWithLifecycle()
                 when (val current = state) {
                     DeviceState.Opening -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-                    is DeviceState.Failed -> Problem(stringResource(R.string.device_failed), stringResource(R.string.device_failed_text), current.message)
+                    is DeviceState.Migrating -> Migration(current.completed, current.total)
+                    is DeviceState.Failed ->
+                        if (current.newer) Problem(stringResource(R.string.device_newer), stringResource(R.string.device_newer_text), current.message)
+                        else Problem(stringResource(R.string.device_failed), stringResource(R.string.device_failed_text), current.message)
                     is DeviceState.Ready -> Main(app, current.device, shared.value) { shared.value = null }
                 }
             }
@@ -129,6 +134,18 @@ class MainActivity : ComponentActivity() {
 
 /** @param album whether the files should be added to an album instead of a message */
 data class SharedContent(val text: String, val files: List<Uri>, val album: Boolean = false)
+
+/** Shown while the data is converted after an update. */
+@Composable
+private fun Migration(completed: Int, total: Int) {
+    Scaffold { padding ->
+        ScrollColumn(padding) {
+            Section(stringResource(R.string.migrating)) {
+                LinearProgressIndicator({ completed.toFloat() / total }, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
 
 /** Shown if the device cannot be used anymore. */
 @Composable

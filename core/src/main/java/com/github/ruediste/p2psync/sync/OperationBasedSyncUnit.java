@@ -612,6 +612,14 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         return supportedVersion;
     }
 
+    /**
+     * The version this device has told the others to support. Later than the one supported if
+     * the application was downgraded.
+     */
+    public final int announcedVersion() {
+        return participantStore.supportedVersion(participantId);
+    }
+
     /** For tests, which have to simulate devices of different versions. */
     final void simulateVersion(int version, OperationConverter converter) {
         supportedVersion = version;
@@ -659,7 +667,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      */
     public final boolean needsVersionAnnouncement() {
         return !joining && !isExcluded() && participantStore.isActive(participantId)
-                && participantStore.supportedVersion(participantId) < supportedVersion;
+                && announcedVersion() < supportedVersion;
     }
 
     /** See {@link #needsVersionAnnouncement()}. */
@@ -685,7 +693,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      */
     final UnitRequirementProto requirement() {
         return UnitRequirementProto.newBuilder()
-                .setUnitVersion(Math.max(unitVersion(), participantStore.supportedVersion(participantId)))
+                .setUnitVersion(Math.max(unitVersion(), announcedVersion()))
                 .setStateFormat(type.stateFormat).build();
     }
 

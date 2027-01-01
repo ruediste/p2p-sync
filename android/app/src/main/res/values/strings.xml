@@ -36,6 +36,9 @@
     <!-- device -->
     <string name="device_failed">The data could not be opened</string>
     <string name="device_failed_text">Restart the app. If this does not help, the storage of this phone could be full or damaged. Your data is still available on your other devices.</string>
+    <string name="device_newer">Update the app</string>
+    <string name="device_newer_text">The data on this phone has been saved by a newer version of the app. It has not been changed, and can be used again after updating the app.</string>
+    <string name="migrating">Updating your data. This can take a while.</string>
     <string name="device_halted">Something went wrong</string>
     <string name="restart_explanation">What you did last could not be saved. Everything saved before is still there. Restart the app to continue.</string>
     <string name="restart">Restart</string>

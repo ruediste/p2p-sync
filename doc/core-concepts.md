@@ -551,7 +551,7 @@ An optional field which an outdated device ignores also changes the result of an
 
 ## Known Limitations
 
-- A device can pause the devices of others by activating a version which does not exist, if its profile may activate versions.
+- A member with a modified application can pause the devices of others by activating a version which does not exist. This also works without being allowed to activate versions: the paused device cannot check this, as the rules could have changed with the later version.
 
 - If a manager removes a profile before knowing all devices of the shared folder, the removal can be completed without the missing ones. If one of these has removed the manager before, the excluded device has already dropped its history and remains excluded. It joins again after the profile has been removed and invited again.
 - If two devices of a profile receive the same message before synchronizing, each issues a receipt with its own receive time. The earlier operation determines the time shown.

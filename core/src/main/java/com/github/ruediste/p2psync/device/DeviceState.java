@@ -35,6 +35,8 @@ import com.github.ruediste.p2psync.storage.BlockType.BlockRef;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
 import com.github.ruediste.p2psync.storage.DataStorage.RootRefHandle;
+import com.github.ruediste.p2psync.storage.NewerVersionException;
+import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.SaveArgs;
 import com.github.ruediste.p2psync.sync.SyncUnit;
 import com.github.ruediste.p2psync.sync.SyncUnitType;
@@ -196,6 +198,13 @@ public class DeviceState {
                         SharedFolderSyncUnit.load(storage, entry.key, folderProfiles, entry.value.rootBlockOffset()));
             }
         }
+        // the operations of a later version would be lost if they were treated as unknown ones
+        for (var unit : syncUnits.values()) {
+            if (unit instanceof OperationBasedSyncUnit<?> operationBased
+                    && operationBased.announcedVersion() > operationBased.supportedVersion())
+                throw new NewerVersionException("version of " + unit.type, operationBased.announcedVersion(),
+                        operationBased.supportedVersion());
+        }
     }
 
     private PrivKey requireAccessKey(ProfileId owner, SyncUnitType type) {
@@ -256,12 +265,14 @@ public class DeviceState {
         removedSyncUnits.clear();
         for (var entry : syncUnits.entrySet()) {
             entry.getValue().save(args).ifPresent(
-                    offset -> syncUnitTree.put(entry.getKey(), new SyncUnitEntry(entry.getValue().type, offset)));
+                    offset -> syncUnitTree.put(entry.getKey(), new SyncUnitEntry(entry.getValue().type,
+                            entry.getValue().type.stateFormat, offset)));
         }
         syncUnitMapRef.blockOffset = syncUnitTree.rootOffset;
     }
 
-    public static record SyncUnitEntry(SyncUnitType type, Long rootBlockOffset) {
+    /** @param stateFormat see {@link SyncUnitType#stateFormat} */
+    public static record SyncUnitEntry(SyncUnitType type, int stateFormat, long rootBlockOffset) {
     }
 
     public static BTreeConfig<FullGuid, SyncUnitEntry> syncUnitTreeConfig = BTreeConfig.create(
@@ -271,8 +282,9 @@ public class DeviceState {
 
                 @Override
                 public ByteBuffer serialize(Object key, SyncUnitEntry value) {
-                    ByteBuffer buffer = ByteBuffer.allocate(Long.BYTES + Integer.BYTES);
+                    ByteBuffer buffer = ByteBuffer.allocate(Long.BYTES + 2 * Integer.BYTES);
                     buffer.putInt(value.type.id);
+                    buffer.putInt(value.stateFormat);
                     buffer.putLong(value.rootBlockOffset);
                     buffer.flip();
                     return buffer;
@@ -281,12 +293,14 @@ public class DeviceState {
                 @Override
                 public SyncUnitEntry deserialize(Object key, ByteBuffer buffer) {
                     int typeId = buffer.getInt();
+                    int stateFormat = buffer.getInt();
                     long rootBlockOffset = buffer.getLong();
-                    return new SyncUnitEntry(SyncUnitType.fromId(typeId), rootBlockOffset);
+                    return new SyncUnitEntry(SyncUnitType.fromId(typeId), stateFormat, rootBlockOffset);
                 }
 
                 @Override
                 public List<BlockRef> getReferencedBlocks(Object key, SyncUnitEntry value, DataStorage storage) {
+                    // once there are several state formats, the earlier ones need their own types
                     switch (value.type) {
                         case PROFILE:
                             return List.of(new BlockRef(value.rootBlockOffset, ProfileSyncUnit.rootBlockType()));

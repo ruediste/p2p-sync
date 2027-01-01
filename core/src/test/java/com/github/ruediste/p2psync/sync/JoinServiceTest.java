@@ -394,7 +394,8 @@ public class JoinServiceTest {
 
     private JoinRequestProto request(ParticipantId author, JoinStateProto state) {
         return JoinRequestProto.newBuilder().setUnitId(ProfileSyncUnit.syncUnitId(alice).toProto())
-                .setParticipant(ParticipantAddOperationProto.newBuilder()
+                .setStateFormat(1)
+                .setParticipant(ParticipantAddOperationProto.newBuilder().setSupportedVersion(1)
                         .setParticipantId(ByteString.copyFrom(author.bytes()))
                         .setDeviceName("name"))
                 .setState(state).build();

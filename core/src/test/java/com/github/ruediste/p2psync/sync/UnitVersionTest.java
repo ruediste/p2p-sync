@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.sync;
 
 import com.github.ruediste.p2psync.status.RequiredUpdate;
 import com.github.ruediste.p2psync.status.StatusHint;
+import com.github.ruediste.p2psync.storage.NewerVersionException;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
@@ -178,7 +179,7 @@ public class UnitVersionTest {
     /**
      * Three devices are updated one after the other. Verifies that the version only becomes
      * active with the last one, that operations created before at the same time on another
-     * device are treated the same by all of them, and that the version is kept after a restart.
+     * device are treated the same by all of them, and that the file cannot be opened by an application which does not support the version it has announced.
      */
     @Test
     void versionIsActivatedOnceAllDevicesSupportIt() {
@@ -205,9 +206,8 @@ public class UnitVersionTest {
         assertTrue(contacts(a).contains("after"));
         assertEquals(3, contacts(a).size());
 
-        a.close();
-        Device restarted = open("a");
-        assertEquals(2, version(restarted));
+        // the application is downgraded
+        assertThrows(NewerVersionException.class, () -> restart("a"));
     }
 
     /**

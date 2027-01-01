@@ -83,11 +83,11 @@ public final class TestPhotos {
         return result;
     }
 
-    static byte[] photo(long seed) {
+    public static byte[] photo(long seed) {
         return jpeg(4000, 3000, 5000, seed);
     }
 
-    static PhotoHash hash(byte[] data) {
+    public static PhotoHash hash(byte[] data) {
         return PhotoHash.fromProto(DataPart.sha256(data));
     }
 
@@ -115,11 +115,11 @@ public final class TestPhotos {
         };
     }
 
-    static AddResult add(Device device, ProfileId profile, byte[] data, long time) {
+    public static AddResult add(Device device, ProfileId profile, byte[] data, long time) {
         return device.photos.add(profile, List.of(file(data, time))).get(0);
     }
 
-    static PhotoSyncUnit unit(Device device, ProfileId profile) {
+    public static PhotoSyncUnit unit(Device device, ProfileId profile) {
         return device.findAnyLibrary(profile);
     }
 

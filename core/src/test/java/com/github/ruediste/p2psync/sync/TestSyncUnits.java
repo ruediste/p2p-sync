@@ -170,6 +170,12 @@ public final class TestSyncUnits {
         unit.simulateVersion(version, converter);
     }
 
+    /** Simulates an update of the application to one supporting another version. */
+    public static void update(OperationBasedSyncUnit<?> unit, int version) {
+        simulateVersion(unit, version, (data, fromVersion, unitVersion) -> data);
+        unit.announceVersion();
+    }
+
     /** Simulates that a version which is not supported has been activated by another device. */
     public static void pause(OperationBasedSyncUnit<?> unit) {
         unit.pause(unit.supportedVersion() + 1);

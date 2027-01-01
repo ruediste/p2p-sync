@@ -41,6 +41,10 @@ public class DataStorage implements Closeable {
             (byte) 0xc6, (byte) 0xd8, (byte) 0xf5, (byte) 0xee, (byte) 0x03, (byte) 0xdb
     };
 
+    /**
+     * The version of the format of the file, except for the state of the units. Files of
+     * earlier versions have to be migrated when opening them, see {@code doc/data-storage.md}.
+     */
     public static final long FORMAT_VERSION = 1;
     public static final int SUPERBLOCK_SIZE = 4096;
     private static final int BLOCK_OFFSET_SIZE = Long.BYTES;
@@ -848,6 +852,8 @@ public class DataStorage implements Closeable {
         superBlock.dataBlockSize = bb.getInt();
         superBlock.metaBlockSize = bb.getInt();
         superBlock.systemBlockSize = bb.getInt();
+        if (superBlock.version > FORMAT_VERSION)
+            throw new NewerVersionException("file format", superBlock.version, FORMAT_VERSION);
         if (superBlock.version != FORMAT_VERSION)
             throw new UncheckedIOException(
                     new IOException("Unsupported data storage format version: " + superBlock.version));
