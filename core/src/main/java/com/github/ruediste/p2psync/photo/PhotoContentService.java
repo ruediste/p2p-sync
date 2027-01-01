@@ -389,9 +389,12 @@ public final class PhotoContentService {
         return device.findAnyUnit(unit.id) == unit;
     }
 
-    /** Nothing is changed while there are operations which have not been merged. */
+    /**
+     * Nothing is changed while there are operations which have not been merged. While the unit
+     * is paused, it is not known what the other devices have.
+     */
     private boolean canCompare(PhotoSyncUnit unit) {
-        return isCurrent(unit) && unit.canRecord() && !unit.canMerge();
+        return isCurrent(unit) && unit.canRecord() && !unit.canMerge() && !unit.isPaused();
     }
 
     /** Whether this device stores the full file of a photo permanently. */

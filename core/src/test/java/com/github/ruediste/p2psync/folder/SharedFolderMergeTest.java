@@ -72,7 +72,7 @@ class SharedFolderMergeTest {
 
         private void join(Replica source) {
             device.modify(() -> device.joinFolder(folder));
-            source.device.modify(() -> source.unit().addParticipant(unit().participantId, "device", alice));
+            source.device.modify(() -> source.unit().addParticipant(unit().participantId, "device", alice, 1));
             assertTrue(device.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), unit())));
             sync(source);
             device.modify(() -> unit().completeJoining());

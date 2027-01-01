@@ -157,7 +157,8 @@ public final class SyncResponseService {
                     }
                 }
                 if (unit.isTruncatedAfter(requesterClocks))
-                    return rejection(SyncRejectionProto.SYNC_TRUNCATED).build();
+                    return rejection(SyncRejectionProto.SYNC_TRUNCATED)
+                            .setRejectedBy(SyncStartProto.newBuilder().setRequirement(unit.requirement())).build();
                 start = state();
                 clocks = AuthorClocksHelper.fromProto(start.getClocksList());
                 return null;
@@ -166,7 +167,7 @@ public final class SyncResponseService {
 
         SyncResponseProto profileRemoved() {
             return read(() -> {
-                var state = SyncStartProto.newBuilder()
+                var state = SyncStartProto.newBuilder().setRequirement(unit.requirement())
                         .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
                         .addAllRemovals(ParticipantStore.toProto(unit.participantStore.removals()));
                 // tells the requesting device which of its changes have not been received
@@ -185,7 +186,8 @@ public final class SyncResponseService {
         private SyncStartProto state() {
             return SyncStartProto.newBuilder().addAllClocks(AuthorClocksHelper.toProto(unit.receivedClocks()))
                     .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
-                    .addAllRemovals(ParticipantStore.toProto(unit.participantStore.removals())).build();
+                    .addAllRemovals(ParticipantStore.toProto(unit.participantStore.removals()))
+                    .setRequirement(unit.requirement()).build();
         }
 
         void send() {

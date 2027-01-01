@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -28,6 +29,7 @@ import com.github.ruediste.p2psync.photo.PhotoOriginalsService.Removal;
 import com.github.ruediste.p2psync.photo.PhotoSettings.Originals;
 import com.github.ruediste.p2psync.photo.PhotoTransferService.TransferObserver;
 import com.github.ruediste.p2psync.photo.TestPhotos.TestGallery;
+import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
 /** Tests removing originals from the gallery, getting photos back and the recycle bin. */
 class PhotoOriginalsTest extends PhotoReplicas {
@@ -116,6 +118,34 @@ class PhotoOriginalsTest extends PhotoReplicas {
         scan();
         assertEquals(Set.of(hash(photo(1)), hash(photo(2)), hash(photo(4))), Set.copyOf(phone.device.photos
                 .timeline(alice).stream().map(PhotoStore.Position::original).toList()));
+    }
+
+    /**
+     * The library is paused, so it is not known anymore what the other devices store. Verifies
+     * that no originals can be removed, also if they have been determined before, and that
+     * photos are not removed from the recycle bin, neither by the user nor after 30 days.
+     */
+    @Test
+    void nothingIsRemovedWhilePaused() throws Exception {
+        gallery.add(CAMERA, photo(1));
+        gallery.add(CAMERA, photo(2));
+        startPhone(PhotoKeep.IMPORTED);
+        var removal = removable(KEEP_NOTHING);
+        assertEquals(2, removal.originals().size());
+        var deleted = List.of(hash(photo(2)));
+        phone.device.photos.delete(alice, deleted);
+        setTime(phone, NOW);
+        phone.device.photos.maintainBin();
+
+        phone.device.modify(() -> TestSyncUnits.pause(phone.unit()));
+        assertTrue(phone.device.photos.isPaused(new PhotoCollection(alice, null)));
+        assertNull(removable(KEEP_NOTHING));
+        assertEquals(List.of(), verified(removal.originals()));
+        assertThrows(IllegalStateException.class, () -> phone.device.photos.purge(alice, deleted));
+        setTime(phone, NOW.plus(Duration.ofDays(31)));
+        phone.device.photos.maintainBin();
+        assertEquals(1, phone.device.photos.bin(alice).size());
+        assertNull(phone.device.haltedBy());
     }
 
     /**

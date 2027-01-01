@@ -166,8 +166,8 @@ The unit becomes available once a transfer of operations has been completed, all
 
 The protocol `/p2p-sync/unit-join/1.0.0` uses the same message format, proofs and keep alive messages as the [Sync Protocol](#sync-protocol).
 
-1. **Request.** The `JoinRequestProto` contains the new `ParticipantId` and the name of the device, and what it has received already.
-2. **Adding the participant.** The responding device adds it to the [participants of the unit](#participants-of-a-unit) unless it knows it already. This happens before sending anything else, so no operation the new device needs can be removed. If several devices add it, the later operations have no effect.
+1. **Request.** The `JoinRequestProto` contains the new `ParticipantId` and the name of the device, and what it has received already. It also contains the unit version and the state format the device supports, see [Joining with Different Versions](#joining-with-different-versions).
+2. **Adding the participant.** The responding device rejects the request if the new one is outdated. Otherwise, it adds it to the [participants of the unit](#participants-of-a-unit) unless it knows it already. This happens before sending anything else, so no operation the new device needs can be removed. If several devices add it, the later operations have no effect.
 3. **Start.** The `JoinStartProto` contains the timestamp of the [base snapshot](#snapshots), and for each author up to which clock value its operations are contained in it. These become the `ReceivedClocks` of the new device.
 4. **Snapshot.** The entries of all trees of the state are sent in order, large ones in chunks of up to 64 KiB. They do not depend on how the trees and blobs are stored. The short participant ids are sent first, as many keys contain them. The new device takes them over, since its own mapping is still empty.
 5. **End.** The new device checks the snapshot, and uses it as its own base snapshot.
@@ -210,6 +210,8 @@ A `PARTICIPANT_REMOVE` authored by a device which is being removed itself, accor
 #### Returning Devices
 
 If a device returns after its participant has been removed, the others reject its requests with `SYNC_PARTICIPANT_REMOVED`. The device then [joins](#joining) the unit again as a new participant. The supplier is the device which has rejected it, as others might not know about the removal yet.
+
+If the returning device is outdated, it cannot join. It then keeps its data until it is updated, see [Joining with Different Versions](#joining-with-different-versions).
 
 Joining replaces the data of the device with the current state. The operations others have received before the removal are part of it. Changes no other device has received are lost. The dialog for removing a device warns about this. See `OperationBasedSyncUnit.rejoin`.
 
@@ -298,11 +300,12 @@ The participants are part of the state of each unit, together with the state def
 - `PARTICIPANT_REMOVE`: removes another participant, see [Removing Lost Devices](#removing-lost-devices).
 - `PARTICIPANT_PROFILE_ADD`, `PARTICIPANT_PROFILE_REMOVE`: change the profiles of a participant, see [Profiles of a Participant](#profiles-of-a-participant).
 - `PARTICIPANT_RENAME`: changes the name of any participant, also of a lost one. The latest change wins. Initially, two devices on the same computer have the same name.
+- `PARTICIPANT_VERSION`, `VERSION_ACTIVATE`: see [Versions](#versions).
 - `ACKNOWLEDGE`: contains the clocks up to which the author has received the operations of the other participants, and when it was authored. Only the clocks which changed since the last acknowledgment are included.
 
 Operations of authors which are neither active nor being removed are ignored when they are applied. This is the same on all devices, as the `PARTICIPANT_ADD` always has an earlier timestamp than the other operations of the participant.
 
-For each participant, the state contains its status (active, removing, removed or left), its name, its profiles, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a participant by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of participants. This is implemented by `ParticipantStore`.
+For each participant, the state contains its status (active, removing, removed or left), its name, its profiles, the unit version it supports, the clock of its last operation, and the time of its last acknowledgment. In addition, it contains the clock of its last operation which is not an acknowledgment. If this is higher than the clock acknowledged for a participant by the local one, an acknowledgment has to be authored. This also works after a restart. The acknowledged clocks are stored for each pair of participants. This is implemented by `ParticipantStore`.
 
 Operations are acknowledged one minute after they have been merged, so many changes cause a single acknowledgment. `LogMaintenanceAppCtrl` decides when this happens. It also starts the [Log Truncation](#log-truncation).
 
@@ -475,7 +478,80 @@ The space is not freed at the same time on all devices. The base snapshot of a d
 
 **While sending.** Truncation does not have to wait until operations have been sent. The device lock is released in between, but the operations sent are those missing on the other device, which has therefore not acknowledged them.
 
+## Versions
+
+The devices of a unit are not updated at the same time. Nevertheless, all of them have to arrive at the same state. There are these versions:
+
+| Version             | Scope         | Describes                                                                       | Defined by                      |
+| ------------------- | ------------- | ------------------------------------------------------------------------------- | ------------------------------- |
+| file format version | `device.db`   | the structure of the file, see [Data Storage](data-storage.md)                  | `DataStorage.FORMAT_VERSION`    |
+| state format        | type of unit  | how the state of a unit is stored, and sent to joining devices                  | `SyncUnitType.stateFormat`      |
+| supported version   | type of unit  | the latest unit version the application supports                                | `SyncUnitType.supportedVersion` |
+| unit version        | unit          | which operations can be used, and by which rules they are applied               | the replicated state            |
+
+The file and state formats only matter for a single device and for joining. They can be changed without waiting for other devices. The unit version is the same on all devices at the same position of the operations. An updated device continues to use the previous one until the next one is active.
+
+The versions of message attachments are independent of these, see [Messages](messages.md).
+
+### Activating a Version
+
+**Announcing.** The `PARTICIPANT_ADD` contains the version supported by the new device. After an update, a device records a `PARTICIPANT_VERSION` when it is started. The state contains the version of each participant.
+
+**Automatic activation.** After an operation which changes the participants or their versions, the unit version is set to the highest one supported by all participants which are active or being removed. It never decreases. As this only depends on the state, it happens at the same position on all devices. An operation arriving later must not undo it:
+
+- A `PARTICIPANT_ADD` has no effect if the new participant supports a lower version than its author has announced.
+- An outdated device counts until its removal is completed, as its operations can still arrive.
+
+There is no time limit for devices which are not used anymore. They have to be removed by the user.
+
+**Activation by the user.** A `VERSION_ACTIVATE` activates a version supported by its author, although other devices do not support it. Only the owner of a profile or photo library, and the managers of a shared folder or album can do this. The devices which do not support it [pause](#pausing). No user interface records it yet. The format of this operation must never change, as outdated devices have to read it.
+
+See `ParticipantStore.updateUnitVersion`.
+
+### Applying Operations of Other Versions
+
+An operation is applied by the rules of the unit version at its position, also if it was authored concurrently by a device which did not know about the activation. If a version has to change the content of the state, this happens at the activation (`versionActivated`).
+
+Each operation contains the unit version when it was authored, which determines its format. It is omitted for version 1. An operation whose version is later than the unit version at its position has no effect. This only happens if the author does not adhere to the protocol.
+
+Before an operation is applied, it is converted to the latest format in memory, step by step from version to version (`OperationBasedSyncUnit.convertOperation`). The stores therefore only have to support the latest format.
+
+- The stored operation is never changed, as it is signed and sent to other devices.
+- The conversion only depends on the operation and the unit version at its position. If a rule has changed, the converted operation states which one applies. Thus an updated device gets the same result as an outdated one until the new version is active.
+- The data parts remain the same, and are determined from the operation as it was authored.
+- New operations are recorded in the format of the current unit version. Functions which require a later one are not available until then.
+
+### Pausing
+
+A device which receives a `VERSION_ACTIVATE` it does not support pauses the unit (`OperationBasedSyncUnit.isPaused`):
+
+- It discards this operation without adding it to the `ReceivedClocks`, and keeps those before. The transfer ends with `UPDATE_REQUIRED`, which is not a failure of the peer. As the operations are sent in the order of their timestamps, it receives nothing after the activation from any device, even changes it would understand: an incomplete state could mislead the user.
+- Its own changes are still recorded and sent. Other units are not affected.
+- Nothing is deleted based on what other devices have, as this is not known anymore: no originals are removed from the gallery, and photos are not removed from the recycle bin or from this device.
+- After the update, it receives the missing operations as usual. The others keep them, as they have not been acknowledged. Until then, their logs grow, and the removal of a lost device is not completed.
+
+### Joining with Different Versions
+
+- The `JoinRequestProto` contains the supported version and state format of the new device, and the `JoinStartProto` the unit version and state format of the snapshot.
+- A new device is rejected with `SYNC_UPDATE_REQUIRED` if it does not support the state format, the unit version, or the version announced by the supplier, whose `PARTICIPANT_ADD` would have no effect. This happens before adding the participant, which would otherwise block the log truncation.
+- The new device converts a snapshot with an earlier state format before using it. There is only one format up to now.
+- The responding device also sends its requirements (`UnitRequirementProto`) with each answer. If a device has been removed and does not meet them, it would lose its data without being able to join again. It is therefore [excluded](#excluded-devices) until it is updated, which also applies to the data of a profile: the data can be read, but not changed.
+
+### Changing Something
+
+| Change                                                                               | What to do                                                                   |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| a new operation or field, or another result of an existing operation                  | increase `supportedVersion`, convert earlier operations, only use it once the unit version is high enough |
+| other trees, keys or values of the state with the same meaning                        | increase `stateFormat`, and migrate earlier files and snapshots               |
+| the structure of the file outside of the units                                        | increase `FORMAT_VERSION`, and migrate earlier files                          |
+| another attachment of a message                                                       | a new kind or version of the attachment, see [Messages](messages.md)          |
+| a protocol                                                                            | add optional fields. Incompatible changes get a new protocol ID               |
+
+An optional field which an outdated device ignores also changes the result of an operation, so it needs a new unit version.
+
 ## Known Limitations
+
+- A device can pause the devices of others by activating a version which does not exist, if its profile may activate versions.
 
 - If a manager removes a profile before knowing all devices of the shared folder, the removal can be completed without the missing ones. If one of these has removed the manager before, the excluded device has already dropped its history and remains excluded. It joins again after the profile has been removed and invited again.
 - If two devices of a profile receive the same message before synchronizing, each issues a receipt with its own receive time. The earlier operation determines the time shown.

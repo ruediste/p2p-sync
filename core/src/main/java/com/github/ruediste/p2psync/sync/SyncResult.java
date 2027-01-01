@@ -5,6 +5,7 @@ import java.util.Set;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
+import com.github.ruediste.p2psync.proto.Unit.UnitRequirementProto;
 
 /**
  * The outcome of retrieving operations, or a snapshot, from another device.
@@ -14,11 +15,13 @@ import com.github.ruediste.p2psync.proto.Sync.SyncRejectionProto;
  * @param removal    only for {@link Status#PARTICIPANT_REMOVED} and
  *                   {@link Status#PROFILE_REMOVED} when retrieving operations,
  *                   {@code null} otherwise
+ * @param requirement what this device has to support to join using the other one,
+ *                   {@code null} if it is not known
  */
-public record SyncResult(Status status, int operations, Removal removal) {
+public record SyncResult(Status status, int operations, Removal removal, UnitRequirementProto requirement) {
 
     public SyncResult(Status status, int operations) {
-        this(status, operations, null);
+        this(status, operations, null, null);
     }
 
     /**
@@ -60,6 +63,11 @@ public record SyncResult(Status status, int operations, Removal removal) {
          * The other device sent invalid data. It should not be used again for some time.
          */
         INVALID,
+        /**
+         * The application of this device has to be updated to receive the remaining operations,
+         * or to join the unit. Not a failure of the other device.
+         */
+        UPDATE_REQUIRED,
         /** Operations are being retrieved from another device already. */
         BUSY;
 
@@ -71,6 +79,7 @@ public record SyncResult(Status status, int operations, Removal removal) {
                 case SYNC_TRUNCATED -> TRUNCATED;
                 case SYNC_PARTICIPANT_REMOVED -> PARTICIPANT_REMOVED;
                 case SYNC_PROFILE_REMOVED -> PROFILE_REMOVED;
+                case SYNC_UPDATE_REQUIRED -> UPDATE_REQUIRED;
                 default -> throw new InvalidDataException("Unknown rejection");
             };
         }

@@ -54,7 +54,7 @@ abstract class PhotoReplicas {
             } else {
                 var source = replicas.get(0);
                 TestDevices.importAndJoin(device, accessKey, source.device);
-                source.device.modify(() -> source.unit().addParticipant(unit().participantId, "device", alice));
+                source.device.modify(() -> source.unit().addParticipant(unit().participantId, "device", alice, 1));
                 assertTrue(device.modify(() -> source.device.read(() -> TestSyncUnits
                         .transferSnapshot(source.unit(), unit()))));
                 sync(source);

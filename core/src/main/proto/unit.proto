@@ -29,9 +29,13 @@ message OperationReceiveStateProto {
 }
 
 // The part of an operation object which is the same for all sync units. The operation
-// message of each unit reserves field 1 for it, all other fields are defined by the unit.
+// message of each unit reserves the fields 1 and 1000 for it, all other fields are defined by
+// the unit.
 message UnitOperationProto {
   CommonOperationProto common = 1;
+  // the unit version when the operation was authored, which determines its format. Not set for
+  // version 1
+  uint32 unitVersion = 1000;
 }
 
 // Operations concerning the participants of a sync unit, see doc/core-concepts.md
@@ -44,7 +48,20 @@ message CommonOperationProto {
     ParticipantRenameOperationProto        participantRename        = 5;
     ParticipantProfileAddOperationProto    participantProfileAdd    = 6;
     ParticipantProfileRemoveOperationProto participantProfileRemove = 7;
+    ParticipantVersionOperationProto       participantVersion       = 8;
+    VersionActivateOperationProto          versionActivate          = 9;
   }
+}
+
+// The application of the author has been updated
+message ParticipantVersionOperationProto {
+  uint32 supportedVersion = 1;
+}
+
+// Activates a unit version, although not all devices support it. Those pause the unit, so they
+// have to be able to read this. This message must never change
+message VersionActivateOperationProto {
+  uint32 unitVersion = 1;
 }
 
 // The author does not take part in the unit anymore. Its last operation
@@ -68,6 +85,8 @@ message ParticipantAddOperationProto {
   // the first profile of the device, which has been proven to the author of the operation. Not set
   // in a request to join: there, the other device chooses one of the profiles proven
   ProfileIdProto profileId = 3;
+  // the highest unit version the device supports, starting at 1
+  uint32 supportedVersion = 4;
 }
 
 // Adds the profile which has signed the operation to the author
@@ -114,6 +133,14 @@ message ExclusionProto {
   bool accessRestored = 5;
   // the user agreed to lose the unpublished changes
   bool replacementConfirmed = 6;
+  // what this device has to support to join again. Not set if it is not known
+  UnitRequirementProto requirement = 7;
+}
+
+// What a device has to support to take part in a unit. 0 if nothing is required
+message UnitRequirementProto {
+  uint32 unitVersion = 1;
+  uint32 stateFormat = 2;
 }
 
 // state entry: a participant which is or was active in the unit
@@ -133,4 +160,6 @@ message ParticipantProto {
   // The profiles of the device which take part in the unit. If a device is not active anymore, the
   // last ones
   repeated ProfileIdProto profiles = 8;
+  // the highest unit version the device supports
+  uint32 supportedVersion = 9;
 }

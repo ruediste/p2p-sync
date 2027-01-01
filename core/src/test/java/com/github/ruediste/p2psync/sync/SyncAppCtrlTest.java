@@ -562,7 +562,7 @@ public class SyncAppCtrlTest {
         var supplier = JoinSupplierProto.newBuilder().setDeviceName("laptop")
                 .setPeerId(ByteString.copyFrom(a.network().self().getPeerId().getBytes())).build();
         a.modify(() -> a.profileSyncUnit(alice).addParticipant(c.findAnyProfileSyncUnit(alice).participantId, "c",
-                alice));
+                alice, 1));
         assertTrue(c.modify(() -> a.read(() -> TestSyncUnits.transferSnapshot(a.profileSyncUnit(alice),
                 c.findAnyProfileSyncUnit(alice), supplier))));
         c.startNetwork(NetworkConfig.loopback().withSyncInterval(NO_CYCLE));
@@ -674,7 +674,7 @@ public class SyncAppCtrlTest {
     void statusIsReported() throws Exception {
         Device a = start("a");
         var status = a.network().syncCtrl.status(alice);
-        assertEquals(new SyncStatus(0, null, null, null, null), status);
+        assertEquals(new SyncStatus(0, null, null, null, null, false), status);
 
         var valid = new AtomicBoolean();
         Host invalid = startPeer(stream -> {

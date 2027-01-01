@@ -556,8 +556,13 @@ public final class PhotoService {
     /**
      * Removes photos from the recycle bin for good. The files are removed once all devices
      * know it.
+     *
+     * @throws IllegalStateException if the photos are paused. Another device can have restored
+     *                               them
      */
     public void purge(PhotoCollection photos, List<PhotoHash> originals) {
+        if (isPaused(photos))
+            throw new IllegalStateException("Update the app to remove photos for good");
         inParts(originals, part -> requireUnit(photos, false).purge(photos.profile(), part));
         var unit = device.read(() -> findUnit(photos));
         if (unit != null)
@@ -574,6 +579,14 @@ public final class PhotoService {
      * @param purgeAt when it is removed for good, in milliseconds since 1970-01-01
      */
     public record DeletedPhoto(PhotoHash original, long deletedAt, long purgeAt) {
+    }
+
+    /**
+     * Whether changes of other devices are only received after an update of the application, see
+     * {@link PhotoSyncUnit#isPaused()}.
+     */
+    public boolean isPaused(PhotoCollection photos) {
+        return read(photos, false, PhotoSyncUnit::isPaused);
     }
 
     /** Whether the profile can add photos. */
@@ -618,7 +631,8 @@ public final class PhotoService {
      * device with a wrong clock cannot cause photos to be removed too early.
      */
     void maintainBin() {
-        for (var unit : device.read(() -> device.allPhotoUnits().filter(PhotoSyncUnit::canRecord).toList())) {
+        for (var unit : device.read(() -> device.allPhotoUnits()
+                .filter(unit -> unit.canRecord() && !unit.isPaused()).toList())) {
             var originals = device.read(() -> unit.photos.bin(null, Integer.MAX_VALUE).stream()
                     .map(PhotoStore.Position::original).toList());
             var present = Set.copyOf(originals);

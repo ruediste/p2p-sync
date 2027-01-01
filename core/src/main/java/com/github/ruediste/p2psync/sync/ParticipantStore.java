@@ -27,11 +27,14 @@ import com.github.ruediste.p2psync.proto.Unit.ParticipantProfileAddOperationProt
 import com.github.ruediste.p2psync.proto.Unit.ParticipantProfileRemoveOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantStatusProto;
+import com.github.ruediste.p2psync.proto.Unit.ParticipantVersionOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.VersionActivateOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BTreeConfig.KeyType;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.DataStorage.Area;
+import com.github.ruediste.p2psync.storage.SlotBlock.IntSlot;
 import com.github.ruediste.p2psync.storage.SlotBlock;
 import com.github.ruediste.p2psync.storage.SlotBlock.RefSlot;
 import com.google.protobuf.ByteString;
@@ -39,7 +42,8 @@ import com.google.protobuf.ByteString;
 /**
  * The participants of a sync unit and what they have acknowledged, see
  * {@code doc/core-concepts.md}. This is the part of the replicated state which
- * is common to all operation based units. Only changed by applying operations.
+ * is common to all operation based units. Only changed by applying operations. Also contains
+ * the unit version, which depends on the versions supported by the participants.
  */
 public final class ParticipantStore {
     /** Limits the size of the entries. More than any valid host name. */
@@ -78,10 +82,12 @@ public final class ParticipantStore {
     static final class Slots {
         private final RefSlot entries;
         private final RefSlot acknowledgments;
+        final IntSlot unitVersion;
 
         Slots(SlotBlock<?> block) {
             entries = block.refSlot(PARTICIPANTS_CONFIG);
             acknowledgments = block.refSlot(ACKNOWLEDGMENTS_CONFIG);
+            unitVersion = block.intSlot();
         }
     }
 
@@ -92,6 +98,10 @@ public final class ParticipantStore {
      * author.
      */
     final BTree<AcknowledgmentKey, Long> acknowledgments;
+    /** See {@link #unitVersion()}, 0 before the first operation. */
+    private int unitVersion;
+    /** Whether the participants or their versions have changed since {@link #updateUnitVersion}. */
+    private boolean participantsChanged;
 
     ParticipantStore(DataStorage storage) {
         entries = new BTree<>(storage, PARTICIPANTS_CONFIG, 0);
@@ -101,11 +111,45 @@ public final class ParticipantStore {
     void load(Slots slots) {
         entries.rootOffset = slots.entries.blockOffset;
         acknowledgments.rootOffset = slots.acknowledgments.blockOffset;
+        unitVersion = slots.unitVersion.value;
+        participantsChanged = false;
     }
 
     void save(Slots slots) {
         slots.entries.blockOffset = entries.rootOffset;
         slots.acknowledgments.blockOffset = acknowledgments.rootOffset;
+        slots.unitVersion.value = unitVersion;
+    }
+
+    /**
+     * Determines which operations can be used, and by which rules they are applied. The
+     * same on all devices after the same operation.
+     */
+    int unitVersion() {
+        return Math.max(1, unitVersion);
+    }
+
+    /** Has to be called when starting to receive a snapshot, as it is not part of the trees. */
+    void setUnitVersion(int unitVersion) {
+        this.unitVersion = unitVersion;
+    }
+
+    /**
+     * Activates the highest version which all devices support whose operations can still
+     * arrive. Has to be called after applying each operation.
+     */
+    void updateUnitVersion() {
+        if (!participantsChanged)
+            return;
+        participantsChanged = false;
+        awaited().stream().mapToInt(this::supportedVersion).min()
+                .ifPresent(version -> unitVersion = Math.max(unitVersion, version));
+    }
+
+    /** The version a device has announced, 0 if it is not known. */
+    int supportedVersion(ParticipantId id) {
+        ParticipantProto participant = entries.get(id);
+        return participant == null ? 0 : participant.getSupportedVersion();
     }
 
     /**
@@ -245,12 +289,14 @@ public final class ParticipantStore {
 
     /** The devices shown to the user, the local one first. */
     List<Participant> list(ParticipantId self) {
+        int latestVersion = active().stream().mapToInt(this::supportedVersion).max().orElse(0);
         var result = new ArrayList<Participant>();
         entries.forEach((id, participant) -> {
             if (isApplied(participant))
                 result.add(new Participant(id, participant.getName(), profiles(participant), id.equals(self),
                         isRemoving(participant),
-                        participant.getAcknowledgedAtMillis(), !id.equals(self) && isMissingAcknowledgment(id)));
+                        participant.getAcknowledgedAtMillis(), !id.equals(self) && isMissingAcknowledgment(id),
+                        participant.getSupportedVersion() < latestVersion));
         });
         result.sort(Comparator.comparing((Participant participant) -> !participant.local())
                 .thenComparing(Participant::name)
@@ -300,6 +346,7 @@ public final class ParticipantStore {
             return isValidName(participant.getName()) && participant.getLastClock() >= 0
                     && participant.getLastClock() <= clocks.getOrDefault(id, 0L)
                     && isValidRemoval(participant) && hasValidProfiles(participant)
+                    && participant.getSupportedVersion() >= 1
                     && switch (participant.getStatus()) {
                         case PARTICIPANT_ACTIVE, PARTICIPANT_REMOVED, PARTICIPANT_LEFT, PARTICIPANT_REMOVING -> true;
                         default -> false;
@@ -344,15 +391,26 @@ public final class ParticipantStore {
 
     /** @throws IllegalArgumentException if the name is too long */
     static CommonOperationProto participantAddOperation(ParticipantId participant, String deviceName,
-            ProfileId profile) {
+            ProfileId profile, int supportedVersion) {
         Objects.requireNonNull(deviceName, "deviceName");
         if (!isValidName(deviceName))
             throw new IllegalArgumentException("The device name is too long");
+        if (supportedVersion < 1)
+            throw new IllegalArgumentException("Invalid version " + supportedVersion);
         return CommonOperationProto.newBuilder().setParticipantAdd(ParticipantAddOperationProto.newBuilder()
-
                 .setParticipantId(ByteString.copyFrom(participant.bytes())).setDeviceName(deviceName)
-                .setProfileId(profile.toProto()))
+                .setProfileId(profile.toProto()).setSupportedVersion(supportedVersion))
                 .build();
+    }
+
+    static CommonOperationProto participantVersionOperation(int supportedVersion) {
+        return CommonOperationProto.newBuilder().setParticipantVersion(
+                ParticipantVersionOperationProto.newBuilder().setSupportedVersion(supportedVersion)).build();
+    }
+
+    static CommonOperationProto versionActivateOperation(int unitVersion) {
+        return CommonOperationProto.newBuilder()
+                .setVersionActivate(VersionActivateOperationProto.newBuilder().setUnitVersion(unitVersion)).build();
     }
 
     static CommonOperationProto participantProfileAddOperation() {
@@ -453,8 +511,15 @@ public final class ParticipantStore {
             updated.setLastChangeClock(timestamp.counter());
         // Devices can leave concurrently. The last one keeps the data and remains active
         if (operation != null && operation.hasParticipantLeave()
-                && active().stream().anyMatch(other -> !other.equals(author)))
+                && active().stream().anyMatch(other -> !other.equals(author))) {
             updated.setStatus(ParticipantStatusProto.PARTICIPANT_LEFT);
+            participantsChanged = true;
+        }
+        if (operation != null && operation.hasParticipantVersion()
+                && operation.getParticipantVersion().getSupportedVersion() > participant.getSupportedVersion()) {
+            updated.setSupportedVersion(operation.getParticipantVersion().getSupportedVersion());
+            participantsChanged = true;
+        }
         entries.put(author, updated.build());
         // otherwise, two devices removing each other would both be removed
         if (operation != null && operation.hasParticipantRemove() && isActive(participant))
@@ -465,6 +530,9 @@ public final class ParticipantStore {
             addProfile(author, profile);
         if (operation != null && operation.hasParticipantProfileRemove() && isActive(participant))
             removeProfile(author, operation.getParticipantProfileRemove());
+        if (operation != null && operation.hasVersionActivate() && isActive(participant)
+                && operation.getVersionActivate().getUnitVersion() <= participant.getSupportedVersion())
+            unitVersion = Math.max(unitVersion, operation.getVersionActivate().getUnitVersion());
         if (operation != null)
             completeRemovals();
         return true;
@@ -508,9 +576,10 @@ public final class ParticipantStore {
                 continue;
             if (participant.getProfilesCount() > 1)
                 entries.put(id, withoutProfile(participant, profile));
-            else if (id.equals(timestamp.participantId()))
+            else if (id.equals(timestamp.participantId())) {
                 entries.put(id, participant.toBuilder().setStatus(ParticipantStatusProto.PARTICIPANT_LEFT).build());
-            else
+                participantsChanged = true;
+            } else
                 removeParticipant(timestamp, id);
         }
     }
@@ -557,9 +626,11 @@ public final class ParticipantStore {
     private void completeRemovals() {
         for (ParticipantId removing : removing()) {
             ParticipantProto participant = entries.get(removing);
-            if (active().stream().allMatch(active -> hasConfirmed(active, entries.get(active), participant)))
+            if (active().stream().allMatch(active -> hasConfirmed(active, entries.get(active), participant))) {
                 entries.put(removing,
                         participant.toBuilder().setStatus(ParticipantStatusProto.PARTICIPANT_REMOVED).build());
+                participantsChanged = true;
+            }
         }
     }
 
@@ -584,11 +655,16 @@ public final class ParticipantStore {
         // one.
         // If its device returns, it has to join as a new participant
         boolean first = added.equals(author) && !entries.iterator().hasNext();
+        // A device which does not support what its author has announced could otherwise undo an
+        // activation which is based on the announcement, if the operation arrives later
         if (!isValidName(operation.getDeviceName()) || entries.contains(added)
+                || operation.getSupportedVersion() < Math.max(1, supportedVersion(author))
                 || !first && !isApplied(entries.get(author)))
             return;
         entries.put(added, ParticipantProto.newBuilder().setStatus(ParticipantStatusProto.PARTICIPANT_ACTIVE)
-                .setName(operation.getDeviceName()).addProfiles(profile.toProto()).build());
+                .setName(operation.getDeviceName()).addProfiles(profile.toProto())
+                .setSupportedVersion(operation.getSupportedVersion()).build());
+        participantsChanged = true;
     }
 
     private void acknowledge(TimestampP2P timestamp, AcknowledgeOperationProto operation) {

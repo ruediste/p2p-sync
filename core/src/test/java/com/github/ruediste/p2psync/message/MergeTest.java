@@ -488,7 +488,7 @@ public class MergeTest {
                 Replica source = pick(random, replicas);
                 var joining = new Replica("joining" + i, true);
                 source.device.modify(() -> source.unit().addParticipant(joining.unit().participantId, "joining",
-                        alice));
+                        alice, 1));
                 assertTrue(joining.device.modify(() -> TestSyncUnits.transferSnapshot(source.unit(), joining.unit())));
                 assertFalse(source.unit().isTruncatedAfter(joining.unit().receivedClocks()));
                 joining.snapshotClocks = joining.unit().receivedClocks();
@@ -1137,7 +1137,7 @@ public class MergeTest {
         checkSnapshots(a, 5);
 
         var c = new Replica("c", true);
-        b.device.modify(() -> b.unit().addParticipant(c.unit().participantId, "c", alice));
+        b.device.modify(() -> b.unit().addParticipant(c.unit().participantId, "c", alice, 1));
         c.sync(b);
         c.device.modify(() -> c.unit().completeJoining());
         for (int i = 0; i < 120; i++)
@@ -1252,7 +1252,7 @@ public class MergeTest {
         assertTrue(values.stream().allMatch(value -> value.matches(".*[^0].*")), "Not set: " + values);
 
         var b = new Replica("b", true);
-        a.device.modify(() -> a.unit().addParticipant(b.unit().participantId, "b", alice));
+        a.device.modify(() -> a.unit().addParticipant(b.unit().participantId, "b", alice, 1));
         assertTrue(b.device.modify(() -> TestSyncUnits.transferSnapshot(a.unit(), b.unit())));
         assertEquals(values, TestSyncUnits.plainStateValues(b.unit()));
     }

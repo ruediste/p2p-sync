@@ -87,6 +87,8 @@ public abstract class SharedSyncUnit<S extends OperationBasedSyncUnit.StateBlock
                 return canChange(operation.getParticipantRemove().getParticipantId(), profile);
             if (operation.hasParticipantRename())
                 return canChange(operation.getParticipantRename().getParticipantId(), profile);
+            if (operation.hasVersionActivate())
+                return members.role(profile) == SharedUnitRole.MANAGER;
         } catch (IllegalArgumentException e) {
             return false; // malformed
         }

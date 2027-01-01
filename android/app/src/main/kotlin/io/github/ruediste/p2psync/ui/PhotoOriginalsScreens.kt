@@ -187,8 +187,10 @@ fun FreeUpSpaceScreen(onBack: () -> Unit) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val galleryRemoval = rememberGalleryRemoval()
-    val state by deviceValue<Pair<PhotoBackupState, Removal?>?>(initial = null) {
-        readPhotoBackup(this)?.let { it to readRemoval(this, it.profile) }
+    val state by deviceValue<Triple<PhotoBackupState, Removal?, Boolean>?>(initial = null) {
+        readPhotoBackup(this)?.let {
+            Triple(it, readRemoval(this, it.profile), device.photos.isPaused(PhotoCollection(it.profile, null)))
+        }
     }
     val albums by produceState(emptyList<Gallery.Album>()) {
         value = withContext(Dispatchers.IO) {
@@ -201,7 +203,7 @@ fun FreeUpSpaceScreen(onBack: () -> Unit) {
     }
     DetailScreen(stringResource(R.string.free_up_space), onBack) { padding ->
         ScrollColumn(padding) {
-            val (backup, removal) = state ?: return@ScrollColumn
+            val (backup, removal, paused) = state ?: return@ScrollColumn
             val overview = backup.overview
             val keep = overview.settings.originals()
             fun change(recentDays: Int, keepAlbums: Set<String>) = ui.run(R.string.action_failed) {
@@ -226,7 +228,7 @@ fun FreeUpSpaceScreen(onBack: () -> Unit) {
                     CheckRow(album.name, album.id in keep.keepAlbums(), "keepAlbum", album.count) { toggle(album.id, it) }
             }
             if (removal == null) {
-                Muted(stringResource(R.string.gallery_not_readable))
+                Muted(stringResource(if (paused) R.string.update_first else R.string.gallery_not_readable))
                 return@ScrollColumn
             }
             val count = removal.originals().size
@@ -348,11 +350,12 @@ fun RecycleBinScreen(album: FullGuid?, onBack: () -> Unit) {
     val cache = rememberCache()
     var selected by remember { mutableStateOf(setOf<PhotoHash>()) }
     var purging by remember { mutableStateOf(false) }
-    val state by deviceValue<Pair<PhotoCollection, List<DeletedPhoto>>?>(initial = null) {
-        currentProfile()?.let { PhotoCollection(it, album) }?.let { it to device.photos.bin(it) }
+    val state by deviceValue<Triple<PhotoCollection, List<DeletedPhoto>, Boolean>?>(initial = null) {
+        currentProfile()?.let { PhotoCollection(it, album) }
+            ?.let { Triple(it, device.photos.bin(it), device.photos.isPaused(it)) }
     }
     DetailScreen(stringResource(R.string.recycle_bin), onBack) { padding: PaddingValues ->
-        val (collection, photos) = state ?: return@DetailScreen
+        val (collection, photos, paused) = state ?: return@DetailScreen
         if (photos.isEmpty()) {
             EmptyState(stringResource(R.string.recycle_bin_empty), Modifier.padding(padding))
             return@DetailScreen
@@ -360,13 +363,13 @@ fun RecycleBinScreen(album: FullGuid?, onBack: () -> Unit) {
         val chosen = photos.map { it.original() }.filter { it in selected }
         Column(Modifier.padding(padding).fillMaxSize()) {
             Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
-                Muted(stringResource(R.string.recycle_bin_help))
+                Muted(stringResource(if (paused) R.string.recycle_bin_paused else R.string.recycle_bin_help))
                 FlowRowButtons {
                     Button(enabled = chosen.isNotEmpty(), modifier = Modifier.testTag("restorePhotos"), onClick = {
                         ui.run(R.string.action_failed) { ui.device.photos.restore(collection, chosen) }
                         selected = emptySet()
                     }) { Text(stringResource(R.string.restore)) }
-                    OutlinedButton(enabled = chosen.isNotEmpty(), onClick = { purging = true }) {
+                    OutlinedButton(enabled = chosen.isNotEmpty() && !paused, onClick = { purging = true }) {
                         Text(stringResource(R.string.delete_now))
                     }
                 }

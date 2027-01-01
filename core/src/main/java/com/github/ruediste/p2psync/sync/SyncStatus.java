@@ -20,9 +20,12 @@ import java.time.Instant;
  * @param lostSupplier  the device from which a unit is being joined if it cannot
  *                      be used at the moment, {@code null} otherwise. The profile
  *                      can wait for it, or switch to another one.
+ * @param joinOutdated  whether another device has rejected to add this one, as the application
+ *                      has to be updated before. See also
+ *                      {@link OperationBasedSyncUnit#isUpdateRequired()}.
  */
 public record SyncStatus(int devices, Transfer transfer, Instant lastCompleted, String problem,
-        LostSupplier lostSupplier) {
+        LostSupplier lostSupplier, boolean joinOutdated) {
 
     /**
      * @param deviceName     the name of the device

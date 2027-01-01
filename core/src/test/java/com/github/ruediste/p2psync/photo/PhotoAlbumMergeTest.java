@@ -76,7 +76,7 @@ class PhotoAlbumMergeTest {
             // what the device keeps is decided by the library
             var library = TestPhotos.unit(device, profile);
             var source = TestPhotos.unit(other.device, profile);
-            other.device.modify(() -> source.addParticipant(library.participantId, "device", profile));
+            other.device.modify(() -> source.addParticipant(library.participantId, "device", profile, 1));
             assertTrue(device.modify(() -> other.device.read(() -> TestSyncUnits.transferSnapshot(source, library))));
             device.modify(() -> other.device.read(() -> TestSyncUnits.transfer(source, library, Integer.MAX_VALUE)));
             device.modify(() -> TestSyncUnits.merge(library));
@@ -101,7 +101,7 @@ class PhotoAlbumMergeTest {
                     device.profileSyncUnit(profile).albums.set(album, "Trip");
                 device.joinAlbum(album);
             });
-            source.device.modify(() -> source.unit().addParticipant(unit().participantId, "device", profile));
+            source.device.modify(() -> source.unit().addParticipant(unit().participantId, "device", profile, 1));
             assertTrue(device.modify(() -> source.device.read(() -> TestSyncUnits.transferSnapshot(source.unit(),
                     unit()))));
             sync(source);

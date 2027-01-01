@@ -14,6 +14,7 @@ import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
+import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.sync.Participant;
 
 /** Tells whether the data of a profile is safe and up to date on the devices of the user. */
@@ -35,6 +36,29 @@ public final class StatusService {
                 : device.profileSyncUnit(profile).participants().stream()
                         .filter(participant -> !participant.removing())
                         .sorted(Comparator.comparing(participant -> !participant.local())).toList());
+    }
+
+    /** Whether the application has to be updated to use the data of a profile, or to receive changes. */
+    public RequiredUpdate requiredUpdate(ProfileId profile) {
+        return requiredUpdate(ProfileSyncUnit.syncUnitId(profile));
+    }
+
+    /** Like {@link #requiredUpdate(ProfileId)}, for a folder, an album or the photos. */
+    public RequiredUpdate requiredUpdate(FullGuid unitId) {
+        var network = device.network();
+        // the device lock must not be requested while holding another one
+        boolean joinOutdated = network != null && network.syncCtrl != null
+                && network.syncCtrl.status(unitId).joinOutdated();
+        return device.read(() -> {
+            var unit = device.findAnyUnit(unitId);
+            if (unit == null || unit.hasLeft())
+                return RequiredUpdate.NONE;
+            if (unit.isJoining())
+                return joinOutdated ? RequiredUpdate.TO_JOIN : RequiredUpdate.NONE;
+            if (!unit.isUpdateRequired())
+                return RequiredUpdate.NONE;
+            return unit.isExcluded() ? RequiredUpdate.TO_JOIN : RequiredUpdate.TO_RECEIVE;
+        });
     }
 
     /**
@@ -90,6 +114,9 @@ public final class StatusService {
      * @param permitted whether messages can arrive while the app is not open
      */
     public Optional<StatusHint> hint(ProfileId profile, boolean connected, boolean permitted, long nowMillis) {
+        var update = requiredUpdate(profile);
+        if (update != RequiredUpdate.NONE)
+            return Optional.of(new StatusHint.UpdateRequired(update));
         if (!connected)
             return Optional.of(new StatusHint.NoNetwork());
         if (!permitted)

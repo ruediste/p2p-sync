@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,6 +30,7 @@ import com.github.ruediste.p2psync.proto.Unit.CommonOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.ExclusionProto;
 import com.github.ruediste.p2psync.proto.Unit.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Unit.UnitOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.UnitRequirementProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
 import com.github.ruediste.p2psync.storage.BTreeConfig.ValueType;
@@ -128,6 +130,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         private final BytesSlot joinSupplier;
         private final RefSlot previousIds;
         private final BytesSlot exclusion;
+        private final IntSlot activatedVersion;
 
         public Slots(SlotBlock<?> block, StateType<?> stateType) {
             operations = block.refSlot(OperationList.OPERATIONS_CONFIG);
@@ -148,6 +151,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
             joinSupplier = block.bytesSlot();
             previousIds = block.refSlot(CLOCKS_CONFIG);
             exclusion = block.bytesSlot();
+            activatedVersion = block.intSlot();
         }
     }
 
@@ -224,6 +228,21 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     private TimestampP2P truncationPosition;
     private boolean truncationComplete;
 
+    /** Converts operations, see {@link #convertOperation}. */
+    interface OperationConverter {
+        ByteString convert(ByteString data, int fromVersion, int unitVersion);
+    }
+
+    /** The highest unit version supported. Differs from that of the type in tests only. */
+    private int supportedVersion;
+    /** Replaced in tests only. */
+    private OperationConverter converter = this::convertOperation;
+    /**
+     * The highest unit version another device has activated which was not supported when the
+     * operation was received, 0 if there is none. See {@link #isPaused()}.
+     */
+    private int activatedVersion;
+
     /** Whether the unit has been modified since it was last saved. */
     private boolean changed;
 
@@ -256,6 +275,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     protected OperationBasedSyncUnit(SyncUnitType type, DataStorage storage, StateType<S> stateType,
             FullGuid id, ParticipantId participantId) {
         super(type);
+        supportedVersion = type.supportedVersion;
         this.id = Objects.requireNonNull(id, "id");
         this.storage = storage;
         this.stateType = stateType;
@@ -341,9 +361,37 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      *
      * @param timestamp identifies the data parts in {@link #operations}
      * @param profile   the one which made the change
-     * @param data      the content of the operation object
+     * @param data      the content of the operation object, in the latest format, see
+     *                  {@link #convertOperation}
      */
     protected abstract void applyOperation(TimestampP2P timestamp, ProfileId profile, ByteString data);
+
+    /**
+     * Converts an operation from the format of a unit version to the one of the next version.
+     * Called for each version after the one of the operation up to the latest one supported,
+     * before the operation is applied. Operations therefore only have to be applied in the
+     * latest format. The stored operation remains unchanged, as it is signed.
+     *
+     * <p>
+     * The next version does not have to be active yet. If a rule has changed, the converted
+     * operation has to state which one applies. The result must only depend on the parameters.
+     * The data parts remain the same.
+     *
+     * @param data        in the format of {@code fromVersion}. Can be malformed
+     * @param fromVersion the version whose format is converted, starting at 1
+     * @param unitVersion the version active when the operation is applied
+     */
+    protected ByteString convertOperation(ByteString data, int fromVersion, int unitVersion) {
+        return data;
+    }
+
+    /**
+     * Called after applying an operation which has activated a later version. Has to change the
+     * content of the state if the version requires it. Like {@link #applyOperation}, the result
+     * has to be deterministic.
+     */
+    protected void versionActivated(int previousVersion) {
+    }
 
     /**
      * Called after applying an operation which can change the result of
@@ -449,7 +497,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         snapshotTree.put(INITIAL_SNAPSHOT, storage.writeNewBlock(currentState()));
         changed = true;
         if (!joining)
-            recordCommon(ParticipantStore.participantAddOperation(participantId, deviceName, defaultProfile()));
+            recordCommon(ParticipantStore.participantAddOperation(participantId, deviceName, defaultProfile(),
+                    supportedVersion));
     }
 
     /** The participant id contained in the root block of a unit. */
@@ -471,6 +520,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         clock = slots.clock.value;
         guidCounter = slots.guidCounter.value;
         joining = slots.joining.value;
+        activatedVersion = slots.activatedVersion.value;
         try {
             joinState = JoinStateProto.parseFrom(slots.joinState.value);
             joinSupplier = JoinSupplierProto.parseFrom(slots.joinSupplier.value);
@@ -501,6 +551,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         slots.clock.value = clock;
         slots.guidCounter.value = guidCounter;
         slots.joining.value = joining;
+        slots.activatedVersion.value = activatedVersion;
         slots.exclusion.value = exclusion.toByteArray();
         slots.joinState.value = joinState.toByteArray();
         slots.joinSupplier.value = joinSupplier.toByteArray();
@@ -543,6 +594,132 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     // ------------------------------------------------------------------
+    // Versions
+    // ------------------------------------------------------------------
+
+    /**
+     * Determines which operations can be used at the moment. Increases on all devices at the
+     * same position once all of them support a later version, see
+     * {@code doc/core-concepts.md#versions}. An operation must not use anything introduced by a
+     * later version.
+     */
+    public final int unitVersion() {
+        return participantStore.unitVersion();
+    }
+
+    /** The highest unit version this device supports. */
+    public final int supportedVersion() {
+        return supportedVersion;
+    }
+
+    /** For tests, which have to simulate devices of different versions. */
+    final void simulateVersion(int version, OperationConverter converter) {
+        supportedVersion = version;
+        this.converter = converter;
+    }
+
+    /**
+     * Whether this device receives nothing until the application is updated. A version it does
+     * not support has been activated by another device. Its own changes are still sent. Nothing
+     * may be deleted based on what the other devices have, as this is not known anymore.
+     */
+    public final boolean isPaused() {
+        return activatedVersion > supportedVersion;
+    }
+
+    /**
+     * Whether the application has to be updated: the unit {@link #isPaused() is paused}, or
+     * this device has been removed and cannot join again before.
+     */
+    public final boolean isUpdateRequired() {
+        return isPaused() || isExcluded() && !supports(exclusion.getRequirement());
+    }
+
+    /** Has to be called when an operation activating an unsupported version is received. */
+    final void pause(int version) {
+        if (version <= activatedVersion)
+            return;
+        activatedVersion = version;
+        changed = true;
+    }
+
+    /**
+     * The version activated by an operation if this device does not support it. Everything
+     * from this operation on can only be received after an update.
+     */
+    final OptionalInt unsupportedActivation(ByteString data) {
+        var common = commonOperation(data);
+        int version = common == null ? 0 : common.getVersionActivate().getUnitVersion();
+        return version > supportedVersion ? OptionalInt.of(version) : OptionalInt.empty();
+    }
+
+    /**
+     * Whether the application has been updated since this device announced which version it
+     * supports.
+     */
+    public final boolean needsVersionAnnouncement() {
+        return !joining && !isExcluded() && participantStore.isActive(participantId)
+                && participantStore.supportedVersion(participantId) < supportedVersion;
+    }
+
+    /** See {@link #needsVersionAnnouncement()}. */
+    public final void announceVersion() {
+        recordCommon(ParticipantStore.participantVersionOperation(supportedVersion));
+    }
+
+    /**
+     * Activates a version although not all devices support it. Those pause the unit until they
+     * are updated, see {@link #isPaused()}. Cannot be undone.
+     *
+     * @param profile the owner of the unit, or a manager if it is shared
+     */
+    public final void activateVersion(int version, ProfileId profile) {
+        if (version <= unitVersion() || version > supportedVersion)
+            throw new IllegalArgumentException("The version " + version + " cannot be activated");
+        recordCommon(ParticipantStore.versionActivateOperation(version), profile);
+    }
+
+    /**
+     * What another device has to support to join using this one. It would otherwise either not
+     * understand the state or the operations, or its addition would have no effect.
+     */
+    final UnitRequirementProto requirement() {
+        return UnitRequirementProto.newBuilder()
+                .setUnitVersion(Math.max(unitVersion(), participantStore.supportedVersion(participantId)))
+                .setStateFormat(type.stateFormat).build();
+    }
+
+    /** Whether this device meets the {@link #requirement()} of another one. */
+    final boolean supports(UnitRequirementProto requirement) {
+        return isMet(requirement, supportedVersion, type.stateFormat);
+    }
+
+    static boolean isMet(UnitRequirementProto requirement, int supportedVersion, int stateFormat) {
+        return requirement.getUnitVersion() <= supportedVersion && requirement.getStateFormat() <= stateFormat;
+    }
+
+    /** The unit version when the operation was authored. */
+    private static int authoredVersion(ByteString data) {
+        try {
+            return Math.max(1, UnitOperationProto.parseFrom(data).getUnitVersion());
+        } catch (InvalidProtocolBufferException e) {
+            return 1;
+        }
+    }
+
+    /** Adds the current unit version to a new operation. */
+    private ByteString withUnitVersion(ByteString data) {
+        if (unitVersion() == 1)
+            return data;
+        try {
+            // the fields of the subclass are kept as unknown fields
+            return UnitOperationProto.parseFrom(data).toBuilder().setUnitVersion(unitVersion()).build().toByteString();
+        } catch (InvalidProtocolBufferException e) {
+            throw new IllegalArgumentException("Malformed operation", e);
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Joining
     // ------------------------------------------------------------------
 
@@ -581,12 +758,16 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * @param deviceName the name of the device shown to the user
      * @param profile    one of the profiles of the device which may access the unit. The
      *                   device adds the others itself.
-     * @throws IllegalArgumentException if the name is too long
+     * @param version    the highest unit version the device supports
+     * @throws IllegalArgumentException if the name is too long, or the device does not support
+     *                                  the version required, see {@link #requirement()}
      */
-    public final void addParticipant(ParticipantId participant, String deviceName, ProfileId profile) {
+    public final void addParticipant(ParticipantId participant, String deviceName, ProfileId profile, int version) {
         if (participantStore.contains(participant))
             return;
-        var operation = ParticipantStore.participantAddOperation(participant, deviceName, profile);
+        var operation = ParticipantStore.participantAddOperation(participant, deviceName, profile, version);
+        if (version < requirement().getUnitVersion())
+            throw new IllegalArgumentException("The device does not support the version " + requirement());
         // the more the snapshot contains, the fewer operations have to be transferred
         advanceBaseSnapshot();
         recordCommon(operation);
@@ -607,9 +788,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         });
         var id = SnapshotIdProto.newBuilder().setTimestamp(base.toProto())
                 .setParticipantId(ByteString.copyFrom(participantId.bytes())).build();
-        var trees = readSnapshot(base).trees(storage);
+        S state = readSnapshot(base);
+        StateBlock<S> common = state;
+        var trees = state.trees(storage);
         snapshotReaders.incrementAndGet();
-        return new SnapshotReader(id, clocks, shortParticipantIds, trees, snapshotReaders::decrementAndGet);
+        return new SnapshotReader(id, common.participantStore.unitVersion.value, clocks, shortParticipantIds, trees, snapshotReaders::decrementAndGet);
     }
 
     /** The highest clock value of an author which is not after the timestamp. */
@@ -662,9 +845,12 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * Prepares for receiving a snapshot from the beginning. Discards everything
      * received before, also from another device. The state remains incomplete until
      * {@link #completeSnapshot} is called.
+     *
+     * @param unitVersion see {@link SnapshotReader#unitVersion}
      */
-    final void startSnapshot(SnapshotIdProto id, JoinSupplierProto supplier) {
+    final void startSnapshot(SnapshotIdProto id, int unitVersion, JoinSupplierProto supplier) {
         discardJoining();
+        participantStore.setUnitVersion(unitVersion);
         joinState = JoinStateProto.newBuilder().setSnapshot(id).build();
         joinSupplier = supplier.toBuilder().addAllPreviousProfiles(joinSupplier.getPreviousProfilesList()).build();
     }
@@ -943,12 +1129,12 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         var removal = result.removal();
         if (removal == null) {
             if (!canRejoin)
-                return exclusion;
+                return withRequirement(exclusion.toBuilder(), result).build();
             // not known what the others have received
             removal = new SyncResult.Removal(participantStore.removals().get(participantId), 0, false,
                     Set.of());
         }
-        var updated = exclusion.toBuilder().setAccessRestored(canRejoin);
+        var updated = withRequirement(exclusion.toBuilder(), result).setAccessRestored(canRejoin);
         // otherwise, the operations have been removed from the log
         if (!exclusion.getCompleted()) {
             if (removal.removedBy() != null)
@@ -959,6 +1145,19 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         return updated.build();
     }
 
+    private static ExclusionProto.Builder withRequirement(ExclusionProto.Builder exclusion, SyncResult result) {
+        return result.requirement() == null ? exclusion : exclusion.setRequirement(result.requirement());
+    }
+
+    /**
+     * Whether this device can currently not join again using the device which has answered a
+     * request, as the application has to be updated before, or it is not known whether it has
+     * to. This device would lose its data otherwise.
+     */
+    final boolean isOutdated(SyncResult result) {
+        return result.requirement() == null || !supports(result.requirement());
+    }
+
     /**
      * Whether this device has been removed, but can join again using the device which
      * has answered a request: a profile of this device may access the unit.
@@ -967,7 +1166,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         return switch (result.status()) {
             case PARTICIPANT_REMOVED -> true;
             // the other device does not know about the removal
-            case COMPLETED, TRUNCATED -> isRemoved() && !isExcludedByState();
+            case COMPLETED, TRUNCATED, UPDATE_REQUIRED -> isRemoved() && !isExcludedByState();
             default -> false;
         };
     }
@@ -1309,12 +1508,13 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * established by merging them, see {@link #startMerge()}.
      */
     protected final void record(ByteString data, ProfileId profile) {
-        OperationList.checkDataSize(data);
+        ByteString versioned = withUnitVersion(data);
+        OperationList.checkDataSize(versioned);
         if (!expectedParts(data).isEmpty())
             throw new IllegalArgumentException("The data parts of the operation are missing");
         PrivKey key = requireAccessKey(profile);
         TimestampP2P timestamp = nextTimestamp();
-        operations.append(timestamp, data, key);
+        operations.append(timestamp, versioned, key);
         applyLocal(timestamp);
     }
 
@@ -1323,11 +1523,12 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * {@link OperationList#append(TimestampP2P, ByteString, PrivKey, BlobPartMap, Object, List)}.
      */
     protected final <K> void record(ByteString data, ProfileId profile, BlobPartMap<K> source, K sourceKey) {
-        OperationList.checkDataSize(data);
+        ByteString versioned = withUnitVersion(data);
+        OperationList.checkDataSize(versioned);
         List<DataPart> parts = expectedParts(data);
         PrivKey key = requireAccessKey(profile);
         TimestampP2P timestamp = nextTimestamp();
-        operations.append(timestamp, data, key, source, sourceKey, parts);
+        operations.append(timestamp, versioned, key, source, sourceKey, parts);
         applyLocal(timestamp);
     }
 
@@ -1351,7 +1552,9 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         if (hasLeft())
             throw new IllegalStateException("The device has left the sync unit");
         if (isExcluded())
-            throw new IllegalStateException("The profiles of this device may not access the sync unit anymore");
+            throw new IllegalStateException(isUpdateRequired()
+                    ? "This device has been removed. Update the app to use it again"
+                    : "The profiles of this device may not access the sync unit anymore");
         changed = true;
         receivedClocks.put(participantId, ++clock);
         return new TimestampP2P(clock, participantId);
@@ -1682,7 +1885,12 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
 
     private void applyAndCount(TimestampP2P timestamp) {
         var operation = operations.get(timestamp);
-        var common = commonOperation(operation.getData());
+        int unitVersion = unitVersion();
+        int authoredVersion = authoredVersion(operation.getData());
+        var data = operation.getData();
+        for (int version = authoredVersion; version < supportedVersion; version++)
+            data = converter.convert(data, version, unitVersion);
+        var common = commonOperation(data);
         // Once the devices have acknowledged the last change, the base snapshot can
         // advance
         // to this one. The last acknowledgment itself never becomes stable, as it is
@@ -1691,11 +1899,16 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         if (common != null && common.hasAcknowledge() && operationsSinceSnapshot > 0)
             createSnapshot(lastApplied());
         ProfileId profile = SignedOperations.profile(operation);
-        // the author has to be considered active in any case
-        if (common != null && !isEffective(timestamp.participantId(), profile, common))
+        // The author has to be considered active in any case. A later version than the active one
+        // is only possible if the author does not adhere to the protocol
+        if (authoredVersion > unitVersion
+                || common != null && !isEffective(timestamp.participantId(), profile, common))
             common = CommonOperationProto.getDefaultInstance();
         if (participantStore.apply(timestamp, profile, common) && common == null)
-            applyOperation(timestamp, profile, operation.getData());
+            applyOperation(timestamp, profile, data);
+        participantStore.updateUnitVersion();
+        if (unitVersion() > unitVersion)
+            versionActivated(unitVersion);
         if (common != null)
             participantsChanged();
         lastApplied = timestamp;

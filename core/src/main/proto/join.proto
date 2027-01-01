@@ -13,6 +13,8 @@ message JoinRequestProto {
   GuidProto                    unitId      = 1;
   ParticipantAddOperationProto participant = 2;
   JoinStateProto               state       = 3;
+  // the latest format of the state the device supports
+  uint32 stateFormat = 4;
 }
 
 // What a joining device has received so far. Also stored in the sync unit
@@ -49,6 +51,10 @@ message JoinStartProto {
   repeated AuthorClockProto clocks = 3;
   // name of the responding device, shown to the user
   string deviceName = 4;
+  // the unit version contained in the snapshot, 0 if it does not contain any operations
+  uint32 unitVersion = 5;
+  // the format of the trees and values of the snapshot
+  uint32 stateFormat = 6;
 }
 
 // Stored in a sync unit which is being joined: the device supplying the snapshot and the

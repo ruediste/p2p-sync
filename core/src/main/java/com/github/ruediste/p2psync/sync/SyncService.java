@@ -40,6 +40,7 @@ import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.proto.Unit.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Unit.SignedOperationProto;
+import com.github.ruediste.p2psync.proto.Unit.UnitRequirementProto;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
 import com.github.ruediste.p2psync.util.Event;
@@ -200,16 +201,20 @@ public final class SyncService {
         }
         merge(id);
         SyncResult answer = result;
+        boolean removed = result.status() == Status.PARTICIPANT_REMOVED || device.read(unit::isRemoved);
+        boolean outdated = removed && device.read(() -> unit.isOutdated(answer));
         // If the device is removed, but not the profile, a profile has access. Folders and
         // photos are excluded even then, so nothing is changed anymore while checking
         // whether the user has to be asked before joining again
         if (result.status() == Status.PROFILE_REMOVED
                 || result.status() != Status.PARTICIPANT_REMOVED && device.read(unit::isExcludedByState)
-                || unit.type != SyncUnitType.PROFILE && device.read(() -> unit.canRejoin(answer)))
+                || (unit.type != SyncUnitType.PROFILE || outdated) && device.read(() -> unit.canRejoin(answer)))
             exclude(unit);
         if (device.read(unit::isExcluded)) {
             updateExclusion(unit, result);
-            if (canRejoin && device.read(() -> unit.canRejoin(answer) && !unit.needsReplacementConfirmation()))
+            // the changes to a profile are lost without asking, also if it does not have to wait
+            if (canRejoin && !outdated && device.read(() -> unit.canRejoin(answer)
+                    && (unit.type == SyncUnitType.PROFILE || !unit.needsReplacementConfirmation())))
                 return rejoin(connection, unit, observer);
             removeObsoleteHistory(unit);
             if (device.read(unit::isExcluded)) {
@@ -217,7 +222,7 @@ public final class SyncService {
                 return result.status() != Status.INVALID;
             }
         }
-        if (canRejoin && (result.status() == Status.PARTICIPANT_REMOVED || device.read(unit::isRemoved)))
+        if (canRejoin && removed && !outdated)
             return rejoin(connection, unit, observer);
         if (result.status() == Status.COMPLETED)
             completeJoining(unit);
@@ -240,6 +245,9 @@ public final class SyncService {
             if (!unit.participantStore.isActive(unit.participantId))
                 return false;
             unit.completeJoining();
+            // the application could have been updated since this device was added
+            if (unit.needsVersionAnnouncement())
+                unit.announceVersion();
             return true;
         });
         if (!completed)
@@ -506,6 +514,20 @@ public final class SyncService {
         void written(int operations, long bytes, Runnable keepAlive);
     }
 
+    /**
+     * An operation activates a unit version which is not supported, see
+     * {@link OperationBasedSyncUnit#isPaused()}.
+     */
+    private static final class UpdateRequiredException extends Exception {
+        private static final long serialVersionUID = 1L;
+        final int version;
+
+        UpdateRequiredException(int version) {
+            super(null, null, false, false);
+            this.version = version;
+        }
+    }
+
     /** @param participantListener is told which participant the other device is */
     private SyncResult retrieve(Connection connection, FullGuid id, WriteListener listener,
             Consumer<ParticipantId> participantListener) {
@@ -527,7 +549,7 @@ public final class SyncService {
             // operations count, see supplyingProfiles()
             if (result.status() == Status.PROFILE_REMOVED
                     && device.read(() -> !unit.hasLeft() && Collections.disjoint(unit.accessProfiles(), hosted)))
-                return new SyncResult(Status.PEER_REMOVED, 0);
+                return new SyncResult(Status.PEER_REMOVED, 0, null, result.requirement());
             if (result.status() == Status.INVALID)
                 LOG.warn("Peer {} sent invalid operations of unit {}", connection.secureSession().getRemoteId(), id);
             return result;
@@ -581,6 +603,8 @@ public final class SyncService {
         private ParticipantId peer;
         /** The devices which have been removed according to the other device. */
         private Map<ParticipantId, TimestampP2P> removals;
+        /** See {@link OperationBasedSyncUnit#requirement()}, of the other device. */
+        private UnitRequirementProto requirement;
         private int count;
         private long receivedBytes;
 
@@ -634,11 +658,11 @@ public final class SyncService {
                 readState(first.getStart());
                 // nothing can be merged without the log
                 if (read(unit::exclusion).getCompleted())
-                    return new SyncResult(Status.PEER_REMOVED, 0);
+                    return new SyncResult(Status.PEER_REMOVED, 0, null, requirement);
                 switch (peerStatus()) {
                     case REMOVED, CONFLICT -> {
                         // joins again when it is rejected by this device
-                        return new SyncResult(Status.PEER_REMOVED, 0);
+                        return new SyncResult(Status.PEER_REMOVED, 0, null, requirement);
                     }
                     case ACCEPTED -> {
                         // continue below
@@ -654,7 +678,12 @@ public final class SyncService {
                         throw new InvalidDataException("Operations of author " + entry.getKey() + " are missing");
                 }
                 write();
-                return new SyncResult(Status.COMPLETED, count);
+                return new SyncResult(Status.COMPLETED, count, null, requirement);
+            } catch (UpdateRequiredException e) {
+                discardCurrent();
+                changes.add(() -> unit.pause(e.version));
+                write();
+                return new SyncResult(Status.UPDATE_REQUIRED, count, null, requirement);
             } catch (InvalidDataException e) {
                 LOG.debug("Received invalid data", e);
                 discardCurrent();
@@ -667,20 +696,22 @@ public final class SyncService {
             Status status = Status.of(response.getRejected());
             boolean profileRemoved = status == Status.PROFILE_REMOVED && response.hasRejectedBy();
             if (!profileRemoved && status != Status.PARTICIPANT_REMOVED)
-                return new SyncResult(status, 0);
+                return new SyncResult(status, 0, null,
+                        response.hasRejectedBy() ? response.getRejectedBy().getRequirement() : null);
             readState(response.getRejectedBy());
             boolean completed = response.getRemovalCompleted();
             boolean effective = read(() -> profileRemoved
                     ? unit.hasLeft() || unit.isRemovalEffective(removals, completed)
                     : unit.hasToRejoin(peer, available, removals, completed));
             if (!effective)
-                return new SyncResult(Status.PEER_REMOVED, 0);
+                return new SyncResult(Status.PEER_REMOVED, 0, null, requirement);
             return new SyncResult(status, 0, new SyncResult.Removal(removals.get(unit.participantId),
-                    available.getOrDefault(unit.participantId, 0L), completed, removals.keySet()));
+                    available.getOrDefault(unit.participantId, 0L), completed, removals.keySet()), requirement);
         }
 
         private void readState(SyncStartProto state) throws InvalidDataException {
             available = clocks(state);
+            requirement = state.getRequirement();
             peer = author(state);
             if (peer != null)
                 participantListener.accept(peer);
@@ -731,7 +762,7 @@ public final class SyncService {
             }
         }
 
-        private void add(OperationChunkProto chunk) throws InvalidDataException {
+        private void add(OperationChunkProto chunk) throws InvalidDataException, UpdateRequiredException {
             TimestampP2P timestamp;
             try {
                 timestamp = TimestampP2P.fromProto(chunk.getTimestamp());
@@ -771,7 +802,8 @@ public final class SyncService {
                 write();
         }
 
-        private void start(TimestampP2P timestamp, OperationChunkProto chunk) throws InvalidDataException {
+        private void start(TimestampP2P timestamp, OperationChunkProto chunk)
+                throws InvalidDataException, UpdateRequiredException {
             long clock = timestamp.counter();
             ParticipantId author = timestamp.participantId();
             if (previous != null && timestamp.compareTo(previous) <= 0)
@@ -806,7 +838,7 @@ public final class SyncService {
         }
 
         /** Reads the data back which is needed to verify the remaining one. */
-        private void resume() throws InvalidDataException {
+        private void resume() throws InvalidDataException, UpdateRequiredException {
             TimestampP2P timestamp = current;
             int objectLength = part == 0 ? (int) offset : OperationList.MAX_OBJECT_BYTES;
             object.writeBytes(read(() -> unit.operations.log.read(timestamp, 0, 0, objectLength)));
@@ -820,7 +852,7 @@ public final class SyncService {
         }
 
         /** Verifies the current operation after all of its data has been received. */
-        private void complete() throws InvalidDataException {
+        private void complete() throws InvalidDataException, UpdateRequiredException {
             if (verifier == null)
                 verifyObject();
             if (!verifier.isComplete())
@@ -837,13 +869,16 @@ public final class SyncService {
          * Verifies the signature of the current operation, once its object is complete.
          * Data parts are only accepted afterwards, and have to match the object.
          */
-        private void verifyObject() throws InvalidDataException {
+        private void verifyObject() throws InvalidDataException, UpdateRequiredException {
             TimestampP2P timestamp = current;
             try {
                 var operation = SignedOperationProto.parseFrom(object.toByteArray());
                 if (!SignedOperations.verify(timestamp, operation)
                         || !read(() -> unit.acceptsOperationsOf(SignedOperations.profile(operation))))
                     throw new InvalidDataException("The signature of operation " + timestamp + " is not valid");
+                var unsupported = unit.unsupportedActivation(operation.getData());
+                if (unsupported.isPresent())
+                    throw new UpdateRequiredException(unsupported.getAsInt());
                 verify(() -> verifier = new DataPartsVerifier(unit.expectedParts(operation.getData())));
             } catch (InvalidProtocolBufferException e) {
                 throw new InvalidDataException("Operation " + timestamp + " is malformed");

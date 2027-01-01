@@ -59,7 +59,8 @@ message SyncResponseProto {
     SyncEndProto end = 4;
   }
   // The state of the responding device when rejecting with SYNC_PARTICIPANT_REMOVED or
-  // SYNC_PROFILE_REMOVED. In the second case, only the clock of the requesting device
+  // SYNC_PROFILE_REMOVED. In the second case, only the clock of the requesting device. For
+  // SYNC_TRUNCATED, only the requirement is set
   SyncStartProto rejectedBy = 5;
   // Whether the responding device cannot merge operations of the requesting one anymore.
   // Only for SYNC_PARTICIPANT_REMOVED and SYNC_PROFILE_REMOVED
@@ -72,6 +73,8 @@ message SyncStartProto {
   bytes                     participantId = 2; // of the responding device
   // known to the responding device
   repeated ParticipantRemovalProto removals = 3;
+  // what a device has to support to join using the responding device
+  UnitRequirementProto requirement = 4;
 }
 
 // The operations are sent in the order of their timestamps, and the data of an
@@ -100,6 +103,8 @@ enum SyncRejectionProto {
   SYNC_PARTICIPANT_REMOVED = 5;
   // the requesting device has been removed because its profiles may not access the unit anymore
   SYNC_PROFILE_REMOVED = 6;
+  // the requesting device cannot join until its application is updated
+  SYNC_UPDATE_REQUIRED = 7;
 }
 
 // protocol /p2p-sync/unit-changed/1.0.0

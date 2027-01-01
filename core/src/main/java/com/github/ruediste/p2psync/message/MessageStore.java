@@ -676,7 +676,8 @@ public final class MessageStore {
      */
     public void markRead(MessageKey key) {
         InboxIndexEntryProto entry = inboxIndex.get(key);
-        if (entry == null || entry.getState() != InboxStateProto.UNREAD)
+        // while the device is excluded, the messages can still be read
+        if (entry == null || entry.getState() != InboxStateProto.UNREAD || unit.isExcluded())
             return;
         unit.record(ProfileSyncUnitOperationProto.newBuilder()
                 .setMessageMarkRead(MessageMarkReadOperationProto.newBuilder()

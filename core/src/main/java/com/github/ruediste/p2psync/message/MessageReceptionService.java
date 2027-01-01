@@ -96,7 +96,7 @@ public final class MessageReceptionService {
         if (message.toOneself())
             return;
         MessageReceptions receptions = device.read(() -> {
-            ProfileSyncUnit unit = device.findProfileSyncUnit(recipient);
+            ProfileSyncUnit unit = device.findWritableProfileSyncUnit(recipient);
             return unit == null ? null : unit.messages.partialMessages.receptions;
         });
         if (receptions == null || !receptions.start(key))
@@ -109,7 +109,7 @@ public final class MessageReceptionService {
             }
             MessageProto object = modify(recipient, store -> {
                 // the message or the sender might have been removed
-                ProfileSyncUnit sender = device.findProfileSyncUnit(key.sender());
+                ProfileSyncUnit sender = device.findWritableProfileSyncUnit(key.sender());
                 return sender != null && sender.messages.copyFromOutbox(key, store.partialMessages)
                         ? store.partialMessages.object(key)
                         : null;
@@ -154,7 +154,7 @@ public final class MessageReceptionService {
      */
     private boolean recordLocked(ProfileId senderId, ReceiveResult result) {
         // the sender might have been removed in the meantime
-        ProfileSyncUnit sender = device.findProfileSyncUnit(senderId);
+        ProfileSyncUnit sender = device.findWritableProfileSyncUnit(senderId);
         if (sender == null)
             return false;
         if (result instanceof Received received)
@@ -199,7 +199,7 @@ public final class MessageReceptionService {
         if (device.hostedAccessKeys(List.of(recipient)).isEmpty())
             return new Rejected(DeliveryRejectionProto.NOT_HOSTED);
         MessageReceptions receptions = device.read(() -> {
-            ProfileSyncUnit unit = device.findProfileSyncUnit(recipient);
+            ProfileSyncUnit unit = device.findWritableProfileSyncUnit(recipient);
             return unit == null ? null : unit.messages.partialMessages.receptions;
         });
         if (receptions == null)

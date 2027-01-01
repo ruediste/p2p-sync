@@ -57,7 +57,7 @@ public final class PhotoOriginalsService {
      * Examines the albums which are backed up.
      *
      * @param keep what remains in the gallery nevertheless
-     * @return {@code null} if the library is not available
+     * @return {@code null} if the library is not available, or it is paused
      * @throws IOException if the gallery cannot be read
      */
     public Removal removable(ProfileId profile, PhotoGallery gallery, Originals keep) throws IOException {
@@ -93,7 +93,8 @@ public final class PhotoOriginalsService {
     private PhotoSyncUnit library(ProfileId profile) {
         return device.read(() -> {
             var unit = device.findLibrary(profile);
-            return unit != null && unit.canRecord() ? unit : null;
+            // while the unit is paused, the others can have removed what they have announced to keep
+            return unit != null && unit.canRecord() && !unit.isPaused() ? unit : null;
         });
     }
 
@@ -167,7 +168,7 @@ public final class PhotoOriginalsService {
             if (cancelled.getAsBoolean())
                 return List.of();
             if (original.hash.equals(hash(original.file, cancelled)) && isIntact(unit, original.hash, cancelled)
-                    && device.read(() -> unit.canRecord()
+                    && device.read(() -> unit.canRecord() && !unit.isPaused()
                             && state(unit, original.hash).kind != StateKind.NOT_STORED))
                 result.add(original);
         }

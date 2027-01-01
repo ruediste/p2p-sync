@@ -145,7 +145,8 @@ public final class JoinService {
             return JoinRequestProto.newBuilder().setUnitId(unit.id.toProto())
                     .setParticipant(ParticipantAddOperationProto.newBuilder()
                             .setParticipantId(ByteString.copyFrom(unit.participantId.bytes()))
-                            .setDeviceName(device.name()))
+                            .setDeviceName(device.name()).setSupportedVersion(unit.supportedVersion()))
+                    .setStateFormat(unit.type.stateFormat)
                     .setState(initialState).build();
         }
 
@@ -188,14 +189,18 @@ public final class JoinService {
                 throw new InvalidDataException("The timestamp or a clock value is out of range");
             if (!ParticipantStore.isValidName(start.getDeviceName()))
                 throw new InvalidDataException("The device name is too long");
+            // the other device should have rejected the request
+            if (start.getUnitVersion() < 0 || start.getUnitVersion() > unit.supportedVersion()
+                    || start.getStateFormat() != unit.type.stateFormat)
+                throw new InvalidDataException("The version of the snapshot is not supported");
             if (start.getContinued()) {
                 if (!initialState.hasPosition() || !start.getSnapshot().equals(initialState.getSnapshot()))
                     throw new InvalidDataException("There is nothing to be continued");
                 position = initialState.getPosition();
                 continueWithSupplier();
             } else
-                modify(() -> unit.startSnapshot(start.getSnapshot(), JoinSupplierProto.newBuilder()
-                        .setPeerId(peerId).setDeviceName(start.getDeviceName()).build()));
+                modify(() -> unit.startSnapshot(start.getSnapshot(), start.getUnitVersion(),
+                        JoinSupplierProto.newBuilder().setPeerId(peerId).setDeviceName(start.getDeviceName()).build()));
             started = true;
         }
 
