@@ -4,7 +4,7 @@ permalink: /
 ---
 # Your data, on your own devices
 
-Messages, contacts and folders, exchanged directly between your devices and those of your contacts. There is no server, no account, no advertisement and no tracking.
+Messages, photos, contacts and folders, exchanged directly between your devices and those of your contacts. There is no server, no account, no advertisement and no tracking.
 {: .lead}
 
 <div class="screenshots">
@@ -26,9 +26,16 @@ Messages, contacts and folders, exchanged directly between your devices and thos
 
 - **Messages** with files of any size. They are delivered as soon as a device of the recipient is found.
 - **Contacts** which are the same on all your devices.
+- **Photos** of your phone are backed up to your other devices, and shared with your contacts in albums. They can be stored in [smaller files](#smaller-photos).
 - **Shared folders** with roles for reading, changing and managing. Other apps can open the files.
 - **Works offline.** Changes are merged when the devices meet.
 - **Encrypted.** All connections between the devices are encrypted and authenticated.
+
+## Smaller photos
+
+Your photos can take up about 45% less space, normally without a visible difference. The app chooses the compression for each photo separately, and compares the result with the original. The resolution remains, and you can also store your photos unchanged.
+
+[Compare the photos yourself]({{ '/photos' | relative_url }}){: .button}
 
 ## What you should know
 
