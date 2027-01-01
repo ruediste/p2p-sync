@@ -13,7 +13,6 @@ import com.github.ruediste.p2psync.identity.ShortGuid;
 import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.message.Message.Attachment;
-import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.message.MessageTimeKeys.DraftKey;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
@@ -26,6 +25,7 @@ import com.github.ruediste.p2psync.proto.Draft.DraftProto;
 import com.github.ruediste.p2psync.proto.Draft.DraftRemoveAttachmentOperationProto;
 import com.github.ruediste.p2psync.proto.Draft.DraftUpdateOperationProto;
 import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
+import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.storage.BTree;
 import com.github.ruediste.p2psync.storage.BTreeConfig;
@@ -49,10 +49,11 @@ import com.google.protobuf.Empty;
  */
 public final class DraftStore {
     /**
-     * The part of a draft containing the text, of an attachment containing the
-     * file, and of the operations.
+     * The part containing the text, of a draft and of the operations.
      */
     private static final int CONTENT_PART = 1;
+    /** Limits the effort to process an attachment. The application creates at most one. */
+    private static final int MAX_ATTACHMENT_PARTS = 1000;
 
     static final BlobPartMap.Config<ShortGuid> BLOBS_CONFIG = new BlobPartMap.Config<>(Area.META, ShortGuid.KEY_TYPE);
     static final BTreeConfig<DraftKey, Empty> BY_RECIPIENT_CONFIG = BTreeConfig.create(Area.META, DraftKey.KEY_TYPE,
@@ -111,7 +112,8 @@ public final class DraftStore {
     /** The drafts by recipient and the time of the last change. */
     final BTree<DraftKey, Empty> byRecipient;
     /**
-     * Part 0 is the {@link DraftAttachmentProto}, part 1 the content of a file.
+     * Part 0 is the {@link DraftAttachmentProto}, followed by the data parts of the
+     * attachment, such as the content of a file.
      * Also contains the files removed from their draft, as an operation of another
      * device sending the draft with the file might arrive later.
      */
@@ -211,12 +213,11 @@ public final class DraftStore {
         DraftAttachmentProto attachment = attachment(id);
         if (attachment == null)
             return false;
-        boolean isFile = attachment.getAttachment().hasFile();
         if (!DataPart.areStored(dataParts(attachment.getAttachment()), attachments, id))
             return false;
         ShortGuid draftId = shortParticipantIds.findShort(FullGuid.fromProto(attachment.getDraftId()));
         if (attachment.hasRemovedBy())
-            return isFile && isRemovalListed(attachment.getRemovedBy(), id);
+            return hasParts(attachment) && isRemovalListed(attachment.getRemovedBy(), id);
         DraftProto draft = draftId == null ? null : drafts.readObject(draftId);
         return draft != null && draft.getAttachmentIdsList().contains(fullId);
     }
@@ -252,18 +253,28 @@ public final class DraftStore {
                     "A message can have at most " + Message.MAX_ATTACHMENTS + " attachments");
     }
 
+    /**
+     * The attachments of an existing draft as they have been stored, possibly by another
+     * version of the application. A message has to contain them unchanged.
+     */
+    List<MessageAttachmentProto> attachmentObjects(FullGuid id) {
+        return drafts.readObject(existing(id)).getAttachmentIdsList().stream()
+                .map(attachment -> attachment(shortParticipantIds.findShort(FullGuid.fromProto(attachment)))
+                        .getAttachment())
+                .toList();
+    }
+
     private Draft get(ShortGuid id) {
         DraftProto proto = drafts.readObject(id);
         if (proto == null)
             return null;
         var contents = new ArrayList<DraftAttachment>();
-        int part = Message.TEXT_PART;
+        int part = Message.TEXT_PART + 1;
         for (GuidProto attachmentId : proto.getAttachmentIdsList()) {
             FullGuid fullId = FullGuid.fromProto(attachmentId);
             MessageAttachmentProto attachment = attachment(shortParticipantIds.findShort(fullId)).getAttachment();
-            if (attachment.hasFile())
-                part++;
             contents.add(new DraftAttachment(fullId, Attachment.fromProto(attachment, part)));
+            part += attachment.getPartsCount();
         }
         return new Draft(shortParticipantIds.toFull(id),
                 ProfileId.fromProto(proto.getRecipient()), proto.getChangedAtMillis(),
@@ -391,7 +402,14 @@ public final class DraftStore {
     }
 
     private static List<DataPart> dataParts(MessageAttachmentProto attachment) {
-        return attachment.hasFile() ? List.of(DataPart.fromProto(attachment.getFile().getContent())) : List.of();
+        if (attachment.getPartsCount() > MAX_ATTACHMENT_PARTS)
+            throw new IllegalArgumentException("The attachment has too many parts");
+        return attachment.getPartsList().stream().map(DataPart::fromProto).toList();
+    }
+
+    /** Whether data belongs to the attachment, such as the content of a file. */
+    private static boolean hasParts(DraftAttachmentProto attachment) {
+        return attachment.getAttachment().getPartsCount() > 0;
     }
 
     /**
@@ -436,7 +454,7 @@ public final class DraftStore {
     }
 
     private void applyAddAttachment(TimestampP2P timestamp, DraftAddAttachmentOperationProto add) {
-        boolean isFile = Attachment.fromProto(add.getAttachment(), CONTENT_PART) instanceof FileAttachment;
+        int parts = dataParts(add.getAttachment()).size();
         FullGuid fullId = FullGuid.fromProto(add.getId());
         ShortGuid draftId = shortParticipantIds.toShort(FullGuid.fromProto(add.getDraftId()));
         ShortGuid id = shortParticipantIds.toShort(fullId);
@@ -446,7 +464,7 @@ public final class DraftStore {
         // If the draft was deleted concurrently, the author might have sent it with
         // this
         // file. Not possible anymore if all devices know that it was deleted
-        P2PTimestampProto deletedBy = draft == null && isFile ? deleted.get(draftId) : null;
+        P2PTimestampProto deletedBy = draft == null && parts > 0 ? deleted.get(draftId) : null;
         if (draft == null && deletedBy == null)
             return;
         var added = DraftAttachmentProto.newBuilder().setDraftId(add.getDraftId())
@@ -455,8 +473,8 @@ public final class DraftStore {
             attachments.writeObject(id, added);
         else
             hide(id, added, TimestampP2P.fromProto(deletedBy));
-        if (isFile)
-            attachments.copyFrom(operationParts, timestamp, CONTENT_PART, id, CONTENT_PART);
+        for (int part = 1; part <= parts; part++)
+            attachments.copyFrom(operationParts, timestamp, part, id, part);
         if (draft != null)
             put(draftId, draft, draft.toBuilder().addAttachmentIds(fullId.toProto())
                     .setChangedAtMillis(add.getChangedAtMillis()).build());
@@ -499,7 +517,7 @@ public final class DraftStore {
      * {@link #attachments}.
      */
     private void hide(ShortGuid id, DraftAttachmentProto attachment, TimestampP2P removedBy) {
-        if (attachment.getAttachment().hasFile()) {
+        if (hasParts(attachment)) {
             attachments.writeObject(id, attachment.toBuilder().setRemovedBy(removedBy.toProto()).build());
             removals.put(new RemovalKey(shortParticipantIds.toShort(guid(removedBy)), id), Empty.getDefaultInstance());
         } else
@@ -540,31 +558,40 @@ public final class DraftStore {
     }
 
     /**
-     * Finds the files of a message being sent. They can have been removed from the
-     * draft concurrently.
+     * Finds the attachments of a message being sent which have data, such as files. They
+     * can have been removed from the draft concurrently. Does not read the attachments, as
+     * the result has to be the same on all devices, even if some do not support them.
      *
-     * @return {@code null} if a file is missing or does not match the message
+     * @return {@code null} if an attachment is missing or does not match the message
      */
-    List<ShortGuid> findFiles(Message message, List<GuidProto> attachmentIds) {
-        List<FileAttachment> files = message.files();
+    List<ShortGuid> findFiles(MessageProto message, List<GuidProto> attachmentIds) {
+        var files = message.getAttachmentsList().stream().filter(attachment -> attachment.getPartsCount() > 0)
+                .toList();
         if (files.size() != attachmentIds.size())
             return null;
         var result = new ArrayList<ShortGuid>();
         for (int i = 0; i < files.size(); i++) {
-            FileAttachment file = files.get(i);
             ShortGuid id = shortParticipantIds.findShort(FullGuid.fromProto(attachmentIds.get(i)));
             DraftAttachmentProto attachment = attachment(id);
-            if (attachment == null || !attachment.getDraftId().equals(message.key().messageId().toProto())
-                    || !attachment.getAttachment().hasFile()
-                    || !Attachment.fromProto(attachment.getAttachment(), file.part()).equals(file))
+            if (attachment == null || !attachment.getDraftId().equals(message.getId())
+                    || !attachment.getAttachment().equals(files.get(i)))
                 return null;
             result.add(id);
         }
         return result;
     }
 
-    <K> void copyFile(ShortGuid attachmentId, BlobPartMap<K> target, K key, int part) {
-        target.copyFrom(attachments, attachmentId, CONTENT_PART, key, part);
+    /**
+     * Copies the data of an attachment.
+     *
+     * @param firstPart the number of the first part in the target
+     * @return the number of parts
+     */
+    <K> int copyParts(ShortGuid attachmentId, BlobPartMap<K> target, K key, int firstPart) {
+        int parts = attachment(attachmentId).getAttachment().getPartsCount();
+        for (int i = 0; i < parts; i++)
+            target.copyFrom(attachments, attachmentId, i + 1, key, firstPart + i);
+        return parts;
     }
 
     /**

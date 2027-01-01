@@ -10,11 +10,15 @@ import java.util.stream.Stream;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileNames;
+import com.github.ruediste.p2psync.proto.Message.FileAttachmentProto;
+import com.github.ruediste.p2psync.proto.Message.MessageAttachmentKindProto;
 import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
+import com.github.ruediste.p2psync.proto.Message.SharedUnitInvitationProto;
 import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.sync.DataPart;
+import com.google.protobuf.InvalidProtocolBufferException;
 
 /**
  * A direct message without its content, see {@code doc/messages.md}. The text
@@ -37,31 +41,50 @@ public record Message(MessageKey key, String senderName, ProfileId recipient, lo
     public static final int MAX_ATTACHMENTS = 1000;
     private static final int TEXT_PREVIEW_BYTES = 256;
 
+    /**
+     * Something attached to a message. The devices of the sender and the recipient can have
+     * different versions. Receiving, storing and sending a message must therefore not depend
+     * on the content of an attachment, but only on {@link #parts()}.
+     */
     public sealed interface Attachment {
+        /** The version of each kind this device supports. */
+        int FILE_VERSION = 1;
+        int INVITATION_VERSION = 1;
+
         /**
-         * @param part the part containing the content of a file
-         * @throws IllegalArgumentException if the attachment is malformed
+         * An attachment which cannot be read is not an error, see
+         * {@link UnreadableAttachment}.
+         *
+         * @param part the number of its first data part, if it has any
+         * @throws IllegalArgumentException if the description of a data part is malformed
          */
         static Attachment fromProto(MessageAttachmentProto proto, int part) {
-            return switch (proto.getContentCase()) {
-                case FILE -> new FileAttachment(proto.getFile().getName(), proto.getFile().getMediaType(),
-                        DataPart.fromProto(proto.getFile().getContent()), part);
-                case FOLDERINVITE -> new InviteAttachment(SharedUnitInvitation.fromProto(proto.getFolderInvite()));
-                default -> throw new IllegalArgumentException("Unknown attachment type");
+            var parts = proto.getPartsList().stream().map(DataPart::fromProto).toList();
+            boolean supported = switch (proto.getKind()) {
+                case FILE_ATTACHMENT -> proto.getVersion() <= FILE_VERSION;
+                case INVITATION_ATTACHMENT -> proto.getVersion() <= INVITATION_VERSION;
+                default -> false;
             };
+            if (supported) {
+                try {
+                    if (proto.getKind() == MessageAttachmentKindProto.FILE_ATTACHMENT && parts.size() == 1) {
+                        var file = FileAttachmentProto.parseFrom(proto.getContent());
+                        return new FileAttachment(file.getName(), file.getMediaType(), parts.get(0), part);
+                    }
+                    if (proto.getKind() == MessageAttachmentKindProto.INVITATION_ATTACHMENT && parts.isEmpty())
+                        return new InviteAttachment(SharedUnitInvitation
+                                .fromProto(SharedUnitInvitationProto.parseFrom(proto.getContent())));
+                } catch (InvalidProtocolBufferException | IllegalArgumentException e) {
+                    // shown as damaged
+                }
+            }
+            return new UnreadableAttachment(proto, parts, part, !supported);
         }
 
-        default MessageAttachmentProto toProto() {
-            var proto = MessageAttachmentProto.newBuilder();
-            if (this instanceof FileAttachment file)
-                proto.getFileBuilder().setName(file.name()).setMediaType(file.mediaType())
-                        .setContent(file.content().toProto());
-            else if (this instanceof InviteAttachment invite)
-                proto.setFolderInvite(invite.invite().toProto());
-            else
-                throw new IllegalStateException("Unknown attachment type");
-            return proto.build();
-        }
+        /** Describes the data parts of the attachment. */
+        List<DataPart> parts();
+
+        MessageAttachmentProto toProto();
     }
 
     /**
@@ -75,6 +98,19 @@ public record Message(MessageKey key, String senderName, ProfileId recipient, lo
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(mediaType, "mediaType");
             Objects.requireNonNull(content, "content");
+        }
+
+        @Override
+        public List<DataPart> parts() {
+            return List.of(content);
+        }
+
+        @Override
+        public MessageAttachmentProto toProto() {
+            return MessageAttachmentProto.newBuilder().setKind(MessageAttachmentKindProto.FILE_ATTACHMENT)
+                    .setVersion(FILE_VERSION).setContent(FileAttachmentProto.newBuilder().setName(name)
+                            .setMediaType(mediaType).build().toByteString())
+                    .addParts(content.toProto()).build();
         }
 
         /** The number of bytes. */
@@ -94,6 +130,32 @@ public record Message(MessageKey key, String senderName, ProfileId recipient, lo
 
     /** An invitation to a shared folder. */
     public record InviteAttachment(SharedUnitInvitation invite) implements Attachment {
+        @Override
+        public List<DataPart> parts() {
+            return List.of();
+        }
+
+        @Override
+        public MessageAttachmentProto toProto() {
+            return MessageAttachmentProto.newBuilder().setKind(MessageAttachmentKindProto.INVITATION_ATTACHMENT)
+                    .setVersion(INVITATION_VERSION).setContent(invite.toProto().toByteString()).build();
+        }
+    }
+
+    /**
+     * An attachment this device cannot show.
+     *
+     * @param proto    is kept unchanged, so the attachment can be read after an update of
+     *                 the application
+     * @param part     the number of the first data part
+     * @param outdated whether an update is required. Otherwise, the attachment is damaged
+     */
+    public record UnreadableAttachment(MessageAttachmentProto proto, List<DataPart> parts, int part, boolean outdated)
+            implements Attachment {
+        @Override
+        public MessageAttachmentProto toProto() {
+            return proto;
+        }
     }
 
     public Message {
@@ -103,11 +165,15 @@ public record Message(MessageKey key, String senderName, ProfileId recipient, lo
         Objects.requireNonNull(text, "text");
         Objects.requireNonNull(textPreview, "textPreview");
         attachments = List.copyOf(attachments);
-        int part = TEXT_PART;
+        int part = TEXT_PART + 1;
         for (Attachment attachment : attachments) {
-            if (attachment instanceof FileAttachment file && file.part() != ++part)
-                throw new IllegalArgumentException("The files have to be numbered consecutively");
+            if (attachment instanceof FileAttachment file && file.part() != part
+                    || attachment instanceof UnreadableAttachment unreadable && unreadable.part() != part)
+                throw new IllegalArgumentException("The parts have to be numbered consecutively");
+            part += attachment.parts().size();
         }
+        if (part - 1 > BlobPartMap.MAX_PART_NUMBER)
+            throw new IllegalArgumentException("The message has too many parts");
         if (attachments.size() > MAX_ATTACHMENTS)
             throw new IllegalArgumentException("A message can have at most " + MAX_ATTACHMENTS + " attachments");
     }
@@ -127,15 +193,16 @@ public record Message(MessageKey key, String senderName, ProfileId recipient, lo
 
     /**
      * The number of the last part: the text is always present, followed by the
-     * files.
+     * parts of the attachments.
      */
     public int lastPart() {
-        return TEXT_PART + files().size();
+        return TEXT_PART + attachments.stream().mapToInt(attachment -> attachment.parts().size()).sum();
     }
 
-    /** The parts of the message except the object: the text and the files. */
+    /** The parts of the message except the object: the text and those of the attachments. */
     public List<DataPart> dataParts() {
-        return Stream.concat(Stream.of(text), files().stream().map(FileAttachment::content)).toList();
+        return Stream.concat(Stream.of(text), attachments.stream().flatMap(attachment -> attachment.parts().stream()))
+                .toList();
     }
 
     /**
@@ -145,11 +212,10 @@ public record Message(MessageKey key, String senderName, ProfileId recipient, lo
      */
     public static Message fromProto(MessageProto object, String textPreview) {
         var attachments = new ArrayList<Attachment>();
-        int part = TEXT_PART;
+        int part = TEXT_PART + 1;
         for (MessageAttachmentProto attachment : object.getAttachmentsList()) {
-            if (attachment.hasFile())
-                part++;
             attachments.add(Attachment.fromProto(attachment, part));
+            part += attachment.getPartsCount();
         }
         return new Message(new MessageKey(ProfileId.fromProto(object.getSender()), FullGuid.fromProto(object.getId())),
                 object.getSenderName(), ProfileId.fromProto(object.getRecipient()), object.getSentAtMillis(),

@@ -609,6 +609,9 @@
     <string name="invite_text">I would like to share the folder “%1$s” with you.</string>
     <string name="no_candidates">To invite somebody, add their contact code to your contacts first.</string>
     <string name="invitation">Invitation</string>
+    <string name="attachment">Attachment</string>
+    <string name="attachment_outdated">Update the app to open this attachment</string>
+    <string name="attachment_damaged">This attachment is damaged</string>
     <string name="invitation_to">Invitation to the folder %1$s</string>
     <string name="invitation_received">%1$s invites you to the folder %2$s. You %3$s.</string>
     <string name="invitation_sent">Invitation to the folder %2$s. %1$s %3$s.</string>

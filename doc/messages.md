@@ -32,7 +32,7 @@ It contains the metadata of the message. The other parts contain the content:
 | ------------ | ---------------------------------------------------------------------------- |
 | 0            | the message object                                                           |
 | 1            | the text in UTF-8; always present, but can be empty if there are attachments |
-| 2 and higher | the file attachments, one part each, which can be multiple GB in size        |
+| 2 and higher | the data of the attachments, such as files, which can be multiple GB in size |
 
 The same `MessageProto` is used in the outbox, the sent messages, the inbox and for
 the transfer:
@@ -52,15 +52,27 @@ The fields which are not signed are optional.
 
 ### Attachments
 
-The attachment list describes all attachments in order. There are two kinds:
+The attachment list describes all attachments in order. Each entry consists of the kind of
+the attachment, the version of this kind, its content as serialized bytes, and the length
+and SHA-256 hash of its data parts. The data parts of all attachments follow the text, in
+the order of the list. There are two kinds:
 
-- **File**: the entry contains the file name, the media type, and the length and SHA-256
-  hash of the content. The content is stored in a separate part: the first file is part 2, the second one part 3,
-  and so on.
-- **Structured attachment**: small data interpreted by the application, stored directly
-  in the entry. The only one is the `SharedUnitInvitation`, an invitation to a
-  [shared folder](shared-folder-storage.md#inviting). It contains the id of the folder,
-  its label, the role, and some of the members, whose devices can supply the folder.
+- **File**: the content contains the file name and the media type. The data of the file is
+  the only data part. If all attachments are files, the first one is part 2, the second one
+  part 3, and so on.
+- **Invitation**: a `SharedUnitInvitation` to a
+  [shared folder](shared-folder-storage.md#inviting), without data parts. It contains the id
+  of the folder, its label, the role, and some of the members, whose devices can supply the
+  folder.
+
+The sender does not know which kinds and versions the devices of the recipient support.
+Messages are therefore received, stored and sent without evaluating the content of the
+attachments: only the data parts have to be known. The content is only evaluated to show or
+use the attachment (`Attachment.fromProto`). If the kind or its version is not supported, the
+user is asked to update the app, and can open the attachment afterwards. An attachment with an
+invalid content is shown as damaged. The sender is not informed in both cases. A new kind or
+version of an attachment does not increase the
+[unit version](core-concepts.md#versions) of the profile.
 
 The file name is chosen by the sender and must not be trusted. When saving an
 attachment, it is only used as a suggestion, after removing any path.
@@ -118,7 +130,7 @@ Only parts below 2 KiB are stored in the entry itself and are actually copied.
 | `inbox`  | receive time, sender, message id | `MessageProto` with the receive time | text   | one file each      |
 
 The parts are those of the [Message Structure](#message-structure). The name, media type and
-size of a file, as well as the structured attachments, are in the attachment list of the
+size of a file, as well as the content of invitations, are in the attachment list of the
 `MessageProto`. A message to oneself has no receipt.
 
 The keys start with the wall clock time, so the messages are ordered by it. The message id
@@ -165,7 +177,7 @@ the other trees and maps, so they are the same on all devices of the profile.
 | Map or tree        | Key                               | Part 0 or value                                                                         | Part 1                                       |
 | ------------------ | --------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------- |
 | `drafts`           | draft id                          | `DraftProto`: recipient, time of the last change, list of attachment ids                | text                                         |
-| `draftAttachments` | attachment id                     | `DraftAttachmentProto`: draft id, description of the attachment, which operation removed it | the file; missing for structured attachments |
+| `draftAttachments` | attachment id                     | `DraftAttachmentProto`: draft id, description of the attachment, which operation removed it | the file; missing for invitations            |
 | `draftsByRecipient` | recipient, time of the last change, draft id | empty; used to find the draft of a conversation                                   |                                              |
 | `deletedDrafts`    | draft id                          | the operation which deleted the draft, see [Removing files](#drafts)                    |                                              |
 | `draftRemovals`    | operation, id                     | empty; the deleted drafts and removed files by the operation which removed them         |                                              |
@@ -177,8 +189,8 @@ possibly on several devices at the same time:
 - **Adding** an attachment creates an entry in `draftAttachments` and adds its id to the
   list in `drafts`. The list also defines the order of the attachments.
 - **Showing** a draft reads the list, and part 0 of each attachment for its name and size.
-- **Removing** an attachment removes its id from the list. The entry of a structured
-  attachment is removed as well. The entry of a file is only marked as removed and keeps its
+- **Removing** an attachment removes its id from the list. The entry of an
+  invitation is removed as well. The entry of a file is only marked as removed and keeps its
   content, as a `MESSAGE_SEND` of another device might still need it, see
   [Removing files](#drafts).
 - **Sending** the draft builds the message: the descriptions become the attachment list of
@@ -311,7 +323,7 @@ application therefore only saves a draft when leaving the form, before sending, 
 | ------------------------- | ------------------------------------------------------ |
 | `DRAFT_CREATE`            | Creates a draft with a recipient and a text            |
 | `DRAFT_UPDATE`            | Changes the text                                       |
-| `DRAFT_ADD_ATTACHMENT`    | Adds a file or a structured attachment                 |
+| `DRAFT_ADD_ATTACHMENT`    | Adds a file or an invitation                           |
 | `DRAFT_REMOVE_ATTACHMENT` | Removes an attachment                                  |
 | `DRAFT_DELETE`            | Deletes a draft together with its attachments          |
 
@@ -324,7 +336,7 @@ files are data parts, or the operation refers to content stored by an earlier on
 | ------------------------- | ------------------------------------------------------------ | -------------------------------------------- | -------------------------------- |
 | `DRAFT_CREATE`            | draft id, recipient, time                                    | text                                         |                                  |
 | `DRAFT_UPDATE`            | draft id, time                                               | new text                                     |                                  |
-| `DRAFT_ADD_ATTACHMENT`    | draft id, attachment id, description of the attachment, time | the file; missing for structured attachments |                                  |
+| `DRAFT_ADD_ATTACHMENT`    | draft id, attachment id, description of the attachment, time | the file; missing for invitations            |                                  |
 | `DRAFT_REMOVE_ATTACHMENT` | attachment id, time                                          |                                              |                                  |
 | `DRAFT_DELETE`            | draft id                                                     |                                              |                                  |
 | `MESSAGE_SEND`            | `MessageProto`, ids of the attached files                    | text                                         |                                  |
@@ -337,14 +349,14 @@ files are data parts, or the operation refers to content stored by an earlier on
 
 An attachment is thus stored in different ways:
 
-| Operation              | File                                                                                                           | Structured attachment              |
+| Operation              | File                                                                                                           | Invitation                         |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
 | `DRAFT_ADD_ATTACHMENT` | name, media type and size in the operation object, data in part 1                                              | completely in the operation object |
 | `MESSAGE_SEND`         | name, media type and size in the attachment list of the `MessageProto`, reference to the data by attachment id | completely in the attachment list  |
 | `MESSAGE_RECEIVE`      | name, media type and size in the attachment list of the `MessageProto`, data in part 2 and higher              | completely in the attachment list  |
 
 **References in `MESSAGE_SEND`.** The operation contains one attachment id for each file in
-the attachment list, in the same order. Structured attachments have no id there. The data is
+the attachment list, in the same order. Attachments without data parts have no id there. The data is
 taken from `draftAttachments`, where `DRAFT_ADD_ATTACHMENT` has put it. All devices of the profile
 have it already, so it is not transferred again. The operation is ignored if a file is
 missing, belongs to another draft, or if its name, media type or size differ from the
@@ -727,6 +739,7 @@ classDiagram
         <<sealed interface>>
         Any kind of attachment
         +fromProto(proto, part)$ Attachment
+        +parts() List~DataPart~
         +toProto() MessageAttachmentProto
     }
     class FileAttachment {
@@ -740,6 +753,13 @@ classDiagram
     class InviteAttachment {
         Invitation to a shared folder
         +SharedUnitInvitation invite
+    }
+    class UnreadableAttachment {
+        Requires an update of the app, or is damaged
+        +MessageAttachmentProto proto
+        +List~DataPart~ parts
+        +int part
+        +boolean outdated
     }
     class MessageReceipt {
         Proof of the delivery, signed by the recipient
@@ -792,6 +812,7 @@ classDiagram
     DraftAttachment --> Attachment
     Attachment <|.. FileAttachment
     Attachment <|.. InviteAttachment
+    Attachment <|.. UnreadableAttachment
 ```
 
 | Class              | Used for                                                                                                                                     | Protobuf message                                                                                |
@@ -801,6 +822,7 @@ classDiagram
 | `Attachment`       | Handling all kinds of attachments the same way, in messages and drafts                                                                       | `MessageAttachmentProto`                                                                        |
 | `FileAttachment`   | Showing and saving a file. `part` tells where its data is stored, `safeName` suggests a file name                                            | `FileAttachmentProto`; `part` is not stored, but derived from the position in the list          |
 | `InviteAttachment` | Showing the invitation and accepting it, see `SharedUnitInvitation`                                                                            | `SharedUnitInvitationProto`                                                                       |
+| `UnreadableAttachment` | Telling the user why the attachment cannot be shown, and passing it on unchanged                                                         | `MessageAttachmentProto`                                                                        |
 | `Draft`            | Listing and editing drafts. `MessageService.sendDraft` turns it into a `Message` with the same id                                            | `DraftProto`; the text preview is read from part 1                                              |
 | `DraftAttachment`  | Removing a single attachment, and referring to its file when the draft is sent                                                               | `DraftAttachmentProto`                                                                          |
 | `InboxMessage`     | Showing the inbox, ordered by receive time, with unread messages highlighted                                                                 | `MessageProto`, and the state in `InboxIndexEntryProto`                                         |
@@ -834,15 +856,16 @@ classDiagram
         +optional int64 receivedAtMillis
     }
     class MessageAttachmentProto {
-        Entry of an attachment list, one of the following
-        +FileAttachmentProto file
-        +SharedUnitInvitationProto folderInvite
+        Entry of an attachment list
+        +MessageAttachmentKindProto kind
+        +uint32 version
+        +bytes content
+        +repeated DataPartProto parts
     }
     class FileAttachmentProto {
         Describes a file, the data is in its own part
         +string name
         +string mediaType
-        +DataPartProto content
     }
     class SharedUnitInvitationProto {
         Complete content of an invitation
@@ -885,8 +908,8 @@ classDiagram
 
     MessageProto --> "*" MessageAttachmentProto
     MessageProto --> "0..1" SignedMessageReceiptProto
-    MessageAttachmentProto --> FileAttachmentProto
-    MessageAttachmentProto --> SharedUnitInvitationProto
+    MessageAttachmentProto --> FileAttachmentProto : serialized in content
+    MessageAttachmentProto --> SharedUnitInvitationProto : serialized in content
     SignedMessageReceiptProto --> MessageReceiptProto : serialized in receipt
     DraftProto --> "*" DraftAttachmentProto : by id
     DraftAttachmentProto --> MessageAttachmentProto

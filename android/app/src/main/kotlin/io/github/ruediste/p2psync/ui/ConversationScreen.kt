@@ -60,6 +60,7 @@ import com.github.ruediste.p2psync.message.ConversationMessage.State
 import com.github.ruediste.p2psync.message.Message
 import com.github.ruediste.p2psync.message.Message.FileAttachment
 import com.github.ruediste.p2psync.message.Message.InviteAttachment
+import com.github.ruediste.p2psync.message.Message.UnreadableAttachment
 import com.github.ruediste.p2psync.message.MessageKey
 import com.github.ruediste.p2psync.message.SendResult
 import com.github.ruediste.p2psync.profile.PersonNames
@@ -222,6 +223,7 @@ private fun MessageBubble(profile: ProfileId, shown: ShownMessage, name: PersonN
                             }
                         }
                         is InviteAttachment -> Invite(profile, attachment.invite(), name.name(), !message.isOutgoing)
+                        is UnreadableAttachment -> Muted(unreadable(attachment))
                     }
                 val time = shortTime(ui.app, message.timeMillis())
                 val status = when {
@@ -328,6 +330,11 @@ private fun SaveButton(profile: ProfileId, message: ConversationMessage, part: I
     OutlinedButton(onClick = { launcher.launch(name) }) { Text(stringResource(R.string.save)) }
 }
 
+/** Why an attachment cannot be shown. */
+@Composable
+private fun unreadable(attachment: UnreadableAttachment) =
+    stringResource(if (attachment.outdated()) R.string.attachment_outdated else R.string.attachment_damaged)
+
 @Composable
 private fun SaveToFolderButton(profile: ProfileId, message: ConversationMessage, file: FileAttachment) {
     val ui = LocalUi.current
@@ -411,6 +418,7 @@ private fun DraftField(model: DraftModel) {
                     is FileAttachment -> "${content.name()} (${size(ui.app, content.size())})"
                     is InviteAttachment -> stringResource(if (content.invite().type() == SharedUnitType.ALBUM)
                         R.string.album_invitation_to else R.string.invitation_to, content.invite().safeLabel())
+                    is UnreadableAttachment -> unreadable(content)
                     else -> ""
                 }
                 Text(description, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)

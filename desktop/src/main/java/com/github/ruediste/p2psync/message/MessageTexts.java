@@ -19,6 +19,7 @@ import com.github.ruediste.p2psync.message.ConversationMessage.State;
 import com.github.ruediste.p2psync.message.Message.Attachment;
 import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
+import com.github.ruediste.p2psync.message.Message.UnreadableAttachment;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
 import com.github.ruediste.p2psync.ui.Theme;
@@ -37,6 +38,7 @@ final class MessageTexts {
         String first = attachments.isEmpty() ? "" : "[" + switch (attachments.get(0)) {
             case FileAttachment file -> file.safeName();
             case InviteAttachment _ -> "Invitation";
+            case UnreadableAttachment _ -> "Attachment";
         } + (attachments.size() > 1 ? ", \u2026" : "") + "]";
         return (textPreview.strip().lines().findFirst().orElse("") + " " + first).strip();
     }
@@ -53,6 +55,11 @@ final class MessageTexts {
 
     static String dateTime(long millis) {
         return DATE_TIME.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()));
+    }
+
+    /** Why an attachment cannot be shown. */
+    static String describe(UnreadableAttachment attachment) {
+        return attachment.outdated() ? "Update the app to open this attachment" : "This attachment is damaged";
     }
 
     static String describe(FileAttachment file) {

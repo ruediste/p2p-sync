@@ -294,7 +294,7 @@ public final class MessageStore {
         if (message == null || !message.key().equals(new MessageKey(owner, id))
                 || !DataPart.areStored(List.of(message.text()), partialMessages.messages, text))
             return new SendResult.Rejected(SendResult.Reason.INVALID);
-        if (drafts.findFiles(message, send.getAttachmentIdsList()) == null)
+        if (drafts.findFiles(send.getMessage(), send.getAttachmentIdsList()) == null)
             return new SendResult.Rejected(SendResult.Reason.ATTACHMENT_MISSING);
 
         partialMessages.record(operation, text);
@@ -314,20 +314,24 @@ public final class MessageStore {
     FullGuid copyToDraft(MessageKey key) {
         Message message = outgoing(key);
         FullGuid draftId = drafts.nextId();
-        recordDraft(key, Message.TEXT_PART, DraftOperations.create(draftId, message.recipient(), message.text()));
+        recordDraft(key, Message.TEXT_PART, 1, DraftOperations.create(draftId, message.recipient(), message.text()));
+        int part = Message.TEXT_PART + 1;
         for (Attachment attachment : message.attachments()) {
             ByteString operation = DraftOperations.addAttachment(draftId, drafts.nextId(), attachment);
-            if (attachment instanceof FileAttachment file)
-                recordDraft(key, file.part(), operation);
+            int parts = attachment.parts().size();
+            if (parts > 0)
+                recordDraft(key, part, parts, operation);
             else
                 drafts.record(operation, null);
+            part += parts;
         }
         return draftId;
     }
 
-    private void recordDraft(MessageKey source, int part, ByteString operation) {
+    private void recordDraft(MessageKey source, int firstPart, int parts, ByteString operation) {
         MessageKey partial = partialMessages.nextKey();
-        copyContent(MessageBox.OUTGOING, source, part, partialMessages.messages, partial, 1);
+        for (int i = 0; i < parts; i++)
+            copyContent(MessageBox.OUTGOING, source, firstPart + i, partialMessages.messages, partial, i + 1);
         drafts.record(operation, partial);
     }
 
@@ -790,7 +794,7 @@ public final class MessageStore {
         ShortGuid id = shortParticipantIds.toShort(message.key().messageId());
         if (outgoingIndex.contains(id))
             return;
-        List<ShortGuid> files = drafts.findFiles(message, send.getAttachmentIdsList());
+        List<ShortGuid> files = drafts.findFiles(send.getMessage(), send.getAttachmentIdsList());
         if (files == null)
             return;
         var key = new OutgoingKey(message.sentAtMillis(), id);
@@ -802,8 +806,9 @@ public final class MessageStore {
         TypedBlobPartMap<OutgoingKey, MessageProto> target = message.toOneself() ? sent : outbox;
         target.writeObject(key, send.getMessage().toBuilder().clearReceipt().clearRejection().clearReceivedAtMillis().build());
         target.copyFrom(operations.log, timestamp, Message.TEXT_PART, key, Message.TEXT_PART);
-        for (int i = 0; i < files.size(); i++)
-            drafts.copyFile(files.get(i), target, key, Message.TEXT_PART + 1 + i);
+        int part = Message.TEXT_PART + 1;
+        for (ShortGuid file : files)
+            part += drafts.copyParts(file, target, key, part);
         conversations.sent(outgoing(message));
         drafts.removeSent(id, files);
     }

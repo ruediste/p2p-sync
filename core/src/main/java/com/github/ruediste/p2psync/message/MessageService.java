@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 
@@ -14,10 +15,10 @@ import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
-import com.github.ruediste.p2psync.message.Message.FileAttachment;
 import com.github.ruediste.p2psync.message.SendResult.Reason;
 import com.github.ruediste.p2psync.message.SendResult.Rejected;
 import com.github.ruediste.p2psync.profile.ProfileNames;
+import com.github.ruediste.p2psync.proto.Message.MessageAttachmentProto;
 import com.github.ruediste.p2psync.proto.Message.MessageProto;
 import com.github.ruediste.p2psync.util.Event;
 import com.google.protobuf.ByteString;
@@ -117,11 +118,14 @@ public final class MessageService {
      */
     private SendResult signAndSend(ProfileId sender, FullGuid draftId, MessageKey partial) {
         // the draft can be changed while it is being sent, so use a copy of the text
+        var attachments = new ArrayList<MessageAttachmentProto>();
         Draft draft = device.modifySilently(() -> {
             MessageStore store = device.profileSyncUnit(sender).messages;
             Draft existing = store.drafts.get(draftId);
-            if (existing != null)
+            if (existing != null) {
                 store.drafts.copyText(draftId, partial);
+                attachments.addAll(store.drafts.attachmentObjects(draftId));
+            }
             return existing;
         });
         if (draft == null)
@@ -130,7 +134,8 @@ public final class MessageService {
             return new Rejected(Reason.TOO_MANY_ATTACHMENTS);
         MessageProto object = new Message(new MessageKey(sender, draftId), senderName(sender), draft.recipient(),
                 System.currentTimeMillis(), draft.text(), "",
-                draft.attachments().stream().map(DraftAttachment::content).toList()).toProto();
+                draft.attachments().stream().map(DraftAttachment::content).toList()).toProto().toBuilder()
+                .clearAttachments().addAllAttachments(attachments).build();
         if (Message.isTooLarge(object))
             return new Rejected(Reason.ATTACHMENTS_TOO_LARGE);
         if (draft.attachments().isEmpty() && isTextBlank(sender, partial, draft.text().length()))
@@ -140,7 +145,7 @@ public final class MessageService {
         var accessKey = device.hostedAccessKeys(List.of(sender)).stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("The sender has been removed"));
         ByteString operation = MessageStore.sendOperation(MessageSignatures.sign(object, accessKey),
-                draft.attachments().stream().filter(attachment -> attachment.content() instanceof FileAttachment)
+                draft.attachments().stream().filter(attachment -> !attachment.content().parts().isEmpty())
                         .map(DraftAttachment::id).toList());
         return device.modify(() -> device.profileSyncUnit(sender).messages.send(draftId, partial, operation));
     }

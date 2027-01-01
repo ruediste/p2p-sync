@@ -42,6 +42,7 @@ import com.github.ruediste.p2psync.message.Conversation
 import com.github.ruediste.p2psync.message.ConversationMessage.State
 import com.github.ruediste.p2psync.message.Message.Attachment
 import com.github.ruediste.p2psync.message.Message.FileAttachment
+import com.github.ruediste.p2psync.message.Message.UnreadableAttachment
 import com.github.ruediste.p2psync.profile.PersonNames
 import io.github.ruediste.p2psync.R
 
@@ -70,6 +71,7 @@ private fun Ui.snippet(preview: String, attachments: List<Attachment>): String {
     val first = when (val attachment = attachments.firstOrNull()) {
         null -> ""
         is FileAttachment -> "[${attachment.safeName()}${if (attachments.size > 1) ", …" else ""}]"
+        is UnreadableAttachment -> "[${text(R.string.attachment)}]"
         else -> "[${text(R.string.invitation)}]"
     }
     return "$line $first".trim()
