@@ -75,7 +75,7 @@ public final class TestSyncUnits {
 
     /** Whether the signature and the stored data parts are valid. */
     public static boolean isValid(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp) {
-        return isValid(unit.operations, timestamp, unit::expectedParts)
+        return isValid(unit.operations, timestamp, OperationBasedSyncUnit::expectedParts)
                 && unit.acceptsOperationsOf(SignedOperations.profile(unit.operations.get(timestamp)));
     }
 

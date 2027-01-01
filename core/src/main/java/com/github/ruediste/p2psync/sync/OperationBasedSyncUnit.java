@@ -27,6 +27,7 @@ import com.github.ruediste.p2psync.proto.Join.SnapshotChunkProto;
 import com.github.ruediste.p2psync.proto.Join.SnapshotIdProto;
 import com.github.ruediste.p2psync.proto.Unit.CommonOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.ExclusionProto;
+import com.github.ruediste.p2psync.proto.Unit.OperationPartsProto;
 import com.github.ruediste.p2psync.proto.Unit.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Unit.UnitOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.UnitRequirementProto;
@@ -269,7 +270,7 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     /** See {@link #startReceiving()}. */
     private final AtomicBoolean receiving = new AtomicBoolean();
 
-    private final DataStorage storage;
+    final DataStorage storage;
     private final StateType<S> stateType;
 
     protected OperationBasedSyncUnit(SyncUnitType type, DataStorage storage, StateType<S> stateType,
@@ -375,7 +376,9 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * <p>
      * The next version does not have to be active yet. If a rule has changed, the converted
      * operation has to state which one applies. The result must only depend on the parameters.
-     * The data parts remain the same.
+     * The data parts remain the same. If an operation of this format contains something
+     * introduced later, the author did not adhere to the protocol, and it has to be removed:
+     * outdated devices ignore it.
      *
      * @param data        in the format of {@code fromVersion}. Can be malformed
      * @param fromVersion the version whose format is converted, starting at 1
@@ -426,18 +429,37 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     protected abstract void restoreDerivedValues();
 
     /**
-     * The data parts an operation of the subclass must have, as described in the
-     * operation. An operation of another device with other parts is not accepted, as
-     * they would not be covered by its signature.
+     * The data parts an operation of the subclass must have, as described in its fields. They
+     * are added to the operation when recording it, see {@link #expectedParts}. An operation
+     * with others has no effect.
      *
      * @throws IllegalArgumentException if the operation or a description is
      *                                  malformed
      */
     protected abstract List<DataPart> dataParts(ByteString data);
 
-    /** The data parts any operation must have, see {@link #dataParts}. */
-    final List<DataPart> expectedParts(ByteString data) {
-        return commonOperation(data) != null ? List.of() : dataParts(data);
+    /**
+     * The data parts of any operation. An operation of another device with others is not
+     * accepted, as they would not be covered by its signature. Independent of the kind of the
+     * operation, which can be unknown to this version of the application.
+     *
+     * @throws IllegalArgumentException if the operation is malformed
+     */
+    static List<DataPart> expectedParts(ByteString data) {
+        try {
+            return OperationPartsProto.parseFrom(data).getPartsList().stream().map(DataPart::fromProto).toList();
+        } catch (InvalidProtocolBufferException e) {
+            throw new IllegalArgumentException("Malformed operation", e);
+        }
+    }
+
+    /** @param data an operation of the subclass, converted to the latest format */
+    private boolean hasDescribedParts(ByteString data, List<DataPart> parts) {
+        try {
+            return dataParts(data).equals(parts);
+        } catch (IllegalArgumentException e) {
+            return false; // malformed
+        }
     }
 
     /**
@@ -683,14 +705,6 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
     }
 
     /**
-     * Whether an operation was authored for a unit version this device does not support. It
-     * possibly cannot be verified.
-     */
-    final boolean isUnsupported(ByteString data) {
-        return authoredVersion(data) > supportedVersion;
-    }
-
-    /**
      * Whether the application has been updated since this device announced which version it
      * supports.
      */
@@ -762,13 +776,17 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         }
     }
 
-    /** Adds the current unit version to a new operation. */
-    private ByteString withUnitVersion(ByteString data) {
-        if (unitVersion() == 1)
+    /** Adds the fields common to all units to a new operation. */
+    private ByteString withCommonFields(ByteString data, List<DataPart> parts) {
+        if (unitVersion() == 1 && parts.isEmpty())
             return data;
         try {
             // the fields of the subclass are kept as unknown fields
-            return UnitOperationProto.parseFrom(data).toBuilder().setUnitVersion(unitVersion()).build().toByteString();
+            var operation = UnitOperationProto.parseFrom(data).toBuilder();
+            if (unitVersion() > 1)
+                operation.setUnitVersion(unitVersion());
+            parts.forEach(part -> operation.addParts(part.toProto()));
+            return operation.build().toByteString();
         } catch (InvalidProtocolBufferException e) {
             throw new IllegalArgumentException("Malformed operation", e);
         }
@@ -1567,13 +1585,13 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * established by merging them, see {@link #startMerge()}.
      */
     protected final void record(ByteString data, ProfileId profile) {
-        ByteString versioned = withUnitVersion(data);
-        OperationList.checkDataSize(versioned);
-        if (!expectedParts(data).isEmpty())
+        ByteString completed = withCommonFields(data, List.of());
+        OperationList.checkDataSize(completed);
+        if (commonOperation(data) == null && !dataParts(data).isEmpty())
             throw new IllegalArgumentException("The data parts of the operation are missing");
         PrivKey key = requireAccessKey(profile);
         TimestampP2P timestamp = nextTimestamp();
-        operations.append(timestamp, versioned, key);
+        operations.append(timestamp, completed, key);
         applyLocal(timestamp);
     }
 
@@ -1582,12 +1600,17 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
      * {@link OperationList#append(TimestampP2P, ByteString, PrivKey, BlobPartMap, Object, List)}.
      */
     protected final <K> void record(ByteString data, ProfileId profile, BlobPartMap<K> source, K sourceKey) {
-        ByteString versioned = withUnitVersion(data);
-        OperationList.checkDataSize(versioned);
-        List<DataPart> parts = expectedParts(data);
+        record(data, profile, source, sourceKey, dataParts(data));
+    }
+
+    /** @param parts see {@link #dataParts}. Differs in tests only */
+    final <K> void record(ByteString data, ProfileId profile, BlobPartMap<K> source, K sourceKey,
+            List<DataPart> parts) {
+        ByteString completed = withCommonFields(data, parts);
+        OperationList.checkDataSize(completed);
         PrivKey key = requireAccessKey(profile);
         TimestampP2P timestamp = nextTimestamp();
-        operations.append(timestamp, versioned, key, source, sourceKey, parts);
+        operations.append(timestamp, completed, key, source, sourceKey, parts);
         applyLocal(timestamp);
     }
 
@@ -2006,7 +2029,8 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         int activated = activatedVersion(common);
         if (activated > supportedVersion && participantStore.canActivate(timestamp.participantId(), activated))
             return activated;
-        if (participantStore.apply(timestamp, profile, common) && common == null)
+        if (participantStore.apply(timestamp, profile, common) && common == null
+                && hasDescribedParts(data, expectedParts(operation.getData())))
             applyOperation(timestamp, profile, data);
         participantStore.updateUnitVersion();
         if (unitVersion() > unitVersion)

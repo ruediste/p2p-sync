@@ -115,7 +115,9 @@ The `Timestamp`s are unique and used to order operations within a sync unit, or 
 
 An operation consists of a list of parts. Part 0 is the operation object, a protobuf message. It is limited to 4 MiB, as it has to be loaded into memory. The limit applies when authoring an operation and when receiving one, so it has to be the same on all devices. It can be followed by data parts of any size, such as the attachments of a message or the content of a file. Their meaning depends on the operation.
 
-The operation object contains a `DataPartProto` for each data part, with the length and the SHA-256 hash of the data. For example, the one of a file is in the attachment list. Each type of sync unit determines the expected data parts from the operation object (`OperationBasedSyncUnit.dataParts`). An operation with a missing or additional part, or without a hash, is not valid.
+The operation object contains a `DataPartProto` for each data part, with the length and the SHA-256 hash of the data. For example, the one of a file is in the attachment list. All of them are repeated in the field `parts` of the `UnitOperationProto`, which is the same for all operations. A receiving device only reads this field (`OperationBasedSyncUnit.expectedParts`). An operation with a missing or additional part, or without a hash, is not valid.
+
+Thus a device can verify, store and pass on operations it does not know, and devices with different versions agree on which operations are valid. Otherwise, one of them would not receive anything after such an operation. When applying an operation, the type of sync unit determines the data parts from the other fields (`OperationBasedSyncUnit.dataParts`). If they differ from the list, the operation has no effect.
 
 Applying an operation does not read the data parts. If they become part of the state, they are copied by reference (see [Copying Blobs](data-storage.md#copying-blobs)).
 
@@ -519,7 +521,8 @@ Before an operation is applied, it is converted to the latest format in memory, 
 
 - The stored operation is never changed, as it is signed and sent to other devices.
 - The conversion only depends on the operation and the unit version at its position. If a rule has changed, the converted operation states which one applies. Thus an updated device gets the same result as an outdated one until the new version is active.
-- The data parts remain the same, and are determined from the operation as it was authored.
+- The data parts remain the same.
+- If an operation contains something which only exists in a later version than the one it was authored for, the conversion removes it. This only happens if the author does not adhere to the protocol.
 - New operations are recorded in the format of the current unit version. Functions which require a later one are not available until then.
 
 ### Pausing

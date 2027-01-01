@@ -10,7 +10,7 @@ import "unit.proto";
 // The operations of a PHOTO_LIBRARY or PHOTO_ALBUM sync unit. All hashes are SHA-256 (32 bytes). All times are
 // in milliseconds since 1970-01-01
 message PhotoOperationProto {
-  reserved 1000; // see UnitOperationProto
+  reserved 1000, 1001; // see UnitOperationProto
   oneof operation {
     // same field as in UnitOperationProto
     CommonOperationProto        common   = 1;

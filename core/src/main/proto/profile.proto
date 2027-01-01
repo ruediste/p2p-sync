@@ -12,7 +12,7 @@ import "message.proto";
 import "unit.proto";
 
 message ProfileSyncUnitOperationProto {
-  reserved 1000; // see UnitOperationProto
+  reserved 1000, 1001; // see UnitOperationProto
   oneof operation {
     // same field as in UnitOperationProto
     CommonOperationProto                 common                = 1;

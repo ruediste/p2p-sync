@@ -46,6 +46,7 @@ The format of the `device.db`, the operations and the protocols is stable: files
 - **State of a unit** (trees, slots, keys or values, with the same meaning): increase `SyncUnitType.stateFormat`, and add a step to `StateMigrations`. Joining devices have to convert earlier snapshots too.
 - **Everything else in the file:** increase `DataStorage.FORMAT_VERSION`, and migrate earlier files when opening them.
 - **Message attachments:** add a new kind, or increase the version of the kind.
+- **Data parts of operations:** whether a received operation is valid must only depend on `OperationPartsProto`, never on the kind of the operation.
 - **Protocols:** only add optional fields, otherwise use a new protocol ID.
 - Never reuse or change the meaning of a protobuf field number or a stored id, and never change `VersionActivateOperationProto`.
 - Several changes made before a release can share a single increase.

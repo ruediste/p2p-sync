@@ -32,13 +32,22 @@ message OperationReceiveStateProto {
 }
 
 // The part of an operation object which is the same for all sync units. The operation
-// message of each unit reserves the fields 1 and 1000 for it, all other fields are defined by
+// message of each unit reserves the fields 1, 1000 and 1001 for it, all other fields are defined by
 // the unit.
 message UnitOperationProto {
   CommonOperationProto common = 1;
   // the unit version when the operation was authored, which determines its format. Not set for
   // version 1
   uint32 unitVersion = 1000;
+  // describes all data parts, in their order. Repeats what the fields of the unit contain, so
+  // operations can be verified without knowing their kind. Without effect if they differ
+  repeated DataPartProto parts = 1001;
+}
+
+// Reads the parts of a UnitOperationProto only. Nothing else may decide whether an operation is
+// received, as devices with different versions would otherwise not agree. Must never be changed.
+message OperationPartsProto {
+  repeated DataPartProto parts = 1001;
 }
 
 // Operations concerning the participants of a sync unit, see doc/core-concepts.md

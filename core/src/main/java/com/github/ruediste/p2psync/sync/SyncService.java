@@ -900,10 +900,7 @@ public final class SyncService {
                         || !read(() -> unit.acceptsOperationsOf(SignedOperations.profile(operation))))
                     throw new InvalidDataException("The signature of operation " + timestamp + " is not valid");
                 unsupportedActivation = unit.isUnsupportedActivation(operation.getData());
-                // only valid if the version is active, which is known after merging
-                if (unit.isUnsupported(operation.getData()) && mustMerge())
-                    throw new UnsupportedVersionException();
-                verify(() -> verifier = new DataPartsVerifier(unit.expectedParts(operation.getData())));
+                verify(() -> verifier = new DataPartsVerifier(OperationBasedSyncUnit.expectedParts(operation.getData())));
             } catch (InvalidProtocolBufferException e) {
                 throw new InvalidDataException("Operation " + timestamp + " is malformed");
             }

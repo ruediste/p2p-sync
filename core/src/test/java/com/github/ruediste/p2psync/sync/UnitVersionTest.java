@@ -1,7 +1,10 @@
 package com.github.ruediste.p2psync.sync;
 
+import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.TimestampP2P;
 import com.github.ruediste.p2psync.status.RequiredUpdate;
 import com.github.ruediste.p2psync.status.StatusHint;
+import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.storage.NewerVersionException;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -31,6 +34,7 @@ import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.google.protobuf.UnknownFieldSet;
 
 /**
  * Tests devices supporting different unit versions, connected over loopback TCP. The
@@ -398,6 +402,44 @@ public class UnitVersionTest {
         record(a, ParticipantStore.versionActivateOperation(1));
         record(a, ParticipantStore.participantVersionOperation(1));
         assertEquals(2, version(a));
+    }
+
+    /** Records an operation with a data part which is not described in the way of its type. */
+    private void recordWithPart(Device device, ByteString operation, byte[] part) {
+        device.modify(() -> {
+            OperationBasedSyncUnit<?> unit = unit(device);
+            var pending = new BlobPartMap<>(unit.storage, OperationList.OPERATIONS_CONFIG);
+            var key = new TimestampP2P(1, unit.participantId);
+            pending.write(key, 0, 0, new byte[0]);
+            pending.write(key, 1, 0, part);
+            unit.record(operation, alice, pending, key, List.of(DataPart.of(part)));
+            pending.remove(key);
+        });
+    }
+
+    /**
+     * A device has operations with a data part: one of a kind only known to later versions, and
+     * one whose kind never has data. Verifies that another device receives both and the changes
+     * after them, although it does not know what the data is for, and that neither has an effect.
+     */
+    @Test
+    void unknownOperationsWithDataAreReceived() {
+        Device a = start("a", 1);
+        Device b = start("b", 1);
+        sync(b, a);
+        settle(a, b);
+        var unknown = UnknownFieldSet.newBuilder()
+                .addField(900, UnknownFieldSet.Field.newBuilder().addLengthDelimited(ByteString.copyFromUtf8("x")).build())
+                .build();
+        recordWithPart(a, unknown.toByteString(), new byte[100_000]);
+        recordWithPart(a, ProfileSyncUnitOperationProto.newBuilder().setCreate(ContactCreateOperationProto.newBuilder()
+                .setId(new FullGuid(unit(a).participantId, 500).toProto())
+                .setContact(ContactProto.newBuilder().setFirstName("with data"))).build().toByteString(), new byte[5]);
+        createContact(a, "after");
+        sync(b, a);
+        assertEquals(List.of("after"), contacts(b));
+        settle(a, b);
+        assertSame(1, a, b);
     }
 
     // ------------------------------------------------------------------
