@@ -87,6 +87,8 @@ By default, only selected folders are downloaded to a phone.
 
 Virtual phones can be started with `~/Android/Sdk/emulator/emulator -avd NAME`. To let the camera see a QR code, add `-camera-back imagefile:/path/to/code.png`. Only the left half of a landscape image is visible.
 
+**Without hardware acceleration,** such as in a cloud container without `/dev/kvm`, an emulator has to be forced to start: `ANDROID_I_WANT_MY_TCG=yes emulator -avd NAME -accel off -no-window -no-audio -no-snapshot`. Use the small image `system-images;android-34;aosp_atd;x86_64`, which does not draw the screen. Booting takes about 6 minutes, and only one core is used, so the tests can be divided among two emulators. They pass if their time limits are multiplied by 12, together with the 20 seconds of `awaitDeviceBlocking` and the idle timeouts of Espresso. This change is not part of the repository.
+
 Emulators find each other, as they share a virtual Wi-Fi. To connect an emulator to a device on the computer, tell it the address, using the ID and the port from the log of the desktop application. This only works with debug versions, while the app is open:
 
 ```bash

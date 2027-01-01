@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -82,8 +83,8 @@ class PhotoComparisonTest {
         compose.waitUntil(10_000) {
             runCatching { compose.onNodeWithTag("comparedVersion").assertTextEquals("Reduced to 85") }.isSuccess
         }
-        compose.onNodeWithTag("zoom4").performClick()
-        compose.onNodeWithTag("compareOwn").performClick()
+        compose.onNodeWithTag("zoom4").performScrollTo().performClick()
+        compose.onNodeWithTag("compareOwn").performScrollTo().performClick()
         compose.onNodeWithTag("ownTarget").performTextInput("80")
         compose.onNodeWithTag("ownTargetConfirm").performClick()
         waitForTag("spaceSaved")
