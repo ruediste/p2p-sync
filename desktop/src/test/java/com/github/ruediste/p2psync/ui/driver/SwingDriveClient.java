@@ -112,6 +112,12 @@ public final class SwingDriveClient {
         waitFor(Map.of("name", name), "showing", text);
     }
 
+    /** Like {@link #waitForText(String, String)}, for work which can take longer than 5 seconds. */
+    public void waitForResult(String name, String text) {
+        post("/ui/wait", Map.of("selector", Map.of("name", name), "condition", "showing", "containsText", text,
+                "timeoutMillis", 30_000));
+    }
+
     /** Waits until no showing component with the name contains the text. */
     public void waitForNoText(String name, String text) {
         waitFor(Map.of("name", name), "gone", text);

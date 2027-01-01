@@ -206,7 +206,7 @@ class PhotosUiIT {
         ui.click("comparePhotos");
         ui.click("comparisonAdd");
         ui.chooseFile(files.toArray(Path[]::new));
-        ui.waitForText("comparisonProgress", "Nothing is added to your library.");
+        ui.waitForResult("comparisonProgress", "Nothing is added to your library.");
         ui.waitForText("comparisonText", "% saved");
         ui.waitForText("comparisonTotal", "All 3 photos");
         var canvas = canvas();
@@ -224,7 +224,7 @@ class PhotosUiIT {
         ui.select("comparisonView", "Side by side");
         waitFor(canvas::isReady);
 
-        ui.waitForText("comparisonProgress", "Nothing is added to your library.");
+        ui.waitForResult("comparisonProgress", "Nothing is added to your library.");
         ui.click("comparisonTest");
         ui.waitForText("comparisonText", "Question 1 of 6");
         for (int i = 0; i < 6; i++)
