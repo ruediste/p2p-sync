@@ -70,6 +70,7 @@ Many components have a name for convenient selectors, for example:
 | `messageText`, `messageStatus`                   | each message of the conversation    |
 | `composeText`, `sendMessage`                     | form for writing a message          |
 | `statusHint`, `statusAction`                     | what the user should know or do     |
+| `nextSteps`, `nextSteps-addDevice`, `nextSteps-hide` | suggestions on the messages page |
 | `devicesSummary`, `myDevice-0`                   | "My devices"                        |
 | `syncOverview`, `devicesSyncNow`                 | current status of the synchronization |
 | `devicesWarnings`                                | devices which have been missing something for too long |

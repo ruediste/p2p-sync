@@ -32,6 +32,8 @@ import com.github.ruediste.p2psync.status.StatusTexts;
 import com.github.ruediste.p2psync.status.VersionAvailability;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.Participant;
+import com.github.ruediste.p2psync.status.OtherDevices;
+import com.github.ruediste.p2psync.status.StatusTexts;
 import com.github.ruediste.p2psync.ui.QrCodeComponent;
 import com.github.ruediste.p2psync.ui.Theme;
 
@@ -52,6 +54,8 @@ public final class ProfileActions {
     private final Consumer<String> status;
     private final Runnable profilesChanged;
     private Runnable addContact = () -> {
+    };
+    private Runnable addDevice = () -> {
     };
     /** The selected profile; see {@link #currentProfile()}. */
     private ProfileId currentProfile;
@@ -107,6 +111,16 @@ public final class ProfileActions {
     /** Opens the form for adding a contact. */
     public void addContact() {
         addContact.run();
+    }
+
+    /** @param addDevice opens the form for adding a device */
+    public void onAddDevice(Runnable addDevice) {
+        this.addDevice = Objects.requireNonNull(addDevice);
+    }
+
+    /** Opens the form for adding a device to the current profile. */
+    public void addDevice() {
+        addDevice.run();
     }
 
     /** The application window, or {@code null} before it has been created. */
@@ -188,8 +202,7 @@ public final class ProfileActions {
 
     /** Whether another device having the profile is available. */
     private boolean isReachable(ProfileId profileId) {
-        var network = device.network();
-        return network != null && network.syncCtrl != null && network.syncCtrl.status(profileId).devices() > 0;
+        return device.status.otherDevices(profileId).state() == OtherDevices.State.CONNECTED;
     }
 
     /** @param passOn whether other devices have to receive the latest changes first */
@@ -451,13 +464,7 @@ public final class ProfileActions {
 
     /** Retrieves the changes of all known devices now, and tells the user about it. */
     public void syncNow() {
-        var network = device.network();
-        if (network == null || network.syncCtrl == null) {
-            status("This computer is not connected to the network");
-            return;
-        }
-        int peers = network.syncNow();
-        status(peers == 0 ? "No other device has been found"
-                : "Synchronizing with " + peers + (peers == 1 ? " device" : " devices"));
+        if (currentProfile() != null)
+            status(StatusTexts.syncNow(device.status.syncNow(currentProfile())));
     }
 }

@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import com.github.ruediste.p2psync.photo.MissingPhotos;
 import com.github.ruediste.p2psync.reception.ReceptionOverview;
 import com.github.ruediste.p2psync.reception.ReceptionWarning;
+import com.github.ruediste.p2psync.status.OtherDevices.OtherDevice;
 import com.github.ruediste.p2psync.sync.Participant;
 import com.github.ruediste.p2psync.sync.SyncProblem;
 import com.github.ruediste.p2psync.ui.Theme;
@@ -56,7 +57,72 @@ public final class StatusTexts {
             case NOT_CONNECTED -> "Not connected to any of your devices" + (overview.lastSynchronized() == null ? ""
                     : ". Last synchronized " + when(overview.lastSynchronized().toEpochMilli(),
                             System.currentTimeMillis()));
+            // told by the summary
+            case SINGLE_DEVICE -> "";
         };
+    }
+
+    /**
+     * Whether there are other devices with a unit, and whether they can be reached.
+     *
+     * @param type of the unit, such as "profile"
+     */
+    public static String otherDevices(OtherDevices others, String type) {
+        var failing = others.failingDevices();
+        String problem = failing.isEmpty() ? "Synchronizing with the other device does not work."
+                : "Synchronizing with " + names(failing, "other device") + " does not work."
+                        + (failing.stream().anyMatch(other -> other.owner() == null)
+                                ? " \"My devices\" shows the reason." : "");
+        return switch (others.state()) {
+            case SINGLE_DEVICE -> "There is no other device with this " + type + ". If this computer breaks, it is lost.";
+            case ONLY_HERE -> "Only on this computer, not on your other devices.";
+            case UNKNOWN -> "No other device with this " + type + " can be found at the moment.";
+            case NO_NETWORK -> "Not connected to the network.";
+            case NOT_REACHABLE -> notReachable(others.devices(), "of the " + others.devices().size() + " other devices");
+            case FAILING -> problem;
+            case CONNECTED -> "Connected to " + (OtherDevices.canBeNamed(others.connectedDevices())
+                    ? names(others.connectedDevices(), "") : count(others.connected(), "other device")) + "."
+                    + (failing.isEmpty() ? "" : " " + problem);
+        };
+    }
+
+    private static String notReachable(List<OtherDevice> devices, String many) {
+        if (devices.size() == 1)
+            return name(devices.getFirst()) + " cannot be reached at the moment. It could be switched off or in another "
+                    + "network.";
+        return "None " + many + " can be reached at the moment"
+                + (OtherDevices.canBeNamed(devices) ? ": " + names(devices, "") : "") + ".";
+    }
+
+    /** The result of "Sync now". */
+    public static String syncNow(SyncRequest request) {
+        var own = request.own();
+        var requested = request.requested();
+        String others = request.others() == 0 ? ""
+                : "Synchronizing with " + count(request.others(), "device") + " of other people.";
+        if (!requested.isEmpty())
+            return "Synchronizing with " + names(requested, "device") + ".";
+        return switch (own.state()) {
+            case SINGLE_DEVICE, ONLY_HERE -> others.isEmpty() ? "You have no other device yet." : others;
+            case NO_NETWORK -> "This computer is not connected to the network.";
+            case UNKNOWN -> "No other device with your profile can be found at the moment.";
+            case NOT_REACHABLE -> (notReachable(own.devices(), "of your other devices") + " " + others).strip();
+            case FAILING, CONNECTED -> "Synchronizing with " + count(Math.max(1, own.connected()), "device") + ".";
+        };
+    }
+
+    /** The names, or how many there are. */
+    private static String names(List<OtherDevice> devices, String unit) {
+        return !OtherDevices.canBeNamed(devices) ? count(devices.size(), unit)
+                : devices.stream().map(StatusTexts::name).collect(Collectors.joining(", "));
+    }
+
+    private static String name(OtherDevice other) {
+        return "\"" + other.device().name() + "\"" + (other.owner() == null ? "" : " of " + other.owner().text());
+    }
+
+    private static String count(int count, String unit) {
+        return count + " " + unit + (count == 1 ? "" : "s");
     }
 
     private static String devices(long count) {

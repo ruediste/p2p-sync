@@ -64,9 +64,9 @@ public class JoiningUiIT {
                 ui.click("nav-devices");
                 ui.click("devicesDetails");
                 ui.waitForText("profileSyncStatus-0", "not available on this computer yet");
-                ui.waitForText("profileSyncStatus-0", "No other device");
+                ui.waitForText("profileSyncStatus-0", "No other device with this profile can be found");
                 ui.click("syncNow");
-                ui.waitForText("status", "No other device has been found");
+                ui.waitForText("status", "No other device with your profile can be found");
                 ui.click("nav-contacts");
                 ui.waitForText("contacts-unavailable", "not available on this computer yet");
                 assertFalse(device.hasProfileSyncUnit(alice));
@@ -78,10 +78,10 @@ public class JoiningUiIT {
                 ui.click("nav-devices");
                 ui.click("devicesDetails");
                 ui.waitForText("profileSyncStatus-0", "Last synchronized");
-                ui.waitForText("profileSyncStatus-0", "1 other device");
+                ui.waitForText("profileSyncStatus-0", "Connected to ");
                 ui.waitForNoText("profileSyncStatus-0", "not available");
                 ui.click("syncNow");
-                ui.waitForText("status", "Synchronizing with 1 device");
+                ui.waitForText("status", "Synchronizing with \"" + other.name() + "\"");
             } finally {
                 app.close();
                 assertTrue(closed.await(10, TimeUnit.SECONDS));

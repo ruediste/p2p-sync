@@ -174,7 +174,9 @@ public final class DesktopApp implements AutoCloseable {
             showPage(ContactsPage.NAME);
             contacts.showCodes();
         });
-        var messages = new MessagesPage(actions, this::unreadChanged, () -> showPage(AddDevicePage.NAME));
+        actions.onAddDevice(() -> showPage(AddDevicePage.NAME));
+        var messages = new MessagesPage(actions, this::unreadChanged, () -> showPage(SharedFoldersPage.NAME),
+                () -> showPage(PhotosPage.NAME));
         messagesPage.set(messages);
         addPage(contacts);
         addPage(messages);
@@ -308,10 +310,10 @@ public final class DesktopApp implements AutoCloseable {
         ProfileId profile = actions.currentProfile();
         Optional<StatusHint> hint = profile == null || !MAIN_PAGES.contains(currentPage) ? Optional.empty()
                 : device.status.hint(profile, connected.getAsBoolean(), true, System.currentTimeMillis());
-        // the next steps on the page suggest the same
+        // the page suggests the same
         if (hint.isPresent() && hint.get() instanceof StatusHint.SingleDevice
                 && currentPage.equals(MessagesPage.NAME)
-                && ((MessagesPage) pages.get(MessagesPage.NAME)).showsNextSteps())
+                && ((MessagesPage) pages.get(MessagesPage.NAME)).suggestsDevice())
             hint = Optional.empty();
         statusLine.show(hint);
     }

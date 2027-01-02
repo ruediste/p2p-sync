@@ -178,18 +178,19 @@ public class ConversationsUiIT {
 
     /**
      * Receives a message of somebody who is not in the contacts. Verifies that the
-     * name sent with the message is marked, that the next steps are not suggested
-     * anymore, that opening the conversation marks the message as read, and that the
+     * name sent with the message is marked, that only the most important next step is
+     * still suggested, that opening the conversation marks the message as read, and that the
      * mark disappears after adding the sender to the contacts.
      */
     @Test
     void unknownSenderIsAddedToContacts() throws Exception {
-        assertEquals(1, ui.query("nextSteps").size());
+        assertEquals(1, ui.query("nextSteps-addContact").size());
         connect();
         other.messages.sendDraft(bob, other.drafts.create(bob, alice, "Hello"));
         ui.waitForText("conversations", "Bob (not in contacts) (1)");
         ui.waitForText("nav-messages", "(1)");
-        assertEquals(List.of(), ui.query("nextSteps"));
+        assertEquals(1, ui.query("nextSteps-addDevice").size());
+        assertEquals(List.of(), ui.query("nextSteps-addContact"));
 
         ui.select("conversations", "Hello");
         assertEquals(List.of("Hello"), ui.texts("messageText"));

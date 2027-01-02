@@ -171,10 +171,13 @@ public class AddDeviceUiIT {
         existing.ui.select("missingChangesWarning-0", "2 weeks");
         waitFor(() -> added.device.reception.overview(alice, System.currentTimeMillis()).warningDays() == 14);
         existing.ui.click("nav-devices");
+        var peer = added.device.network().self();
         added.device.stopNetwork();
         existing.ui.waitForText("syncOverview", "Not connected to any of your devices");
         existing.ui.waitForText("myDevice-1", "Not connected");
+        existing.device.network().peerLost(peer);
         existing.ui.click("devicesSyncNow");
+        existing.ui.waitForText("status", "\"Computer at home\" cannot be reached at the moment");
     }
 
     /**
@@ -216,5 +219,23 @@ public class AddDeviceUiIT {
         assertTrue(existing.ui.query("statusAction").isEmpty());
         existing.ui.click("nav-devices");
         existing.ui.waitForText("devicesSummary", "Your data is only on this computer.");
+        assertEquals("", existing.ui.texts("syncOverview").getFirst());
+        existing.ui.click("devicesSyncNow");
+        existing.ui.waitForText("status", "You have no other device yet.");
+        existing.ui.click("devicesDetails");
+        existing.ui.waitForText("profileSyncStatus-0", "There is no other device with this profile");
+        existing.ui.click("profileAddDevice-0");
+        existing.ui.waitForText("addDeviceStatus", "Start P2P Sync on the other device");
+    }
+
+    /**
+     * Hides the suggestions of a profile on a single device. Verifies that they disappear, and
+     * that the status line then warns on the messages page too.
+     */
+    @Test
+    void hidingSuggestionsKeepsWarning() throws Exception {
+        existing.ui.click("nextSteps-hide");
+        existing.ui.waitForText("statusHint", "Your data is only on this computer.");
+        assertTrue(existing.ui.query("nextSteps").isEmpty());
     }
 }

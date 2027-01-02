@@ -18,6 +18,8 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
+import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.status.OtherDevices;
 import com.github.ruediste.p2psync.status.RequiredUpdate;
 import com.github.ruediste.p2psync.status.StatusTexts;
 import com.github.ruediste.p2psync.sync.Participant;
@@ -40,6 +42,8 @@ public final class UnitStatusPanel extends JPanel {
     private final JLabel status = Theme.muted("");
     /** Only visible if this is possible. */
     private final JButton switchSupplier = Theme.secondaryButton("Use another device");
+    /** Only visible if there is no other device. */
+    private final JButton addDevice = Theme.secondaryButton("Add a device");
     private final JPanel devicesPanel = Theme.column();
     /** What the {@link #devicesPanel} shows. */
     private List<Participant> shownDevices = List.of();
@@ -67,6 +71,10 @@ public final class UnitStatusPanel extends JPanel {
         switchSupplier.setVisible(false);
         switchSupplier.addActionListener(event -> switchSupplier());
         add(left(ProfileActions.row(switchSupplier)));
+        addDevice.setName(type + "AddDevice-" + suffix);
+        addDevice.setVisible(false);
+        addDevice.addActionListener(event -> actions.addDevice());
+        add(left(ProfileActions.row(addDevice)));
         add(Box.createVerticalStrut(12));
         devicesPanel.setName(type + "Devices-" + suffix);
         add(left(devicesPanel));
@@ -93,7 +101,17 @@ public final class UnitStatusPanel extends JPanel {
         var network = actions.device.network();
         SyncStatus syncStatus = network == null || network.syncCtrl == null ? null
                 : network.syncCtrl.status(unitId);
-        status.setText(statusText(syncStatus));
+        // of the unit if it belongs to one
+        ProfileId profile = actions.device.read(
+                () -> actions.device.findAnyUnit(unitId) instanceof ProfileSyncUnit unit ? unit.owner
+                        : actions.currentProfile());
+        if (profile == null)
+            return;
+        var others = actions.device.status.otherDevices(unitId, profile);
+        status.setText(statusText(syncStatus, others));
+        // a device can only be added to the current profile
+        addDevice.setVisible(others.state() == OtherDevices.State.SINGLE_DEVICE
+                && profile.equals(actions.currentProfile()));
         switchSupplier.setVisible(syncStatus != null && syncStatus.lostSupplier() != null
                 && syncStatus.lostSupplier().otherAvailable());
         refreshDevices();
@@ -184,7 +202,7 @@ public final class UnitStatusPanel extends JPanel {
     }
 
     /** @param status {@code null} if not connected to the network */
-    private String statusText(SyncStatus status) {
+    private String statusText(SyncStatus status, OtherDevices others) {
         boolean joining = actions.device.read(() -> {
             var unit = actions.device.findAnyUnit(unitId);
             return unit != null && unit.isJoining();
@@ -198,13 +216,9 @@ public final class UnitStatusPanel extends JPanel {
         else if (joining)
             lines.append("The data of this ").append(type).append(" is not available on this computer yet. It is "
                     + "downloaded from another device with the ").append(type).append(".<br>");
+        lines.append(Theme.escape(StatusTexts.otherDevices(others, type)));
         if (status == null)
-            return lines.append("Not connected to the network.</div></html>").toString();
-        lines.append(switch (status.devices()) {
-            case 0 -> "No other device with this " + type + " has been found.";
-            case 1 -> "1 other device with this " + type + " has been found.";
-            default -> status.devices() + " other devices with this " + type + " have been found.";
-        });
+            return lines.append("</div></html>").toString();
         if (status.transfer() != null)
             lines.append("<br>Receiving changes: ").append(status.transfer().operations())
                     .append(status.transfer().operations() == 1 ? " change, " : " changes, ")

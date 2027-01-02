@@ -16,7 +16,8 @@ The code and the technical documentation use the same terms as both apps, so nob
 | import a profile         | use your existing profile on this device                 |
 | waiting, in the outbox   | waiting for Ben's device                                 |
 | not delivered            | Not delivered. Ben has blocked you.                      |
-| no other device found    | none of your other devices can be reached                |
+| no other device          | there is no other device: the data is only here          |
+| no other device found    | "Computer at home" cannot be reached, none of the other devices can be reached. See [Other Devices](#other-devices) |
 | viewer, editor, manager  | can view, can change, can change and invite              |
 | add files, save a copy   | add files, save a copy                                   |
 | shared folder, directory | shared folder, folder                                    |
@@ -86,6 +87,47 @@ One line at the top of the main pages, only if there is something to do or to kn
 | a device is missing something for too long | "Computer at home" was last up to date on 12 December. | Show devices   |
 
 Synchronizing keeps failing if it has not worked for two minutes, during which it is tried about three times. This is only said about the devices of the user, and only while the other device answers in the network: it is normal that a device is switched off or somewhere else. The reason and what the user can do is shown in [My devices](#my-devices). This hint precedes those about a single or outdated device, as it can be the reason for them.
+
+The warning about the single device is left out on the page _Messages_ while the [next steps](#next-steps) suggest adding a device.
+
+## Next Steps
+
+The page _Messages_ suggests what has not been done yet, above the conversations. The order is the one of the [key tasks](users-and-tasks.md#key-tasks):
+
+| Suggestion        | Key task | Shown until                                                             |
+| ----------------- | -------- | ----------------------------------------------------------------------- |
+| Add a device      | 2        | a second device uses the profile, also if it is still receiving the data |
+| Add a contact     | 3        | there is a contact with a contact code, or a conversation               |
+| Write a message   | 4        | there is a conversation. Replaces "Add a contact"                       |
+| Create a folder   | 5        | the profile has a folder                                                |
+| Back up photos    | 6        | there is a photo, or this device backs up its photos                    |
+
+- **Without contacts:** folders and photos are suggested too, as they are useful with the own devices only. The texts say so.
+- **First one:** adding a device is first, as everything else is lost without it, and the other tasks benefit from it. Only the first suggestion has a prominent button.
+- **With a conversation**, only the first remaining suggestion is shown, so the conversations stay visible. Notes to oneself are not a conversation.
+- **Hide suggestions** removes all of them, for this profile on this device. They do not come back, as everything can be reached in the navigation. It applies to this device only, since a phone and a computer are used for different things. The warning about a single device remains in the [status line](#status), then also on the page _Messages_.
+- While the data is not available on this device yet, nothing is suggested.
+
+**To be confirmed:** the order, the number of suggestions, and whether people find and understand "Hide suggestions" are assumptions. The usability test ([#13](https://github.com/ruediste/p2p-sync/issues/13)) should confirm them.
+
+## Other Devices
+
+Wherever the app tells whether other devices can be reached, it distinguishes these cases. This applies to the details of a profile, each folder, the settings on phones and the result of "Sync now".
+
+| Situation                                       | Text                                                         |
+| ----------------------------------------------- | ------------------------------------------------------------ |
+| the user has no other device                    | There is no other device with this folder. If this computer breaks, it is lost. [Add a device] |
+| the other devices do not have the folder        | Only on this computer, not on your other devices.            |
+| switched off or somewhere else                  | "Computer at home" cannot be reached at the moment. It could be switched off or in another network. |
+| the same with several devices                   | None of the other devices can be reached at the moment: "Computer at home", "Phone" of Ben. |
+| found in the network, but it does not work      | Synchronizing with "Computer at home" does not work.         |
+| connected                                       | Connected to "Computer at home".                             |
+| this device is not connected                    | Not connected to the network.                                |
+| the data is not on this device yet, and no device is found | No other device with this folder can be found at the moment. |
+
+Up to three devices are named, more are only counted. For folders, the devices of other members count too, and are named with their owner. Other devices in the same network, such as those of strangers, are never counted.
+
+"Sync now" tells on both phones and computers with which devices it synchronizes, or which of these cases applies.
 
 ## Sketches
 
@@ -220,7 +262,7 @@ The second line tells what the app is doing. The first one which applies:
 | Synchronizing photos with Computer at home: …  | a transfer is running. One line for each         |
 | Synchronizing does not work with all of your devices | there is a problem with one of them        |
 | Connected to 1 device                          | otherwise, if there is a connection              |
-| Not connected to any of your devices           | otherwise                                        |
+| Not connected to any of your devices           | otherwise, if there is another device. With a single one, the first line says what to do |
 
 A problem is shown at the device concerned: what is wrong, what the user can do, since when, and when it is tried again. A device which is switched off or somewhere else is just not connected.
 

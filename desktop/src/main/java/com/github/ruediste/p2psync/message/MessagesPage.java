@@ -31,14 +31,16 @@ import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.profile.PersonNames;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.status.Suggestion;
+import com.github.ruediste.p2psync.status.SuggestionsPanel;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.PersonList;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
  * The start page: the conversations of the current profile on the left, the one with
- * the latest message first, and the selected one on the right. As long as there is no
- * conversation, the next steps are suggested instead.
+ * the latest message first, and the selected one on the right. The next steps which have not
+ * been done yet are suggested above.
  */
 public final class MessagesPage extends Page {
     public static final String NAME = "messages";
@@ -61,7 +63,7 @@ public final class MessagesPage extends Page {
             + "They are downloaded once another one of your devices is running and can be reached, and appear when "
             + "this has been completed.</div></html>");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
-    private final Theme.RoundedPanel nextSteps = Theme.card();
+    private final SuggestionsPanel suggestions;
 
     private final DefaultListModel<Row> listModel = new DefaultListModel<>();
     private final JList<Row> list = new JList<>(listModel);
@@ -82,8 +84,12 @@ public final class MessagesPage extends Page {
     /** Set while a list is rebuilt, to ignore the resulting selection events. */
     private boolean refreshing;
 
-    /** @param addDevice opens the form for adding a device */
-    public MessagesPage(ProfileActions actions, Consumer<Integer> unreadChanged, Runnable addDevice) {
+    /**
+     * @param showFolders opens the page where a folder can be created
+     * @param showPhotos  opens the page with the photos
+     */
+    public MessagesPage(ProfileActions actions, Consumer<Integer> unreadChanged, Runnable showFolders,
+            Runnable showPhotos) {
         super(NAME, "Messages", "", true);
         this.actions = actions;
         this.unreadChanged = unreadChanged;
@@ -97,20 +103,16 @@ public final class MessagesPage extends Page {
         unavailable.setName("messages-unavailable");
         content.add(left(unavailable));
 
-        nextSteps.setName("nextSteps");
-        nextSteps.add(Theme.subheading("Next steps"));
-        nextSteps.add(Box.createVerticalStrut(6));
-        nextSteps.add(Theme.muted("<html><div>Exchange the contact code with somebody to write messages and share "
-                + "folders. Add another device, so nothing is lost if this one breaks.</div></html>"));
-        nextSteps.add(Box.createVerticalStrut(10));
-        JButton contact = Theme.primaryButton("Add contact");
-        contact.setName("nextSteps-addContact");
-        contact.addActionListener(event -> actions.addContact());
-        JButton device = Theme.secondaryButton("Add a device");
-        device.setName("nextSteps-addDevice");
-        device.addActionListener(event -> addDevice.run());
-        nextSteps.add(ProfileActions.row(contact, device));
-        content.add(left(nextSteps));
+        suggestions = new SuggestionsPanel(suggestion -> {
+            switch (suggestion) {
+                case ADD_DEVICE -> actions.addDevice();
+                case ADD_CONTACT -> actions.addContact();
+                case WRITE_MESSAGE -> chooseRecipient();
+                case ADD_FOLDER -> showFolders.run();
+                case BACK_UP_PHOTOS -> showPhotos.run();
+            }
+        }, this::hideSuggestions);
+        content.add(left(suggestions.component));
         content.add(Box.createVerticalStrut(12));
 
         masterDetail.setName("messages-masterDetail");
@@ -131,6 +133,14 @@ public final class MessagesPage extends Page {
             actions.status("Message to " + name + ": " + MessageTexts.notDelivered(name));
         } catch (RuntimeException e) {
             // the profile has been removed, or the device was closed
+        }
+    }
+
+    private void hideSuggestions() {
+        try {
+            actions.device.suggestions.hide(shownProfile);
+        } catch (RuntimeException e) {
+            actions.reportError("Could not hide the suggestions", e);
         }
     }
 
@@ -207,9 +217,9 @@ public final class MessagesPage extends Page {
         return detail;
     }
 
-    /** Whether the page suggests adding contacts and devices. */
-    public boolean showsNextSteps() {
-        return nextSteps.isVisible();
+    /** Whether the page suggests adding a device. */
+    public boolean suggestsDevice() {
+        return suggestions.shows(Suggestion.ADD_DEVICE);
     }
 
     @Override
@@ -230,7 +240,7 @@ public final class MessagesPage extends Page {
         unavailable.setVisible(profile != null && !available);
         masterDetail.setVisible(available);
         if (!available) {
-            nextSteps.setVisible(false);
+            suggestions.show(List.of());
             listModel.clear();
             unreadChanged.accept(0);
             return;
@@ -245,7 +255,7 @@ public final class MessagesPage extends Page {
             pageStarts.pop();
             rows = read(unit -> rows(unit, pageStarts.peek()));
         }
-        nextSteps.setVisible(rows.isEmpty());
+        suggestions.show(actions.device.suggestions.suggestions(profile));
         older.setEnabled(rows.size() > PAGE_SIZE);
         newer.setEnabled(!pageStarts.isEmpty());
         pageButtons.setVisible(older.isEnabled() || newer.isEnabled());
