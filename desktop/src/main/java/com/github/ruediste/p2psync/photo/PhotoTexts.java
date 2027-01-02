@@ -94,9 +94,17 @@ public final class PhotoTexts {
         return switch (photo.problem()) {
             case UNSUPPORTED -> "Only photos can be compared. This file is a video, or has a format which is not supported.";
             case UNREADABLE -> "This photo could not be read.";
+            case FAILED -> "This photo could not be reduced, for example because there is not enough memory.";
             case MISSING_LIBRARY -> "Install " + photo.library() + " to compare this photo.";
         };
     }
+
+    /** For lists and the progress. Keeps the end, as photos of a camera often only differ there. */
+    static String shortName(String name) {
+        return name.length() <= MAX_NAME ? name : name.substring(0, MAX_NAME / 2) + "…" + name.substring(name.length() - MAX_NAME / 2);
+    }
+
+    private static final int MAX_NAME = 30;
 
     static String saving(long original, long reduced) {
         return Theme.size(original) + " → " + Theme.size(reduced) + ", "

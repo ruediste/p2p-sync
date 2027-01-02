@@ -1,7 +1,8 @@
 package com.github.ruediste.p2psync.photo;
 
 import java.awt.BorderLayout;
-import java.awt.FlowLayout;
+import java.awt.Dimension;
+import java.awt.GraphicsEnvironment;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
@@ -22,6 +23,7 @@ import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JProgressBar;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
@@ -32,6 +34,8 @@ import com.github.ruediste.p2psync.photo.ComparisonCanvas.Content;
 import com.github.ruediste.p2psync.photo.PhotoComparisonAppCtrl.ComparedPhoto;
 import com.github.ruediste.p2psync.ui.Background;
 import com.github.ruediste.p2psync.ui.Theme;
+import com.github.ruediste.p2psync.ui.WrappingRow;
+import com.github.ruediste.p2psync.ui.WrappingText;
 
 /**
  * Compares photos of the user with their reduced versions, before choosing the quality. The
@@ -40,6 +44,11 @@ import com.github.ruediste.p2psync.ui.Theme;
 final class PhotoComparisonDialog extends JDialog {
     private static final long serialVersionUID = 1L;
     private static final int[] ZOOMS = { 1, 2, 4 };
+    /** All controls are visible, and there is enough space for a part of the photo. */
+    private static final Dimension MINIMUM = new Dimension(500, 560);
+    /** Of the list with the names of the photos. */
+    private static final int MAX_NAME_WIDTH = 260;
+    private static final int PROGRESS_STEPS = 1000;
 
     /** @param id which remains selected while the text changes */
     private record Item<T>(T id, String text) {
@@ -52,19 +61,28 @@ final class PhotoComparisonDialog extends JDialog {
     private final transient PhotoComparisonAppCtrl comparison;
     private final transient Consumer<PhotoQuality> onChosen;
     private final ComparisonCanvas canvas = new ComparisonCanvas();
-    private final JComboBox<Item<Integer>> photo = new JComboBox<>();
+    private final JComboBox<Item<Integer>> photo = new JComboBox<>() {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Dimension getPreferredSize() {
+            var size = super.getPreferredSize();
+            return new Dimension(Math.min(size.width, MAX_NAME_WIDTH), size.height);
+        }
+    };
     private final JComboBox<Item<PhotoQuality>> quality = new JComboBox<>();
     private final JComboBox<String> zoom = new JComboBox<>();
     private final JComboBox<String> view = new JComboBox<>(new String[] { "Swap in place", "Side by side" });
     private final JTextField target = Theme.textField(4);
     private final JLabel targetProblem = Theme.muted(" ");
     private final JLabel progress = Theme.muted("Choose photos from this computer. They are only used for comparing.");
+    private final JProgressBar progressBar = new JProgressBar(0, PROGRESS_STEPS);
     private final JButton cancel = Theme.secondaryButton("Cancel");
-    private final JLabel text = new JLabel(" ");
+    private final WrappingText text = new WrappingText(Theme.BODY);
     private final JLabel total = Theme.muted(" ");
-    private final JPanel selection = Theme.row(8);
-    private final JPanel choices = Theme.row(8);
-    private final JPanel answers = Theme.row(8);
+    private final JButton add = Theme.secondaryButton("Choose photos …");
+    private final JPanel choices = new WrappingRow(8);
+    private final JPanel answers = new WrappingRow(8);
     private final JButton first = Theme.secondaryButton("First");
     private final JButton second = Theme.secondaryButton("Second");
     private final JButton startTest = Theme.secondaryButton("Blind test");
@@ -98,16 +116,12 @@ final class PhotoComparisonDialog extends JDialog {
             target.setText(Integer.toString(current.targetScore()));
         }
 
-        var add = Theme.secondaryButton("Choose photos …");
         add.setName("comparisonAdd");
         add.addActionListener(event -> add());
         photo.setName("comparisonPhoto");
         photo.addActionListener(event -> selectionChanged());
         quality.setName("comparisonQuality");
         quality.addActionListener(event -> selectionChanged());
-        selection.add(add);
-        selection.add(photo);
-        selection.add(quality);
         for (int factor : ZOOMS)
             zoom.addItem(factor * 100 + "%");
         zoom.setName("comparisonZoom");
@@ -117,19 +131,15 @@ final class PhotoComparisonDialog extends JDialog {
             canvas.setSideBySide(isSideBySide());
             update();
         });
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        top.setOpaque(false);
-        top.add(selection);
-        top.add(zoom);
-        top.add(Box.createHorizontalStrut(8));
-        top.add(view);
-        top.setBorder(new EmptyBorder(12, 8, 8, 16));
+        JPanel top = new WrappingRow(8, add, photo, quality, zoom, view);
+        top.setBorder(new EmptyBorder(12, 16, 8, 16));
 
         canvas.setName("comparisonCanvas");
         text.setName("comparisonText");
-        text.setFont(Theme.BODY);
         total.setName("comparisonTotal");
         progress.setName("comparisonProgress");
+        progressBar.setName("comparisonProgressBar");
+        progressBar.setVisible(false);
         cancel.setName("comparisonCancel");
         cancel.setVisible(false);
         cancel.addActionListener(event -> {
@@ -161,17 +171,18 @@ final class PhotoComparisonDialog extends JDialog {
         targetProblem.setName("comparisonTargetProblem");
         choices.add(use);
         choices.add(startTest);
-        choices.add(Theme.muted("Own target:"));
-        choices.add(target);
-        choices.add(compareTarget);
+        // not separated when breaking the line
+        JPanel own = Theme.row(4);
+        own.add(Theme.muted("Own target:"));
+        own.add(target);
+        own.add(compareTarget);
+        choices.add(own);
         choices.add(targetProblem);
 
-        JPanel progressRow = Theme.row(8);
-        progressRow.add(progress);
-        progressRow.add(cancel);
+        JPanel progressRow = new WrappingRow(8, progress, cancel);
         JPanel bottom = Theme.column();
         bottom.setBorder(new EmptyBorder(8, 16, 12, 16));
-        for (JComponent component : List.of(text, total, progressRow, answers, choices)) {
+        for (JComponent component : List.of(text, total, progressBar, progressRow, answers, choices)) {
             component.setAlignmentX(LEFT_ALIGNMENT);
             bottom.add(component);
             bottom.add(Box.createVerticalStrut(6));
@@ -186,6 +197,9 @@ final class PhotoComparisonDialog extends JDialog {
                 JComponent.WHEN_IN_FOCUSED_WINDOW);
         update();
         pack();
+        setMinimumSize(MINIMUM);
+        var screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        setSize(Math.min(getWidth(), screen.width), Math.min(getHeight(), screen.height));
         setLocationRelativeTo(owner);
         comparison.changed.addListener(event -> SwingUtilities.invokeLater(this::update));
     }
@@ -251,7 +265,7 @@ final class PhotoComparisonDialog extends JDialog {
         shown = null;
         update();
         if (!summary.isEmpty())
-            text.setText("<html>" + summary.stream().map(PhotoTexts::summary).collect(Collectors.joining("<br>")) + "</html>");
+            text.setText(summary.stream().map(PhotoTexts::summary).collect(Collectors.joining("\n")));
     }
 
     // ------------------------------------------------------------------
@@ -294,21 +308,24 @@ final class PhotoComparisonDialog extends JDialog {
 
     private void update() {
         updating = true;
-        setItems(photo, comparison.photos().stream().map(value -> new Item<>(value.id(), value.name())).toList());
+        setItems(photo, comparison.photos().stream().map(value -> new Item<>(value.id(), PhotoTexts.shortName(value.name()))).toList());
         setItems(quality, comparison.qualities().stream().map(value -> new Item<>(value, PhotoTexts.quality(value))).toList());
         updating = false;
         boolean running = comparison.isRunning(), incomplete = comparison.isIncomplete();
         int count = comparison.count();
         if (count > 0)
-            progress.setText(running ? "Reducing the photos: " + comparison.completed() + " of " + count + " completed"
+            progress.setText(running ? activity() + ": " + comparison.completed() + " of " + count + " completed"
                     : incomplete ? "Cancelled, " + comparison.completed() + " of " + count + " completed"
                             : "Nothing is added to your photos.");
+        progressBar.setVisible(running);
+        progressBar.setValue((int) (PROGRESS_STEPS * comparison.progress()));
         cancel.setText(running ? "Cancel" : "Continue");
         cancel.setVisible(running || incomplete);
 
         boolean testing = test != null;
-        photo.setVisible(count > 0);
-        selection.setVisible(!testing);
+        photo.setVisible(count > 0 && !testing);
+        for (var component : List.of(add, quality))
+            component.setVisible(!testing);
         answers.setVisible(testing);
         choices.setVisible(!testing);
         // showing the sizes would reveal what is compared
@@ -320,6 +337,15 @@ final class PhotoComparisonDialog extends JDialog {
             showQuestion();
         else
             showSelected();
+    }
+
+    private String activity() {
+        var current = comparison.current();
+        if (current == null)
+            return "Reducing the photos";
+        String name = PhotoTexts.shortName(current.name());
+        return current.quality() == null ? "Reading " + name
+                : "Reducing " + name + " to " + current.quality().targetScore();
     }
 
     private void showQuestion() {
@@ -343,6 +369,7 @@ final class PhotoComparisonDialog extends JDialog {
             return;
         }
         var compared = photos.get(id);
+        photo.setToolTipText(Theme.escape(compared.name()));
         var version = compared.versions().get(chosen);
         text.setText(compared.problem() != null ? PhotoTexts.problem(compared)
                 : version == null ? (comparison.isRunning() ? "Reducing this photo …" : "This photo has not been reduced yet.")

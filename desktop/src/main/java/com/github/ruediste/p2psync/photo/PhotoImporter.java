@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BooleanSupplier;
 
 import javax.swing.JFileChooser;
 import javax.swing.JOptionPane;
@@ -46,6 +47,10 @@ final class PhotoImporter {
 
     /** All files in the directories, except for the hidden ones. */
     static List<PhotoFile> find(List<Path> selected) throws IOException {
+        return find(selected, () -> false);
+    }
+
+    private static List<PhotoFile> find(List<Path> selected, BooleanSupplier isCancelled) throws IOException {
         var result = new ArrayList<PhotoFile>();
         for (var start : selected) {
             Files.walkFileTree(start, new SimpleFileVisitor<>() {
@@ -60,6 +65,8 @@ final class PhotoImporter {
 
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                    if (isCancelled.getAsBoolean())
+                        return FileVisitResult.TERMINATE;
                     // a link which was selected is followed, others could lead to the same files again
                     var target = file.equals(start) ? Files.readAttributes(file, BasicFileAttributes.class) : attributes;
                     if (target.isRegularFile() && !isHidden(file))
@@ -94,20 +101,35 @@ final class PhotoImporter {
             return;
         var selected = java.util.Arrays.stream(chooser.getSelectedFiles()).map(java.io.File::toPath).toList();
         var dialog = new ProgressDialog(actions.frame(), "Adding photos", "importProgress", "Looking for files …");
-        // converting a video can take long
         var cancelConversion = new Timer(200, event -> {
-            if (dialog.isCancelled() && actions.device.photoContents.source() instanceof DesktopPhotoSource source)
+            if (!dialog.isCancelled())
+                return;
+            // converting a video can take long
+            if (actions.device.photoContents.source() instanceof DesktopPhotoSource source)
                 source.cancelConversion();
+            // encoding a large photo takes several seconds, and cannot be interrupted. It is not added afterwards
+            dialog.dispose();
         });
         cancelConversion.start();
         Background.run(() -> {
-            var files = find(selected);
+            var files = find(selected, dialog::isCancelled);
+            var source = actions.device.photoContents.source();
+            if (actions.device.photos.quality(photos.profile()).isReduced() && source != null && source.reduction().isPresent())
+                dialog.showHint("The photos are reduced. This takes several seconds for each.");
             var missing = new TreeSet<String>();
             var results = actions.device.photos.add(photos, files, true, new AddObserver() {
                 @Override
                 public void progress(int added, boolean waiting) {
-                    dialog.show(waiting ? added + " of " + files(files.size()) + ". Waiting for another device to store them …"
-                            : added + " of " + files(files.size()));
+                    show(added, waiting ? ". Waiting for another device to store them …" : "", 0);
+                }
+
+                @Override
+                public void reducing(int added, String name, double part) {
+                    show(added, ". Reducing " + PhotoTexts.shortName(name) + " …", part);
+                }
+
+                private void show(int added, String activity, double part) {
+                    dialog.show(added + " of " + files(files.size()) + activity, (added + part) / files.size());
                 }
 
                 @Override

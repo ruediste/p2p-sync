@@ -448,8 +448,8 @@ Without any other device, "Pass on" is disabled.
 ```text
 ┌──────────────────────────────┐
 │ ←  Compare the quality       │
-│ [No visible difference] [No… │
-│ [100%] 200%  400%  [Swap] …  │
+│ [ No visible difference ▾ ]  │
+│ [ 100% ▾ ] [ Swap ▾ ]        │
 │ ┌──────────────────────────┐ │
 │ │ Original                 │ │
 │ │                          │ │
@@ -466,6 +466,10 @@ Without any other device, "Pass on" is disabled.
 │ [ Use this quality ]         │
 └──────────────────────────────┘
 ```
+
+The choices are menus, so all of them can be seen on a small phone, and enough space remains for the photo. With a large font, the controls below the photo are scrolled. On the computer, the controls continue on the next line if the window is narrow.
+
+While the photos are being reduced, the name of the current one, an animation and a progress bar are shown instead of "Nothing is added". Cancelling takes effect at once, and "Continue" creates the missing results.
 
 The user picks some photos first. The view starts where a difference is the most likely. In the blind test, the names and sizes are hidden, and the user answers "Which one is the original?" with "First", "Second" or "Can't tell".
 

@@ -9,6 +9,7 @@ import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JProgressBar;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
@@ -18,7 +19,11 @@ import com.github.ruediste.p2psync.ui.Theme;
 final class ProgressDialog extends JDialog {
     private static final long serialVersionUID = 1L;
 
+    private static final int STEPS = 1000;
+
     private final JLabel progress;
+    private final JProgressBar bar = new JProgressBar(0, STEPS);
+    private final JLabel hint = Theme.muted(" ");
     private final AtomicBoolean cancelled = new AtomicBoolean();
 
     /** @param name of the component with the progress */
@@ -33,14 +38,22 @@ final class ProgressDialog extends JDialog {
             cancelled.set(true);
             cancel.setEnabled(false);
         });
+        bar.setName(name + "Bar");
+        bar.setAlignmentX(LEFT_ALIGNMENT);
+        bar.setVisible(false);
+        hint.setName(name + "Hint");
+        hint.setVisible(false);
         JPanel panel = Theme.column();
         panel.setBorder(new EmptyBorder(16, 24, 16, 24));
         panel.add(progress);
+        panel.add(Box.createVerticalStrut(8));
+        panel.add(bar);
+        panel.add(hint);
         panel.add(Box.createVerticalStrut(12));
         panel.add(cancel);
         setContentPane(panel);
         pack();
-        setMinimumSize(new Dimension(360, 120));
+        setMinimumSize(new Dimension(480, 160));
         setLocationRelativeTo(owner);
     }
 
@@ -52,5 +65,27 @@ final class ProgressDialog extends JDialog {
     /** Can be called from any thread. */
     void show(String text) {
         SwingUtilities.invokeLater(() -> progress.setText(text));
+    }
+
+    /**
+     * Can be called from any thread.
+     *
+     * @param part how much has been done, from 0 to 1
+     */
+    void show(String text, double part) {
+        SwingUtilities.invokeLater(() -> {
+            progress.setText(text);
+            bar.setValue((int) (STEPS * part));
+            bar.setVisible(true);
+        });
+    }
+
+    /** Explains why it takes long. Can be called from any thread. */
+    void showHint(String text) {
+        SwingUtilities.invokeLater(() -> {
+            hint.setText(text);
+            hint.setVisible(true);
+            setSize(Math.max(getWidth(), getPreferredSize().width), Math.max(getHeight(), getPreferredSize().height));
+        });
     }
 }

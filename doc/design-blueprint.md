@@ -29,7 +29,7 @@ them. Each slice has its own package:
 The package `sync` is the common basis of the sync units, `fuse` connects a file system written in
 Java to the operating system, and `ui` contains the frame of the
 application showing the pages of the slices, and components they share, such as `WrappingRow` for
-buttons which have to fit into a narrow window.
+buttons and `WrappingText` for texts which have to fit into a narrow window.
 
 The code is divided into the modules `core`, `desktop` and `android`. The slices are part of `core`.
 Only their pages are in `desktop`, using the same packages. The user interface for Android is

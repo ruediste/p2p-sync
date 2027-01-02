@@ -11,6 +11,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.Window;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
@@ -26,6 +27,7 @@ import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JList;
+import javax.swing.JProgressBar;
 import javax.swing.JScrollBar;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
@@ -207,10 +209,12 @@ class PhotosUiIT {
         assumeTrue(source.reduction().isPresent(), "No encoder for this computer");
         device.photos.add(alice, List.of(TestImages.file("a.jpg", TestImages.detailedPhoto(300, 300, 1), 0)));
         var directory = Files.createDirectory(tempDir.resolve("photos"));
-        var files = List.of(directory.resolve("rotated.jpg"), directory.resolve("large.jpg"), directory.resolve("screen.png"));
+        var files = List.of(directory.resolve("rotated.jpg"), directory.resolve("large.jpg"), directory.resolve("screen.png"),
+                directory.resolve("A photo with a very long name from our holidays in the mountains 2026-05-01.jpg"));
         Files.write(files.get(0), TestImages.withExif(TestImages.detailedPhoto(1000, 700, 2), 6, "2026:05:01 12:00:00", "+02:00"));
         Files.write(files.get(1), TestImages.detailedPhoto(1600, 1200, 3));
         Files.write(files.get(2), TestImages.encode(TestImages.image(300, 300, Color.RED, Color.BLUE), "png"));
+        Files.write(files.get(3), TestImages.encode(TestImages.image(300, 300, Color.RED, Color.BLUE), "png"));
 
         ui.click("openPhotoSettings");
         ui.click("comparePhotos");
@@ -218,8 +222,15 @@ class PhotosUiIT {
         ui.chooseFile(files.toArray(Path[]::new));
         ui.waitForResult("comparisonProgress", "Nothing is added to your photos.");
         ui.waitForText("comparisonText", "% saved");
-        ui.waitForText("comparisonTotal", "All 3 photos");
+        ui.waitForText("comparisonTotal", "All 4 photos");
         var canvas = canvas();
+        // all controls remain visible in the smallest window, with a part of the photo
+        var window = SwingUtilities.getWindowAncestor(canvas);
+        SwingUtilities.invokeAndWait(() -> window.setSize(window.getMinimumSize()));
+        waitFor(() -> canvas.getWidth() <= 500 && canvas.getHeight() > 100
+                && List.of("comparisonAdd", "comparisonPhoto", "comparisonQuality", "comparisonZoom", "comparisonView",
+                        "comparisonUse", "comparisonTest", "comparisonTarget", "comparisonAddTarget").stream()
+                        .allMatch(name -> isCompletelyVisible((JComponent) findNamed(window, name))));
         waitFor(canvas::isReady);
         ui.send("POST", "/ui/key", Map.of("name", "comparisonCanvas", "key", "SPACE"));
         waitFor(canvas::isSwapped);
@@ -246,6 +257,22 @@ class PhotosUiIT {
         ui.click("savePhotoSettings");
         waitFor(() -> device.photos.quality(alice).equals(new PhotoQuality(80)));
         assertEquals(1, device.photos.timeline(alice).size());
+    }
+
+    private static boolean isCompletelyVisible(JComponent component) {
+        return component.isShowing() && component.getWidth() > 0
+                && component.getVisibleRect().equals(new Rectangle(component.getSize()));
+    }
+
+    private static Component findNamed(Container container, String name) {
+        for (var component : container.getComponents()) {
+            if (name.equals(component.getName()))
+                return component;
+            var result = component instanceof Container child ? findNamed(child, name) : null;
+            if (result != null)
+                return result;
+        }
+        return null;
     }
 
     private static ComparisonCanvas canvas() {
@@ -352,6 +379,44 @@ class PhotosUiIT {
         ui.waitForDialog("0 files added. 1 file was already in your photos.");
         ui.clickText("OK");
         assertEquals(2, device.photos.timeline(alice).size());
+    }
+
+    /**
+     * Imports two photos which have to be reduced, and cancels during the second one. Verifies that the name of the
+     * photo, the reason for the duration and the progress are shown, that the dialog is closed at once, and that the
+     * second photo is not added later.
+     */
+    @Test
+    void importIsCancelledWhileReducing() throws Exception {
+        assumeTrue(source.reduction().isPresent(), "No encoder for this computer");
+        device.photos.setQuality(alice, PhotoQuality.NO_VISIBLE_DIFFERENCE);
+        var directory = Files.createDirectory(tempDir.resolve("photos"));
+        var files = List.of(directory.resolve("1.jpg"), directory.resolve("2.jpg"));
+        Files.write(files.get(0), TestImages.detailedPhoto(800, 600, 1));
+        Files.write(files.get(1), TestImages.detailedPhoto(4000, 3000, 2));
+
+        ui.click("importPhotos");
+        ui.chooseFile(files.toArray(Path[]::new));
+        ui.waitForText("importProgress", "1 of 2 files. Reducing 2.jpg …");
+        ui.waitForText("importProgressHint", "This takes several seconds for each.");
+        var dialog = progressDialog();
+        var bar = (JProgressBar) findNamed(dialog, "importProgressBar");
+        waitFor(() -> bar.getValue() > bar.getMaximum() / 2);
+        ui.click("cancelProgress");
+        long start = System.nanoTime();
+        waitFor(() -> !dialog.isShowing());
+        assertTrue(System.nanoTime() - start < 1_000_000_000L);
+        ui.waitForText("photosState", "1 photo");
+        // longer than encoding takes
+        Thread.sleep(5_000);
+        assertEquals(1, device.photos.timeline(alice).size());
+    }
+
+    private static ProgressDialog progressDialog() {
+        for (var window : Window.getWindows())
+            if (window.isShowing() && window instanceof ProgressDialog dialog)
+                return dialog;
+        throw new AssertionError("No progress is shown");
     }
 
     /** Fails like a computer without the library for all formats except for JPEG. */
