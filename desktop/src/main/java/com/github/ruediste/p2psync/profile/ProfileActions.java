@@ -427,6 +427,16 @@ public final class ProfileActions {
         return row;
     }
 
+    /** Changes after how many days of missing changes a warning is shown, 0 for never. */
+    public void setWarningDays(ProfileId profileId, int days) {
+        try {
+            device.reception.setWarningDays(profileId, days);
+            status("Changed on all of your devices");
+        } catch (RuntimeException error) {
+            reportError("Could not change the setting", error);
+        }
+    }
+
     /** Retrieves the changes of all known devices now, and tells the user about it. */
     public void syncNow() {
         var network = device.network();

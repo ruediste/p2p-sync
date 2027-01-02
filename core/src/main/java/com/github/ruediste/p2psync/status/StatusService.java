@@ -1,6 +1,5 @@
 package com.github.ruediste.p2psync.status;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -12,12 +11,16 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import com.github.ruediste.p2psync.device.Device;
+import com.github.ruediste.p2psync.identity.DeviceId;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ParticipantId;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
+import com.github.ruediste.p2psync.photo.MissingPhotos;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.reception.ReceptionOverview;
+import com.github.ruediste.p2psync.reception.ReceptionWarning;
 import com.github.ruediste.p2psync.status.SyncOverview.DeviceSync;
 import com.github.ruediste.p2psync.status.SyncOverview.State;
 import com.github.ruediste.p2psync.sync.Participant;
@@ -25,8 +28,6 @@ import com.github.ruediste.p2psync.sync.SyncProblem;
 
 /** Tells whether the data of a profile is safe and up to date on the devices of the user. */
 public final class StatusService {
-    static final Duration OUTDATED_AFTER = Duration.ofDays(7);
-
     private final Device device;
 
     public StatusService(Device device) {
@@ -117,11 +118,15 @@ public final class StatusService {
         boolean updateRequired = device.read(() -> device.allUnits()
                 .filter(unit -> unit.accessProfiles().contains(profile)).map(unit -> unit.id).toList()).stream()
                 .anyMatch(unit -> requiredUpdate(unit) != RequiredUpdate.NONE);
+        var reception = device.reception.overview(profile, System.currentTimeMillis());
+        var photos = device.missingPhotos.missing(profile);
+        var warnings = warnings(reception, photos);
         var network = device.network();
         if (network == null || network.syncCtrl == null)
             return new SyncOverview(updateRequired ? State.UPDATE_REQUIRED : State.NOT_CONNECTED,
-                    devices.stream().map(other -> new DeviceSync(other, other.local(), null)).toList(), List.of(),
-                    null, List.of(), 0, List.of());
+                    devices.stream().map(other -> new DeviceSync(other, other.local(), null,
+                            reception.device(other.id()), photos.get(other.id()))).toList(),
+                    List.of(), null, List.of(), 0, List.of(), warnings);
 
         FullGuid profileUnit = ProfileSyncUnit.syncUnitId(profile);
         var peers = network.syncCtrl.peerStatus();
@@ -134,12 +139,22 @@ public final class StatusService {
         var unknownProblems = new ArrayList<SyncProblem>();
         var others = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
         int unknown = 0;
+        // also known if the peer has not answered since the start
+        var deviceIds = device.read(() -> {
+            var result = new HashMap<DeviceId, ParticipantId>();
+            var unit = device.findProfileSyncUnit(profile);
+            if (unit != null)
+                unit.devices.all().forEach((id, units) -> result.put(units.deviceId(), id));
+            return result;
+        });
         for (var entry : peers.entrySet()) {
             var peer = entry.getKey();
             var status = entry.getValue();
             var problem = status.problem() != null ? status.problem() : network.photos.problem(peer);
-            var own = devices.stream().filter(other -> other.id().equals(status.participants().get(profileUnit)))
-                    .findFirst();
+            var key = peer.publicKey();
+            var participant = Optional.ofNullable(status.participants().get(profileUnit))
+                    .orElse(key == null ? null : deviceIds.get(DeviceId.fromPublicKey(key)));
+            var own = devices.stream().filter(other -> other.id().equals(participant)).findFirst();
             if (own.isPresent()) {
                 ParticipantId id = own.get().id();
                 if (connected.containsKey(peer))
@@ -165,13 +180,14 @@ public final class StatusService {
             }
         }
         var deviceSyncs = devices.stream().map(other -> new DeviceSync(other,
-                other.local() || connectedDevices.contains(other.id()), problems.get(other.id()))).toList();
+                other.local() || connectedDevices.contains(other.id()), problems.get(other.id()),
+                reception.device(other.id()), photos.get(other.id()))).toList();
         State state = updateRequired ? State.UPDATE_REQUIRED
                 : !transfers.isEmpty() ? State.SYNCHRONIZING
                         : !problems.isEmpty() ? State.PROBLEM
                                 : !connectedDevices.isEmpty() ? State.CONNECTED : State.NOT_CONNECTED;
         return new SyncOverview(state, deviceSyncs, transfers, network.syncCtrl.status(profile).lastCompleted(),
-                List.copyOf(others), unknown, unknownProblems);
+                List.copyOf(others), unknown, unknownProblems, warnings);
     }
 
     private Set<String> names(Connection connection, Map<FullGuid, ParticipantId> participants) {
@@ -210,11 +226,23 @@ public final class StatusService {
         var devices = devices(profile);
         if (!devices.isEmpty() && devices.stream().filter(StatusService::hasData).count() == 1)
             return Optional.of(new StatusHint.SingleDevice());
-        // without changes, a device does not acknowledge anything, but is still up to date
-        return devices.stream()
-                .filter(other -> !other.local() && hasData(other) && other.behind()
-                        && nowMillis - other.acknowledgedMillis() > OUTDATED_AFTER.toMillis())
-                .min(Comparator.comparing(Participant::acknowledgedMillis))
-                .map(other -> new StatusHint.OutdatedDevice(other.name(), other.acknowledgedMillis()));
+        return warnings(device.reception.overview(profile, nowMillis), device.missingPhotos.missing(profile))
+                .stream().findFirst().map(StatusHint.MissingChanges::new);
+    }
+
+    /** The earliest one first. */
+    public static List<ReceptionWarning> warnings(ReceptionOverview reception,
+            Map<ParticipantId, MissingPhotos> photos) {
+        var result = new ArrayList<>(reception.warnings());
+        if (reception.warningDays() > 0) {
+            for (var other : reception.devices()) {
+                var missing = photos.get(other.id());
+                if (missing != null && missing.overdue() > 0)
+                    result.add(new ReceptionWarning.MissingFiles(other.name(), other.local(), missing.overdue(),
+                            missing.reason(), missing.since()));
+            }
+        }
+        result.sort(Comparator.comparing(ReceptionWarning::since));
+        return result;
     }
 }

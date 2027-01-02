@@ -110,7 +110,8 @@ public class AddDeviceUiIT {
     /**
      * Selects the new device by its name, enters a wrong PIN, one which is not complete, and
      * the right one. Verifies that both windows tell what has happened, that the new one
-     * then shows the messages page and the contact, and that both devices are listed.
+     * then shows the messages page and the contact, and that both devices are listed. The details
+     * show what they have received, and changing when to warn applies to the other device.
      */
     @Test
     void deviceIsAddedByPin() throws Exception {
@@ -157,6 +158,18 @@ public class AddDeviceUiIT {
         // without opening the page again
         existing.ui.waitForText("syncOverview", "Connected to 1 device");
         existing.ui.waitForText("myDevice-1", "Connected");
+        // otherwise, the devices tell each other within a minute what they have received
+        added.device.network().syncNow();
+        waitFor(() -> added.device.reception.overview(alice, System.currentTimeMillis()).devices().get(0)
+                .lastUpdated() != null);
+        existing.ui.click("devicesSyncNow");
+        existing.ui.waitForText("myDevice-1", "Last updated just now");
+        existing.ui.click("devicesDetails");
+        existing.ui.waitForText("reception-0", "Has the changes of Computer at home up to");
+        existing.ui.waitForText("reception-0", "List of photos");
+        existing.ui.select("missingChangesWarning-0", "2 weeks");
+        waitFor(() -> added.device.reception.overview(alice, System.currentTimeMillis()).warningDays() == 14);
+        existing.ui.click("nav-devices");
         added.device.stopNetwork();
         existing.ui.waitForText("syncOverview", "Not connected to any of your devices");
         existing.ui.waitForText("myDevice-1", "Not connected");

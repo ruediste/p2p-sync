@@ -1,6 +1,7 @@
 package com.github.ruediste.p2psync.status;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 import javax.swing.Box;
 import javax.swing.JButton;
@@ -26,6 +27,7 @@ public final class DevicesPage extends Page {
     private final ProfileActions actions;
     private final JLabel summary = Theme.subheading("");
     private final JLabel syncStatus = Theme.muted("");
+    private final JLabel warnings = Theme.subheading("");
     private final JPanel devicesPanel = Theme.column();
     private final Timer timer = new Timer(INTERVAL_MILLIS, event -> {
         if (isShowing())
@@ -42,6 +44,8 @@ public final class DevicesPage extends Page {
         content.add(Box.createVerticalStrut(8));
         syncStatus.setName("syncOverview");
         content.add(left(syncStatus));
+        warnings.setName("devicesWarnings");
+        content.add(left(warnings));
         content.add(Box.createVerticalStrut(12));
         devicesPanel.setName("myDevices");
         content.add(left(devicesPanel));
@@ -87,6 +91,8 @@ public final class DevicesPage extends Page {
         summary.setText(Theme.html(update == RequiredUpdate.TO_JOIN ? StatusTexts.update(update)
                 : StatusTexts.summary(devices)));
         syncStatus.setText(overview == null ? "" : Theme.html(StatusTexts.overview(overview)));
+        warnings.setText(overview == null || overview.warnings().isEmpty() ? ""
+                : Theme.html(overview.warnings().stream().map(StatusTexts::warning).collect(Collectors.joining("\n"))));
         List<String> cards = overview == null ? List.of() : overview.devices().stream().map(DevicesPage::card).toList();
         if (cards.equals(shown))
             return;
@@ -107,9 +113,12 @@ public final class DevicesPage extends Page {
 
     private static String card(SyncOverview.DeviceSync sync) {
         var text = new StringBuilder("<html><div><b>").append(Theme.escape(sync.device().name())).append("</b><br>")
-                .append(Theme.escape(StatusTexts.state(sync.device())));
+                .append(Theme.escape(StatusTexts.state(sync)));
         if (!sync.device().local())
             text.append("<br>").append(sync.connected() ? "Connected" : "Not connected");
+        String photos = StatusTexts.photos(sync.photos());
+        if (!photos.isEmpty())
+            text.append("<br>").append(Theme.escape(photos));
         if (sync.problem() != null)
             text.append("<br>").append(Theme.escape(StatusTexts.problem(sync.problem())));
         return text.append("</div></html>").toString();

@@ -71,6 +71,8 @@ Many components have a name for convenient selectors, for example:
 | `statusHint`, `statusAction`                     | what the user should know or do     |
 | `devicesSummary`, `myDevice-0`                   | "My devices"                        |
 | `syncOverview`, `devicesSyncNow`                 | current status of the synchronization |
+| `devicesWarnings`                                | devices which have been missing something for too long |
+| `reception-N`, `missingChangesWarning-N`         | what each device of the profile has received, and when to warn |
 | `devicesDetails`                                 | opens the details of the profiles   |
 | `addDevice`, `waitingDevice-0`, `shownPin`       | adding another device               |
 | `acceptTerms`                                    | accepting the terms of use, required on the first start |

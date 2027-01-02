@@ -478,6 +478,12 @@ The tables are not part of the replicated state, and differ between the devices.
 - Malformed tables are ignored, and a failed exchange does not make the transfers fail.
 - The tables are kept in memory. They are written to the `PROFILE` unit, next to its other local data, at most every 10 minutes, and when the network is stopped. After a crash, the entries are only older than necessary.
 
+**Shown to the user** is a combined view, see `ReceptionOverviewService`. `C[X][Y]` is the oldest `T[X][Y]` of all units both X and Y take part in, according to their recorded units. The latest one would hide that some of the data is behind. Units without a time are left out and listed separately, otherwise a new folder would hide everything else. X was last updated at the latest `C[X][Y]` of all others. Times in the future are shown as now.
+
+**Warnings.** The time after which to warn is a setting of the profile (`missingChangesWarningDays`, 0 for never). A pair of devices X and Y causes a warning if `C[X][Y]` is older. If another device is missing the changes of all others, there is a single warning about it instead, and none about its pairs. If nothing is known of a device, there is no warning.
+
+**Photo files** are not part of the units. But the units contain which device [keeps](photos.md#what-a-device-keeps) the photos, and which full files it stores. `MissingPhotosService` derives from this which ones a device keeping all photos is missing, including the recycle bin. They are missing since they were added, or since the device keeps all photos, whichever is later. For other devices, this is as of `T[A][X]` of the local device A. `MissingPhotosAppCtrl` keeps the result, and only determines it again after changes while it is shown.
+
 The times are only informative. They are not signed, and if the clock of a device was ahead and is corrected, they can be wrong until the earlier time is reached. They must never be used to decide what can be deleted. This requires acknowledgments.
 
 ### Log Truncation

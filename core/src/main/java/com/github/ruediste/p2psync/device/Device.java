@@ -29,6 +29,8 @@ import com.github.ruediste.p2psync.message.MessageDeliveryAppCtrl;
 import com.github.ruediste.p2psync.message.MessageReceptionService;
 import com.github.ruediste.p2psync.message.MessageService;
 import com.github.ruediste.p2psync.message.PartialMessageService;
+import com.github.ruediste.p2psync.photo.MissingPhotosAppCtrl;
+import com.github.ruediste.p2psync.photo.MissingPhotosService;
 import com.github.ruediste.p2psync.photo.PhotoAlbumService;
 import com.github.ruediste.p2psync.photo.PhotoContentService;
 import com.github.ruediste.p2psync.photo.PhotoContentStore;
@@ -43,6 +45,7 @@ import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationsProto;
 import com.github.ruediste.p2psync.proto.Device.SharedFolderSettingsProto;
 import com.github.ruediste.p2psync.reception.DeviceUnitsService;
+import com.github.ruediste.p2psync.reception.ReceptionOverviewService;
 import com.github.ruediste.p2psync.sharing.SharedSyncUnit;
 import com.github.ruediste.p2psync.sharing.SharedUnitService;
 import com.github.ruediste.p2psync.sharing.SharedUnitType;
@@ -119,6 +122,10 @@ public class Device implements AutoCloseable {
      * The device can still be used by the listeners.
      */
     public final Event<Device> closing = new Event<>();
+    /** How current the devices of the profiles are. */
+    public final ReceptionOverviewService reception = new ReceptionOverviewService(this);
+    /** Which photos are missing on the devices of the profiles. */
+    public final MissingPhotosAppCtrl missingPhotos = new MissingPhotosAppCtrl(this, new MissingPhotosService(this));
     /** Whether the data of the profiles is safe and up to date. */
     public final StatusService status = new StatusService(this);
     public final TermsService terms = new TermsService(this);

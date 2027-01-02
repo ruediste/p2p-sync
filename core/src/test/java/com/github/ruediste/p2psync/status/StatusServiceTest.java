@@ -22,6 +22,7 @@ import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.message.TestMessages;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
+import com.github.ruediste.p2psync.reception.ReceptionWarning;
 import com.github.ruediste.p2psync.status.SyncOverview.DeviceSync;
 import com.github.ruediste.p2psync.status.SyncOverview.State;
 import com.github.ruediste.p2psync.sync.SyncProblem;
@@ -95,8 +96,7 @@ class StatusServiceTest {
     /**
      * Uses a profile on two devices, and changes something while the other one is not
      * available. Verifies that the other device only counts after confirming that it has
-     * the data, that there is no hint as long as nothing is missing, however
-     * long ago, and that the hint about the change only appears after a week.
+     * the data, and that there is no hint until it has been missing the changes for a week.
      */
     @Test
     void outdatedDeviceIsReported() throws Exception {
@@ -120,15 +120,16 @@ class StatusServiceTest {
                     && !status.devices(alice).get(1).behind());
             long now = System.currentTimeMillis();
             long later = now + Duration.ofDays(8).toMillis();
-            assertEquals(Optional.empty(), status.hint(alice, true, true, later));
+            waitFor(() -> device.reception.overview(alice, now).devices().get(1).lastUpdated() != null);
 
             other.close();
             device.modify(() -> device.profileSyncUnit(alice).contacts
                     .create(ContactProto.newBuilder().setFirstName("Bob").build()));
             assertEquals(Optional.empty(), status.hint(alice, true, true, now));
-            var hint = assertInstanceOf(StatusHint.OutdatedDevice.class,
+            var hint = assertInstanceOf(StatusHint.MissingChanges.class,
                     status.hint(alice, true, true, later).orElseThrow());
-            assertEquals("Computer at home", hint.name());
+            assertInstanceOf(ReceptionWarning.OutdatedDevice.class, hint.warning());
+            assertEquals("Computer at home", hint.warning().device());
         }
     }
 
@@ -137,7 +138,8 @@ class StatusServiceTest {
      * connected, connected to a stranger as well, not connected after the other one has been
      * switched off, and a problem if it is still announced in the network but cannot be
      * reached. Verifies that a device which is only switched off is not a problem, and that
-     * the problem disappears once synchronizing works again.
+     * the problem disappears once synchronizing works again. Also restarts the network while the
+     * other one cannot be reached, and verifies that it is still recognized.
      */
     @Test
     void synchronizationIsDescribed() throws Exception {
@@ -173,6 +175,14 @@ class StatusServiceTest {
             var problem = status.syncOverview(alice).devices().get(1).problem();
             assertEquals(SyncProblem.Kind.UNREACHABLE, problem.kind());
             assertNotNull(problem.nextAttempt());
+
+            // it has not answered since, but the profile contains its device ID
+            device.stopNetwork();
+            device.startNetwork(NetworkConfig.loopback());
+            device.network().peerFound(info);
+            waitFor(() -> status.syncOverview(alice).state() == State.PROBLEM);
+            assertNotNull(status.syncOverview(alice).devices().get(1).problem());
+            assertEquals(List.of(), status.syncOverview(alice).unknownProblems());
 
             // no longer announced
             device.network().peerLost(info);

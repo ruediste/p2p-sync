@@ -56,8 +56,42 @@
     <string name="devices_receiving">Your data is only on this phone. Keep your other device on, so it can receive the data.</string>
     <string name="device_local">This phone</string>
     <string name="device_receiving">Is still receiving your data</string>
-    <string name="device_up_to_date">Up to date</string>
-    <string name="device_behind">Was last up to date %1$s</string>
+    <string name="device_last_updated">Last updated %1$s</string>
+    <plurals name="photos_missing">
+        <item quantity="one">Is missing %1$d photo (%2$s).</item>
+        <item quantity="other">Is missing %1$d photos (%2$s).</item>
+    </plurals>
+    <plurals name="photos_waiting">
+        <item quantity="one">%1$d photo (%2$s) waiting to be passed on.</item>
+        <item quantity="other">%1$d photos (%2$s) waiting to be passed on.</item>
+    </plurals>
+    <string name="photos_as_of">As of %1$s</string>
+    <string name="missing_no_space">There is no space left.</string>
+    <string name="missing_not_available">None of your devices has them anymore.</string>
+    <string name="missing_not_transferred">They have not been transferred yet.</string>
+    <string name="warning_missing_changes">%1$s has not received changes from “%2$s” since %3$s.</string>
+    <plurals name="warning_missing_photos">
+        <item quantity="one">%1$s has been missing %2$d photo since %3$s.</item>
+        <item quantity="other">%1$s has been missing %2$d photos since %3$s.</item>
+    </plurals>
+    <string name="warning_days">Warn if a device has been missing changes or photos for</string>
+    <plurals name="warning_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="warning_week">1 week</string>
+    <string name="warning_two_weeks">2 weeks</string>
+    <string name="warning_month">1 month</string>
+    <string name="warning_never">Never warn</string>
+    <string name="reception">What the devices have received</string>
+    <string name="reception_single">There is no other device.</string>
+    <string name="reception_until">Has the changes of %1$s up to %2$s</string>
+    <string name="reception_unknown">Has the changes of %1$s: not known yet</string>
+    <string name="reception_not_received">not received yet</string>
+    <string name="reception_profile">Messages and contacts</string>
+    <string name="reception_library">List of photos</string>
+    <string name="reception_folder">Folder “%1$s”</string>
+    <string name="reception_album">Album “%1$s”</string>
     <string name="on_date">on %1$s</string>
     <string name="device_connected">Connected</string>
     <string name="device_not_connected">Not connected</string>
@@ -106,7 +140,7 @@
     <string name="hint_not_permitted">The app may not use the local network, so no messages arrive.</string>
     <string name="hint_background">Messages only arrive while the app is open.</string>
     <string name="hint_single">Your data is only on this phone.</string>
-    <string name="hint_outdated">“%1$s” was last up to date %2$s.</string>
+    <string name="warning_outdated">“%1$s” was last up to date %2$s.</string>
     <string name="change_this">Change this</string>
     <string name="show_devices">Show devices</string>
 

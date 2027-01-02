@@ -54,15 +54,19 @@ fun DevicesScreen(padding: PaddingValues, navigation: NavController) {
                 else -> stringResource(R.string.devices_receiving)
             }, Modifier.testTag("devicesSummary"))
             Muted(overviewText(overview), Modifier.testTag("syncOverview"))
+            for (warning in overview.warnings())
+                Text(ui.warningText(warning), Modifier.testTag("devicesWarning"), color = MaterialTheme.colorScheme.error)
             for (sync in overview.devices()) {
                 val device = sync.device()
                 Text(device.name(), style = MaterialTheme.typography.titleSmall)
-                Muted(when {
-                    device.local() -> stringResource(R.string.device_local)
-                    !StatusService.hasData(device) -> stringResource(R.string.device_receiving)
-                    !device.behind() -> stringResource(R.string.device_up_to_date)
-                    else -> stringResource(R.string.device_behind, ago(ui.app, device.acknowledgedMillis()))
-                })
+                if (device.local())
+                    Muted(stringResource(R.string.device_local))
+                if (!StatusService.hasData(device))
+                    Muted(stringResource(R.string.device_receiving))
+                else sync.reception()?.lastUpdated()?.let {
+                    Muted(stringResource(R.string.device_last_updated, ago(ui.app, it.toEpochMilli())))
+                }
+                sync.photos()?.let { MissingPhotosText(it) }
                 if (device.outdated())
                     Muted(stringResource(R.string.device_outdated))
                 if (!device.local())
@@ -171,8 +175,7 @@ private fun Ui.hint(tab: String?): Hint? {
             // the next steps on the screen suggest the same
             if (tab == "messages" && read(profile) { it.messages.conversations(null, 1) }.isEmpty()) null
             else Hint(text(R.string.hint_single), R.string.add_device, "addDevice")
-        is StatusHint.OutdatedDevice ->
-            Hint(text(R.string.hint_outdated, hint.name(), ago(app, hint.upToDateMillis())), R.string.show_devices, "devices")
+        is StatusHint.MissingChanges -> Hint(warningText(hint.warning()), R.string.show_devices, "devices")
     }
 }
 

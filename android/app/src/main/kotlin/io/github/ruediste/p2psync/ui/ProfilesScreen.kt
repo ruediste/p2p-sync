@@ -130,6 +130,7 @@ private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, curr
         if (config.removing)
             Text(stringResource(R.string.profile_removing))
         UnitStatus(ProfileSyncUnit.syncUnitId(id), R.string.unit_profile)
+        Reception(id)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!current)
                 Button(onClick = { ui.app.settings.currentProfile = id }) { Text(stringResource(R.string.select_profile)) }

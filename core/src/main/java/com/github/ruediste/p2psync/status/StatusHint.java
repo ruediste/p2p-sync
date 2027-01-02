@@ -1,5 +1,7 @@
 package com.github.ruediste.p2psync.status;
 
+import com.github.ruediste.p2psync.reception.ReceptionWarning;
+
 /**
  * Something the user should know or do, shown on a single line on the main pages. See
  * the UX concept.
@@ -25,11 +27,7 @@ public sealed interface StatusHint {
     record SingleDevice() implements StatusHint {
     }
 
-    /**
-     * Another device has not received the latest changes for a while.
-     *
-     * @param upToDateMillis when it last had all changes
-     */
-    record OutdatedDevice(String name, long upToDateMillis) implements StatusHint {
+    /** A device has been missing changes or photos for too long. */
+    record MissingChanges(ReceptionWarning warning) implements StatusHint {
     }
 }

@@ -74,7 +74,7 @@ One line at the top of the main pages, only if there is something to do or to kn
 | no Wi-Fi                         | No Wi-Fi. New messages arrive as soon as you are connected.     | –              |
 | permission is missing            | Messages only arrive while the app is open.                     | Change this    |
 | single device                    | Your data is only on this phone.                                | Add a device   |
-| other device not seen for a week | Your computer was last up to date on 12 December.               | Show devices   |
+| a device is missing something for too long | "Computer at home" was last up to date on 12 December. | Show devices   |
 
 ## Sketches
 
@@ -171,7 +171,7 @@ The QR code remains as a faster way to add a phone, and the exported file for te
 │                              │
 │  This phone                  │
 │  Computer at home            │
-│    up to date, 5 minutes ago │
+│    last updated 5 minutes ago│
 │    connected                 │
 │                              │
 │ [ Add a device ] [ Sync now ]│
@@ -193,7 +193,21 @@ The second line tells what the app is doing. The first one which applies:
 
 A problem is shown at the device concerned: what is wrong, what the user can do, since when, and when it is tried again. A device which is switched off or somewhere else is just not connected.
 
-_Details_ contains what technical users need: profile ID, device names and IDs, connections, last windows, and errors.
+**How current** each device is, is shown as "Last updated". This is when it last had all changes of any other device, also if it never connects to this one.
+
+A **warning** appears if a device has been missing something for too long. It is shown above the devices, and the earliest one also in the [status line](#status):
+
+| Warning                                                               | When                                                     |
+| --------------------------------------------------------------------- | -------------------------------------------------------- |
+| "Tablet" was last up to date on 12 December.                          | another device is missing the changes of all others. It can also be switched off |
+| This computer has not received changes from "Tablet" since 12 December. | otherwise, if a device is missing the changes of another one |
+| "Computer" has been missing 340 photos since 12 December. There is no space left. | a device which keeps all photos has not received them |
+
+The user chooses in the _Details_ whether this is after 1 day, 3 days, 1 week (default), 2 weeks, 1 month, or never. The choice applies to all devices of the profile.
+
+For a device which keeps all photos, the number and size of the missing ones is shown, and for one which passes them on, how many are still waiting. For other devices, this is what was known at the time shown ("as of").
+
+_Details_ contains what technical users need: profile ID, device names and IDs, connections, last windows, errors, and up to when each device has the changes of each other one, for each folder and album.
 
 ## Photos
 

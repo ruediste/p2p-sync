@@ -10,6 +10,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
+import com.github.ruediste.p2psync.photo.MissingPhotos;
+import com.github.ruediste.p2psync.reception.ReceptionOverview;
+import com.github.ruediste.p2psync.reception.ReceptionWarning;
 import com.github.ruediste.p2psync.sync.Participant;
 import com.github.ruediste.p2psync.sync.SyncProblem;
 import com.github.ruediste.p2psync.ui.Theme;
@@ -125,18 +128,121 @@ public final class StatusTexts {
                 + String.join(", ", version.outdated()) + ". This cannot be undone.";
     }
 
-    public static String state(Participant device) {
-        return device.outdated() ? syncState(device) + ". Uses an older version of the app" : syncState(device);
+    public static String state(SyncOverview.DeviceSync sync) {
+        var device = sync.device();
+        var parts = new ArrayList<String>();
+        if (device.local())
+            parts.add("This computer");
+        if (!StatusService.hasData(device))
+            parts.add("Is still receiving your data");
+        else if (sync.reception() != null && sync.reception().lastUpdated() != null)
+            parts.add("Last updated " + when(sync.reception().lastUpdated()));
+        if (device.outdated())
+            parts.add("Uses an older version of the app");
+        return String.join(". ", parts);
     }
 
-    private static String syncState(Participant device) {
-        if (device.local())
-            return "This computer";
-        if (!StatusService.hasData(device))
-            return "Is still receiving your data";
-        if (!device.behind())
-            return "Up to date";
-        return "Was last up to date " + when(device.acknowledgedMillis(), System.currentTimeMillis());
+    /** Something has been missing for too long. */
+    public static String warning(ReceptionWarning warning) {
+        return switch (warning) {
+            case ReceptionWarning.OutdatedDevice outdated ->
+                "\"" + outdated.device() + "\" was last up to date " + when(outdated.since()) + ".";
+            case ReceptionWarning.MissingChanges missing ->
+                deviceName(missing.device(), missing.local()) + " has not received changes from \"" + missing.author()
+                        + "\" since " + date(missing.since()) + ".";
+            case ReceptionWarning.MissingFiles missing ->
+                deviceName(missing.device(), missing.local()) + " has been missing " + photoCount(missing.files())
+                        + " since " + date(missing.since()) + ". " + reason(missing.reason());
+        };
+    }
+
+    private static String deviceName(String name, boolean local) {
+        return local ? "This computer" : "\"" + name + "\"";
+    }
+
+    private static String reason(MissingPhotos.Reason reason) {
+        return switch (reason) {
+            case NO_SPACE -> "There is no space left.";
+            case NOT_AVAILABLE -> "None of your devices has them anymore.";
+            case NOT_TRANSFERRED -> "They have not been transferred yet.";
+        };
+    }
+
+    private static String photoCount(int count) {
+        return count == 1 ? "1 photo" : String.format(Locale.ENGLISH, "%,d photos", count);
+    }
+
+    /** The photos which are not where they belong. Empty if there are none. */
+    public static String photos(MissingPhotos photos) {
+        if (photos == null || photos.files() == 0 && photos.waiting() == 0)
+            return "";
+        var parts = new ArrayList<String>();
+        if (photos.files() > 0)
+            parts.add("Is missing " + photoCount(photos.files()) + " (" + Theme.size(photos.bytes()) + "). "
+                    + reason(photos.reason()));
+        if (photos.waiting() > 0)
+            parts.add(photoCount(photos.waiting()) + " (" + Theme.size(photos.waitingBytes())
+                    + ") waiting to be passed on.");
+        // what other devices store is only known up to their last changes
+        if (photos.asOf() != null && System.currentTimeMillis() - photos.asOf().toEpochMilli() > 60_000)
+            parts.add("As of " + when(photos.asOf()) + ".");
+        return String.join(" ", parts);
+    }
+
+    /** The choices after how many days to warn. */
+    static final List<Integer> WARNING_DAYS = List.of(1, 3, 7, 14, 30, 0);
+
+    static String warningDays(int days) {
+        return switch (days) {
+            case 0 -> "Never warn";
+            case 1 -> "1 day";
+            case 7 -> "1 week";
+            case 14 -> "2 weeks";
+            case 30 -> "1 month";
+            default -> days + " days";
+        };
+    }
+
+    /** HTML with everything which is known about what the devices have received. */
+    static String receptionDetails(ReceptionOverview overview) {
+        var text = new StringBuilder("<html><div>");
+        for (var receiver : overview.devices()) {
+            text.append("<b>").append(Theme.escape(receiver.name())).append("</b>")
+                    .append(receiver.local() ? " (this computer)" : "").append("<br>");
+            if (receiver.authors().isEmpty())
+                text.append("There is no other device.<br>");
+            for (var author : receiver.authors()) {
+                text.append("Has the changes of ").append(Theme.escape(author.name())).append(author.until() == null
+                        ? ": not known yet" : " up to " + dateTime(author.until())).append("<br>");
+                for (var unit : author.units())
+                    text.append("&nbsp;&nbsp;&nbsp;&nbsp;").append(Theme.escape(unit(unit))).append(": ")
+                            .append(unit.until() == null ? "not received yet" : dateTime(unit.until())).append("<br>");
+            }
+        }
+        return text.append("</div></html>").toString();
+    }
+
+    private static String unit(ReceptionOverview.UnitReception unit) {
+        return switch (unit.type()) {
+            case PROFILE -> "Messages and contacts";
+            case PHOTO_LIBRARY -> "List of photos";
+            case SHARED_FOLDER -> "Folder \"" + unit.label() + "\"";
+            case PHOTO_ALBUM -> "Album \"" + unit.label() + "\"";
+        };
+    }
+
+    private static String dateTime(Instant time) {
+        return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).format(time.atZone(ZoneId.systemDefault()));
+    }
+
+    private static String date(Instant time) {
+        var date = time.atZone(ZoneId.systemDefault()).toLocalDate();
+        return DateTimeFormatter.ofPattern(date.getYear() == LocalDate.now().getYear() ? "d MMMM" : "d MMMM yyyy",
+                Locale.ENGLISH).format(date);
+    }
+
+    private static String when(Instant time) {
+        return when(time.toEpochMilli(), System.currentTimeMillis());
     }
 
     static String when(long millis, long nowMillis) {

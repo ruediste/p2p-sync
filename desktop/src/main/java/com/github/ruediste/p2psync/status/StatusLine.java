@@ -45,7 +45,7 @@ public final class StatusLine extends JPanel {
     private void act() {
         if (shown instanceof StatusHint.SingleDevice)
             addDevice.run();
-        else if (shown instanceof StatusHint.OutdatedDevice)
+        else if (shown instanceof StatusHint.MissingChanges)
             showDevices.run();
     }
 
@@ -72,9 +72,8 @@ public final class StatusLine extends JPanel {
                 text.setText("Your data is only on this computer.");
                 action.setText("Add a device");
             }
-            case StatusHint.OutdatedDevice device -> {
-                text.setText("\"" + device.name() + "\" was last up to date "
-                        + StatusTexts.when(device.upToDateMillis(), System.currentTimeMillis()) + ".");
+            case StatusHint.MissingChanges missing -> {
+                text.setText(StatusTexts.warning(missing.warning()));
                 action.setText("Show devices");
             }
         }

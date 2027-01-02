@@ -81,6 +81,16 @@ public final class PeerId {
         return toBase58();
     }
 
+    /** The public key, {@code null} if the peer id only contains its hash. */
+    public PubKey publicKey() {
+        try {
+            var hash = Multihash.decode(bytes);
+            return hash.digest == Multihash.Digest.IDENTITY ? PubKey.from(hash.value) : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     /**
      * Creates {@link PeerId} from common base58 string representation.
      */

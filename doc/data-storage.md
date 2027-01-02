@@ -51,6 +51,14 @@ struct RootBlock {
 };
 ```
 
+Each unit has a root block of its own, referencing its trees. The trees of the replicated state are referenced by the state block, which is shared with the snapshots. Local data which differs between the devices is referenced by the root block of the unit directly. For the `PROFILE` unit, this concerns among others:
+
+| Tree                   | Referenced by | Key                              | Value                                                        |
+| ---------------------- | ------------- | -------------------------------- | ------------------------------------------------------------ |
+| `DeviceUnitsStore`     | state block   | participant in the `PROFILE` unit | the `DeviceId`, and the participant of the device in each unit |
+| `ProfileSettingsStore` | state block   | single entry                     | the [settings](core-concepts.md#profile-sync-units) of the profile |
+| `ReceptionTables`      | root block    | id of the unit                   | the [tables](core-concepts.md#currency-of-the-devices) with the times up to which the devices have received changes |
+
 The info block is separated from the root block as it does not change frequently. It contains core metadata about the file system.
 
 ```C
