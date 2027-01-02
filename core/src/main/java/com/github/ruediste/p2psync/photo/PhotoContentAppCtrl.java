@@ -27,6 +27,7 @@ import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
 import com.github.ruediste.p2psync.sync.SyncProblem;
 import com.github.ruediste.p2psync.sync.SyncProblems;
 import com.github.ruediste.p2psync.util.AppThreads;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * Decides when full files are retrieved from which device, see {@code doc/photos.md}. A
@@ -171,7 +172,7 @@ public final class PhotoContentAppCtrl {
                 if (preview != null)
                     return preview;
             } catch (RuntimeException e) {
-                LOG.info("Retrieving a preview from peer {} failed: {}", peer, e.getMessage());
+                LOG.info("Retrieving a preview from peer {} failed: {}", peer, new LoggedError(e));
                 // could be reachable, so it is tried again when viewing the next one
                 if (e instanceof InvalidContentException)
                     skip(peer, SyncProblem.Kind.INVALID_DATA, e);
@@ -205,7 +206,7 @@ public final class PhotoContentAppCtrl {
             } catch (RuntimeException e) {
                 if (observer.isStopped())
                     return null;
-                LOG.info("Retrieving a photo from peer {} failed: {}", peer, e.getMessage());
+                LOG.info("Retrieving a photo from peer {} failed: {}", peer, new LoggedError(e));
                 if (e instanceof InvalidContentException)
                     skip(peer, SyncProblem.Kind.INVALID_DATA, e);
             }
@@ -228,7 +229,7 @@ public final class PhotoContentAppCtrl {
                 boolean changed = compare();
                 if (changed || takeContentRequest())
                     retrieve();
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | OutOfMemoryError e) {
                 if (isStopped() || device.haltedBy() != null || device.isClosed())
                     return;
                 LOG.warn("Processing the photos failed", e);
@@ -421,7 +422,7 @@ public final class PhotoContentAppCtrl {
             } catch (RuntimeException e) {
                 if (isStopped())
                     return false;
-                LOG.info("Retrieving previews from peer {} failed: {}", peer, e.getMessage());
+                LOG.info("Retrieving previews from peer {} failed: {}", peer, new LoggedError(e));
                 failed(peer, connected, e);
             } finally {
                 startTransfer(null);
@@ -465,7 +466,7 @@ public final class PhotoContentAppCtrl {
                 return List.of();
             if (observer.isStopped())
                 return missing;
-            LOG.info("Retrieving photos from peer {} failed: {}", peer, e.getMessage());
+            LOG.info("Retrieving photos from peer {} failed: {}", peer, new LoggedError(e));
             LOG.debug("Retrieving photos from peer {} failed", peer, e);
             failed(peer, connected, e);
             synchronized (this) {

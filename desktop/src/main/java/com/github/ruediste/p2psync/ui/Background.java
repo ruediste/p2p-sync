@@ -6,8 +6,13 @@ import java.util.function.Consumer;
 
 import javax.swing.SwingWorker;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /** Runs tasks which are too slow for the EDT. */
 public final class Background {
+    private static final Logger LOG = LoggerFactory.getLogger(Background.class);
+
     private Background() {
     }
 
@@ -25,6 +30,8 @@ public final class Background {
                 try {
                     result = get();
                 } catch (ExecutionException e) {
+                    if (e.getCause() instanceof Error)
+                        LOG.error("A task has failed", e.getCause());
                     onError.accept(e.getCause() instanceof Exception cause ? cause : e);
                     return;
                 } catch (InterruptedException e) {

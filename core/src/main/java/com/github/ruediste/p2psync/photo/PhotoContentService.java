@@ -24,6 +24,7 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoEntryProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoIncomingContentProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoStorageProto;
 import com.github.ruediste.p2psync.sync.DataPart;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * Keeps the {@link PhotoContentStore} and the state of the libraries consistent, and
@@ -362,8 +363,8 @@ public final class PhotoContentService {
         byte[] preview;
         try {
             preview = current.createPreview(format, full, PhotoSource.DISPLAY_PIXELS);
-        } catch (UnreadablePhotoException e) {
-            LOG.info("Could not create a preview: {}", e.getMessage());
+        } catch (UnreadablePhotoException | OutOfMemoryError e) {
+            LOG.info("Could not create a preview: {}", new LoggedError(e));
             return null;
         } catch (RuntimeException e) {
             if (fullFile(fullHash) != null)

@@ -27,6 +27,7 @@ import com.github.ruediste.p2psync.libp2p.mux.MuxerSession;
 import com.github.ruediste.p2psync.proto.Profile.ProfileProofProto;
 import com.github.ruediste.p2psync.proto.Profile.ProfileProofRequestProto;
 import com.github.ruediste.p2psync.proto.Profile.ProfileProofResponseProto;
+import com.github.ruediste.p2psync.util.LoggedError;
 import com.google.protobuf.ByteString;
 
 /**
@@ -151,7 +152,7 @@ public final class ProfileProofProtocol extends RequestProtocol<ProfileProofRequ
             try {
                 profileId = ProfileProofs.verify(context, proof);
             } catch (IllegalArgumentException e) {
-                LOG.warn("Peer {} sent an invalid profile proof: {}", peer.id(), e.getMessage());
+                LOG.warn("Peer {} sent an invalid profile proof: {}", peer.id(), new LoggedError(e));
                 continue;
             }
             if (profileIds.contains(profileId))

@@ -52,6 +52,7 @@ import com.github.ruediste.p2psync.libp2p.core.PeerListener;
 import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
 import com.github.ruediste.p2psync.libp2p.core.multiaddr.MultiaddrComponent;
 import com.github.ruediste.p2psync.libp2p.core.multiaddr.Protocol;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * LAN peer discovery over multicast DNS (mDNS), advertising and discovering
@@ -556,7 +557,7 @@ public final class MDnsDiscovery implements Discoverer {
             instances.put(a, new ManagedInstance(ports, dns));
             LOG.debug("Started mDNS instance on {} (ports {})", a, ports);
         } catch (Exception e) {
-            LOG.warn("Failed to start mDNS instance on {}: {}", a, e.getMessage());
+            LOG.warn("Failed to start mDNS instance on {}: {}", a, new LoggedError(e));
         }
     }
 

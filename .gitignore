@@ -8,6 +8,7 @@
 /mount/
 /mount2/
 /*.db
+/*.db.log*
 
 # JReact Starlight docs
 /jreact/doc/node_modules/

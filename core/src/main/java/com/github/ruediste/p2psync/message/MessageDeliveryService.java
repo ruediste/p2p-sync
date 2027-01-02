@@ -17,6 +17,7 @@ import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * Delivers pending messages to devices hosting the recipients, see
@@ -87,7 +88,7 @@ public final class MessageDeliveryService {
             } catch (RuntimeException e) {
                 if (progress.isStopped())
                     break;
-                LOG.info("Delivery using peer {} failed: {}", peer, e.getMessage());
+                LOG.info("Delivery using peer {} failed: {}", peer, new LoggedError(e));
                 LOG.debug("Delivery using peer {} failed", peer, e);
             }
         }
@@ -147,8 +148,8 @@ public final class MessageDeliveryService {
             progress.failed(message, outcome.error());
             return false;
         }
-        LOG.info("{} message {} to profile {} using peer {}",
-                outcome.result() instanceof ReceiveResult.Received ? "Delivered" : "Rejected:", id,
+        LOG.info(outcome.result() instanceof ReceiveResult.Received ? "Delivered message {} to profile {} using peer {}"
+                : "Rejected: message {} to profile {} using peer {}", id,
                 message.recipient(), peer);
         reception.recordResult(message, outcome.result());
         progress.answered(message);

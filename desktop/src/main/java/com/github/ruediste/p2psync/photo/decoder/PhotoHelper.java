@@ -38,6 +38,7 @@ import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException;
 import com.github.ruediste.p2psync.photo.TemporaryDirectory;
 import com.github.ruediste.p2psync.photo.decoder.DecoderMain.Command;
 import com.github.ruediste.p2psync.photo.decoder.DecoderMain.Status;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * Decodes files in a process of its own, as damaged or manipulated files can cause the
@@ -228,7 +229,7 @@ public final class PhotoHelper implements AutoCloseable {
             });
         } catch (IOException | IndexOutOfBoundsException e) {
             // it has crashed, or was stopped because of the time limit
-            LOG.info("The helper process for photos failed: {} {}", e, errors());
+            LOG.info("The helper process for photos failed: {} {}", new LoggedError(e), errors());
             stop();
             throw new UnreadablePhotoException("The file could not be decoded", e);
         } finally {

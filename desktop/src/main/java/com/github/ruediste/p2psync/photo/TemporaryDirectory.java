@@ -10,6 +10,8 @@ import java.util.Comparator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.util.LoggedError;
+
 /**
  * Directories for files which are only needed while the application is running. Only the
  * current user of the computer can access them. If the application crashes, they are
@@ -58,7 +60,7 @@ public final class TemporaryDirectory {
             for (var file : files.sorted(Comparator.reverseOrder()).toList())
                 Files.deleteIfExists(file);
         } catch (IOException | UncheckedIOException e) {
-            LOG.info("Could not delete {}: {}", directory, e.toString());
+            LOG.info("Could not delete {}: {}", directory, new LoggedError(e));
         }
     }
 }

@@ -147,8 +147,8 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
     void start() {
         try {
             await(host.start(), START_TIMEOUT_SECONDS);
-            LOG.info("Network started: peer {} listening on {}, discovery {}", host.peerId(),
-                    host.network().listenAddresses(), discoverPeers ? "enabled" : "disabled");
+            LOG.info("Network started: peer {} listening on {}, discovery enabled: {}", host.peerId(),
+                    host.network().listenAddresses(), discoverPeers);
             messageDelivery.start();
             if (syncCtrl != null) {
                 syncNotification.start();
@@ -176,7 +176,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
         PeerInfo previous = peers.put(peer.getPeerId(), peer);
         // known peers are announced repeatedly
         if (previous == null || !hasSameAddresses(previous, peer)) {
-            LOG.info("{} peer {} at {}", previous == null ? "Discovered" : "Updated addresses of", peer.getPeerId(),
+            LOG.info(previous == null ? "Discovered peer {} at {}" : "Updated addresses of peer {} at {}", peer.getPeerId(),
                     peer.getAddresses());
             profileProofs.forgetNotHosted(peer.getPeerId());
             peerAvailable(peer.getPeerId(), null);
@@ -248,7 +248,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
 
     private void connected(Connection connection) {
         boolean outgoing = connection.rawConnection().stream().isInitiator();
-        LOG.info("Connected {} peer {} at {}", outgoing ? "to" : "from", connection.secureSession().getRemoteId(),
+        LOG.info(outgoing ? "Connected to peer {} at {}" : "Connected from peer {} at {}", connection.secureSession().getRemoteId(),
                 connection.rawConnection().remoteAddress());
         // a connection opened by this device does not make a new peer available
         if (!outgoing)

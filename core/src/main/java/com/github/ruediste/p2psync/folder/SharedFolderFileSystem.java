@@ -717,7 +717,7 @@ public final class SharedFolderFileSystem implements VirtualFileSystem {
             try {
                 record(open);
             } catch (RuntimeException e) {
-                LOG.warn("The changes of {} are lost", open.path, e);
+                LOG.warn("The changes of an open file are lost", e);
             }
         }
     }

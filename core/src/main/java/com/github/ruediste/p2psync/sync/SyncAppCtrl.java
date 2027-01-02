@@ -26,6 +26,7 @@ import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.util.AppThreads;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * Decides when operations are retrieved from which device, see
@@ -515,11 +516,11 @@ public final class SyncAppCtrl {
             if (isStopped())
                 return true;
             if (reconnect && kind == SyncProblem.Kind.TRANSFER_FAILED && !network.checkConnections(peer)) {
-                LOG.info("Lost the connection to peer {}: {}", peer, e.getMessage());
+                LOG.info("Lost the connection to peer {}: {}", peer, new LoggedError(e));
                 connectionLost();
                 return false;
             }
-            LOG.info("Synchronizing with peer {} failed: {}", peer, e.getMessage());
+            LOG.info("Synchronizing with peer {} failed: {}", peer, new LoggedError(e));
             LOG.debug("Synchronizing with peer {} failed", peer, e);
             failed(peer, kind, e);
         }

@@ -15,8 +15,12 @@ import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
 
 import javax.swing.JOptionPane;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /** Starts the single-window desktop application and the SwingDrive bridge. */
 public final class DesktopMain {
+    private static final Logger LOG = LoggerFactory.getLogger(DesktopMain.class);
     private static final int DEFAULT_DRIVE_PORT = 9222;
     private static final String DEFAULT_DEVICE_DB = "device.db";
 
@@ -36,6 +40,11 @@ public final class DesktopMain {
         if (options == null)
             return;
 
+        LogFile.start(options.deviceDb());
+        LOG.info("Started using Java {}", Runtime.version().feature());
+        // including those of the user interface
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> LOG.error("An error was not handled", error));
+
         Device device = new Device();
         DesktopPhotoSource photoSource = DesktopPhotoSource.create();
         device.photoContents.setSource(photoSource);
@@ -46,6 +55,7 @@ public final class DesktopMain {
         } catch (RuntimeException error) {
             migration.close();
             System.err.println("Could not open the device database " + options.deviceDb() + ": " + error);
+            LOG.error("Could not open the device database", error);
             if (error instanceof NewerVersionException && !GraphicsEnvironment.isHeadless())
                 JOptionPane.showMessageDialog(null, error.getMessage(), "P2P Sync", JOptionPane.ERROR_MESSAGE);
             device.close();

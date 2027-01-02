@@ -27,6 +27,7 @@ import com.github.ruediste.p2psync.proto.Join.SnapshotPositionProto;
 import com.github.ruediste.p2psync.proto.Unit.ParticipantAddOperationProto;
 import com.github.ruediste.p2psync.storage.SerializedTree;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
+import com.github.ruediste.p2psync.util.LoggedError;
 import com.google.protobuf.ByteString;
 
 /**
@@ -89,7 +90,7 @@ public final class JoinService {
                     receiver.complete();
             } catch (InvalidSnapshotException e) {
                 LOG.warn("Peer {} sent an invalid snapshot of unit {}: {}",
-                        connection.secureSession().getRemoteId(), unit.id, e.getMessage());
+                        connection.secureSession().getRemoteId(), unit.id, new LoggedError(e));
                 receiver.discard();
                 status = Status.INVALID;
             }

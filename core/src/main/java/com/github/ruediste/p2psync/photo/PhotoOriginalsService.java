@@ -16,6 +16,7 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
 import com.github.ruediste.p2psync.photo.PhotoGallery.GalleryFile;
 import com.github.ruediste.p2psync.photo.PhotoSettings.Originals;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * Determines which files can be removed from the gallery of the phone, as the photos are
@@ -179,7 +180,7 @@ public final class PhotoOriginalsService {
         try (InputStream in = file.file().open()) {
             return PhotoHash.of(in, cancelled);
         } catch (IOException | SecurityException e) {
-            LOG.info("Could not read {}: {}", file.file().name(), e.toString());
+            LOG.info("Could not read a file of the gallery: {}", new LoggedError(e));
             return null;
         }
     }

@@ -65,6 +65,14 @@ Arguments and options:
   selects a random free port.
 - `-h`, `--help` shows usage.
 
+The application keeps a log next to the device database, in `device.db.log` and `device.db.log.1`, with
+about 1 MB each. It shows what happened before a crash, and is never sent to anybody. It contains neither
+the names of files and people nor messages: `LogFile` only writes the parameters of log messages which are
+known to be harmless, such as numbers and identifiers. Texts and paths are replaced by their type, and
+the messages of exceptions are omitted, as they often contain paths. Therefore, pass an exception as
+`LoggedError` if it is not logged with its stack trace, and do not pass fixed texts as parameters. The
+console shows everything.
+
 The main window remains available when the desktop environment has no system tray.
 
 The tray uses Java AWT and requires legacy X11 tray support. On XFCE, add the
