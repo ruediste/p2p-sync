@@ -50,6 +50,7 @@ import com.github.ruediste.p2psync.sharing.SharedSyncUnit;
 import com.github.ruediste.p2psync.sharing.SharedUnitService;
 import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.status.StatusService;
+import com.github.ruediste.p2psync.status.SuggestionService;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit;
 import com.github.ruediste.p2psync.sync.SaveArgs;
@@ -128,6 +129,8 @@ public class Device implements AutoCloseable {
     public final MissingPhotosAppCtrl missingPhotos = new MissingPhotosAppCtrl(this, new MissingPhotosService(this));
     /** Whether the data of the profiles is safe and up to date. */
     public final StatusService status = new StatusService(this);
+    /** What the user could do next. */
+    public final SuggestionService suggestions = new SuggestionService(this);
     public final TermsService terms = new TermsService(this);
     /** Adds another device to a profile of this one. */
     public final AddDeviceAppCtrl addDevice = new AddDeviceAppCtrl(this, Duration.ofMinutes(5));
@@ -313,6 +316,19 @@ public class Device implements AutoCloseable {
         var configs = deviceState.deviceProfileConfigurations.toBuilder();
         configs.getConfigsBuilder(index).setRemoving(true).setOnlyCopy(onlyCopy);
         updateProfileConfigurations(configs.build());
+    }
+
+    /** See {@link SuggestionService#hide}. Has to be called within {@link #modify(Supplier)}. */
+    public void markSuggestionsHidden(ProfileId profileId) {
+        int index = profileIndex(profileId);
+        var configs = deviceState.deviceProfileConfigurations.toBuilder();
+        configs.getConfigsBuilder(index).setSuggestionsHidden(true);
+        updateProfileConfigurations(configs.build());
+    }
+
+    /** See {@link SuggestionService#hide}. */
+    public synchronized boolean areSuggestionsHidden(ProfileId profileId) {
+        return deviceState.deviceProfileConfigurations.getConfigs(profileIndex(profileId)).getSuggestionsHidden();
     }
 
     /** Reverts {@link #markProfileRemoving}. */

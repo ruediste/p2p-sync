@@ -13,6 +13,8 @@ message DeviceProfileConfigurationProto {
   bool removing = 3;
   // No other device had the data when the removal was started
   bool onlyCopy = 4;
+  // The user does not want to see the next steps on the start page of this device
+  bool suggestionsHidden = 5;
 }
 
 // device-local configuration, stored in the device database
