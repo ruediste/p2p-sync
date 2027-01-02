@@ -102,6 +102,7 @@ fun PhotoBackupStatus(state: PhotoBackupState, navigation: NavController) {
     Column(Modifier.fillMaxWidth().testTag("photoBackupStatus"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (notImported > 0)
             Text(pluralStringResource(R.plurals.photos_not_imported, notImported, notImported))
+        BackupProgress(state.profile)
         if (notBackedUp > 0)
             Text(pluralStringResource(R.plurals.photos_not_backed_up, notBackedUp, notBackedUp))
         if (onlyOther > 0) {

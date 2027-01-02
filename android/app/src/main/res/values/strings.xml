@@ -393,6 +393,7 @@
     <string name="add_photos">Add photos</string>
     <string name="add_count">Add (%1$d)</string>
     <string name="adding_photos">Adding the photos…</string>
+    <string name="adding_reduced_photos">Adding the photos… They are reduced, which takes several seconds for each.</string>
     <string name="add_photos_failed">Could not add the photos</string>
     <string name="gallery_empty">There are no photos or videos on this phone.</string>
     <string name="photo_permission">Access to your photos</string>
@@ -518,10 +519,14 @@
     <string name="comparison_not_added">Nothing is added to your photos.</string>
     <string name="reducing_photos">Reducing the photos: %1$d of %2$d completed</string>
     <string name="reducing_cancelled">Cancelled, %1$d of %2$d completed</string>
+    <string name="reading_named_photo">Reading %1$s</string>
+    <string name="reducing_named_photo">Reducing %1$s</string>
+    <string name="reducing_takes_long">This takes several seconds for each photo.</string>
     <string name="reducing_photo">Reducing this photo…</string>
     <string name="not_reduced_yet">This photo has not been reduced yet.</string>
     <string name="compare_unsupported">Only photos can be compared. This file is a video, or has a format which is not supported.</string>
     <string name="compare_unreadable">This photo could not be read.</string>
+    <string name="compare_failed">This photo could not be reduced, for example because there is not enough memory.</string>
     <string name="unchanged_saving">This photo is stored unchanged: less than 20% of the space would be saved.</string>
     <string name="unchanged_already">This photo is stored unchanged: it has been reduced already.</string>
     <string name="unchanged_never">This photo is stored unchanged: it is of a kind which is never reduced, such as HDR and motion photos, PNG and HEIC.</string>

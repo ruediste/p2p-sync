@@ -409,8 +409,8 @@ fun openAppSettings(context: android.content.Context) = context.startActivity(
         android.net.Uri.fromParts("package", context.packageName, null)))
 
 fun addPhotos(ui: Ui, collection: PhotoCollection, files: List<PhotoFile>) {
-    ui.message(ui.text(R.string.adding_photos))
     ui.run(R.string.add_photos_failed) {
+        ui.message(ui.text(if (reducesPhotos(ui, collection.profile())) R.string.adding_reduced_photos else R.string.adding_photos))
         val results = ui.device.photos.add(collection, files)
         val lines = AddResult.entries.mapNotNull { result ->
             val count = results.count { it == result }

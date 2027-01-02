@@ -5,21 +5,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -210,54 +210,75 @@ fun PhotoComparisonScreen(source: PhotoSource, current: PhotoQuality, onBack: ()
         val qualities = remember(version) { comparison.qualities() }
         val quality = qualities.find { it.targetScore() == score } ?: qualities.first()
         val question = model.question
-        Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp), Arrangement.spacedBy(4.dp)) {
-            if (question == null)
-                ChipRow {
-                    for (choice in qualities)
-                        FilterChip(choice == quality, { score = choice.targetScore() }, { Text(qualityName(choice)) },
-                            Modifier.testTag("compare${choice.targetScore()}"))
-                    FilterChip(false, { entering = true }, { Text(stringResource(R.string.quality_own_enter)) },
-                        Modifier.testTag("compareOwn"))
-                }
-            ChipRow {
-                for (factor in listOf(1, 2, 4))
-                    FilterChip(zoom == factor, { zoom = factor }, { Text("${factor * 100}%") }, Modifier.testTag("zoom$factor"))
-                FilterChip(!sideBySide, { sideBySide = false }, { Text(stringResource(R.string.swap_in_place)) })
-                FilterChip(sideBySide, { sideBySide = true }, { Text(stringResource(R.string.side_by_side)) },
-                    Modifier.testTag("sideBySide"))
-            }
-            val photo = photos[if (question != null) question.pair().photo() else index.coerceIn(photos.indices)]
-            val shownQuality = question?.pair()?.quality() ?: quality
-            val result = photo.versions()[shownQuality]
-            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-                if (result != null && result.isReduced) {
-                    val first = stringResource(if (question == null) R.string.original else if (sideBySide) R.string.left else R.string.first)
-                    val second = if (question == null) stringResource(R.string.reduced_to, shownQuality.targetScore())
-                        else stringResource(if (sideBySide) R.string.right else R.string.second)
-                    // the position remains when changing the target, except in a test
-                    ComparisonView(ComparedVersions(photo, result, question?.originalFirst() ?: true, first, second),
-                        question ?: photo.id(), zoom, sideBySide, Modifier.fillMaxSize())
-                } else
-                    Muted(reason(photo, result?.outcome(), comparison.isRunning), Modifier.testTag("notCompared"))
-            }
-            if (question != null)
-                Test(model, sideBySide, zoom)
-            else
-                Column(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(4.dp)) {
-                    Results(comparison, photo, quality, model.summary)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (photos.size > 1)
-                            OutlinedButton(onClick = { index = (index + 1) % photos.size }) { Text(stringResource(R.string.next_photo)) }
-                        OutlinedButton(onClick = choosePhotos) { Text(stringResource(R.string.more_photos)) }
-                        OutlinedButton(onClick = model::startTest, Modifier.testTag("blindTest"), remember(version) { comparison.pairs().isNotEmpty() }) {
-                            Text(stringResource(R.string.blind_test))
+        BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
+            // the remaining part is for the photo, also with a large font
+            val maxControls = maxHeight * MAX_CONTROLS
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), Arrangement.spacedBy(4.dp)) {
+                // the current choices are always visible, and there is more space for the photo than with one button for each
+                FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                    if (question == null)
+                        ChoiceMenu(qualityName(quality), "compareMenu") { close ->
+                            for (choice in qualities)
+                                Choice(qualityName(choice), "compare${choice.targetScore()}", choice == quality) {
+                                    score = choice.targetScore()
+                                    close()
+                                }
+                            Choice(stringResource(R.string.quality_own_enter), "compareOwn", false) {
+                                entering = true
+                                close()
+                            }
                         }
-                        Button(onClick = {
-                            model.close()
-                            onChosen(quality)
-                        }, Modifier.testTag("useQuality")) { Text(stringResource(R.string.use_quality)) }
+                    ChoiceMenu("${zoom * 100}%", "zoomMenu") { close ->
+                        for (factor in listOf(1, 2, 4))
+                            Choice("${factor * 100}%", "zoom$factor", zoom == factor) {
+                                zoom = factor
+                                close()
+                            }
+                    }
+                    ChoiceMenu(stringResource(if (sideBySide) R.string.side_by_side else R.string.swap_in_place), "viewMenu") { close ->
+                        Choice(stringResource(R.string.swap_in_place), "swapInPlace", !sideBySide) {
+                            sideBySide = false
+                            close()
+                        }
+                        Choice(stringResource(R.string.side_by_side), "sideBySide", sideBySide) {
+                            sideBySide = true
+                            close()
+                        }
                     }
                 }
+                val photo = photos[if (question != null) question.pair().photo() else index.coerceIn(photos.indices)]
+                val shownQuality = question?.pair()?.quality() ?: quality
+                val result = photo.versions()[shownQuality]
+                Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                    if (result != null && result.isReduced) {
+                        val first = stringResource(if (question == null) R.string.original else if (sideBySide) R.string.left else R.string.first)
+                        val second = if (question == null) stringResource(R.string.reduced_to, shownQuality.targetScore())
+                            else stringResource(if (sideBySide) R.string.right else R.string.second)
+                        // the position remains when changing the target, except in a test
+                        ComparisonView(ComparedVersions(photo, result, question?.originalFirst() ?: true, first, second),
+                            question ?: photo.id(), zoom, sideBySide, Modifier.fillMaxSize())
+                    } else
+                        Muted(reason(photo, result?.outcome(), comparison.isRunning), Modifier.testTag("notCompared"))
+                }
+                if (question != null)
+                    Test(model, sideBySide, zoom, Modifier.heightIn(max = maxControls).verticalScroll(rememberScrollState()))
+                else
+                    Column(Modifier.heightIn(max = maxControls).verticalScroll(rememberScrollState()).padding(bottom = 8.dp), Arrangement.spacedBy(4.dp)) {
+                        Results(comparison, photo, quality, model.summary)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (photos.size > 1)
+                                OutlinedButton(onClick = { index = (index + 1) % photos.size }) { Text(stringResource(R.string.next_photo)) }
+                            OutlinedButton(onClick = choosePhotos) { Text(stringResource(R.string.more_photos)) }
+                            OutlinedButton(onClick = model::startTest, Modifier.testTag("blindTest"), remember(version) { comparison.pairs().isNotEmpty() }) {
+                                Text(stringResource(R.string.blind_test))
+                            }
+                            Button(onClick = {
+                                model.close()
+                                onChosen(quality)
+                            }, Modifier.testTag("useQuality")) { Text(stringResource(R.string.use_quality)) }
+                        }
+                    }
+            }
         }
         if (entering)
             OwnTargetDialog(qualities.find { it.isOwnTarget }, stringResource(R.string.compare), { entering = false }) {
@@ -268,9 +289,8 @@ fun PhotoComparisonScreen(source: PhotoSource, current: PhotoQuality, onBack: ()
     }
 }
 
-@Composable
-private fun ChipRow(content: @Composable () -> Unit) =
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { content() }
+/** How much of the height can be used by the controls below the photo. The others are reached by scrolling. */
+private const val MAX_CONTROLS = .45f
 
 @Composable
 private fun saving(original: Long, reduced: Long): String {
@@ -294,21 +314,15 @@ private fun Results(comparison: PhotoComparisonAppCtrl, photo: ComparedPhoto, qu
     if (total.photos() > 1)
         Muted(pluralStringResource(R.plurals.all_photos_saved, total.photos(), total.photos(), saving(total.original(), total.reduced())))
     if (comparison.isRunning || comparison.isIncomplete)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Muted(stringResource(if (comparison.isRunning) R.string.reducing_photos else R.string.reducing_cancelled,
-                comparison.completed(), comparison.count()), Modifier.weight(1f))
-            TextButton(onClick = { if (comparison.isRunning) comparison.cancel() else comparison.resume() }) {
-                Text(stringResource(if (comparison.isRunning) R.string.cancel else R.string.continue_))
-            }
-        }
+        ComparisonProgress(comparison)
     else
         Muted(stringResource(R.string.comparison_not_added))
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Test(model: PhotoComparisonModel, sideBySide: Boolean, zoom: Int) =
-    Column(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(4.dp)) {
+private fun Test(model: PhotoComparisonModel, sideBySide: Boolean, zoom: Int, modifier: Modifier) =
+    Column(modifier.padding(bottom = 8.dp), Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.which_is_original, model.answered + 1, model.questions), Modifier.testTag("blindTestQuestion"))
         if (!sideBySide)
             Muted(stringResource(R.string.tap_to_swap))
@@ -330,6 +344,7 @@ private fun Test(model: PhotoComparisonModel, sideBySide: Boolean, zoom: Int) =
 @Composable
 private fun reason(photo: ComparedPhoto, outcome: Outcome?, running: Boolean): String = stringResource(when {
     photo.problem() == Problem.UNSUPPORTED -> R.string.compare_unsupported
+    photo.problem() == Problem.FAILED -> R.string.compare_failed
     photo.problem() != null -> R.string.compare_unreadable
     outcome == null -> if (running) R.string.reducing_photo else R.string.not_reduced_yet
     outcome == Outcome.NOT_ENOUGH_SAVED -> R.string.unchanged_saving
