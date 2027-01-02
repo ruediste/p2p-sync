@@ -1,11 +1,16 @@
 package com.github.ruediste.p2psync.photo;
 
 import java.io.IOException;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.ruediste.p2psync.photo.PhotoReducer.Observer;
 import com.github.ruediste.p2psync.photo.PhotoReducer.Parameters;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * Decides which JPEG files can be reduced without losing anything but a hardly visible
@@ -16,11 +21,21 @@ public final class JpegReduction implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(JpegReduction.class);
     private static final int READ_BYTES = 1024 * 1024;
     private static final long MAX_BYTES = 200_000_000;
+    /**
+     * Only one photo is reduced at a time, as each one needs several hundred megabytes. For example, the backup can run
+     * while comparing photos.
+     */
+    private static final Semaphore RUNNING = new Semaphore(1);
+    private static final long WAIT_MILLIS = 200;
 
     /** What is different on the phone and on the computer. */
     public interface Platform {
-        /** Larger photos need too much memory. */
-        long maxPixels();
+        /**
+         * Larger photos need too much memory.
+         *
+         * @param isDecoded whether the photo itself is already in the memory
+         */
+        long maxPixels(boolean isDecoded);
 
         /** Does not apply the orientation. */
         PhotoImage decode(byte[] jpeg) throws IOException;
@@ -74,17 +89,26 @@ public final class JpegReduction implements AutoCloseable {
         this.platform = platform;
     }
 
-    /** @return the reduced file, {@code null} if the photo has to remain as it is */
-    public static byte[] reduce(PhotoData data, PhotoQuality quality, Platform platform) {
+    /**
+     * @return the reduced file, {@code null} if the photo has to remain as it is
+     * @throws CancellationException see {@link #reduce(PhotoQuality, Observer)}
+     */
+    public static byte[] reduce(PhotoData data, PhotoQuality quality, Platform platform, Observer observer) {
         if (!quality.isReduced())
             return null;
         try (var reduction = new JpegReduction(data, platform)) {
-            return reduction.reduce(quality).data();
+            return reduction.reduce(quality, observer).data();
         }
     }
 
-    /** @param quality a reduced one */
-    public Result reduce(PhotoQuality quality) {
+    /**
+     * Any other error is part of the result, as the photo is added nevertheless.
+     *
+     * @param quality a reduced one
+     * @throws CancellationException if the observer has cancelled it, or the thread is interrupted
+     */
+    public Result reduce(PhotoQuality quality, Observer observer) {
+        awaitOthers(observer);
         try {
             if (data.size() > MAX_BYTES)
                 return Result.unchanged(Outcome.TOO_LARGE);
@@ -101,7 +125,7 @@ public final class JpegReduction implements AutoCloseable {
                 photo = platform.decode(file);
             var defaults = Parameters.DEFAULT;
             var result = new PhotoReducer(new Parameters(quality.targetScore(), defaults.searchedTiles(),
-                    defaults.minimalSaving(), defaults.threads()))
+                    defaults.minimalSaving(), defaults.threads()), observer)
                     .reduce(photo, metadata.markReduced(quality), file.length, platform.codec());
             LOG.debug("Reducing a photo of {} bytes: {}, {} bytes, quality {}, {} ms", file.length, result.outcome(),
                     result.size(), result.quality(), result.searchMillis() + result.verifyMillis());
@@ -114,10 +138,25 @@ public final class JpegReduction implements AutoCloseable {
                 case TARGET_NOT_REACHED -> Result.unchanged(Outcome.TARGET_NOT_REACHED);
                 case NOT_WORTH_IT -> Result.unchanged(Outcome.NOT_ENOUGH_SAVED);
             };
-        } catch (IOException | RuntimeException | OutOfMemoryError e) {
-            // the photo is added nevertheless
-            LOG.info("A photo could not be reduced: {}", e.toString());
+        } catch (CancellationException e) {
+            throw e;
+        } catch (IOException | RuntimeException | Error e) {
+            // mostly not enough memory
+            LOG.info("A photo could not be reduced: {}", new LoggedError(e));
             return Result.unchanged(Outcome.FAILED);
+        } finally {
+            RUNNING.release();
+        }
+    }
+
+    private static void awaitOthers(Observer observer) {
+        try {
+            while (!RUNNING.tryAcquire(WAIT_MILLIS, TimeUnit.MILLISECONDS))
+                if (observer.isCancelled())
+                    throw new CancellationException();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException();
         }
     }
 
@@ -132,8 +171,8 @@ public final class JpegReduction implements AutoCloseable {
         // compressed so much already that reducing it never saved enough
         if (file.length * 8L < pixels)
             return Outcome.NOT_ENOUGH_SAVED;
-        // the decoded photo is part of the memory which is used already
-        if (photo == null && pixels > platform.maxPixels())
+        // again for each quality, as the memory can also be used by others
+        if (pixels > platform.maxPixels(photo != null))
             return Outcome.TOO_LARGE;
         return null;
     }

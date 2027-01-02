@@ -87,10 +87,12 @@ class PhotoReductionPlatform(private val context: Context) : JpegReduction.Platf
      * The original and the result are in the memory at the same time, with 4 bytes per pixel. Android stops apps
      * without notice if there is not enough, so a photo which could cause that remains as it is.
      */
-    override fun maxPixels(): Long {
+    override fun maxPixels(isDecoded: Boolean): Long {
         val memory = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
-        return if (memory.lowMemory) 0 else minOf(MAX_PIXELS, (memory.availMem - memory.threshold) / BYTES_PER_PIXEL)
+        val available = memory.availMem - memory.threshold - RESERVE
+        return if (memory.lowMemory) 0 else
+            (available / if (isDecoded) BYTES_PER_PIXEL - ORIGINAL_BYTES_PER_PIXEL else BYTES_PER_PIXEL).coerceIn(0, MAX_PIXELS)
     }
 
     override fun decode(jpeg: ByteArray): PhotoImage = BitmapPhoto.decode(jpeg)
@@ -99,7 +101,10 @@ class PhotoReductionPlatform(private val context: Context) : JpegReduction.Platf
 
     private companion object {
         const val MAX_PIXELS = 51_000_000L
-        /** Two images, and what the encoder needs. */
-        const val BYTES_PER_PIXEL = 12
+        const val ORIGINAL_BYTES_PER_PIXEL = 4
+        /** The original, 8 for either the encoder or the result, and 3 to show a part of the result meanwhile. */
+        const val BYTES_PER_PIXEL = 15
+        /** The available memory changes while a photo is being reduced. */
+        const val RESERVE = 150_000_000L
     }
 }

@@ -61,7 +61,7 @@ public final class TestPhotos {
 
         /** Files of more than 4000 bytes get smaller. The result depends on the score. */
         @Override
-        public byte[] reduce(PhotoData jpeg, PhotoQuality quality) {
+        public byte[] reduce(PhotoData jpeg, PhotoQuality quality, PhotoReducer.Observer observer) {
             return jpeg.size() <= 4000 ? null : reduced(jpeg.read(0, Integer.MAX_VALUE), quality);
         }
 

@@ -3,10 +3,12 @@ package com.github.ruediste.p2psync.photo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
@@ -96,6 +98,84 @@ class PhotoReducerTest {
     }
 
     private static final PhotoImage PHOTO = new MemoryImage(Ssimulacra2Test.original(1100, 700));
+
+    /**
+     * A phone with a heap of 256 MB needs a large part of it for other things, so fewer threads are used. The memory of
+     * a computer suffices for all processors, and there is always one.
+     */
+    @Test
+    void threadsDependOnTheMemory() {
+        assertEquals(3, Parameters.threads(8, 256L << 20));
+        assertEquals(8, Parameters.threads(8, 512L << 20));
+        assertEquals(1, Parameters.threads(8, 64L << 20));
+    }
+
+    /** The progress never decreases, and is complete at the end. The steps are small enough to see that it continues. */
+    @Test
+    void progressIsReported() throws Exception {
+        var progress = new ArrayList<Double>();
+        new PhotoReducer(PARAMETERS, new PhotoReducer.Observer() {
+            @Override
+            public void progress(double part) {
+                progress.add(part);
+            }
+        }).reduce(PHOTO, null, 1_000_000, new RoundingCodec(40));
+        for (int i = 1; i < progress.size(); i++)
+            assertTrue(progress.get(i - 1) < progress.get(i));
+        assertEquals(1, progress.get(progress.size() - 1));
+        assertTrue(progress.size() >= 5);
+    }
+
+    /**
+     * Comparing a tile fails while another thread still reads from the image. Verifies that it is only closed after
+     * that, as the memory of a bitmap of Android is released then.
+     */
+    @Test
+    void imagesAreClosedAfterAllThreadsHaveEnded() {
+        var reading = new AtomicInteger();
+        var closedTooEarly = new AtomicInteger();
+        var codec = new RoundingCodec(40) {
+            @Override
+            public PhotoImage decode(byte[] data, PhotoImage source) {
+                var image = super.decode(data, source);
+                var calls = new AtomicInteger();
+                return new PhotoImage() {
+                    @Override
+                    public int width() {
+                        return image.width();
+                    }
+
+                    @Override
+                    public int height() {
+                        return image.height();
+                    }
+
+                    @Override
+                    public PixelImage read(PhotoTile tile) {
+                        if (calls.getAndIncrement() == 1)
+                            throw new OutOfMemoryError("test");
+                        reading.incrementAndGet();
+                        try {
+                            long end = System.nanoTime() + 100_000_000;
+                            while (System.nanoTime() < end)
+                                Thread.onSpinWait();
+                            return image.read(tile);
+                        } finally {
+                            reading.decrementAndGet();
+                        }
+                    }
+
+                    @Override
+                    public void close() {
+                        closedTooEarly.addAndGet(reading.get());
+                    }
+                };
+            }
+        };
+        assertThrows(OutOfMemoryError.class,
+                () -> new PhotoReducer(new Parameters(85, 4, 0.2, 2)).reduce(PHOTO, null, 1_000_000, codec));
+        assertEquals(0, closedTooEarly.get());
+    }
 
     /**
      * The result reaches the target in all tiles, which is checked by calculating the scores again. Also verifies that

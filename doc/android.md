@@ -113,6 +113,8 @@ Emulators do not show how reliable the windows are on the phones of different ma
 
 ## Photo Test
 
+If the app has ended unexpectedly, `adb shell dumpsys activity exit-info io.github.ruediste.p2psync` tells whether Android ended it because of memory, and `adb logcat -b crash -d` shows an exception. For the debug version, the ID ends with `.debug`.
+
 The debug version contains the page _Photo test_ with its own icon in the launcher. It reduces photos without a visible loss, using different formats, and compares the results with the originals. It was used for choosing the compression, see `spikes/photo-reduction`. The encoders for comparison are native libraries, which are only included after building them as described there.
 
 ## Releasing

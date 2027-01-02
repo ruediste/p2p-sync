@@ -67,7 +67,7 @@ public final class DesktopPhotoSource implements PhotoSource, AutoCloseable {
 
         /** At most half of the memory is used. */
         @Override
-        public long maxPixels() {
+        public long maxPixels(boolean isDecoded) {
             return Math.min(MAX_PIXELS, Runtime.getRuntime().maxMemory() / 2 / BYTES_PER_PIXEL);
         }
 

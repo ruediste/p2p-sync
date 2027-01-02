@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
@@ -409,6 +410,71 @@ class PhotoBackupTest extends PhotoReplicas {
         scan();
         awaitStatus(DONE);
         assertEquals(2 + count, photos());
+    }
+
+    /**
+     * There is not enough memory for the preview of the first photo. Verifies that the backup continues with the others,
+     * and that the photo is added by the next scan.
+     */
+    @Test
+    void notEnoughMemoryForAPhoto() {
+        phone = new Replica(PhotoKeep.IMPORTED);
+        var failing = new AtomicInteger(1);
+        phone.device.photoContents.setSource(new TestPhotos.TestSource() {
+            @Override
+            public byte[] createPreview(PhotoFormat format, PhotoData data, int maxPixels) {
+                if (failing.getAndDecrement() == 1)
+                    throw new OutOfMemoryError("test");
+                return super.createPreview(format, data, maxPixels);
+            }
+        });
+        phone.device.photos.setSettings(alice, settings -> settings.withBackup(true, Set.of(CAMERA)));
+        addToGallery(3);
+        startBackup();
+        awaitStatus(new Status(1, Waiting.UNREADABLE));
+        assertEquals(2, photos());
+        scan();
+        awaitStatus(DONE);
+        assertEquals(3, photos());
+    }
+
+    /**
+     * Cancels adding photos while the second one is being reduced. Verifies that its name was reported, and that it is
+     * not added, in particular not without being reduced.
+     */
+    @Test
+    void cancellingWhileReducing() {
+        phone = new Replica(PhotoKeep.IMPORTED);
+        phone.device.photos.setQuality(alice, PhotoQuality.NO_VISIBLE_DIFFERENCE);
+        phone.device.photoContents.setSource(new TestPhotos.TestSource() {
+            @Override
+            public byte[] reduce(PhotoData jpeg, PhotoQuality quality, PhotoReducer.Observer observer) {
+                observer.progress(0.5);
+                if (observer.isCancelled())
+                    throw new CancellationException();
+                return super.reduce(jpeg, quality, observer);
+            }
+        });
+        var reported = new ArrayList<String>();
+        var files = List.of(TestPhotos.file(photo(1), 1), TestPhotos.file(photo(2), 2), TestPhotos.file(photo(3), 3));
+        assertEquals(List.of(AddResult.ADDED), phone.device.photos.add(alice, files, false, new AddObserver() {
+            @Override
+            public void progress(int added, boolean waiting) {
+                // not needed
+            }
+
+            @Override
+            public void reducing(int added, String name, double part) {
+                reported.add(added + " " + name + " " + part);
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return reported.size() == 2;
+            }
+        }));
+        assertEquals(List.of("0 photo.jpg 0.5", "1 photo.jpg 0.5"), reported);
+        assertEquals(1, photos());
     }
 
     /**

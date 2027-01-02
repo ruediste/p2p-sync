@@ -127,6 +127,11 @@ class Ui(val app: P2pSyncApp, val phone: PhoneDevice, val snackbars: SnackbarHos
             } catch (e: Exception) {
                 message(text(failure) + ": " + (e.message ?: e.toString()))
                 return@launch
+            } catch (e: OutOfMemoryError) {
+                // would end the app otherwise
+                android.util.Log.w(P2pSyncApp.TAG, "Not enough memory", e)
+                message(text(failure))
+                return@launch
             }
             onSuccess()
         }

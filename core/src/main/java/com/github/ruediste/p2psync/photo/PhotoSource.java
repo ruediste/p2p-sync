@@ -72,9 +72,10 @@ public interface PhotoSource {
      *
      * @return the new file, {@code null} if the photo has to remain as it is, for example
      *         because this platform cannot do it, or not enough space would be saved
+     * @throws java.util.concurrent.CancellationException if the observer has cancelled it
      */
-    default byte[] reduce(PhotoData jpeg, PhotoQuality quality) {
-        return reduction().map(platform -> JpegReduction.reduce(jpeg, quality, platform)).orElse(null);
+    default byte[] reduce(PhotoData jpeg, PhotoQuality quality, PhotoReducer.Observer observer) {
+        return reduction().map(platform -> JpegReduction.reduce(jpeg, quality, platform, observer)).orElse(null);
     }
 
     enum Conversion {

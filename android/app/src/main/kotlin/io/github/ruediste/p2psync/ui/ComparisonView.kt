@@ -6,6 +6,7 @@ import android.graphics.BitmapRegionDecoder
 import android.graphics.ColorSpace
 import android.graphics.Matrix
 import android.graphics.Rect
+import android.util.Log
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -42,9 +43,11 @@ import com.github.ruediste.p2psync.photo.PhotoComparisonAppCtrl.Version
 import com.github.ruediste.p2psync.photo.PhotoOrientation
 import com.github.ruediste.p2psync.photo.PhotoPosition
 import com.github.ruediste.p2psync.photo.PhotoTile
+import io.github.ruediste.p2psync.P2pSyncApp
 import io.github.ruediste.p2psync.R
 import java.io.IOException
 import java.nio.file.Path
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -84,6 +87,12 @@ fun ComparisonView(versions: ComparedVersions, start: Any, zoom: Int, sideBySide
         position().visible(size.width, size.height, photo.shownWidth(), photo.shownHeight(), margin)
     fun isReady() = loaded?.let { it.belongsTo(versions) && it.part.contains(visible(false)) } == true
 
+    /** An error would end the app otherwise. Decoding starts while the next photo is being reduced, which needs a lot of memory. */
+    fun fail(error: Throwable) {
+        Log.w(P2pSyncApp.TAG, "A photo cannot be shown", error)
+        failed = true
+    }
+
     val complete = size == IntSize.Zero || isReady()
     LaunchedEffect(versions, zoom, size, complete) {
         // the photo can be moved while decoding
@@ -97,8 +106,13 @@ fun ComparisonView(versions: ComparedVersions, start: Any, zoom: Int, sideBySide
                             else decodePart(photo.file(), photo, part),
                         decodePart(versions.reduced.file(), photo, part))
                 }
-            } catch (e: IOException) {
-                failed = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(e)
+                return@LaunchedEffect
+            } catch (e: OutOfMemoryError) {
+                fail(e)
                 return@LaunchedEffect
             }
         }
@@ -161,7 +175,11 @@ private fun decodePart(file: Path, photo: ComparedPhoto, part: PhotoTile): Image
     val matrix = orientationMatrix(photo.orientation())
     // the translation is added by Android
     return (if (matrix.isIdentity) bitmap
-        else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, false)).asImageBitmap()
+        else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, false).also {
+            // needs a lot of memory, which would only be released by the garbage collector
+            if (it !== bitmap)
+                bitmap.recycle()
+        }).asImageBitmap()
 }
 
 /** As defined by Exif. */

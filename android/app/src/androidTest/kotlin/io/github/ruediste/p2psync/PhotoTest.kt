@@ -14,6 +14,7 @@ import com.github.ruediste.p2psync.photo.PhotoData
 import com.github.ruediste.p2psync.photo.PhotoFormat
 import com.github.ruediste.p2psync.photo.PhotoFormats
 import com.github.ruediste.p2psync.photo.PhotoQuality
+import com.github.ruediste.p2psync.photo.PhotoReducer
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult
 import com.github.ruediste.p2psync.photo.PhotoSource
 import com.github.ruediste.p2psync.photo.PhotoSource.Conversion
@@ -128,13 +129,13 @@ class PhotoTest {
     fun photoIsReduced() {
         assertTrue(PhotoEncoder.available)
         val original = largePhoto()
-        val reduced = checkNotNull(source.reduce(PhotoData.of(original), PhotoQuality.NO_VISIBLE_DIFFERENCE))
+        val reduced = checkNotNull(source.reduce(PhotoData.of(original), PhotoQuality.NO_VISIBLE_DIFFERENCE, PhotoReducer.Observer.NONE))
         assertTrue(reduced.size <= original.size * 0.8)
         val metadata = source.readMetadata(PhotoFormat.JPEG, PhotoData.of(reduced))
         assertEquals(900, metadata.width())
         assertEquals(1200, metadata.height())
-        assertNull(source.reduce(PhotoData.of(reduced), PhotoQuality.NO_VISIBLE_DIFFERENCE))
-        assertNull(source.reduce(PhotoData.of(original), PhotoQuality.BEST))
+        assertNull(source.reduce(PhotoData.of(reduced), PhotoQuality.NO_VISIBLE_DIFFERENCE, PhotoReducer.Observer.NONE))
+        assertNull(source.reduce(PhotoData.of(original), PhotoQuality.BEST, PhotoReducer.Observer.NONE))
     }
 
     private fun convert(data: ByteArray): Pair<Conversion, ByteArray> {

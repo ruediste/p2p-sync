@@ -6,8 +6,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.IntToDoubleFunction;
@@ -32,10 +35,32 @@ public final class PhotoReducer {
     public record Parameters(double target, int searchedTiles, double minimalSaving, int threads) {
         public static final Parameters DEFAULT = new Parameters(85, 16, 0.2, defaultThreads());
 
-        /** One per core, but uses at most half of the memory for the metric. The heap of an app on Android is small. */
+        /**
+         * One per core, but uses at most half of the memory for the metric. The heap of an app on Android is small, and
+         * if it is full, any other thread of the app can fail as well.
+         */
         public static int defaultThreads() {
             var runtime = Runtime.getRuntime();
-            return (int) Math.max(1, Math.min(runtime.availableProcessors(), runtime.maxMemory() / 2 / METRIC_MEMORY));
+            return threads(runtime.availableProcessors(), runtime.maxMemory());
+        }
+
+        static int threads(int processors, long memory) {
+            return (int) Math.max(1, Math.min(processors, (memory / 2 - WORST_TILES * PREPARED_MEMORY) / METRIC_MEMORY));
+        }
+    }
+
+    /** Follows the reduction of a photo. The methods are called on any thread, but not for long. */
+    public interface Observer {
+        Observer NONE = new Observer() {
+        };
+
+        /** @param part from 0 to 1, never decreases. The number of steps is not known in advance, so it is an estimate */
+        default void progress(double part) {
+        }
+
+        /** Checked several times per second, except while the whole photo is encoded. */
+        default boolean isCancelled() {
+            return false;
         }
     }
 
@@ -72,8 +97,12 @@ public final class PhotoReducer {
         }
     }
 
-    /** The memory used by {@link Ssimulacra2} to compare a tile, per thread. */
-    private static final long METRIC_MEMORY = 20 << 20;
+    /** The memory used by {@link Ssimulacra2} to compare a tile, per thread. Includes the pixels of the tile. */
+    private static final long METRIC_MEMORY = 22 << 20;
+    /** The memory for each original which is prepared for the search. */
+    private static final long PREPARED_MEMORY = 6 << 20;
+    /** The parts of the progress after selecting the tiles, and after the search. */
+    private static final double SELECTED = 0.05, SEARCHED = 0.5;
     private static final int MIN_SIZE = 256;
     /** How much the score typically changes for one step of the quality. */
     private static final double SCORE_PER_QUALITY = 1.2;
@@ -88,14 +117,35 @@ public final class PhotoReducer {
     private static final int SIMILAR_QUALITY = 8;
 
     private final Parameters parameters;
+    private final Observer observer;
+    private double progress;
 
     public PhotoReducer(Parameters parameters) {
+        this(parameters, Observer.NONE);
+    }
+
+    /** An instance with an observer is only used for a single photo. */
+    public PhotoReducer(Parameters parameters, Observer observer) {
         this.parameters = parameters;
+        this.observer = observer;
+    }
+
+    private synchronized void progress(double part) {
+        if (part > progress) {
+            progress = part;
+            observer.progress(part);
+        }
+    }
+
+    private void checkCancelled() {
+        if (Thread.currentThread().isInterrupted() || observer.isCancelled())
+            throw new CancellationException();
     }
 
     /**
      * @param metadata     copied to the result. Null if there is none
      * @param originalSize the size of the original file in bytes
+     * @throws CancellationException if the observer has cancelled it, or the thread is interrupted
      */
     public Result reduce(PhotoImage photo, JpegMetadata metadata, long originalSize, PhotoCodec codec) throws IOException {
         if (metadata != null && metadata.hasGainMap())
@@ -116,7 +166,9 @@ public final class PhotoReducer {
         var tiles = new ArrayList<>(search.tiles);
         int verifySteps = 0;
         while (true) {
+            checkCancelled();
             byte[] data = whole.encode(quality);
+            checkCancelled();
             double score = Double.NaN;
             PhotoTile worst = null;
             Outcome outcome;
@@ -154,7 +206,12 @@ public final class PhotoReducer {
         for (int from = 0, to; from < tiles.size() && worst.score >= parameters.target; from = to) {
             to = from == 0 ? Math.min(parameters.searchedTiles, tiles.size()) : tiles.size();
             var part = tiles.subList(from, to);
-            double[] scores = scores(part, (metric, i) -> metric.score(photo.read(part.get(i)), candidate.read(part.get(i))));
+            var compared = new AtomicInteger(from);
+            double[] scores = scores(part, (metric, i) -> {
+                double score = metric.score(photo.read(part.get(i)), candidate.read(part.get(i)));
+                progress(SEARCHED + (1 - SEARCHED) * compared.incrementAndGet() / tiles.size());
+                return score;
+            });
             var order = worstFirst(scores);
             int lowest = order.get(0);
             if (scores[lowest] < worst.score)
@@ -219,6 +276,7 @@ public final class PhotoReducer {
             var all = PhotoTiles.all(photo.width(), photo.height());
             var ranked = parallel(all.size(), () -> i -> new RankedTile(all.get(i), PhotoTiles.detail(photo.read(all.get(i)))));
             var selected = PhotoTiles.select(ranked, parameters.searchedTiles);
+            progress(SELECTED);
             tiles = new ArrayList<>(selected);
             all.stream().filter(tile -> !selected.contains(tile)).forEach(tiles::add);
             sizeFactor = (double) photo.width() * photo.height() / selected.size() / selected.get(0).width() / selected.get(0).height();
@@ -232,6 +290,7 @@ public final class PhotoReducer {
                 var prepared = new AtomicReferenceArray<Ssimulacra2.Prepared>(WORST_TILES);
                 return lowestQuality(codec.lowestQuality(), codec.highestQuality(), first, parameters.target, quality -> {
                     steps++;
+                    checkCancelled();
                     try {
                         // always the same image, as AVIF distributes the quality depending on the other tiles
                         byte[] data = codec.encode(montage, quality, null);
@@ -257,6 +316,8 @@ public final class PhotoReducer {
                             comparedQuality = quality;
                         }
                         double score = Arrays.stream(scores).min().getAsDouble();
+                        // usually about four steps
+                        progress(SEARCHED - (SEARCHED - SELECTED) * Math.pow(0.6, steps));
                         return score < parameters.target && isTooLarge(quality, data.length) ? Double.NaN : score;
                     } catch (IOException e) {
                         throw new UncheckedIOException(e);
@@ -351,7 +412,8 @@ public final class PhotoReducer {
 
     /**
      * Runs a task for each index. The factory is invoked once per thread, so the
-     * buffers of the metric can be reused.
+     * buffers of the metric can be reused. No thread is running anymore afterwards, also if it
+     * fails, as the images are closed then.
      */
     private <T> List<T> parallel(int count, TaskFactory<T> factory) throws IOException {
         var next = new AtomicInteger();
@@ -362,8 +424,10 @@ public final class PhotoReducer {
             for (int thread = 0; thread < Math.min(parameters.threads, count); thread++)
                 futures.add(executor.submit(() -> {
                     var task = factory.create();
-                    for (int i = next.getAndIncrement(); i < count; i = next.getAndIncrement())
+                    for (int i = next.getAndIncrement(); i < count; i = next.getAndIncrement()) {
+                        checkCancelled();
                         results.set(i, task.run(i));
+                    }
                 }));
             for (var future : futures)
                 future.get();
@@ -376,13 +440,29 @@ public final class PhotoReducer {
             throw new IOException(e.getCause());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IOException("Interrupted", e);
+            throw new CancellationException();
         } finally {
             executor.shutdownNow();
+            awaitTermination(executor);
         }
         var list = new ArrayList<T>(count);
         for (int i = 0; i < count; i++)
             list.add(results.get(i));
         return list;
+    }
+
+    /** Takes no longer than comparing a tile. */
+    private static void awaitTermination(ExecutorService executor) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                if (executor.awaitTermination(1, TimeUnit.MINUTES))
+                    break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted)
+            Thread.currentThread().interrupt();
     }
 }

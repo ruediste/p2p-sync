@@ -11,11 +11,15 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.AfterEach;
@@ -33,6 +37,9 @@ class PhotoComparisonAppCtrlTest {
     private static final PhotoQuality HIGH = PhotoQuality.NO_VISIBLE_DIFFERENCE;
     private static final PhotoQuality LOW = PhotoQuality.UNLESS_ENLARGED;
 
+    /** There is not enough memory for reading the metadata of a file with this size. */
+    private static final int TOO_LARGE = 1_100_000;
+
     @TempDir
     Path tempDir;
 
@@ -48,6 +55,8 @@ class PhotoComparisonAppCtrlTest {
 
         @Override
         public Metadata readMetadata(PhotoFormat format, PhotoData data) {
+            if (data.size() == TOO_LARGE)
+                throw new OutOfMemoryError("test");
             return new Metadata(JpegReductionTest.WIDTH, JpegReductionTest.HEIGHT, null, null, 0);
         }
 
@@ -174,6 +183,69 @@ class PhotoComparisonAppCtrlTest {
         assertEquals(500_000, photos.get(3).size());
         assertEquals(List.of(3, 3), comparison.pairs().stream().map(BlindTest.Pair::photo).toList());
         assertEquals(500_100, comparison.total(LOW).original());
+    }
+
+    /**
+     * There is not enough memory for reading the metadata of the first photo, and for decoding the second one. Verifies
+     * that the first one has a problem, that the second one remains as it is, as it would when adding it, that the
+     * third one is reduced, and that the comparison has ended and can be used again.
+     */
+    @Test
+    void notEnoughMemory() throws Exception {
+        platform.failing = 1;
+        comparison.add(List.of(new TestFile("a", jpeg(TOO_LARGE)), new TestFile("b", jpeg(1_000_000)),
+                new TestFile("c", jpeg(500_000))));
+        complete();
+        var photos = comparison.photos();
+        assertEquals(Problem.FAILED, photos.get(0).problem());
+        assertEquals(Outcome.FAILED, photos.get(1).versions().get(HIGH).outcome());
+        assertTrue(photos.get(2).versions().get(HIGH).isReduced());
+        assertNull(comparison.current());
+
+        comparison.add(List.of(new TestFile("d", jpeg(500_000))));
+        complete();
+        assertTrue(comparison.photos().get(3).versions().get(LOW).isReduced());
+    }
+
+    /**
+     * Each attempt to tell about a change fails, which is not caused by a photo. Verifies that the comparison does not
+     * seem to continue forever, and can be used again.
+     */
+    @Test
+    void errorOutsideOfAPhoto() throws Exception {
+        var failing = new AtomicBoolean(true);
+        comparison.changed.addListener(ignored -> {
+            if (failing.get() && Thread.currentThread().getName().equals("photo-comparison"))
+                throw new OutOfMemoryError("test");
+        });
+        comparison.add(List.of(new TestFile("a", jpeg(500_000))));
+        waitFor(() -> !comparison.isRunning());
+        failing.set(false);
+        comparison.add(List.of(new TestFile("b", jpeg(500_000))));
+        complete();
+        assertTrue(comparison.photos().get(1).versions().get(HIGH).isReduced());
+    }
+
+    /**
+     * Records what is shown while a photo is being reduced. Verifies the name, that the overall progress never
+     * decreases, and that it changes more often than the number of completed versions.
+     */
+    @Test
+    void progressWithinAPhoto() throws Exception {
+        var values = Collections.synchronizedList(new ArrayList<Double>());
+        var names = ConcurrentHashMap.<String>newKeySet();
+        comparison.changed.addListener(ignored -> {
+            var current = comparison.current();
+            if (current != null) {
+                names.add(current.name());
+                values.add(comparison.progress());
+            }
+        });
+        comparison.add(List.of(new TestFile("a", jpeg(1_000_000)), new TestFile("b", jpeg(500_000))));
+        complete();
+        assertEquals(Set.of("a", "b"), names);
+        assertEquals(values.stream().sorted().toList(), List.copyOf(values));
+        assertEquals(1, comparison.progress());
     }
 
     /**

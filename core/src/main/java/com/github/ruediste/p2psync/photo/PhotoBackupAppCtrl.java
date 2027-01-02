@@ -28,6 +28,7 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoScanProto;
 import com.github.ruediste.p2psync.sync.DataPart;
 import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.Event;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * Decides when the gallery is scanned and which files are imported, see
@@ -71,6 +72,14 @@ public final class PhotoBackupAppCtrl {
     public record Status(int notImported, Waiting waiting) {
     }
 
+    /**
+     * The photo which is being reduced.
+     *
+     * @param part how much has been done, from 0 to 1
+     */
+    public record Reducing(ProfileId profile, String name, double part) {
+    }
+
     private final Device device;
     private final PhotoGallery gallery;
     private final PhotoContentService contents;
@@ -91,6 +100,7 @@ public final class PhotoBackupAppCtrl {
     /** The state and the settings of the libraries when they were last examined. */
     private List<?> libraries = List.of();
     private final Map<ProfileId, Status> statuses = new HashMap<>();
+    private Reducing reducing;
 
     public PhotoBackupAppCtrl(Device device, PhotoGallery gallery) {
         this(device, gallery, CHANGE_DELAY_MILLIS);
@@ -189,6 +199,15 @@ public final class PhotoBackupAppCtrl {
         return statuses.get(profile);
     }
 
+    /** {@code null} if no photo is being reduced. Changes often, without triggering {@link #changed}. */
+    public synchronized Reducing reducing(ProfileId profile) {
+        return reducing != null && reducing.profile.equals(profile) ? reducing : null;
+    }
+
+    private synchronized void setReducing(Reducing reducing) {
+        this.reducing = reducing;
+    }
+
     private void setStatus(ProfileId profile, Status status) {
         synchronized (this) {
             var previous = status == null ? statuses.remove(profile) : statuses.put(profile, status);
@@ -207,7 +226,7 @@ public final class PhotoBackupAppCtrl {
             try {
                 for (var profile : device.read(() -> device.localProfiles().stream().map(local -> local.id()).toList()))
                     scan(profile);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | OutOfMemoryError e) {
                 if (device.haltedBy() != null || device.isClosed())
                     return;
                 LOG.warn("The backup of the photos failed", e);
@@ -238,8 +257,12 @@ public final class PhotoBackupAppCtrl {
         return !stopped && !users.isEmpty() && !requested;
     }
 
-    private synchronized void checkActive() throws IOException {
-        if (stopped || users.isEmpty())
+    private synchronized boolean isActive() {
+        return !stopped && !users.isEmpty();
+    }
+
+    private void checkActive() throws IOException {
+        if (!isActive())
             throw new IOException("The backup has been interrupted");
     }
 
@@ -305,7 +328,7 @@ public final class PhotoBackupAppCtrl {
         try {
             new Scan(profile, unit).run();
         } catch (IOException e) {
-            LOG.info("The gallery cannot be read: {}", e.toString());
+            LOG.info("The gallery cannot be read: {}", new LoggedError(e));
             setStatus(profile, new Status(0, Waiting.UNREADABLE));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -490,7 +513,26 @@ public final class PhotoBackupAppCtrl {
                 waiting = Waiting.NOTHING;
                 updateStatus(remaining);
             }
-            return handle(batch.add(interruptible(file.file())), fileHash, file);
+            AddResult result;
+            try {
+                result = batch.add(interruptible(file.file()), new PhotoReducer.Observer() {
+                    @Override
+                    public void progress(double part) {
+                        setReducing(new Reducing(profile, file.file().name(), part));
+                    }
+
+                    @Override
+                    public boolean isCancelled() {
+                        return !isActive();
+                    }
+                });
+            } finally {
+                setReducing(null);
+            }
+            // the same file is tried again by the next scan
+            if (result == AddResult.FAILED && !isActive())
+                return false;
+            return handle(result, fileHash, file);
         }
 
         private boolean handle(AddResult result, PhotoHash hash, GalleryFile file) {
@@ -528,7 +570,7 @@ public final class PhotoBackupAppCtrl {
             try (InputStream in = file.open()) {
                 return PhotoHash.of(in, () -> !mayContinue());
             } catch (IOException | SecurityException e) {
-                LOG.info("Could not read {}: {}", file.name(), e.toString());
+                LOG.info("Could not read a file of the gallery: {}", new LoggedError(e));
                 return null;
             }
         }

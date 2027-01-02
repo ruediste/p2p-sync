@@ -486,7 +486,16 @@ public final class PhotoService {
          */
         void progress(int added, boolean waiting);
 
+        /** Also ends reducing a photo. */
         boolean isCancelled();
+
+        /**
+         * Called regularly while a photo is being reduced, on any thread.
+         *
+         * @param part how much has been done for this photo, from 0 to 1
+         */
+        default void reducing(int added, String name, double part) {
+        }
 
         /** What the user has to install to add the files with {@link AddResult#MISSING_LIBRARY}. */
         default void missingLibraries(Set<String> libraries) {
@@ -539,7 +548,20 @@ public final class PhotoService {
                 if (observer.isCancelled())
                     break;
                 observer.progress(results.size(), false);
-                results.add(batch.add(file));
+                var result = batch.add(file, new PhotoReducer.Observer() {
+                    @Override
+                    public void progress(double part) {
+                        observer.reducing(results.size(), file.name(), part);
+                    }
+
+                    @Override
+                    public boolean isCancelled() {
+                        return observer.isCancelled();
+                    }
+                });
+                if (result == AddResult.FAILED && observer.isCancelled())
+                    break;
+                results.add(result);
             }
             batch.flush();
             if (!batch.missingLibraries.isEmpty())

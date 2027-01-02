@@ -83,13 +83,13 @@ class PhotoCodecTest {
         assumeTrue(MozJpegCodec.instance().isPresent(), "there is no library for this computer");
         byte[] file = photo();
         try (var source = new DesktopPhotoSource(directory)) {
-            byte[] reduced = source.reduce(PhotoData.of(file), PhotoQuality.NO_VISIBLE_DIFFERENCE);
+            byte[] reduced = source.reduce(PhotoData.of(file), PhotoQuality.NO_VISIBLE_DIFFERENCE, PhotoReducer.Observer.NONE);
             assertTrue(reduced.length <= file.length * 0.8);
-            assertNull(source.reduce(PhotoData.of(reduced), PhotoQuality.NO_VISIBLE_DIFFERENCE));
-            assertNull(source.reduce(PhotoData.of(file), PhotoQuality.BEST));
+            assertNull(source.reduce(PhotoData.of(reduced), PhotoQuality.NO_VISIBLE_DIFFERENCE, PhotoReducer.Observer.NONE));
+            assertNull(source.reduce(PhotoData.of(file), PhotoQuality.BEST, PhotoReducer.Observer.NONE));
             assertEquals(700, source.readMetadata(PhotoFormat.JPEG, PhotoData.of(reduced)).width());
             // a lower target gives smaller files
-            assertTrue(source.reduce(PhotoData.of(file), new PhotoQuality(75)).length < reduced.length);
+            assertTrue(source.reduce(PhotoData.of(file), new PhotoQuality(75), PhotoReducer.Observer.NONE).length < reduced.length);
         }
     }
 

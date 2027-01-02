@@ -11,10 +11,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 
 import com.github.ruediste.p2psync.photo.JpegReduction.Outcome;
+import com.github.ruediste.p2psync.photo.PhotoReducer.Observer;
 import com.github.ruediste.p2psync.photo.PhotoReducerTest.MemoryImage;
 import com.github.ruediste.p2psync.photo.PhotoReducerTest.RoundingCodec;
 import com.github.ruediste.p2psync.proto.Photo.PhotoSettingsProto;
@@ -28,16 +33,20 @@ class JpegReductionTest {
     static final class TestPlatform implements JpegReduction.Platform {
         long maxPixels = Long.MAX_VALUE;
         int decoded;
+        /** Which photo cannot be decoded, as there is not enough memory. 0 for none. */
+        int failing;
         JpegMetadata written;
 
         @Override
-        public long maxPixels() {
+        public long maxPixels(boolean isDecoded) {
             return maxPixels;
         }
 
         @Override
         public PhotoImage decode(byte[] jpeg) throws IOException {
             decoded++;
+            if (decoded == failing)
+                throw new OutOfMemoryError("test");
             return PHOTO;
         }
 
@@ -83,7 +92,7 @@ class JpegReductionTest {
     }
 
     private static byte[] reduce(TestPlatform platform, byte[] file) {
-        return JpegReduction.reduce(PhotoData.of(file), PhotoQuality.NO_VISIBLE_DIFFERENCE, platform);
+        return JpegReduction.reduce(PhotoData.of(file), PhotoQuality.NO_VISIBLE_DIFFERENCE, platform, Observer.NONE);
     }
 
     /**
@@ -121,7 +130,7 @@ class JpegReductionTest {
             assertNull(reduce(platform, file));
         platform.maxPixels = WIDTH * HEIGHT - 1;
         assertNull(reduce(platform, file(1_000_000, 3, none, "")));
-        assertNull(JpegReduction.reduce(PhotoData.of(file(1_000_000, 3, none, "")), PhotoQuality.BEST, new TestPlatform()));
+        assertNull(JpegReduction.reduce(PhotoData.of(file(1_000_000, 3, none, "")), PhotoQuality.BEST, new TestPlatform(), Observer.NONE));
         assertEquals(0, platform.decoded);
     }
 
@@ -146,7 +155,7 @@ class JpegReductionTest {
 
     private static Outcome outcome(TestPlatform platform, byte[] file) {
         try (var reduction = new JpegReduction(PhotoData.of(file), platform)) {
-            return reduction.reduce(PhotoQuality.NO_VISIBLE_DIFFERENCE).outcome();
+            return reduction.reduce(PhotoQuality.NO_VISIBLE_DIFFERENCE, Observer.NONE).outcome();
         }
     }
 
@@ -155,8 +164,8 @@ class JpegReductionTest {
     void photoIsDecodedOnce() {
         var platform = new TestPlatform();
         try (var reduction = new JpegReduction(PhotoData.of(file(1_000_000, 3, new byte[0], "")), platform)) {
-            var high = reduction.reduce(PhotoQuality.NO_VISIBLE_DIFFERENCE);
-            var low = reduction.reduce(PhotoQuality.UNLESS_ENLARGED);
+            var high = reduction.reduce(PhotoQuality.NO_VISIBLE_DIFFERENCE, Observer.NONE);
+            var low = reduction.reduce(PhotoQuality.UNLESS_ENLARGED, Observer.NONE);
             assertTrue(low.data().length < high.data().length);
             assertNotNull(low.worst());
         }
@@ -181,7 +190,7 @@ class JpegReductionTest {
         assertNull(JpegReduction.reduce(PhotoData.of(file(1_000_000, 3, new byte[0], "")), PhotoQuality.NO_VISIBLE_DIFFERENCE,
                 new JpegReduction.Platform() {
                     @Override
-                    public long maxPixels() {
+                    public long maxPixels(boolean isDecoded) {
                         return Long.MAX_VALUE;
                     }
 
@@ -194,7 +203,67 @@ class JpegReductionTest {
                     public PhotoCodec codec() {
                         return new RoundingCodec(40);
                     }
+                }, Observer.NONE));
+    }
+
+    /**
+     * Cancels as soon as the search has started. Verifies that this is reported, instead of a photo which has to
+     * remain as it is, and that the photo can be reduced afterwards.
+     */
+    @Test
+    void cancelled() {
+        var cancelled = new AtomicBoolean();
+        var observer = new Observer() {
+            @Override
+            public void progress(double part) {
+                cancelled.set(true);
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return cancelled.get();
+            }
+        };
+        try (var reduction = new JpegReduction(PhotoData.of(file(1_000_000, 3, new byte[0], "")), new TestPlatform())) {
+            assertThrows(CancellationException.class, () -> reduction.reduce(PhotoQuality.NO_VISIBLE_DIFFERENCE, observer));
+            assertEquals(Outcome.REDUCED, reduction.reduce(PhotoQuality.NO_VISIBLE_DIFFERENCE, Observer.NONE).outcome());
+        }
+    }
+
+    /**
+     * Reduces a photo while another one is being reduced. Verifies that the second one is only decoded after the first
+     * one is completed, as both would need too much memory, and that waiting for it can be cancelled.
+     */
+    @Test
+    void onlyOneAtATime() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var thread = new Thread(() -> JpegReduction.reduce(PhotoData.of(file(1_000_000, 3, new byte[0], "")),
+                PhotoQuality.NO_VISIBLE_DIFFERENCE, new TestPlatform(), new Observer() {
+                    @Override
+                    public boolean isCancelled() {
+                        started.countDown();
+                        try {
+                            return release.await(30, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            return true;
+                        }
+                    }
                 }));
+        thread.start();
+        assertTrue(started.await(30, TimeUnit.SECONDS));
+        var platform = new TestPlatform();
+        assertThrows(CancellationException.class, () -> JpegReduction.reduce(
+                PhotoData.of(file(1_000_000, 3, new byte[0], "")), PhotoQuality.NO_VISIBLE_DIFFERENCE, platform, new Observer() {
+                    @Override
+                    public boolean isCancelled() {
+                        return true;
+                    }
+                }));
+        assertEquals(0, platform.decoded);
+        release.countDown();
+        thread.join(30_000);
+        assertNotNull(reduce(platform, file(1_000_000, 3, new byte[0], "")));
     }
 
     /** Any score in the valid range can be stored, also if it is not offered to the user. */

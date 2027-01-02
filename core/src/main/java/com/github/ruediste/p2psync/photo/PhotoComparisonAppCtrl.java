@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.stream.Stream;
 
 import org.slf4j.Logger;
@@ -20,6 +21,7 @@ import com.github.ruediste.p2psync.photo.PhotoSource.MissingLibraryException;
 import com.github.ruediste.p2psync.photo.PhotoSource.UnreadablePhotoException;
 import com.github.ruediste.p2psync.util.AppThreads;
 import com.github.ruediste.p2psync.util.Event;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /**
  * Reduces photos chosen by the user with several qualities, so the results can be
@@ -33,13 +35,18 @@ import com.github.ruediste.p2psync.util.Event;
  */
 public final class PhotoComparisonAppCtrl implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(PhotoComparisonAppCtrl.class);
+    private static final int COPY_BYTES = 1024 * 1024;
+    /** How often the progress within a photo is reported. */
+    private static final long PROGRESS_NANOS = 200_000_000;
 
     /** Why a photo cannot be compared at all. */
     public enum Problem {
         /** Such as videos. */
         UNSUPPORTED, UNREADABLE,
         /** Something has to be installed first. */
-        MISSING_LIBRARY
+        MISSING_LIBRARY,
+        /** Such as not enough memory. */
+        FAILED
     }
 
     /**
@@ -98,6 +105,15 @@ public final class PhotoComparisonAppCtrl implements AutoCloseable {
         }
     }
 
+    /**
+     * What is being done at the moment.
+     *
+     * @param quality {@code null} while the photo is being read or converted
+     * @param part    how much has been done for this quality, from 0 to 1. 0 if not known
+     */
+    public record Current(int photo, String name, PhotoQuality quality, double part) {
+    }
+
     /** Triggered on any thread without holding the monitor, whenever something has changed. */
     public final Event<PhotoComparisonAppCtrl> changed = new Event<>();
 
@@ -110,6 +126,9 @@ public final class PhotoComparisonAppCtrl implements AutoCloseable {
     /** {@code null} if none was entered. */
     private PhotoQuality ownTarget;
     private Thread worker;
+    /** {@code null} while nothing is being done. */
+    private Current current;
+    private long progressReported;
     private boolean cancelled;
     private boolean closed;
 
@@ -161,6 +180,17 @@ public final class PhotoComparisonAppCtrl implements AutoCloseable {
     /** See {@link #completed()}. */
     public synchronized int count() {
         return photos.size() * qualities().size();
+    }
+
+    /** {@code null} if nothing is being done. */
+    public synchronized Current current() {
+        return cancelled ? null : current;
+    }
+
+    /** From 0 to 1. In contrast to {@link #completed()}, it also changes while a photo is being reduced. */
+    public synchronized double progress() {
+        int count = count();
+        return count == 0 ? 0 : Math.min(1, (completed() + (current == null ? 0 : current.part)) / count);
     }
 
     public synchronized Total total(PhotoQuality quality) {
@@ -215,7 +245,10 @@ public final class PhotoComparisonAppCtrl implements AutoCloseable {
         resume();
     }
 
-    /** Stops after a moment. The versions which are completed remain. */
+    /**
+     * Takes effect at once for the user. The work which has been started ends after a moment: converting a photo and
+     * encoding it as a whole cannot be interrupted. The versions which are completed remain.
+     */
     public void cancel() {
         synchronized (this) {
             cancelled = true;
@@ -259,7 +292,7 @@ public final class PhotoComparisonAppCtrl implements AutoCloseable {
                 Files.deleteIfExists(file);
             Files.deleteIfExists(directory);
         } catch (IOException e) {
-            LOG.info("Could not delete {}: {}", directory, e.toString());
+            LOG.info("Could not delete the compared photos: {}", new LoggedError(e));
         }
     }
 
@@ -283,45 +316,88 @@ public final class PhotoComparisonAppCtrl implements AutoCloseable {
     private void update(ComparedPhoto photo) {
         synchronized (this) {
             photos.set(photo.id, photo);
+            current = new Current(photo.id, photo.name, null, 0);
+        }
+        changed.trigger(this);
+    }
+
+    /** See {@link Current}. */
+    private void report(ComparedPhoto photo, PhotoQuality quality, double part) {
+        synchronized (this) {
+            boolean started = current == null || current.photo != photo.id || !Objects.equals(current.quality, quality);
+            current = new Current(photo.id, photo.name, quality, part);
+            if (!started && System.nanoTime() - progressReported < PROGRESS_NANOS)
+                return;
+            progressReported = System.nanoTime();
         }
         changed.trigger(this);
     }
 
     private void run() {
-        while (true) {
-            ComparedPhoto photo;
-            synchronized (this) {
-                // from a cancellation which was followed by resuming
-                Thread.interrupted();
-                photo = cancelled ? null : nextPhoto();
-                if (photo == null) {
-                    worker = null;
-                    break;
-                }
+        try {
+            while (processNext()) {
+                // until nothing is left to do
             }
+        } catch (RuntimeException | Error e) {
+            // would end the app on Android
+            LOG.warn("The comparison has ended", e);
+        }
+        // always, as the comparison would seem to continue forever otherwise
+        if (ended())
             try {
-                process(photo);
-            } catch (MissingLibraryException e) {
-                update(photo.withProblem(Problem.MISSING_LIBRARY, e.library));
-            } catch (UnreadablePhotoException | IOException | RuntimeException e) {
-                if (Thread.currentThread().isInterrupted())
-                    continue;
-                LOG.info("Could not compare {}: {}", photo.name, e.toString());
-                update(photo.withProblem(Problem.UNREADABLE, null));
+                changed.trigger(this);
+            } catch (RuntimeException | Error e) {
+                LOG.warn("The end of the comparison could not be shown", e);
+            }
+    }
+
+    /** An error only concerns a single photo. Returns whether to continue. */
+    private boolean processNext() {
+        ComparedPhoto photo;
+        synchronized (this) {
+            // from a cancellation which was followed by resuming
+            Thread.interrupted();
+            photo = cancelled ? null : nextPhoto();
+            if (photo == null) {
+                // within the same block, as others would not start another thread in the meantime
+                worker = null;
+                return false;
             }
         }
+        try {
+            process(photo);
+        } catch (MissingLibraryException e) {
+            update(photo.withProblem(Problem.MISSING_LIBRARY, e.library));
+        } catch (CancellationException e) {
+            // continued when resuming
+        } catch (UnreadablePhotoException | IOException | RuntimeException | Error e) {
+            if (Thread.currentThread().isInterrupted())
+                return true;
+            LOG.info("Could not compare a photo: {}", new LoggedError(e));
+            update(photo.withProblem(e instanceof Error ? Problem.FAILED : Problem.UNREADABLE, null));
+        }
+        return true;
+    }
+
+    /** Returns whether to tell about it. */
+    private boolean ended() {
         boolean delete;
         synchronized (this) {
+            // resuming could have started another one already
+            if (worker != null && worker != Thread.currentThread())
+                return false;
+            worker = null;
+            current = null;
             delete = closed;
         }
         if (delete)
             deleteFiles();
-        else
-            changed.trigger(this);
+        return !delete;
     }
 
     private void process(ComparedPhoto photo) throws UnreadablePhotoException, IOException {
         if (photo.file == null) {
+            report(photo, null, 0);
             photo = read(photo);
             if (Thread.currentThread().isInterrupted())
                 return;
@@ -336,13 +412,14 @@ public final class PhotoComparisonAppCtrl implements AutoCloseable {
         boolean isJpeg = PhotoFormats.detect(data) == PhotoFormat.JPEG;
         try (var reduction = new JpegReduction(data, platform)) {
             for (var quality = nextQuality(photo.id); quality != null; quality = nextQuality(photo.id)) {
-                var result = isJpeg ? reduction.reduce(quality) : new JpegReduction.Result(Outcome.NEVER_REDUCED, null, null);
+                report(photo, quality, 0);
+                var result = isJpeg ? reduction.reduce(quality, observer(photo, quality))
+                        : new JpegReduction.Result(Outcome.NEVER_REDUCED, null, null);
                 Path file = null;
                 if (result.data() != null) {
                     file = directory.resolve(photo.id + "-" + quality.targetScore() + ".jpg");
                     Files.write(file, result.data());
                 }
-                // the result of an interrupted search is a failure
                 if (Thread.currentThread().isInterrupted())
                     return;
                 photo = photo.withVersion(quality, new Version(result.outcome(), file,
@@ -353,6 +430,22 @@ public final class PhotoComparisonAppCtrl implements AutoCloseable {
         }
     }
 
+    private PhotoReducer.Observer observer(ComparedPhoto photo, PhotoQuality quality) {
+        return new PhotoReducer.Observer() {
+            @Override
+            public void progress(double part) {
+                report(photo, quality, part);
+            }
+
+            @Override
+            public boolean isCancelled() {
+                synchronized (PhotoComparisonAppCtrl.this) {
+                    return cancelled;
+                }
+            }
+        };
+    }
+
     /** Copies the file, and converts it if the library would do so as well. */
     private ComparedPhoto read(ComparedPhoto photo) throws UnreadablePhotoException, IOException {
         PhotoFile input;
@@ -361,7 +454,11 @@ public final class PhotoComparisonAppCtrl implements AutoCloseable {
         }
         var file = directory.resolve(photo.id + "-original");
         try (var in = input.open(); var out = Files.newOutputStream(file)) {
-            in.transferTo(out);
+            for (byte[] part = in.readNBytes(COPY_BYTES); part.length > 0; part = in.readNBytes(COPY_BYTES)) {
+                if (Thread.currentThread().isInterrupted())
+                    throw new CancellationException();
+                out.write(part);
+            }
         }
         var format = PhotoFormats.detect(FilePhotoData.of(file));
         boolean convert = format == null;

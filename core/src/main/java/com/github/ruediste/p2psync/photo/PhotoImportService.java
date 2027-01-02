@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CancellationException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,6 +26,7 @@ import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Addition;
 import com.github.ruediste.p2psync.proto.Photo.PhotoEntryProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoStorageProto;
+import com.github.ruediste.p2psync.util.LoggedError;
 
 /** Copies files into the library, and converts or reduces them if necessary. */
 final class PhotoImportService {
@@ -100,14 +102,18 @@ final class PhotoImportService {
             return prepared.isEmpty();
         }
 
-        /** The file is only stored after the group is complete, or {@link #flush()}. */
-        AddResult add(PhotoFile file) {
+        /**
+         * The file is only stored after the group is complete, or {@link #flush()}.
+         *
+         * @param observer mainly for reducing the photo. If it is cancelled, the result is {@link AddResult#FAILED}
+         */
+        AddResult add(PhotoFile file, PhotoReducer.Observer observer) {
             if (!contents.hasSpaceFor(file.size()))
                 return AddResult.NO_SPACE;
             var writers = new ArrayList<Writer>();
             try {
                 var original = start(writers, file.size());
-                copy(file, original);
+                copy(file, original, observer);
                 var hash = original.hash();
                 if (!added.add(hash))
                     return AddResult.PRESENT;
@@ -117,7 +123,7 @@ final class PhotoImportService {
                         : PhotoContentService.entries(unit(), hash));
                 if (known == null || !backup && restoreExisting(known))
                     return AddResult.PRESENT;
-                var result = prepare(file, original, hash, known, writers);
+                var result = prepare(file, original, hash, known, writers, observer);
                 if (result == AddResult.ADDED) {
                     var last = prepared.get(prepared.size() - 1);
                     preparedBytes += last.writer.size();
@@ -133,10 +139,13 @@ final class PhotoImportService {
                 missingLibraries.add(e.library);
                 return AddResult.MISSING_LIBRARY;
             } catch (UnreadablePhotoException e) {
-                LOG.info("Could not decode {}: {}", file.name(), e.getMessage());
+                LOG.info("Could not decode a file: {}", new LoggedError(e));
                 return AddResult.UNREADABLE;
-            } catch (IOException | SecurityException e) {
-                LOG.info("Could not read {}: {}", file.name(), e.toString());
+            } catch (CancellationException e) {
+                return AddResult.FAILED;
+            } catch (IOException | SecurityException | OutOfMemoryError e) {
+                // the others can still be added
+                LOG.info("Could not read a file: {}", new LoggedError(e));
                 return AddResult.FAILED;
             } finally {
                 discard(writers);
@@ -149,9 +158,11 @@ final class PhotoImportService {
             return writer;
         }
 
-        private void copy(PhotoFile file, Writer writer) throws IOException {
+        private void copy(PhotoFile file, Writer writer, PhotoReducer.Observer observer) throws IOException {
             try (InputStream in = file.open()) {
                 for (byte[] data = in.readNBytes(COPY_BYTES); data.length > 0; data = in.readNBytes(COPY_BYTES)) {
+                    if (observer.isCancelled())
+                        throw new CancellationException();
                     if (writer.size() + data.length > file.size() && !contents.hasSpaceFor(data.length))
                         throw new NoSpaceException();
                     writer.write(data);
@@ -160,7 +171,7 @@ final class PhotoImportService {
         }
 
         private AddResult prepare(PhotoFile file, Writer original, PhotoHash hash, List<PhotoEntryProto> known,
-                List<Writer> writers) throws UnreadablePhotoException, IOException {
+                List<Writer> writers, PhotoReducer.Observer observer) throws UnreadablePhotoException, IOException {
             for (var entry : known) {
                 // the full file of a known photo: neither converted nor reduced again
                 if (hash.equals(PhotoHash.fromProto(entry.getPhoto().getFullHash()))) {
@@ -203,7 +214,7 @@ final class PhotoImportService {
             if (format == PhotoFormat.JPEG && quality.isReduced()) {
                 if (!mayReduce)
                     return AddResult.POSTPONED;
-                byte[] reduced = source.reduce(full.data(), quality);
+                byte[] reduced = source.reduce(full.data(), quality, observer);
                 if (reduced != null) {
                     full = start(writers, reduced.length);
                     write(reduced, full);
@@ -395,10 +406,10 @@ final class PhotoImportService {
         } catch (MissingLibraryException e) {
             return AddResult.MISSING_LIBRARY;
         } catch (UnreadablePhotoException e) {
-            LOG.info("Could not decode {}: {}", photo.name(), e.getMessage());
+            LOG.info("Could not decode a photo: {}", new LoggedError(e));
             return AddResult.UNREADABLE;
         } catch (IOException e) {
-            LOG.info("Could not read {}: {}", photo.name(), e.toString());
+            LOG.info("Could not read a photo: {}", new LoggedError(e));
             return AddResult.FAILED;
         }
     }

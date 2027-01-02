@@ -105,7 +105,8 @@ class AndroidPhotoSource(private val context: Context) : PhotoSource {
                     val part = data.read(offset, size)
                     part.copyInto(target)
                     part.size
-                } catch (e: RuntimeException) {
+                } catch (e: Throwable) {
+                    // this is a thread of its own, so the app would end, for example without enough memory
                     Log.i(P2pSyncApp.TAG, "Reading a photo failed", e)
                     throw ErrnoException("read", OsConstants.EIO)
                 }
