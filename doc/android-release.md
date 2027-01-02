@@ -12,6 +12,7 @@ Needed for both:
 
 - [ ] Test the app on real phones ([#7](https://github.com/ruediste/p2p-sync/issues/7)), and with TalkBack ([#8](https://github.com/ruediste/p2p-sync/issues/8)).
 - [ ] Take screenshots, see [Store Texts and Images](#store-texts-and-images).
+- [ ] Remove the notes that the app is not released yet from [AGENTS.md](../AGENTS.md), [Versions](core-concepts.md#versions) and [Migration](data-storage.md#migration). From then on, the formats have to remain compatible.
 
 Also needed for Google Play:
 

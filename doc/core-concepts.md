@@ -483,6 +483,8 @@ The space is not freed at the same time on all devices. The base snapshot of a d
 
 ## Versions
 
+**Not released yet:** this applies from the first release. Until then, formats can be changed without compatibility, see the section "Versions" in [AGENTS.md](../AGENTS.md).
+
 The devices of a unit are not updated at the same time. Nevertheless, all of them have to arrive at the same state. There are these versions:
 
 | Version             | Scope         | Describes                                                                       | Defined by                      |

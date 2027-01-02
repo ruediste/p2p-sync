@@ -40,6 +40,8 @@ This is not an automated test. It is fine to ask the user questions.
 
 ## Versions
 
+**The app is not released yet.** Until the first release, no compatibility is needed: formats, operations and protocols can be changed freely, and existing data can be wiped. Increase `DataStorage.FORMAT_VERSION` so earlier files are refused, and replace the files of `EarlierFilesTest`. The rules below apply from the first release.
+
 The format of the `device.db`, the operations and the protocols is stable: files of earlier versions have to be opened, and devices with different versions have to work together. See [Versions](doc/core-concepts.md#versions) for the concept, and [Migration](doc/data-storage.md#migration) for the files.
 
 - **Operations** (a new operation or field, or another result of an existing one): increase `SyncUnitType.supportedVersion`, convert the earlier operations in `convertOperation`, and only use the new function if `unitVersion()` is high enough. An additional optional field counts too, as outdated devices would ignore it.

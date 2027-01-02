@@ -66,6 +66,8 @@ struct InfoBlock {
 
 ### Migration
 
+**Not released yet:** this applies from the first release. Until then, formats can be changed without compatibility, see the section "Versions" in [AGENTS.md](../AGENTS.md).
+
 The format of the file is stable. Its parts have separate versions:
 
 - The **file format version** in the superblock covers everything except for the state of the units: the structures described here, the configuration of the device, and the photo contents.
