@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -26,6 +29,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.github.ruediste.p2psync.adddevice.AddDeviceAppCtrl
 import com.github.ruediste.p2psync.contact.ContactCode
 import com.github.ruediste.p2psync.folder.SharedFolderStore
+import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey
@@ -195,6 +199,69 @@ class AppTest {
         compose.onNodeWithText("Invite").press()
         compose.waitUntil(10_000) { device.folders.members(profile, folder).any { it.profile() == zoe } }
         waitForText("Members")
+    }
+
+    /**
+     * Opens nested directories of a folder. Verifies that the arrow at the top goes up one level, to
+     * the previous scroll position, that the parts of the path can be selected, that the nearest
+     * parent is shown after deleting the directory, and that the arrow leaves the folder at its top.
+     */
+    @Test
+    fun positionInFolderIsKept() {
+        val folder = device.folders.create(profile, "Documents")
+        fun create(parent: FullGuid, name: String) =
+            device.modifying { device.findFolder(folder).files.createDirectory(profile, parent, name) }
+        val directories = (10..69).map { create(SharedFolderStore.ROOT, "entry $it") }
+        val inner = create(directories.last(), "inner")
+        val deeper = create(inner, "deeper")
+        create(deeper, "deepest")
+        launch()
+        waitForText("Folders")
+        compose.onNodeWithText("Folders").press()
+        waitForText("Files")
+        compose.onNodeWithText("Files").press()
+        waitForText("entry 10")
+        compose.onNodeWithTag("files").performScrollToNode(hasText("entry 69"))
+        compose.onNodeWithText("entry 69").press()
+        waitForText("inner")
+        compose.onNodeWithText("inner").press()
+        waitForText("deeper")
+
+        compose.onNodeWithContentDescription("Back").press()
+        waitForText("inner")
+        compose.onAllNodesWithText("deeper").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Back").press()
+        // also shown in the path of the directory before
+        waitForText("entry 68")
+        compose.onNodeWithText("entry 69").assertExists()
+        compose.onAllNodesWithText("entry 10").assertCountEquals(0)
+
+        compose.onNodeWithText("entry 69").press()
+        waitForText("inner")
+        compose.onNodeWithText("inner").press()
+        waitForText("deeper")
+        compose.onNodeWithText("deeper").press()
+        waitForText("deepest")
+        // the first parts are in a menu
+        compose.onNodeWithContentDescription("Show the folders above").press()
+        val top = hasText("Documents") and hasClickAction() // not the title
+        compose.waitUntilAtLeastOneExists(top, 10_000)
+        compose.onNode(top).press()
+        waitForText("entry 68")
+
+        compose.onNodeWithText("entry 69").press()
+        waitForText("inner")
+        compose.onNodeWithText("inner").press()
+        waitForText("deeper")
+        compose.onNodeWithText("deeper").press()
+        waitForText("deepest")
+        device.modifying { device.findFolder(folder).files.delete(profile, inner) }
+        waitForText("The folder “deeper” was deleted. “entry 69” is shown instead.")
+        waitForText("No files")
+        compose.onNodeWithContentDescription("Back").press()
+        waitForText("entry 68")
+        compose.onNodeWithContentDescription("Back").press()
+        waitForText("Create folder")
     }
 
     /**

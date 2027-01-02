@@ -145,6 +145,15 @@ Writing a new message, sharing something from another app and inviting to a fold
 - **On the computer**, the search field of a new message has the focus. Typing selects the first person found, the arrow keys select another one, and Enter or a click opens the conversation. On phones, the field is not focused, as the keyboard would hide the list.
 - People who are added in the meantime appear, without losing the search text or the selection.
 
+### Files of a Folder
+
+One directory is shown at a time, with its path above.
+
+- **The position is kept** until the user changes it. Showing the files of a folder again, another folder or another profile returns to the same directory, until the application on the computer is closed. On the phone, this applies until the folder is left.
+- **Going up:** the arrow at the top and the back gesture of the phone go up one level, and leave the folder at its top. The scroll position is the one the user has left.
+- **Path:** each part can be selected, to go up several levels at once. If there is not enough space, the first parts are in the menu "…". The phone always shows at most the last three parts.
+- **Deleted elsewhere:** if another device deletes the shown directory, the nearest parent which still exists is shown, and the app says so: The folder "b" was deleted. "a" is shown instead. A directory which was moved or renamed remains open.
+
 ### Add a Device
 
 Transfers the access key to a new device in the same network, without a file or a camera. A PIN ensures that the key is sent to the right device.

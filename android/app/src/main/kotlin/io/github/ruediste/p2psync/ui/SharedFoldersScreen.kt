@@ -8,7 +8,9 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -36,16 +39,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.github.ruediste.p2psync.folder.DirectoryPath
 import com.github.ruediste.p2psync.folder.SharedFolderEntry
 import com.github.ruediste.p2psync.folder.SharedFolderStore
 import com.github.ruediste.p2psync.identity.FullGuid
@@ -168,8 +177,15 @@ private fun Folder(list: SharedFolderList, folder: SharedUnitInfo, navigation: N
 
 private const val PAGE_SIZE = 100
 
-private class Directory(val label: String, val path: String, val parent: FullGuid?, val entries: List<SharedFolderEntry>,
+private class Directory(val label: String, val path: DirectoryPath, val entries: List<SharedFolderEntry>,
     val hasMore: Boolean, val writable: Boolean)
+
+private val PATH_SAVER = listSaver<DirectoryPath, String>(
+    save = { path -> path.parts().flatMap { listOf(it.id().hex(), it.name()) } },
+    restore = { saved -> DirectoryPath(saved.chunked(2).map { (id, name) -> DirectoryPath.Part(FullGuid.fromHex(id), name) }) })
+
+/** Identifies the scroll position of a page of a directory. */
+private fun pageKey(directory: FullGuid, starts: List<Long>) = "${directory.hex()}/${starts.lastOrNull() ?: -1}"
 
 /** The files of a folder, one directory at a time. */
 @Composable
@@ -177,36 +193,41 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
     val ui = LocalUi.current
     val context = LocalContext.current
     val profile = remember { ui.currentProfile() } ?: return
-    var directory by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<FullGuid, String>(
-        { it.hex() }, { FullGuid.fromHex(it) })) { mutableStateOf(SharedFolderStore.ROOT) }
-    // the positions after which the pages up to the shown one start
-    var starts by remember(directory) { mutableStateOf(listOf<Long>()) }
+    var path by rememberSaveable(stateSaver = PATH_SAVER) { mutableStateOf(DirectoryPath.ROOT) }
+    val directory = path.directory()
+    // for each directory of the path, the positions after which the pages up to the shown one start
+    var pages by rememberSaveable { mutableStateOf(mapOf<String, List<Long>>()) }
+    val starts = pages[directory.hex()].orEmpty()
+    val scrollPositions = rememberSaveableStateHolder()
     var creating by rememberSaveable { mutableStateOf(false) }
     val state by deviceValue<Pair<Boolean, Directory?>>(directory, starts, initial = false to null) {
         val label = device.folders.list(profile).find { it.id() == folder }?.label()
         true to device.reading {
             val unit = device.findFolder(folder)
-            val shown = unit?.files?.get(directory)
-            if (unit == null || shown == null || label == null || !unit.canRead(profile))
+            if (unit == null || label == null || !unit.canRead(profile))
                 return@reading null
-            val names = ArrayDeque<String>()
-            var current: SharedFolderEntry = shown
-            while (current.id() != SharedFolderStore.ROOT) {
-                names.addFirst(current.name())
-                current = unit.files.get(current.parent())
-            }
+            val existing = path.existing(unit.files)
             val entries = unit.files.list(directory, starts.lastOrNull() ?: -1, PAGE_SIZE + 1)
-            Directory(label, names.joinToString("/"), if (directory == SharedFolderStore.ROOT) null else shown.parent(),
-                entries.take(PAGE_SIZE), entries.size > PAGE_SIZE, unit.canWrite(profile))
+            Directory(label, existing, entries.take(PAGE_SIZE), entries.size > PAGE_SIZE, unit.canWrite(profile))
         }
     }
     val (loaded, current) = state
-    LaunchedEffect(loaded, current == null) {
-        // deleted by another device, or the folder is not available anymore
-        if (loaded && current == null)
-            if (directory == SharedFolderStore.ROOT) onBack() else directory = SharedFolderStore.ROOT
+    LaunchedEffect(loaded, current) {
+        // the user could have opened another directory in the meantime
+        if (!loaded || path.directory() != directory)
+            return@LaunchedEffect
+        if (current == null)
+            onBack() // the folder is not available anymore
+        else {
+            if (current.path.directory() != directory) {
+                creating = false
+                ui.message(ui.text(R.string.directory_deleted, path.name(), current.path.name().ifEmpty { current.label }))
+            }
+            path = current.path
+        }
     }
-    BackHandler(current?.parent != null) { directory = current!!.parent!! }
+    val goBack = { if (path.isRoot) onBack() else path = path.parent() }
+    BackHandler(!path.isRoot, goBack)
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val target = directory
@@ -217,47 +238,57 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
             }
         }
     }
-    DetailScreen(current?.label.orEmpty(), onBack, actions = {
+    DetailScreen(current?.label.orEmpty(), goBack, actions = {
         if (current?.writable == true) {
             ActionIcon(R.drawable.ic_new_folder, stringResource(R.string.new_directory), { creating = true })
             ActionIcon(R.drawable.ic_add, stringResource(R.string.add_files), { picker.launch(arrayOf("*/*")) })
         }
     }) { padding ->
-        if (current == null)
+        // the parent is read next if the directory was deleted
+        if (current == null || current.path.directory() != directory)
             return@DetailScreen
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (current.path.isNotEmpty())
-                Muted(current.path, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (!current.path.isRoot)
+                PathBar(current.label, current.path) { path = it }
             if (current.entries.isEmpty() && starts.isEmpty())
                 EmptyState(stringResource(R.string.directory_empty))
-            LazyColumn {
-                if (starts.isNotEmpty())
-                    item { TextButton(onClick = { starts = starts.dropLast(1) }) { Text(stringResource(R.string.previous)) } }
-                items(current.entries, key = { it.id().hex() }) { entry ->
-                    FileRow(profile, folder, entry, current.writable) {
-                        if (entry.directory())
-                            directory = entry.id()
-                        else {
-                            val uri = DocumentsContract.buildDocumentUri(SharedFolderDocumentsProvider.AUTHORITY,
-                                DocumentId(profile, folder, entry.id()).toString())
-                            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                    (if (current.writable) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW)
-                                    .setDataAndType(uri, SharedFolderDocumentsProvider.mimeType(entry.name())).addFlags(flags))
-                            } catch (e: ActivityNotFoundException) {
-                                ui.message(ui.text(R.string.no_app))
+            scrollPositions.SaveableStateProvider(pageKey(directory, starts)) {
+                LazyColumn(Modifier.testTag("files")) {
+                    if (starts.isNotEmpty())
+                        item { TextButton(onClick = { pages = pages + (directory.hex() to starts.dropLast(1)) }) { Text(stringResource(R.string.previous)) } }
+                    items(current.entries, key = { it.id().hex() }) { entry ->
+                        FileRow(profile, folder, entry, current.writable) {
+                            if (entry.directory()) {
+                                // starts at the top, also if it was open before
+                                scrollPositions.removeState(pageKey(entry.id(), emptyList()))
+                                pages = pages - entry.id().hex()
+                                path = path.child(entry)
+                            } else {
+                                val uri = DocumentsContract.buildDocumentUri(SharedFolderDocumentsProvider.AUTHORITY,
+                                    DocumentId(profile, folder, entry.id()).toString())
+                                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                        (if (current.writable) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW)
+                                        .setDataAndType(uri, SharedFolderDocumentsProvider.mimeType(entry.name())).addFlags(flags))
+                                } catch (e: ActivityNotFoundException) {
+                                    ui.message(ui.text(R.string.no_app))
+                                }
                             }
                         }
+                        HorizontalDivider()
                     }
-                    HorizontalDivider()
-                }
-                if (current.hasMore)
-                    item {
-                        TextButton(onClick = { starts = starts + current.entries.last().index() }) {
-                            Text(stringResource(R.string.next))
+                    if (current.hasMore)
+                        item {
+                            TextButton(onClick = {
+                                val next = starts + current.entries.last().index()
+                                scrollPositions.removeState(pageKey(directory, next))
+                                pages = pages + (directory.hex() to next)
+                            }) {
+                                Text(stringResource(R.string.next))
+                            }
                         }
-                    }
+                }
             }
         }
     }
@@ -268,6 +299,43 @@ fun FilesScreen(folder: FullGuid, onBack: () -> Unit) {
             }
         }
 }
+
+/** How many parts of a path are shown. The ones before are in a menu. */
+private const val PATH_PARTS = 3
+
+/** The path of a directory. Each part can be selected, to go up several levels at once. */
+@Composable
+private fun PathBar(label: String, path: DirectoryPath, onSelect: (DirectoryPath) -> Unit) {
+    val names = listOf(label) + path.parts().map { it.name() }
+    val hidden = maxOf(0, names.size - PATH_PARTS)
+    var menu by remember { mutableStateOf(false) }
+    // the end is visible at first if there is not enough space
+    val scroll = remember(path) { ScrollState(0) }
+    Row(Modifier.horizontalScroll(scroll, reverseScrolling = true).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (hidden > 0)
+            Box {
+                val description = stringResource(R.string.path_more)
+                TextButton(onClick = { menu = true }) { Text("\u2026", Modifier.semantics { contentDescription = description }) }
+                DropdownMenu(menu, { menu = false }) {
+                    for (index in 0 until hidden)
+                        DropdownMenuItem({ Text(names[index]) }, { menu = false; onSelect(path.first(index)) })
+                }
+            }
+        for (index in hidden until names.size) {
+            if (index > 0)
+                Muted("/")
+            if (index < names.lastIndex)
+                TextButton(onClick = { onSelect(path.first(index)) }) { PathPart(names[index]) }
+            else
+                Box(Modifier.padding(horizontal = 12.dp)) { PathPart(names[index]) }
+        }
+    }
+}
+
+@Composable
+private fun PathPart(name: String) =
+    Text(name, Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 private fun files(ui: Ui, folder: FullGuid): SharedFolderStore =
     (ui.device.findFolder(folder) ?: throw NoSuchElementException(ui.text(R.string.unit_unavailable))).files

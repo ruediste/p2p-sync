@@ -11,10 +11,11 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.concurrent.Callable;
@@ -40,14 +41,17 @@ import com.github.ruediste.p2psync.ui.Theme;
 
 /**
  * Shows the files of a shared folder, one directory at a time, and allows
- * changing them. Not visible if no folder is shown. Must be used on the EDT.
+ * changing them. Not visible if no folder is shown. Remembers what was shown for
+ * each profile and folder until the application is closed. Must be used on the EDT.
  */
 final class SharedFolderBrowser extends JPanel {
     private static final int PAGE_SIZE = 200;
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT);
 
     private final ProfileActions actions;
-    private final JLabel path = Theme.subheading("");
+    private final DirectoryPathBar pathBar = new DirectoryPathBar(this::showDirectory);
+    /** Why another directory is shown than before. */
+    private final JLabel deleted = Theme.muted("");
     private final DefaultListModel<SharedFolderEntry> entries = new DefaultListModel<>();
     private final JList<SharedFolderEntry> list = new JList<>(entries);
     private final JButton more = Theme.ghostButton("Show more");
@@ -56,13 +60,28 @@ final class SharedFolderBrowser extends JPanel {
     /** Only enabled if the profile can change the files. */
     private final List<JButton> changing = new ArrayList<>();
 
+    /** What is shown of a folder. */
+    private static final class Position {
+        DirectoryPath path = DirectoryPath.ROOT;
+        /** The number of entries to be shown. */
+        int limit = PAGE_SIZE;
+        /** The directory shown before, if it was deleted, otherwise {@code null}. */
+        String deleted;
+    }
+
+    private record PositionKey(ProfileId profile, FullGuid folder) {
+    }
+
+    private final Map<PositionKey, Position> positions = new HashMap<>();
+    /** The folder shown for each profile. */
+    private final Map<ProfileId, FullGuid> shownFolders = new HashMap<>();
+
     private ProfileId profile;
     /** {@code null} if none is shown. */
     private FullGuid folder;
     private String label = "";
-    private FullGuid directory = SharedFolderStore.ROOT;
-    /** The number of entries to be shown. */
-    private int limit = PAGE_SIZE;
+    /** Of the folder. */
+    private Position position = new Position();
 
     SharedFolderBrowser(ProfileActions actions) {
         super(new BorderLayout(0, 8));
@@ -71,8 +90,8 @@ final class SharedFolderBrowser extends JPanel {
         setName("folderBrowser");
         setVisible(false);
         // names can come from other profiles
-        path.putClientProperty("html.disable", true);
-        path.setName("folderPath");
+        deleted.putClientProperty("html.disable", true);
+        deleted.setName("directoryDeleted");
         list.setName("folderFiles");
         list.setFont(Theme.BODY);
         list.setVisibleRowCount(12);
@@ -94,13 +113,14 @@ final class SharedFolderBrowser extends JPanel {
         });
         more.setName("moreFiles");
         more.addActionListener(event -> {
-            limit += PAGE_SIZE;
+            position.limit += PAGE_SIZE;
             refreshEntries();
         });
 
         var top = Theme.column();
-        path.setAlignmentX(LEFT_ALIGNMENT);
-        top.add(path);
+        top.add(left(pathBar));
+        deleted.setAlignmentX(LEFT_ALIGNMENT);
+        top.add(deleted);
         top.add(Box.createVerticalStrut(8));
         // two rows, as there is not enough space in a small window
         top.add(left(ProfileActions.row(button(up, "folderUp", this::up),
@@ -140,30 +160,37 @@ final class SharedFolderBrowser extends JPanel {
                 + DATE_TIME.format(Instant.ofEpochSecond(0, entry.modificationNanos()).atZone(ZoneId.systemDefault()));
     }
 
-    /** Shows the root directory of a folder. */
-    void show(FullGuid folder) {
-        this.folder = folder;
-        showDirectory(SharedFolderStore.ROOT);
+    /**
+     * Shows a folder at the position where the user has left it, at first its root
+     * directory. Visible after the next refresh.
+     */
+    void show(ProfileId profile, FullGuid folder) {
+        shownFolders.put(profile, folder);
     }
 
     /** @param folders those of the profile */
     void refresh(ProfileId profile, List<SharedUnitInfo> folders) {
         this.profile = profile;
+        folder = shownFolders.get(profile);
         var info = folders.stream().filter(existing -> existing.id().equals(folder)
                 && existing.readable()).findFirst();
-        if (info.isEmpty())
+        if (info.isEmpty()) {
             folder = null;
-        else
+            shownFolders.remove(profile);
+        } else {
             label = info.get().label();
+            position = positions.computeIfAbsent(new PositionKey(profile, folder), key -> new Position());
+        }
         setVisible(folder != null);
         changing.forEach(button -> button.setEnabled(info.isPresent() && info.get().writable()));
         if (folder != null)
             refreshEntries();
     }
 
-    private void showDirectory(FullGuid id) {
-        directory = id;
-        limit = PAGE_SIZE;
+    private void showDirectory(DirectoryPath path) {
+        position.path = path;
+        position.limit = PAGE_SIZE;
+        position.deleted = null;
         list.clearSelection();
         refreshEntries();
     }
@@ -175,21 +202,24 @@ final class SharedFolderBrowser extends JPanel {
             var unit = actions.device.findFolder(folder);
             if (unit == null)
                 return null;
-            // could have been deleted by another device
-            if (unit.files.get(directory) == null)
-                directory = SharedFolderStore.ROOT;
-            var names = new ArrayDeque<String>();
-            var current = unit.files.get(directory);
-            while (!current.id().equals(SharedFolderStore.ROOT)) {
-                names.addFirst(current.name());
-                current = unit.files.get(current.parent());
+            // could have been moved or deleted by another device
+            var path = position.path.existing(unit.files);
+            if (!path.directory().equals(position.path.directory())) {
+                position.deleted = position.path.name();
+                position.limit = PAGE_SIZE;
             }
-            path.setText(label + "/" + String.join("/", names));
-            return unit.files.list(directory, -1, limit + 1);
+            position.path = path;
+            return unit.files.list(path.directory(), -1, position.limit + 1);
         });
         if (shown == null)
             return;
-        up.setEnabled(!directory.equals(SharedFolderStore.ROOT));
+        int limit = position.limit;
+        pathBar.show(label, position.path);
+        deleted.setVisible(position.deleted != null);
+        if (position.deleted != null)
+            deleted.setText("The folder \"" + position.deleted + "\" was deleted. \""
+                    + (position.path.isRoot() ? label : position.path.name()) + "\" is shown instead.");
+        up.setEnabled(!position.path.isRoot());
         more.setVisible(shown.size() > limit);
         var visible = shown.subList(0, Math.min(limit, shown.size()));
         if (Collections.list(entries.elements()).equals(visible))
@@ -207,18 +237,13 @@ final class SharedFolderBrowser extends JPanel {
     // ------------------------------------------------------------------
 
     private void up() {
-        var parent = actions.device.read(() -> {
-            var unit = actions.device.findFolder(folder);
-            var entry = unit == null ? null : unit.files.get(directory);
-            return entry == null ? SharedFolderStore.ROOT : entry.parent();
-        });
-        showDirectory(parent);
+        showDirectory(position.path.parent());
     }
 
     private void open() {
         var selected = list.getSelectedValue();
         if (selected != null && selected.directory())
-            showDirectory(selected.id());
+            showDirectory(position.path.child(selected));
     }
 
     /** The selected file or directory. Tells the user to select one if needed. */
@@ -252,9 +277,11 @@ final class SharedFolderBrowser extends JPanel {
     }
 
     private void createDirectory() {
+        // another one could be shown after entering the name
+        FullGuid parent = position.path.directory();
         String name = askName("New folder", "");
         if (name != null)
-            change("Could not create the folder", files -> files.createDirectory(profile, directory, name));
+            change("Could not create the folder", files -> files.createDirectory(profile, parent, name));
     }
 
     private void rename() {
@@ -288,7 +315,7 @@ final class SharedFolderBrowser extends JPanel {
         var files = List.of(chooser.getSelectedFiles());
         ProfileId addingProfile = profile;
         FullGuid target = folder;
-        FullGuid targetDirectory = directory;
+        FullGuid targetDirectory = position.path.directory();
         runInBackground("Adding files", "Could not add the files", () -> {
             for (var file : files)
                 actions.device.folders.addFile(addingProfile, target, targetDirectory, file.toPath());

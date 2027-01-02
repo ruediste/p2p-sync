@@ -150,7 +150,8 @@ public final class SharedFoldersPage extends Page {
     private void create() {
         ProfileId profile = actions.currentProfile();
         String name = newName.getText().strip();
-        if (run("Could not create the folder", () -> browser.show(actions.device.folders.create(profile, name)))) {
+        if (run("Could not create the folder", () -> browser.show(profile,
+                actions.device.folders.create(profile, name)))) {
             newName.setText("");
             actions.status("Created the folder \"" + name + "\"");
         }
@@ -261,7 +262,7 @@ public final class SharedFoldersPage extends Page {
         open.setName("openFolder-" + index);
         open.setEnabled(folder.readable());
         open.addActionListener(event -> {
-            browser.show(folder.id());
+            browser.show(actions.currentProfile(), folder.id());
             refresh();
         });
         JButton members = Theme

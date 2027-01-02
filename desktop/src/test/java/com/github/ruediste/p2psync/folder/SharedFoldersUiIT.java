@@ -107,7 +107,7 @@ public class SharedFoldersUiIT {
         ui.type("newFolderName", "Documents");
         ui.click("createFolder");
         ui.waitForText("folderHeading-0", "Documents");
-        ui.waitForText("folderPath", "Documents/");
+        ui.waitForText("folderPath-0", "Documents");
         var folder = device.folders.list(alice).getFirst().id();
 
         ui.click("newDirectory");
@@ -120,7 +120,7 @@ public class SharedFoldersUiIT {
         device.folders.addFile(alice, folder, directory.id(), file);
         select(0);
         ui.click("openDirectory");
-        ui.waitForText("folderPath", "Documents/inner");
+        ui.waitForText("folderPath-1", "inner");
         waitFor(() -> fileList().getModel().getSize() == 1);
         select(0);
         ui.click("renameFile");
@@ -133,7 +133,133 @@ public class SharedFoldersUiIT {
         ui.clickText("OK");
         waitFor(() -> entries(folder, directory.id()).isEmpty());
         ui.click("folderUp");
-        ui.waitForText("folderPath", "Documents/");
+        ui.waitForNoText("folderPath-1", "inner");
+        assertEquals(List.of("Documents"), ui.texts("folderPath-0"));
+    }
+
+    private FullGuid createDirectory(FullGuid folder, FullGuid parent, String name) {
+        return device.modify(() -> device.findFolder(folder).files.createDirectory(alice, parent, name));
+    }
+
+    /** Opens the only directory in the shown one. */
+    private void openDirectory(int level, String name) throws Exception {
+        waitFor(() -> ui.items("folderFiles").equals(List.of(name + "/")));
+        select(0);
+        ui.click("openDirectory");
+        ui.waitForText("folderPath-" + level, name);
+    }
+
+    /**
+     * Opens a nested directory, and then shows the same folder again, another folder and
+     * another profile. Verifies that the directory is shown again afterwards, and that
+     * the other folder and profile have their own position.
+     */
+    @Test
+    void positionIsKept() throws Exception {
+        var folder = device.folders.create(alice, "Documents");
+        createDirectory(folder, createDirectory(folder, SharedFolderStore.ROOT, "a"), "b");
+        device.folders.create(alice, "Music");
+        var bob = device.createProfile("Bob");
+        device.folders.create(bob, "Of Bob");
+        // in the order of their ids
+        int first = device.folders.list(alice).getFirst().id().equals(folder) ? 0 : 1;
+        String documents = "openFolder-" + first;
+        ui.waitForText("folderHeading-" + first, "Documents");
+        ui.waitForText("folderHeading-" + (1 - first), "Music");
+        ui.click(documents);
+        openDirectory(1, "a");
+        openDirectory(2, "b");
+
+        ui.click(documents);
+        assertEquals(List.of("b"), ui.texts("folderPath-2"));
+        ui.click("openFolder-" + (1 - first));
+        assertEquals(List.of("Music"), ui.texts("folderPath-0"));
+        assertEquals(List.of(), ui.texts("folderPath-1"));
+        ui.click(documents);
+        assertEquals(List.of("b"), ui.texts("folderPath-2"));
+
+        selectProfile(bob);
+        ui.waitForText("folderHeading-0", "Of Bob");
+        assertEquals(List.of(), ui.query("folderFiles"));
+        ui.click("openFolder-0");
+        assertEquals(List.of("Of Bob"), ui.texts("folderPath-0"));
+        selectProfile(alice);
+        ui.waitForText("folderHeading-" + first, "Documents");
+        assertEquals(List.of("Documents"), ui.texts("folderPath-0"));
+        assertEquals(List.of("b"), ui.texts("folderPath-2"));
+    }
+
+    private void selectProfile(ProfileId profile) {
+        ui.click("currentProfile");
+        ui.click("selectProfile-" + device.localProfiles().stream().map(local -> local.id()).toList().indexOf(profile));
+        ui.click("nav-folders");
+    }
+
+    /**
+     * Another device deletes the shown directory. Verifies that the parent is shown
+     * together with the reason, which disappears when going up, and that the top is shown
+     * after also deleting this one.
+     */
+    @Test
+    void parentIsShownAfterDeletion() throws Exception {
+        var folder = device.folders.create(alice, "Documents");
+        var a = createDirectory(folder, SharedFolderStore.ROOT, "a");
+        var b = createDirectory(folder, a, "b");
+        try (var other = new Device()) {
+            other.start(tempDir.resolve("other.db").toString());
+            other.importAccessKey(device.exportAccessKey(alice));
+            for (Device started : List.of(device, other))
+                started.startNetwork(NetworkConfig.loopback());
+            device.network().peerFound(other.network().self());
+            waitFor(() -> other.read(() -> other.findFolder(folder) != null
+                    && other.findFolder(folder).files.get(b) != null));
+            ui.waitForText("folderHeading-0", "Documents");
+            ui.click("openFolder-0");
+            openDirectory(1, "a");
+            openDirectory(2, "b");
+
+            other.modify(() -> other.findFolder(folder).files.delete(alice, b));
+            ui.waitForText("directoryDeleted", "The folder \"b\" was deleted. \"a\" is shown instead.");
+            assertEquals(List.of("a"), ui.texts("folderPath-1"));
+            assertEquals(List.of(), ui.query("folderPath-2"));
+            ui.click("folderUp");
+            assertEquals(List.of(), ui.query("directoryDeleted"));
+            openDirectory(1, "a");
+            other.modify(() -> other.findFolder(folder).files.delete(alice, a));
+            ui.waitForText("directoryDeleted", "The folder \"a\" was deleted. \"Documents\" is shown instead.");
+            assertEquals(List.of(), ui.query("folderPath-1"));
+        }
+    }
+
+    /**
+     * Opens a directory with a path which is too long for the window. Verifies that the
+     * last parts are shown, and that others can be selected, both directly and in the
+     * menu.
+     */
+    @Test
+    void pathIsSelected() throws Exception {
+        var folder = device.folders.create(alice, "Documents");
+        var names = List.of("first", "second", "x".repeat(50), "y".repeat(50), "z".repeat(50), "last");
+        var parent = SharedFolderStore.ROOT;
+        for (String name : names)
+            parent = createDirectory(folder, parent, name);
+        ui.waitForText("folderHeading-0", "Documents");
+        ui.click("openFolder-0");
+        for (int i = 0; i < names.size(); i++)
+            openDirectory(i + 1, names.get(i));
+        assertEquals(List.of("last"), ui.texts("folderPath-6"));
+        assertEquals(List.of(), ui.query("folderPath-0"));
+
+        ui.click("folderPath-5");
+        ui.waitForText("folderFiles", "last/");
+        assertEquals(List.of(), ui.query("folderPath-6"));
+        ui.click("folderPathMore");
+        ui.click("folderPathMenu-1");
+        ui.waitForText("folderFiles", "second/");
+        assertEquals(List.of("first"), ui.texts("folderPath-1"));
+        ui.click("folderPath-0");
+        ui.waitForText("folderFiles", "first/");
+        assertEquals(List.of(), ui.query("folderPathMore"));
     }
 
     private JList<?> fileList() {

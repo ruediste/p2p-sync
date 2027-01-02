@@ -671,6 +671,8 @@
     <string name="members">Members</string>
     <string name="directory">Folder</string>
     <string name="directory_empty">No files</string>
+    <string name="directory_deleted">The folder “%1$s” was deleted. “%2$s” is shown instead.</string>
+    <string name="path_more">Show the folders above</string>
     <string name="new_directory">New folder</string>
     <string name="add_files">Add files</string>
     <string name="add_files_failed">Could not add the files</string>
