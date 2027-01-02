@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.libp2p.mux;
 
+import java.time.Duration;
 import java.util.List;
 
 import com.github.ruediste.p2psync.libp2p.multistream.ProtocolBinding;
@@ -27,6 +28,13 @@ public interface MuxerSession {
     /** Whether at least one stream is open. */
     default boolean hasStreams() {
         return false;
+    }
+
+    /**
+     * Whether the remote peer answers. Blocks until it does, or the timeout has passed.
+     */
+    default boolean isResponsive(Duration timeout) {
+        return !isClosed();
     }
 
     /**

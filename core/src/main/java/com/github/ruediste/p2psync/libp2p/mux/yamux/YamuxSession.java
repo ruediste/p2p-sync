@@ -2,10 +2,12 @@ package com.github.ruediste.p2psync.libp2p.mux.yamux;
 
 import java.io.EOFException;
 import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
@@ -54,6 +56,9 @@ public final class YamuxSession implements MuxerSession {
 
     final ReentrantLock writerLock = new ReentrantLock();
     private volatile boolean closed;
+    /** The number of frames received so far. Guarded by {@link #receiveMonitor}. */
+    private long receivedFrames;
+    private final Object receiveMonitor = new Object();
 
     private final Multistream<?, ?> appMultistream;
     private final Optional<RemotePeer> remotePeer;
@@ -104,6 +109,10 @@ public final class YamuxSession implements MuxerSession {
                         break;
                     }
                     throw e;
+                }
+                synchronized (receiveMonitor) {
+                    receivedFrames++;
+                    receiveMonitor.notifyAll();
                 }
                 if (closed)
                     break;
@@ -266,6 +275,35 @@ public final class YamuxSession implements MuxerSession {
         }
     }
 
+    /** Sends a ping. Any other frame is as good as the answer to it. */
+    @Override
+    public boolean isResponsive(Duration timeout) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        synchronized (receiveMonitor) {
+            long before = receivedFrames;
+            // can block if the remote peer does not read anymore
+            AppThreads.start("yamux-ping", () -> {
+                try {
+                    writeFrameLocked(new YamuxFrame(0, YamuxType.PING, YamuxFlag.SYN.asSet(), 0));
+                } catch (RuntimeException e) {
+                    LOG.debug("Could not send a ping", e);
+                }
+            });
+            while (!closed && receivedFrames == before) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0)
+                    return false;
+                try {
+                    TimeUnit.NANOSECONDS.timedWait(receiveMonitor, remaining);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return true;
+                }
+            }
+            return !closed;
+        }
+    }
+
     private void handleGoAway(YamuxFrame frame) {
         if (frame.streamId != 0) {
             throw new RuntimeException("Invalid stream ID for GO_AWAY frame: " + frame.streamId);
@@ -393,6 +431,9 @@ public final class YamuxSession implements MuxerSession {
 
     public void close() {
         closed = true;
+        synchronized (receiveMonitor) {
+            receiveMonitor.notifyAll();
+        }
         closeAllStreams();
         notifyStreamsChanged();
         try {

@@ -30,6 +30,9 @@ public interface Host {
 
     CompletableFuture<Void> stop();
 
+    /** See {@link Discoverer#verify}. */
+    CompletableFuture<Void> verifyDiscovered(PeerId peer);
+
     void addProtocolHandler(ProtocolBinding<?, ?> protocolBinding);
 
     void removeProtocolHandler(ProtocolBinding<?, ?> protocolBinding);

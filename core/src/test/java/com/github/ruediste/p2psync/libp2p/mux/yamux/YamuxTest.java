@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
@@ -255,5 +256,24 @@ public class YamuxTest {
         byte[] data = new byte[size];
         new Random(42).nextBytes(data);
         return data;
+    }
+
+    /**
+     * Asks a session whether the other one responds, then closes that one. Verifies that the answer
+     * is found before the timeout, and that a closed session is not responsive.
+     */
+    @Test
+    public void pingIsAnswered() {
+        MuxerPair pair = new MuxerPair();
+        try {
+            long start = System.nanoTime();
+            assertTrue(pair.connA.isResponsive(Duration.ofSeconds(TIMEOUT_SECONDS)));
+            assertTrue(pair.connB.isResponsive(Duration.ofSeconds(TIMEOUT_SECONDS)));
+            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS));
+            pair.connA.close();
+            assertFalse(pair.connA.isResponsive(Duration.ofSeconds(TIMEOUT_SECONDS)));
+        } finally {
+            pair.close();
+        }
     }
 }

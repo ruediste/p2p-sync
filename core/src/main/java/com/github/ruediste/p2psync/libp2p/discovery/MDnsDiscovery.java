@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.libp2p.discovery;
 
+import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,6 +24,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -30,6 +33,14 @@ import javax.jmdns.JmDNS;
 import javax.jmdns.ServiceEvent;
 import javax.jmdns.ServiceInfo;
 import javax.jmdns.ServiceListener;
+import javax.jmdns.impl.DNSEntry;
+import javax.jmdns.impl.DNSOutgoing;
+import javax.jmdns.impl.DNSQuestion;
+import javax.jmdns.impl.DNSRecord;
+import javax.jmdns.impl.JmDNSImpl;
+import javax.jmdns.impl.constants.DNSConstants;
+import javax.jmdns.impl.constants.DNSRecordClass;
+import javax.jmdns.impl.constants.DNSRecordType;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -117,6 +128,31 @@ public final class MDnsDiscovery implements Discoverer {
     /** Resolved peers keyed by service instance name, for removal notifications. */
     private final Map<String, PeerInfo> knownPeers = new ConcurrentHashMap<>();
 
+    /** When {@link #verify verifying} a peer, how often to look for its answer, and for how long. */
+    private static final long VERIFY_INTERVAL_MS = 200;
+    private static final int VERIFY_STEPS = 25;
+    /** The steps of these in which the question is sent, as multicast packets are often lost. */
+    private static final Set<Integer> VERIFY_QUERY_STEPS = Set.of(0, 5, 10, 15);
+    /**
+     * How often peers which did not answer are asked again. They could only have been
+     * disconnected or asleep, and do not announce themselves afterwards.
+     */
+    private static final long MISSING_INTERVAL_MS = 60_000;
+    /** For how long this is done. */
+    private static final long MISSING_MAX_NANOS = TimeUnit.HOURS.toNanos(1);
+
+    /** A peer being verified. Only used by {@link #executor}. */
+    private static final class Verification {
+        final CompletableFuture<Void> completed = new CompletableFuture<>();
+        final long startMillis = System.currentTimeMillis();
+        int step;
+    }
+
+    /** Only used by {@link #executor}. */
+    private final Map<PeerId, Verification> verifications = new HashMap<>();
+    /** The service instances which did not answer, with the time in nanoseconds. */
+    private final Map<String, Long> missing = new ConcurrentHashMap<>();
+
     private ScheduledExecutorService poller;
 
     public MDnsDiscovery(PeerId peerId, List<Multiaddr> listenAddresses) {
@@ -147,6 +183,8 @@ public final class MDnsDiscovery implements Discoverer {
             });
             poller.scheduleWithFixedDelay(() -> executor.execute(this::reconcile),
                     POLL_INTERVAL_MS, POLL_INTERVAL_MS, TimeUnit.MILLISECONDS);
+            poller.scheduleWithFixedDelay(() -> executor.execute(this::queryMissing),
+                    MISSING_INTERVAL_MS, MISSING_INTERVAL_MS, TimeUnit.MILLISECONDS);
         }, executor);
     }
 
@@ -161,10 +199,160 @@ public final class MDnsDiscovery implements Discoverer {
                 closeInstance(a);
             }
             knownPeers.clear();
+            List.copyOf(verifications.values()).forEach(verification -> verification.completed.complete(null));
             // The executor is dedicated to this discoverer; release it once the
             // shutdown task itself has completed.
             executor.shutdown();
         }, executor);
+    }
+
+    // ------------------------------------------------------------------
+    // Peers which disappeared without a goodbye
+    // ------------------------------------------------------------------
+
+    /**
+     * The records of a peer remain in the cache of JmDNS for up to an hour. See RFC 6762,
+     * section 10.4, for dropping them earlier if the peer cannot be reached.
+     */
+    @Override
+    public CompletableFuture<Void> verify(PeerId peer) {
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                Verification running = verifications.get(peer);
+                if (running != null)
+                    return running.completed;
+                var verification = new Verification();
+                verifications.put(peer, verification);
+                verification.completed.whenComplete((ignored, e) -> verifications.remove(peer));
+                continueVerifying(peer, verification);
+                return verification.completed;
+            }, executor).thenCompose(completed -> completed);
+        } catch (RejectedExecutionException e) {
+            // stopped
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    private void continueVerifying(PeerId peer, Verification verification) {
+        try {
+            if (!verification.completed.isDone() && !verifyStep(peer, verification))
+                poller.schedule(() -> executor.execute(() -> continueVerifying(peer, verification)),
+                        VERIFY_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException e) {
+            verification.completed.completeExceptionally(e);
+        }
+    }
+
+    /** Returns whether the verification has been completed. */
+    private boolean verifyStep(PeerId peer, Verification verification) {
+        var names = knownPeers.entrySet().stream().filter(entry -> entry.getValue().getPeerId().equals(peer))
+                .map(Map.Entry::getKey).toList();
+        boolean answered = false;
+        for (String name : names)
+            answered |= hasAnswered(name, verification.startMillis);
+        if (names.isEmpty() || answered || verification.step == VERIFY_STEPS) {
+            if (!answered)
+                names.forEach(this::forget);
+            verification.completed.complete(null);
+            return true;
+        }
+        if (VERIFY_QUERY_STEPS.contains(verification.step))
+            names.forEach(this::query);
+        verification.step++;
+        return false;
+    }
+
+    /** The SRV records of a service instance which are cached. */
+    private List<DNSRecord.Service> cachedServices(ManagedInstance instance, String name) {
+        return instance.dns.getCache().getDNSEntryList(qualifiedName(name)).stream()
+                .filter(DNSRecord.Service.class::isInstance).map(DNSRecord.Service.class::cast).toList();
+    }
+
+    private String qualifiedName(String name) {
+        return name + "." + serviceTag;
+    }
+
+    private boolean hasAnswered(String name, long sinceMillis) {
+        boolean answered = false;
+        for (var instance : instances.values()) {
+            for (var service : cachedServices(instance, name)) {
+                // the time is also set when a goodbye is received, but the record then expires soon
+                if (service.getCreated() < sinceMillis || service.getTTL() <= DNSConstants.RECORD_EXPIRY_DELAY)
+                    continue;
+                answered = true;
+                // the listener might not have been called yet
+                updatePort(name, service.getPort());
+            }
+        }
+        return answered;
+    }
+
+    /** Known answers are not sent along, so a peer which is still there responds. */
+    private void query(String name) {
+        for (var instance : instances.values()) {
+            try {
+                var message = new DNSOutgoing(DNSConstants.FLAGS_QR_QUERY);
+                message.addQuestion(DNSQuestion.newQuestion(qualifiedName(name), DNSRecordType.TYPE_SRV,
+                        DNSRecordClass.CLASS_IN, DNSRecordClass.NOT_UNIQUE));
+                instance.dns.send(message);
+            } catch (IOException e) {
+                LOG.debug("Could not send an mDNS query for {}", name, e);
+            }
+        }
+    }
+
+    /** Also drops the cached records. Otherwise, the peer would not be reported when it comes back. */
+    private void forget(String name) {
+        missing.put(name, System.nanoTime());
+        PeerInfo info = knownPeers.remove(name);
+        if (info != null) {
+            LOG.debug("Peer {} did not answer", info.getPeerId());
+            peerLost(info);
+        }
+        for (var instance : instances.values()) {
+            var cache = instance.dns.getCache();
+            var entries = new ArrayList<DNSEntry>(cache.getDNSEntryList(qualifiedName(name)));
+            for (DNSEntry entry : cache.getDNSEntryList(serviceTag)) {
+                if (entry instanceof DNSRecord.Pointer pointer
+                        && name.equals(pointer.getServiceInfo().getName()))
+                    entries.add(entry);
+            }
+            for (DNSEntry entry : entries) {
+                if (entry instanceof DNSRecord entryRecord)
+                    entryRecord.setTTL(0);
+            }
+            instance.dns.cleanCache();
+        }
+    }
+
+    /** The answers are processed like any other announcement. */
+    void queryMissing() {
+        missing.values().removeIf(since -> System.nanoTime() - since > MISSING_MAX_NANOS);
+        missing.keySet().forEach(this::query);
+    }
+
+    /**
+     * Reports the new port of a known peer. Peers listen on another one each time they are
+     * started.
+     */
+    private void updatePort(String name, int port) {
+        PeerInfo updated;
+        synchronized (knownPeers) {
+            PeerInfo known = knownPeers.get(name);
+            if (known == null)
+                return;
+            updated = new PeerInfo(known.getPeerId(), known.getAddresses().stream()
+                    .map(address -> withPort(address, port)).distinct().toList());
+            if (updated.getAddresses().equals(known.getAddresses()))
+                return;
+            knownPeers.put(name, updated);
+        }
+        peerFound(updated);
+    }
+
+    private static Multiaddr withPort(Multiaddr address, int port) {
+        InetAddress ip = firstIp(address);
+        return new Multiaddr((ip instanceof Inet4Address ? "/ip4/" : "/ip6/") + ip.getHostAddress() + "/tcp/" + port);
     }
 
     private void closeInstance(InetAddress a) {
@@ -349,7 +537,7 @@ public final class MDnsDiscovery implements Discoverer {
 
     private void startInstance(InetAddress a, Set<Integer> ports) {
         try {
-            JmDNS dns = JmDNS.create(a);
+            var dns = new PortReportingJmDns(a);
             try {
                 String peerIdStr = peerId.toBase58();
                 for (int port : ports) {
@@ -505,7 +693,10 @@ public final class MDnsDiscovery implements Discoverer {
                 return;
             }
             PeerInfo peerInfo = new PeerInfo(peerId, addrs);
-            knownPeers.put(event.getName(), peerInfo);
+            missing.remove(event.getName());
+            synchronized (knownPeers) {
+                knownPeers.put(event.getName(), peerInfo);
+            }
             peerFound(peerInfo);
         }
 
@@ -552,11 +743,35 @@ public final class MDnsDiscovery implements Discoverer {
         }
     }
 
+    /**
+     * JmDNS does not call {@link ServiceListener#serviceResolved} if only the port of a service
+     * has changed: to omit repeated events, its {@code ListenerStatus} compares the name, the text
+     * and the addresses, but not the port. This happens if a peer is started again without having
+     * said goodbye.
+     */
+    private final class PortReportingJmDns extends JmDNSImpl {
+        PortReportingJmDns(InetAddress address) throws IOException {
+            super(address, null);
+        }
+
+        /** Called after a record in the cache has changed. */
+        @Override
+        public void updateRecord(long now, DNSRecord changed, Operation operation) {
+            super.updateRecord(now, changed, operation);
+            if (operation != Operation.Update || !(changed instanceof DNSRecord.Service service))
+                return;
+            String suffix = "." + serviceTag;
+            String name = service.getName();
+            if (name.regionMatches(true, name.length() - suffix.length(), suffix, 0, suffix.length()))
+                updatePort(name.substring(0, name.length() - suffix.length()), service.getPort());
+        }
+    }
+
     private static final class ManagedInstance {
         final Set<Integer> ports;
-        final JmDNS dns;
+        final JmDNSImpl dns;
 
-        ManagedInstance(Set<Integer> ports, JmDNS dns) {
+        ManagedInstance(Set<Integer> ports, JmDNSImpl dns) {
             this.ports = Set.copyOf(ports);
             this.dns = dns;
         }

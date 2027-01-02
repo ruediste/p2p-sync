@@ -1,10 +1,10 @@
 package com.github.ruediste.p2psync.libp2p.host;
 
 import java.net.InetAddress;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
 import com.github.ruediste.p2psync.libp2p.core.AddressBook;
@@ -43,7 +43,7 @@ public final class HostImpl implements Host {
     private final boolean mdnsDiscovery;
     private final Optional<InetAddress> mdnsAddress;
     private final List<PeerListener> discoveryListeners;
-    private final List<Discoverer> discoverers = new ArrayList<>();
+    private final List<Discoverer> discoverers = new CopyOnWriteArrayList<>();
 
     public HostImpl(
             PrivKey privKey,
@@ -134,6 +134,12 @@ public final class HostImpl implements Host {
                 .map(Discoverer::stop)
                 .toArray(CompletableFuture[]::new);
         return CompletableFuture.allOf(futures).thenCompose(ignored -> network.close());
+    }
+
+    @Override
+    public CompletableFuture<Void> verifyDiscovered(PeerId peer) {
+        return CompletableFuture.allOf(discoverers.stream().map(discoverer -> discoverer.verify(peer))
+                .toArray(CompletableFuture[]::new));
     }
 
     @Override
