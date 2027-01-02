@@ -1,0 +1,13 @@
+P2P Sync tauscht Nachrichten, Kontakte und Ordner direkt zwischen deinen Geräten und denen deiner Kontakte aus. Ohne Server, ohne Konto, ohne Werbung und ohne Tracking.
+
+• Nachrichten mit Dateien jeder Größe, zugestellt, sobald ein Gerät der anderen Person gefunden wird
+• Kontakte, die auf allen deinen Geräten gleich sind
+• Geteilte Ordner: Du bestimmst, wer die Dateien ansehen, bearbeiten oder weitere Personen einladen kann. Andere Apps können die Dateien über die Dateiauswahl von Android öffnen
+• Alles funktioniert offline. Änderungen werden zusammengeführt, sobald sich die Geräte wieder erreichen
+• Alle Verbindungen sind verschlüsselt und authentifiziert
+
+Die Geräte finden sich im gleichen Netzwerk, zum Beispiel im WLAN zu Hause. Über das Internet oder mobile Daten sind sie nicht erreichbar. Wenn du einverstanden bist, verbinden sich alle Handys im Hintergrund zu den gleichen Zeiten. So finden sich zwei Handys auch dann, wenn kein Computer läuft, und der Akku wird wenig belastet.
+
+Eine Version für Linux-Computer gibt es unter https://github.com/ruediste/p2p-sync
+
+Die App ist freie Software unter der Apache License 2.0.

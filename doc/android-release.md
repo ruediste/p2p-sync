@@ -115,7 +115,7 @@ Since September 2026, Android phones in some countries only install apps of [ver
 ### 1. Prepare
 
 1. In `android/app/build.gradle.kts`, increase `versionCode` by one, and set `versionName`.
-2. Describe the changes in `fastlane/metadata/android/en-US/changelogs/VERSION_CODE.txt`, with at most 500 characters.
+2. Describe the changes in `fastlane/metadata/android/en-US/changelogs/VERSION_CODE.txt`, with at most 500 characters, and in German in `de-DE`.
 3. Run all tests, the ones for Android on Android 14 and on the latest version, see [Android App](android.md#building).
 4. Commit the changes, and create and push the tag. It has to consist of `v` and the version name:
 
@@ -194,7 +194,9 @@ If our APK differs, compare the content of both. The usual cause is another vers
 
 ## Store Texts and Images
 
-Everything is in `fastlane/metadata/android/en-US`. F-Droid reads it from the tag, for Google Play it has to be copied.
+Everything is in `fastlane/metadata/android/en-US`, and the German texts in `de-DE`. F-Droid reads it from the tag, for Google Play it has to be copied.
+
+There is no `de-CH`, as the [languages of Google Play](https://support.google.com/googleplay/android-developer/answer/9844778) only contain `de-DE` for German. People in Switzerland see the texts in `de-DE`. Follow the [terminology](ux/terminology/de-DE.md), and change the texts of all languages together.
 
 | File                           | Used by      | Requirements                                             |
 | ------------------------------ | ------------ | -------------------------------------------------------- |
