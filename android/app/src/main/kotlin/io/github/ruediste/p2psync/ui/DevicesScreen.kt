@@ -23,6 +23,7 @@ import androidx.navigation.NavController
 import com.github.ruediste.p2psync.status.StatusHint
 import com.github.ruediste.p2psync.status.StatusService
 import com.github.ruediste.p2psync.status.RequiredUpdate
+import com.github.ruediste.p2psync.status.Suggestion
 import com.github.ruediste.p2psync.status.SyncOverview
 import com.github.ruediste.p2psync.sync.SyncProblem
 import com.github.ruediste.p2psync.sync.SyncUnitType
@@ -53,7 +54,9 @@ fun DevicesScreen(padding: PaddingValues, navigation: NavController) {
                 devices.size == 1 -> stringResource(R.string.devices_single)
                 else -> stringResource(R.string.devices_receiving)
             }, Modifier.testTag("devicesSummary"))
-            Muted(overviewText(overview), Modifier.testTag("syncOverview"))
+            // otherwise, the summary tells it
+            if (overview.state() != SyncOverview.State.SINGLE_DEVICE)
+                Muted(overviewText(overview), Modifier.testTag("syncOverview"))
             for (warning in overview.warnings())
                 Text(ui.warningText(warning), Modifier.testTag("devicesWarning"), color = MaterialTheme.colorScheme.error)
             for (sync in overview.devices()) {
@@ -74,7 +77,7 @@ fun DevicesScreen(padding: PaddingValues, navigation: NavController) {
                 sync.problem()?.let { Muted(problemText(it)) }
             }
             Button(onClick = { navigation.navigate("addDevice") }) { Text(stringResource(R.string.add_device)) }
-            OutlinedButton(onClick = { ui.run(R.string.action_failed) { ui.device.network()?.syncNow() } }) {
+            OutlinedButton(onClick = { ui.syncNow() }) {
                 Text(stringResource(R.string.sync_now))
             }
         }
@@ -109,6 +112,7 @@ private fun overviewText(overview: SyncOverview): String {
         SyncOverview.State.NOT_CONNECTED -> overview.lastSynchronized()?.let {
             stringResource(R.string.sync_not_connected_since, ago(context, it.toEpochMilli()))
         } ?: stringResource(R.string.sync_not_connected)
+        SyncOverview.State.SINGLE_DEVICE -> ""
     }
 }
 
@@ -174,8 +178,8 @@ private fun Ui.hint(tab: String?): Hint? {
         is StatusHint.SyncFailing ->
             Hint(text(R.string.hint_sync_failing, hint.device()), R.string.show_devices, "devices")
         is StatusHint.SingleDevice ->
-            // the next steps on the screen suggest the same
-            if (tab == "messages" && read(profile) { it.messages.conversations(null, 1) }.isEmpty()) null
+            // the screen suggests the same
+            if (tab == "messages" && Suggestion.ADD_DEVICE in device.suggestions.suggestions(profile)) null
             else Hint(text(R.string.hint_single), R.string.add_device, "addDevice")
         is StatusHint.MissingChanges -> Hint(warningText(hint.warning()), R.string.show_devices, "devices")
     }

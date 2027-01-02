@@ -44,6 +44,7 @@ import com.github.ruediste.p2psync.profile.DeviceProfileConfigs
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto
 import com.github.ruediste.p2psync.sync.OperationBasedSyncUnit
+import com.github.ruediste.p2psync.status.OtherDevices
 import com.github.ruediste.p2psync.status.RequiredUpdate
 import com.github.ruediste.p2psync.sync.Participant
 import com.github.ruediste.p2psync.sync.SyncStatus
@@ -104,14 +105,14 @@ private fun AddProfile(onCreated: () -> Unit, onUseExisting: () -> Unit) {
 
 /** The technical details of the profiles, and further profiles. */
 @Composable
-fun ProfilesScreen(padding: PaddingValues, onUseExisting: () -> Unit) {
+fun ProfilesScreen(padding: PaddingValues, onAddDevice: () -> Unit, onUseExisting: () -> Unit) {
     val profiles by deviceValue(initial = emptyList<DeviceProfileConfigurationProto>()) { device.profileConfigurations() }
     val current by deviceValue<ProfileId?>(initial = null) { currentProfile() }
     ScrollColumn(padding) {
         OtherConnections()
         for (config in profiles) {
             val id = remember(config) { DeviceProfileConfigs.profileId(config) }
-            Profile(id, config, id == current)
+            Profile(id, config, id == current, onAddDevice)
         }
         Text(stringResource(R.string.other_profiles), style = MaterialTheme.typography.titleMedium)
         Muted(stringResource(R.string.other_profiles_text))
@@ -121,7 +122,7 @@ fun ProfilesScreen(padding: PaddingValues, onUseExisting: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, current: Boolean) {
+private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, current: Boolean, onAddDevice: () -> Unit) {
     val ui = LocalUi.current
     val name = displayName(ui, config)
     var dialog by rememberSaveable { mutableStateOf("") }
@@ -132,7 +133,8 @@ private fun Profile(id: ProfileId, config: DeviceProfileConfigurationProto, curr
         SelectionContainer { Muted(id.hex()) }
         if (config.removing)
             Text(stringResource(R.string.profile_removing))
-        UnitStatus(ProfileSyncUnit.syncUnitId(id), R.string.unit_profile)
+        // a device can only be added to the current profile
+        UnitStatus(ProfileSyncUnit.syncUnitId(id), R.string.unit_profile, id, if (current) onAddDevice else null)
         Reception(id)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!current)
@@ -191,7 +193,7 @@ private class Removal(val profile: ProfileRemoval, val reachable: Boolean, val p
 private fun RemoveProfileDialog(id: ProfileId, name: String, onDismiss: () -> Unit) {
     val ui = LocalUi.current
     val state by deviceValue<Removal?>(id, initial = null) {
-        Removal(device.folders.removal(id), (device.network()?.syncCtrl?.status(id)?.devices() ?: 0) > 0,
+        Removal(device.folders.removal(id), device.status.otherDevices(id).state() == OtherDevices.State.CONNECTED,
             consequence(this, device.photoOverview.withoutThisDevice(id), true))
     }
     var photosAccepted by rememberSaveable { mutableStateOf(false) }
@@ -242,12 +244,17 @@ private fun RemoveProfileDialog(id: ProfileId, name: String, onDismiss: () -> Un
 }
 
 private class UnitState(val joining: Boolean, val update: RequiredUpdate, val devices: List<Participant>, val changeable: Set<Participant>,
-    val lastUpdated: Map<ParticipantId, Optional<Instant>>, val status: SyncStatus?)
+    val lastUpdated: Map<ParticipantId, Optional<Instant>>, val status: SyncStatus?, val others: OtherDevices?)
 
-/** Shows how the synchronization of a unit is going, and the devices taking part in it. */
+/**
+ * Shows how the synchronization of a unit is going, and the devices taking part in it.
+ *
+ * @param owner       the profile of the user it belongs to, the current one if `null`
+ * @param onAddDevice offered if there is no other device, unless `null`
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun UnitStatus(unitId: FullGuid, type: Int) {
+fun UnitStatus(unitId: FullGuid, type: Int, owner: ProfileId?, onAddDevice: (() -> Unit)?) {
     val ui = LocalUi.current
     val typeName = stringResource(type)
     val state by deviceValue<UnitState?>(unitId, initial = null, poll = true) {
@@ -255,6 +262,7 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
         // must not be read while holding the device lock
         val status = device.network()?.syncCtrl?.status(unitId)
         val update = device.status.requiredUpdate(unitId)
+        val others = (owner ?: profile)?.let { device.status.otherDevices(unitId, it) }
         device.reading {
             val unit: OperationBasedSyncUnit<*>? = device.findAnyUnit(unitId)
             val devices = if (unit == null || unit.isJoining || unit.hasLeft() || unit.isExcluded) emptyList()
@@ -262,7 +270,7 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
             UnitState(unit != null && unit.isJoining, update, devices,
                 devices.filter { !it.removing() && profile != null &&
                     unit!!.canChangeParticipant(it.id(), profile) }.toSet(),
-                device.reception.lastUpdated(unitId, System.currentTimeMillis()), status)
+                device.reception.lastUpdated(unitId, System.currentTimeMillis()), status, others)
         }
     }
     val current = state ?: return
@@ -272,9 +280,11 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
         current.joining -> Text(stringResource(R.string.unit_joining, typeName))
     }
     val status = current.status
-    Muted(if (status == null) stringResource(R.string.not_connected)
-        else if (status.devices() == 0) stringResource(R.string.no_other_device)
-        else pluralStringResource(R.plurals.other_devices, status.devices(), status.devices()))
+    current.others?.let {
+        Muted(ui.otherDevicesText(it, typeName))
+        if (onAddDevice != null && it.state() == OtherDevices.State.SINGLE_DEVICE)
+            OutlinedButton(onClick = onAddDevice) { Text(stringResource(R.string.add_device)) }
+    }
     if (status != null) {
         status.transfer()?.let {
             Muted(stringResource(R.string.receiving, it.operations(), size(ui.app, it.bytes())))

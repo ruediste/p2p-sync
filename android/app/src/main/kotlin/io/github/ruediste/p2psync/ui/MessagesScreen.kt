@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,6 +47,7 @@ import com.github.ruediste.p2psync.message.Message.Attachment
 import com.github.ruediste.p2psync.message.Message.FileAttachment
 import com.github.ruediste.p2psync.message.Message.UnreadableAttachment
 import com.github.ruediste.p2psync.profile.PersonNames
+import com.github.ruediste.p2psync.status.Suggestion
 import io.github.ruediste.p2psync.R
 
 private const val PAGE_SIZE = 50
@@ -98,6 +100,9 @@ fun MessagesScreen(padding: PaddingValues, navigation: NavController) {
             ConversationsPage(rows.take(PAGE_SIZE), rows.size > PAGE_SIZE)
         }
     }
+    val suggestions by deviceValue(profile, initial = emptyList<Suggestion>()) {
+        profile?.let { device.suggestions.suggestions(it) }.orEmpty()
+    }
     LaunchedEffect(page) {
         // all conversations of the page have moved to an earlier one
         if (page?.rows?.isEmpty() == true && starts.isNotEmpty())
@@ -116,8 +121,8 @@ fun MessagesScreen(padding: PaddingValues, navigation: NavController) {
             LazyColumn(state = scroll, contentPadding = PaddingValues(bottom = 88.dp)) {
                 if (current == null)
                     return@LazyColumn
-                if (current.rows.isEmpty() && starts.isEmpty())
-                    item { NextSteps(navigation) }
+                if (suggestions.isNotEmpty() && starts.isEmpty())
+                    item { NextSteps(suggestions, navigation) }
                 if (starts.isNotEmpty())
                     item { TextButton(onClick = { starts = starts.dropLast(1) }) { Text(stringResource(R.string.newer)) } }
                 items(current.rows, key = { it.conversation.person().hex() }) { row ->
@@ -140,14 +145,46 @@ fun MessagesScreen(padding: PaddingValues, navigation: NavController) {
     }
 }
 
-/** Shown until there is a conversation. */
+/** What has not been done yet, until the user hides it. */
 @Composable
-private fun NextSteps(navigation: NavController) = Box(Modifier.padding(16.dp)) {
+private fun NextSteps(suggestions: List<Suggestion>, navigation: NavController) = Box(Modifier.padding(16.dp)) {
+    val ui = LocalUi.current
     Section(stringResource(R.string.next_steps)) {
-        Text(stringResource(R.string.next_steps_contact))
-        Button(onClick = { navigation.navigate("addContact") }) { Text(stringResource(R.string.add_contact)) }
-        Text(stringResource(R.string.next_steps_device))
-        OutlinedButton(onClick = { navigation.navigate("addDevice") }) { Text(stringResource(R.string.add_device)) }
+        for (suggestion in suggestions) {
+            val open = {
+                when (suggestion) {
+                    Suggestion.ADD_DEVICE -> navigation.navigate("addDevice")
+                    Suggestion.ADD_CONTACT -> navigation.navigate("addContact")
+                    Suggestion.WRITE_MESSAGE -> navigation.navigate("newMessage")
+                    Suggestion.ADD_FOLDER -> navigation.openTab("folders")
+                    Suggestion.BACK_UP_PHOTOS -> navigation.navigate("photoBackup")
+                }
+            }
+            Text(stringResource(when (suggestion) {
+                Suggestion.ADD_DEVICE -> R.string.next_steps_device
+                Suggestion.ADD_CONTACT -> R.string.next_steps_contact
+                Suggestion.WRITE_MESSAGE -> R.string.next_steps_message
+                Suggestion.ADD_FOLDER -> R.string.next_steps_folder
+                Suggestion.BACK_UP_PHOTOS -> R.string.next_steps_photos
+            }))
+            val action: @Composable RowScope.() -> Unit = {
+                Text(stringResource(when (suggestion) {
+                    Suggestion.ADD_DEVICE -> R.string.add_device
+                    Suggestion.ADD_CONTACT -> R.string.add_contact
+                    Suggestion.WRITE_MESSAGE -> R.string.write_message
+                    Suggestion.ADD_FOLDER -> R.string.show_folders
+                    Suggestion.BACK_UP_PHOTOS -> R.string.back_up_photos
+                }))
+            }
+            val modifier = Modifier.testTag("suggestion-$suggestion")
+            if (suggestion == suggestions.first())
+                Button(open, modifier, content = action)
+            else
+                OutlinedButton(open, modifier, content = action)
+        }
+        TextButton(onClick = {
+            ui.run(R.string.action_failed) { ui.currentProfile()?.let { ui.device.suggestions.hide(it) } }
+        }) { Text(stringResource(R.string.hide_suggestions)) }
     }
 }
 

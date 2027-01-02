@@ -215,12 +215,33 @@
     <string name="unit_profile">profile</string>
     <string name="unit_folder">folder</string>
     <string name="unit_joining">The data of this %1$s is being downloaded from another device.</string>
-    <string name="not_connected">Not connected</string>
-    <string name="no_other_device">No other device found</string>
-    <plurals name="other_devices">
-        <item quantity="one">%1$d other device found</item>
-        <item quantity="other">%1$d other devices found</item>
+
+    <!-- other devices with a profile or folder (%1$s is its type), see also "My devices" -->
+    <string name="device_name">“%1$s”</string>
+    <string name="device_name_of">“%1$s” of %2$s</string>
+    <plurals name="count_other_devices">
+        <item quantity="one">%1$d other device</item>
+        <item quantity="other">%1$d other devices</item>
     </plurals>
+    <string name="others_none">There is no other device with this %1$s. If this phone breaks, it is lost.</string>
+    <string name="others_only_here">Only on this phone, not on your other devices.</string>
+    <string name="others_unknown">No other device with this %1$s can be found at the moment.</string>
+    <string name="no_network">Not connected to the network.</string>
+    <string name="others_unreachable_one">%1$s cannot be reached at the moment. It could be switched off or in another network.</string>
+    <string name="others_unreachable_named">None of the other devices can be reached at the moment: %1$s.</string>
+    <!-- at least 4 -->
+    <string name="others_unreachable_many">None of the %1$d other devices can be reached at the moment.</string>
+    <string name="others_failing">Synchronizing with %1$s does not work.</string>
+    <string name="others_failing_unknown">Synchronizing with the other device does not work.</string>
+    <string name="connected_to">Connected to %1$s.</string>
+    <!-- result of "Sync now" -->
+    <string name="syncing_with">Synchronizing with %1$s.</string>
+    <plurals name="syncing_with_people">
+        <item quantity="one">Synchronizing with %1$d device of other people.</item>
+        <item quantity="other">Synchronizing with %1$d devices of other people.</item>
+    </plurals>
+    <string name="no_other_device">You have no other device yet.</string>
+
     <string name="receiving">Receiving: %1$d changes, %2$s</string>
     <string name="last_synchronized">Last synchronized: %1$s</string>
     <string name="lost_supplier">Waiting for the device %1$s, which has supplied the data so far. If another device is used, what has been received is discarded.</string>
@@ -279,8 +300,14 @@
     <string name="write_to_help">People appear here once you have added their contact code to your contacts.</string>
     <string name="myself_notes">Myself (notes)</string>
     <string name="next_steps">Next steps</string>
-    <string name="next_steps_contact">Exchange the contact code with somebody to write messages and share folders.</string>
+    <string name="next_steps_contact">Exchange the contact code with somebody to write messages and share files.</string>
     <string name="next_steps_device">Add another device, so nothing is lost if this phone breaks.</string>
+    <string name="next_steps_message">Write a message to one of your contacts.</string>
+    <string name="next_steps_folder">Create a folder to have its files on all your devices, or share it with others.</string>
+    <string name="next_steps_photos">Back up the photos of this phone, also those you will take.</string>
+    <string name="write_message">Write a message</string>
+    <string name="show_folders">Show folders</string>
+    <string name="hide_suggestions">Hide suggestions</string>
     <string name="snippet_draft">Draft: %1$s</string>
     <string name="snippet_sent">You: %1$s</string>
     <string name="snippet_waiting">You (waiting): %1$s</string>
@@ -794,11 +821,7 @@
     <!-- synchronization -->
     <string name="now">Now</string>
     <string name="connecting">Connecting…</string>
-    <string name="no_device_found">Connected. No other device found yet.</string>
-    <plurals name="devices_found">
-        <item quantity="one">Connected. %1$d device found.</item>
-        <item quantity="other">Connected. %1$d devices found.</item>
-    </plurals>
+    <string name="wifi_connected">Connected to the Wi-Fi.</string>
     <string name="sync_now">Sync now</string>
     <string name="use_metered">Also use Wi-Fi with limited data, such as hotspots</string>
     <string name="network_not_connected">Not in a Wi-Fi. Other devices can only be reached in the same network.</string>

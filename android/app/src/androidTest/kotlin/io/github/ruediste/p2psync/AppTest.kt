@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -30,10 +31,12 @@ import com.github.ruediste.p2psync.adddevice.AddDeviceAppCtrl
 import com.github.ruediste.p2psync.contact.ContactCode
 import com.github.ruediste.p2psync.folder.SharedFolderStore
 import com.github.ruediste.p2psync.identity.FullGuid
+import com.github.ruediste.p2psync.identity.ParticipantId
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey
 import com.github.ruediste.p2psync.message.Message.FileAttachment
+import com.github.ruediste.p2psync.status.Suggestion
 import com.github.ruediste.p2psync.sync.SyncWindowRules
 import io.github.ruediste.p2psync.background.SyncScheduler
 import io.github.ruediste.p2psync.platform.Notifications
@@ -147,6 +150,40 @@ class AppTest {
     private fun search(text: String) = compose.onNodeWithTag("searchPeople").performTextReplacement(text)
 
     private fun waitForNoText(text: String) = compose.waitUntilDoesNotExist(hasText(text), 10_000)
+
+    private fun waitForSuggestions(vararg expected: Suggestion) = compose.waitUntil(10_000) {
+        Suggestion.entries.filter {
+            compose.onAllNodesWithTag("suggestion-$it").fetchSemanticsNodes().isNotEmpty()
+        } == expected.toList()
+    }
+
+    private fun addDevice() = device.modifying {
+        device.profileSyncUnit(profile).addParticipant(ParticipantId.generate(), "Computer at home", profile, 1)
+    }
+
+    /**
+     * Starts with a new profile, and adds a contact and a second device. Verifies that only the
+     * steps which are still missing are suggested, and that these can be hidden.
+     */
+    @Test
+    fun nextStepsAreSuggested() {
+        launch()
+        waitForSuggestions(Suggestion.ADD_DEVICE, Suggestion.ADD_CONTACT, Suggestion.ADD_FOLDER, Suggestion.BACK_UP_PHOTOS)
+        addContact("Anna")
+        waitForSuggestions(Suggestion.ADD_DEVICE, Suggestion.WRITE_MESSAGE, Suggestion.ADD_FOLDER, Suggestion.BACK_UP_PHOTOS)
+        addDevice()
+        waitForSuggestions(Suggestion.WRITE_MESSAGE, Suggestion.ADD_FOLDER, Suggestion.BACK_UP_PHOTOS)
+        compose.onNodeWithText("Hide suggestions").press()
+        waitForSuggestions()
+    }
+
+    /** Adds a second device without a contact. Verifies that adding a contact is suggested first. */
+    @Test
+    fun contactIsSuggestedWithSecondDevice() {
+        addDevice()
+        launch()
+        waitForSuggestions(Suggestion.ADD_CONTACT, Suggestion.ADD_FOLDER, Suggestion.BACK_UP_PHOTOS)
+    }
 
     /**
      * Searches for the recipient of a new message. Verifies that only matching people are shown, that

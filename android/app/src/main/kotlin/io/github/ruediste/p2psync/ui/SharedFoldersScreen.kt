@@ -134,7 +134,7 @@ private fun Folder(list: SharedFolderList, folder: SharedUnitInfo, navigation: N
             else -> null
         }?.let { Text(stringResource(it)) }
         if (folder.state() != SharedUnitInfo.State.NOT_DOWNLOADED)
-            UnitStatus(folder.id(), R.string.unit_folder)
+            UnitStatus(folder.id(), R.string.unit_folder, null) { navigation.navigate("addDevice") }
         if (list.onlySelected)
             SettingSwitch(stringResource(R.string.download_folder), folder.selected()) { selected ->
                 if (!selected && folder.state() == SharedUnitInfo.State.AVAILABLE && !folder.otherDevices())

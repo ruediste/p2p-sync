@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -241,7 +242,9 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
             DetailScreen(stringResource(R.string.settings), back) { padding -> SettingsScreen(padding) }
         }
         composable("profiles") {
-            DetailScreen(stringResource(R.string.details), back) { ProfilesScreen(it) { navigation.navigate("useExisting") } }
+            DetailScreen(stringResource(R.string.details), back) {
+                ProfilesScreen(it, { navigation.navigate("addDevice") }) { navigation.navigate("useExisting") }
+            }
         }
         composable("conversation/{person}") {
             ConversationScreen(ProfileId.fromBytes(HexFormat.of().parseHex(it.arguments!!.getString("person"))), navigation)
@@ -298,6 +301,13 @@ private val ALBUM = listOf(navArgument("album") { type = NavType.StringType; nul
 
 private fun album(entry: NavBackStackEntry): FullGuid? = entry.arguments?.getString("album")?.let(FullGuid::fromHex)
 
+/** Shows one of the main screens. */
+fun NavController.openTab(route: String) = navigate(route) {
+    popUpTo("messages") { saveState = true }
+    launchSingleTop = true
+    restoreState = true
+}
+
 /** One of the main screens, with the navigation at the bottom. */
 @Composable
 private fun TabScreen(navigation: NavHostController, content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit) {
@@ -306,20 +316,13 @@ private fun TabScreen(navigation: NavHostController, content: @Composable (andro
         val unit = currentProfile()?.let { device.findProfileSyncUnit(it) }
         if (unit == null) 0 else read(unit.owner) { it.messages.unreadCount() }
     }
-    val open: (String) -> Unit = { route ->
-        navigation.navigate(route) {
-            popUpTo("messages") { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
-    }
     // there is not enough space for the labels with a large font
     val labelSize = (12 / LocalDensity.current.fontScale.coerceAtLeast(1f)).sp
     val route = entry?.destination?.route
     Scaffold(
         topBar = {
             if (route != "devices")
-                StatusLine(route) { if (it == "devices") open(it) else navigation.navigate(it) }
+                StatusLine(route) { if (it == "devices") navigation.openTab(it) else navigation.navigate(it) }
         },
         snackbarHost = { SnackbarHost(LocalUi.current.snackbars) },
         bottomBar = {
@@ -327,7 +330,7 @@ private fun TabScreen(navigation: NavHostController, content: @Composable (andro
                 for (tab in TABS)
                     NavigationBarItem(
                         selected = route == tab.route,
-                        onClick = { open(tab.route) },
+                        onClick = { navigation.openTab(tab.route) },
                         icon = {
                             BadgedBox(badge = {
                                 if (tab.route == "messages" && unread > 0) Badge { Text("$unread") }
