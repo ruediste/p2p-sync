@@ -4,6 +4,7 @@
 #   device.sh check     choose a device and check whether the app can be installed
 #   device.sh install   also build and install the app, keeping its data
 #   device.sh run       also start the app
+#   device.sh show      also start the app and show its screen with scrcpy
 #
 # Virtual phones which are not running are offered too, and started if chosen. Set ANDROID_SERIAL
 # to use a device without being asked.
@@ -11,6 +12,7 @@ cd "$(dirname "$0")" || exit 1
 SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 ADB="${ADB:-$SDK/platform-tools/adb}"
 EMULATOR="${EMULATOR:-$SDK/emulator/emulator}"
+SCRCPY="${SCRCPY:-scrcpy}"
 MIN_SDK=34
 APP=io.github.ruediste.p2psync.debug
 ACTIVITY=io.github.ruediste.p2psync.ui.MainActivity
@@ -117,9 +119,12 @@ check_state() {
 }
 
 case "$1" in
-check | install | run) ;;
-*) fail "Usage: device.sh check|install|run" ;;
+check | install | run | show) ;;
+*) fail "Usage: device.sh check|install|run|show" ;;
 esac
+if [ "$1" = show ]; then
+    command -v "$SCRCPY" >/dev/null 2>&1 || fail "scrcpy was not found at $SCRCPY. Install scrcpy and put it on PATH, or set SCRCPY to its executable path."
+fi
 [ -x "$ADB" ] || fail "adb was not found at $ADB." "Install the Android SDK Platform-Tools, or set ANDROID_HOME."
 "$ADB" start-server >/dev/null 2>&1
 
@@ -147,5 +152,7 @@ echo "Using $description ($serial)"
 
 ./gradlew :app:assembleDebug || exit 1
 "$ADB" -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk || exit 1
-[ "$1" = run ] || exit 0
-"$ADB" -s "$serial" shell am start -n "$APP/$ACTIVITY"
+[ "$1" = run ] || [ "$1" = show ] || exit 0
+"$ADB" -s "$serial" shell am start -n "$APP/$ACTIVITY" || exit 1
+[ "$1" = show ] || exit 0
+exec "$SCRCPY" -s "$serial"
