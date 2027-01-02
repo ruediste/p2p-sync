@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.github.ruediste.p2psync.folder.ProfileRemoval
 import com.github.ruediste.p2psync.identity.FullGuid
+import com.github.ruediste.p2psync.identity.ParticipantId
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.profile.DeviceProfileConfigs
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit
@@ -50,6 +51,8 @@ import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.modifying
 import io.github.ruediste.p2psync.reading
 import java.io.IOException
+import java.time.Instant
+import java.util.Optional
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -239,7 +242,7 @@ private fun RemoveProfileDialog(id: ProfileId, name: String, onDismiss: () -> Un
 }
 
 private class UnitState(val joining: Boolean, val update: RequiredUpdate, val devices: List<Participant>, val changeable: Set<Participant>,
-    val status: SyncStatus?)
+    val lastUpdated: Map<ParticipantId, Optional<Instant>>, val status: SyncStatus?)
 
 /** Shows how the synchronization of a unit is going, and the devices taking part in it. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -258,7 +261,8 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
                 else unit.participants()
             UnitState(unit != null && unit.isJoining, update, devices,
                 devices.filter { !it.removing() && profile != null &&
-                    unit!!.canChangeParticipant(it.id(), profile) }.toSet(), status)
+                    unit!!.canChangeParticipant(it.id(), profile) }.toSet(),
+                device.reception.lastUpdated(unitId, System.currentTimeMillis()), status)
         }
     }
     val current = state ?: return
@@ -293,12 +297,17 @@ fun UnitStatus(unitId: FullGuid, type: Int) {
             Text(pluralStringResource(R.plurals.devices, current.devices.size, current.devices.size))
         }
     if (expanded)
-        current.devices.forEach { Device(unitId, it, it in current.changeable, typeName) }
+        current.devices.forEach { Device(unitId, it, current.lastUpdated[it.id()], it in current.changeable, typeName) }
 }
 
+/**
+ * @param lastUpdated null for the device of somebody else. Then, only the changes it has confirmed
+ * are known
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Device(unitId: FullGuid, device: Participant, changeable: Boolean, typeName: String) {
+private fun Device(unitId: FullGuid, device: Participant, lastUpdated: Optional<Instant>?, changeable: Boolean,
+    typeName: String) {
     val ui = LocalUi.current
     var dialog by remember { mutableStateOf("") }
     fun change(failure: Int, action: (OperationBasedSyncUnit<*>, ProfileId) -> Unit) = ui.run(failure) {
@@ -310,7 +319,10 @@ private fun Device(unitId: FullGuid, device: Participant, changeable: Boolean, t
         }
     }
     Text(if (device.local()) stringResource(R.string.this_device, device.name()) else device.name())
-    if (!device.local() && device.acknowledgedMillis() != 0L)
+    lastUpdated?.orElse(null)?.let {
+        Muted(stringResource(R.string.last_updated, dateTime(ui.app, it.toEpochMilli())))
+    }
+    if (lastUpdated == null && !device.local() && device.acknowledgedMillis() != 0L)
         Muted(stringResource(R.string.last_confirmed, dateTime(ui.app, device.acknowledgedMillis())))
     if (device.outdated())
         Muted(stringResource(R.string.device_outdated))

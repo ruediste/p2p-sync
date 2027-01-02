@@ -5,7 +5,9 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 import javax.swing.Box;
@@ -41,6 +43,8 @@ public final class UnitStatusPanel extends JPanel {
     private final JPanel devicesPanel = Theme.column();
     /** What the {@link #devicesPanel} shows. */
     private List<Participant> shownDevices = List.of();
+    /** Of the {@link #shownDevices}. */
+    private final List<JLabel> descriptions = new ArrayList<>();
 
     /**
      * @param type           of the data, such as "profile"
@@ -110,16 +114,24 @@ public final class UnitStatusPanel extends JPanel {
                     : unit.participants();
         });
         // keep the components while the user might be using them
-        if (devices.equals(shownDevices))
-            return;
+        if (!devices.equals(shownDevices))
+            showDevices(devices);
+        var lastUpdated = actions.device.reception.lastUpdated(unitId, System.currentTimeMillis());
+        for (int i = 0; i < devices.size(); i++)
+            descriptions.get(i).setText(deviceText(devices.get(i), lastUpdated.get(devices.get(i).id())));
+    }
+
+    private void showDevices(List<Participant> devices) {
         shownDevices = devices;
+        descriptions.clear();
         devicesPanel.removeAll();
         if (!devices.isEmpty())
             devicesPanel.add(left(Theme.subheading("Devices of this " + type)));
         for (int i = 0; i < devices.size(); i++) {
             Participant unitDevice = devices.get(i);
             String deviceSuffix = "-" + suffix + "-" + i;
-            JLabel description = Theme.muted(deviceText(unitDevice));
+            JLabel description = Theme.muted("");
+            descriptions.add(description);
             description.setName("device" + deviceSuffix);
             devicesPanel.add(Box.createVerticalStrut(8));
             devicesPanel.add(left(description));
@@ -145,15 +157,22 @@ public final class UnitStatusPanel extends JPanel {
         devicesPanel.repaint();
     }
 
-    private static String deviceText(Participant unitDevice) {
+    /**
+     * @param lastUpdated {@code null} for the device of somebody else. Then, only the changes it
+     *                    has confirmed are known
+     */
+    private static String deviceText(Participant unitDevice, Optional<Instant> lastUpdated) {
         var text = new StringBuilder("<html><div><b>").append(Theme.escape(unitDevice.name())).append("</b>");
         if (unitDevice.local())
             text.append(" (this computer)");
         if (unitDevice.outdated())
             text.append("<br>Uses an older version of the app");
+        if (lastUpdated != null && lastUpdated.isPresent())
+            text.append("<br>Last updated: ")
+                    .append(DATE_TIME.format(lastUpdated.get().atZone(ZoneId.systemDefault())));
         if (unitDevice.local())
             return text.append("</div></html>").toString();
-        if (unitDevice.acknowledgedMillis() != 0)
+        if (lastUpdated == null && unitDevice.acknowledgedMillis() != 0)
             text.append("<br>Last up to date: ").append(DATE_TIME.format(
                     Instant.ofEpochMilli(unitDevice.acknowledgedMillis()).atZone(ZoneId.systemDefault())));
         if (unitDevice.removing())

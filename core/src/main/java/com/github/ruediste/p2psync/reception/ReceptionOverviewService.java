@@ -4,9 +4,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import com.github.ruediste.p2psync.device.Device;
@@ -43,6 +46,40 @@ public final class ReceptionOverviewService {
             var devices = participants.stream().map(other -> reception(unit, other, participants, nowMillis)).toList();
             int days = unit.settings.missingChangesWarningDays();
             return new ReceptionOverview(devices, warnings(devices, days, nowMillis), days);
+        });
+    }
+
+    /**
+     * When the devices of the user taking part in a unit were last updated. For a PROFILE unit,
+     * all units of the profile are combined, like in the {@link #overview}.
+     *
+     * @return by the participant in the unit, empty if the time is not known. Does not contain
+     *         the devices of others, as they do not tell it
+     */
+    public Map<ParticipantId, Optional<Instant>> lastUpdated(FullGuid unitId, long nowMillis) {
+        return device.read(() -> {
+            var result = new HashMap<ParticipantId, Optional<Instant>>();
+            for (var unit : device.profileSyncUnits().filter(unit -> !unit.isJoining()).toList()) {
+                if (unit.id.equals(unitId)) {
+                    // those being removed are not part of the overview
+                    unit.participants().forEach(other -> result.put(other.id(), Optional.empty()));
+                    overview(unit.owner, nowMillis).devices()
+                            .forEach(other -> result.put(other.id(), Optional.ofNullable(other.lastUpdated())));
+                    return result;
+                }
+                var own = unit.devices.all().values().stream().map(units -> units.units().get(unitId))
+                        .filter(Objects::nonNull).toList();
+                for (var receiver : own) {
+                    var until = own.stream().filter(author -> !author.equals(receiver))
+                            .map(author -> unit.reception.receivedUntil(unitId, receiver, author))
+                            .filter(Objects::nonNull).max(Comparator.naturalOrder())
+                            .map(millis -> Instant.ofEpochMilli(Math.min(millis, nowMillis)));
+                    // several profiles of this device can take part in a folder
+                    result.merge(receiver, until, (a, b) -> a.isEmpty() || b.isPresent() && b.get().isAfter(a.get())
+                            ? b : a);
+                }
+            }
+            return result;
         });
     }
 

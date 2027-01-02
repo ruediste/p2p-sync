@@ -23,7 +23,7 @@ Small changes of texts, also in the tests which look for them.
 | A4 | Desktop: 24 texts with "this **device**", 13 with "this **computer**" | always "this **computer**" | Concept: "this phone", "this computer" |
 | A5 | Desktop: "**p2p-sync**" in the window, the menu and the texts | "**P2P Sync**" | Name of the app on Android and on the web page. The project, the packages and the files remain `p2p-sync` |
 | A6 | Desktop: "**Import** …" for photos. Android: "**Add** photos" | "**Add** photos …" | Same function. Also matches "Add files". In the code, _import_ remains |
-| A7 | State of a device: "Last **confirmed changes**" (desktop), "Last **up to date**" (Android) | "Last up to date" | Also used by the page _My devices_ |
+| A7 | State of a device: "Last **confirmed changes**" (desktop), "Last **up to date**" (Android) | "Last up to date" | Also used by the page _My devices_. Later replaced by "Last updated" for the own devices, see [My Devices](concept.md#my-devices). Only remains for the devices of other members of a folder |
 | A8 | "Replace **copy**" (desktop, albums), "Replace the **files**" (folders on Android) | "Replace the files", "Replace the photos" | "Save a copy" means something else, and is recommended in the same dialog |
 | A9 | "The message is sent when a device of the **recipient** is found" | "The message is sent when a device of **Ben** is found" | The conversation says "waiting for Ben's device" |
 | A10 | Blocking: "Existing messages and shared **folders** remain" | "… shared folders **and albums** remain" | Albums remain too |

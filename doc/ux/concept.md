@@ -193,7 +193,7 @@ The second line tells what the app is doing. The first one which applies:
 
 A problem is shown at the device concerned: what is wrong, what the user can do, since when, and when it is tried again. A device which is switched off or somewhere else is just not connected.
 
-**How current** each device is, is shown as "Last updated". This is when it last had all changes of any other device, also if it never connects to this one.
+**How current** each device is, is shown as "Last updated". This is when it last had all changes of any other device, also if it never connects to this one. The lists of devices in the details and at the folders show it too. The devices of other members of a folder do not tell it, so "Last up to date" shows when they last confirmed changes.
 
 A **warning** appears if a device has been missing something for too long. It is shown above the devices, and the earliest one also in the [status line](#status):
 

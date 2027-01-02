@@ -10,6 +10,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -176,6 +179,31 @@ class ReceptionOverviewServiceTest {
                     enter(current, author, later);
         assertNull(overview(later).device(id).lastUpdated());
         assertEquals(List.of(), overview(later).warnings());
+    }
+
+    /**
+     * Asks when the devices of a unit were last updated. Verifies that it is the combined time for
+     * the PROFILE unit, the time of the unit itself for others, and that nothing is known about
+     * the unit of a profile this device does not have.
+     */
+    @Test
+    void lastUpdatedOfAUnit() {
+        enter(profileUnit, c, b, start + 5 * DAY);
+        enter(library, c, b, start + 3 * DAY);
+        long now = start + 10 * DAY;
+        var idC = c.profileSyncUnit(alice).participantId;
+        assertEquals(Optional.of(Instant.ofEpochMilli(start + 3 * DAY)),
+                a.reception.lastUpdated(profileUnit, now).get(idC));
+        enter(library, c, a, start + 4 * DAY);
+        var inLibrary = a.reception.lastUpdated(library, now);
+        assertEquals(3, inLibrary.size());
+        assertEquals(Optional.of(Instant.ofEpochMilli(start + 4 * DAY)),
+                inLibrary.get(c.read(() -> c.findAnyUnit(library).participantId)));
+
+        var bob = b.createProfile("Bob");
+        assertEquals(Set.of(b.profileSyncUnit(bob).participantId),
+                b.reception.lastUpdated(ProfileSyncUnit.syncUnitId(bob), now).keySet());
+        assertEquals(Map.of(), a.reception.lastUpdated(ProfileSyncUnit.syncUnitId(bob), now));
     }
 
     /**

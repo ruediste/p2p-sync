@@ -167,6 +167,7 @@ public class AddDeviceUiIT {
         existing.ui.click("devicesDetails");
         existing.ui.waitForText("reception-0", "Has the changes of Computer at home up to");
         existing.ui.waitForText("reception-0", "List of photos");
+        existing.ui.waitForText("device-0-1", "Last updated: ");
         existing.ui.select("missingChangesWarning-0", "2 weeks");
         waitFor(() -> added.device.reception.overview(alice, System.currentTimeMillis()).warningDays() == 14);
         existing.ui.click("nav-devices");

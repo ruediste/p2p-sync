@@ -229,6 +229,7 @@
         <item quantity="other">%1$d devices</item>
     </plurals>
     <string name="this_device">%1$s (this phone)</string>
+    <string name="last_updated">Last updated: %1$s</string>
     <string name="last_confirmed">Last up to date: %1$s</string>
     <string name="device_removing">Is being removed. Waiting until the other devices have confirmed it.</string>
     <string name="remove_device_title">Remove the device %1$s?</string>
