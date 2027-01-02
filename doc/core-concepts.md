@@ -443,7 +443,15 @@ After a local change, and after merging operations of another device, a device n
 
 #### Failures
 
-A peer is skipped for some time if it cannot be reached, a transfer fails, or it sends invalid data. The delay is one minute after the first failure, and is doubled each time up to one hour. Discovering the peer again, a connection opened by it, or a notification ends the delay early, except after invalid data.
+A peer is skipped for one minute if it cannot be reached or a transfer fails. After invalid data, the delay starts at one minute too, but is doubled each time up to one hour. Discovering the peer again, a connection opened by it, or a notification ends the delay early, except after invalid data.
+
+A device can disappear without saying goodbye, for example if it loses the Wi-Fi or the application is killed. It listens on another port after it has been started again.
+
+- **Discovery.** mDNS records remain valid for an hour. If connecting to a discovered peer fails, `Discoverer.verify` asks it to announce itself. If it does not answer within five seconds, it is not known anymore, so it is neither tried again nor considered to be a problem. It is asked again each minute for an hour, as a device which was only asleep does not announce itself when it is back.
+- **Connections.** An open connection to such a device looks like any other. If a transfer fails, or the device is found again, the connections to it are checked with a ping and closed if there is no answer within five seconds. If a connection was lost during a transfer, connecting is tried once more immediately.
+- **New port.** JmDNS does not report a service again if only its port has changed, so `MDnsDiscovery` observes the changes of its cache.
+
+All of this only depends on answers which earlier versions give as well.
 
 #### Merging
 
@@ -453,7 +461,7 @@ The operations are merged after each transfer, also if it was interrupted, and r
 
 "My devices" shows what the device is doing at the moment. `StatusService.syncOverview` combines the state of `SyncAppCtrl` and `PhotoContentAppCtrl` for a profile: the running transfers, which devices of the user are connected, and the problems. Nothing of this is stored.
 
-- A `SyncProblem` tells why nothing can be retrieved from a peer. It remains while trying again, and disappears once this has succeeded, or the peer is not known anymore. A device which is switched off is therefore not a problem.
+- A `SyncProblem` tells why nothing can be retrieved from a peer. It remains while trying again, and disappears once this has succeeded, or the peer is not known anymore. A device which is switched off is therefore not a problem. `StatusService.hint` tells about a problem with a device of the user after two minutes.
 - A peer only tells which participant it is when it answers a request. A problem before that is listed as the one of an unknown device in the details.
 
 `SyncAppCtrl` decides which peer is used next, `SyncNotificationAppCtrl` sends the notifications using the `UnitChangedProtocol`, and `SyncService` retrieves and merges.
@@ -609,7 +617,7 @@ An optional field which an outdated device ignores also changes the result of an
 - If two devices of a profile receive the same message before synchronizing, each issues a receipt with its own receive time. The earlier operation determines the time shown.
 - Everybody who has the access key can author any operation, also in the name of another device. This cannot be prevented by synchronization.
 - A profile which has been removed from a shared folder can author operations with an earlier timestamp than the removal, using a modified application. They are accepted until all devices have confirmed the removal.
-- A slow peer delays retrieving from the others: a peer which cannot be reached for up to 10 seconds, one which stopped responding for up to 30 seconds, and a large transfer until it is complete.
+- A slow peer delays retrieving from the others: a peer which cannot be reached for up to 10 seconds each minute as long as it is announced in the network, one which stopped responding for up to 30 seconds, and a large transfer until it is complete.
 - If an author is new to a device, or authors an operation after a long time, the responding device examines a large part of the log to find the operations. Only the timestamps are read.
 - If all other devices hosting a profile are lost, joining never completes.
 - A device which has been added but never completes joining blocks truncation until it is removed.

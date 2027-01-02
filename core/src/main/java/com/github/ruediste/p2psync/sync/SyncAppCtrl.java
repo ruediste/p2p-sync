@@ -86,7 +86,7 @@ public final class SyncAppCtrl {
     private final Set<PeerId> urgent = new HashSet<>();
     private boolean lastWasRequested;
     private long nextCycleAt = System.nanoTime();
-    private final SyncProblems problems = new SyncProblems(false);
+    private final SyncProblems problems;
     private final Map<PeerId, PeerState> peerStates = new HashMap<>();
     /** When all operations of another device have last been retrieved. */
     private final Map<FullGuid, Instant> lastCompleted = new HashMap<>();
@@ -96,11 +96,13 @@ public final class SyncAppCtrl {
     private PeerId transferPeer;
     private boolean stopped;
 
-    /** @param interval the pause between two cycles */
+    /** @param interval the pause between two cycles. Peers which failed are not skipped for longer */
     public SyncAppCtrl(DeviceNetwork network, SyncService service, Duration interval) {
         this.network = network;
         this.service = service;
         intervalNanos = interval.toNanos();
+        problems = new SyncProblems(false,
+                interval.compareTo(SyncProblems.RETRY_DELAY) < 0 ? interval : SyncProblems.RETRY_DELAY);
         thread = AppThreads.unstarted("sync", this::run);
     }
 
@@ -423,13 +425,15 @@ public final class SyncAppCtrl {
     private synchronized PeerId nextPeer() {
         while (!stopped) {
             long now = System.nanoTime();
+            var peers = network.peers();
             if (cycle.isEmpty() && nextCycleAt - now <= 0) {
-                var peers = network.peers();
                 cycle.addAll(peers);
                 nextCycleAt = now + intervalNanos;
                 problems.retain(peers);
                 peerStates.keySet().retainAll(peers);
             }
+            // the cycle could have passed just before
+            requested.addAll(problems.due(peers));
             // alternates, so peers with many changes do not prevent using the others
             var queue = requested.isEmpty() || lastWasRequested && !cycle.isEmpty() ? cycle : requested;
             var iterator = queue.iterator();
@@ -446,7 +450,7 @@ public final class SyncAppCtrl {
                 continue;
             }
             try {
-                TimeUnit.NANOSECONDS.timedWait(this, nextCycleAt - now);
+                TimeUnit.NANOSECONDS.timedWait(this, Math.min(nextCycleAt - now, problems.nanosUntilDue(peers)));
             } catch (InterruptedException e) {
                 return null;
             }
@@ -464,11 +468,24 @@ public final class SyncAppCtrl {
     }
 
     private void retrieve(PeerId peer) {
+        // the other device could have left the network, or have been started again
+        if (!retrieve(peer, true))
+            retrieve(peer, false);
+    }
+
+    /**
+     * @param reconnect whether to return if the connection was lost, instead of reporting a
+     *                  failure
+     * @return {@code false} if the connection was lost
+     */
+    private boolean retrieve(PeerId peer, boolean reconnect) {
         // until connected
         var kind = SyncProblem.Kind.UNREACHABLE;
         try {
             var connection = network.connect(peer);
             kind = SyncProblem.Kind.TRANSFER_FAILED;
+            if (wasUnreachable(peer))
+                network.reachableAgain(peer);
             boolean valid;
             try {
                 valid = service.retrieveAll(connection, new PeerObserver(peer));
@@ -485,11 +502,26 @@ public final class SyncAppCtrl {
             yielded(peer);
         } catch (RuntimeException e) {
             if (isStopped())
-                return;
+                return true;
+            if (reconnect && kind == SyncProblem.Kind.TRANSFER_FAILED && !network.checkConnections(peer)) {
+                LOG.info("Lost the connection to peer {}: {}", peer, e.getMessage());
+                connectionLost();
+                return false;
+            }
             LOG.info("Synchronizing with peer {} failed: {}", peer, e.getMessage());
             LOG.debug("Synchronizing with peer {} failed", peer, e);
             failed(peer, kind, e);
         }
+        return true;
+    }
+
+    private synchronized boolean wasUnreachable(PeerId peer) {
+        var problem = problems.problem(peer);
+        return problem != null && problem.kind() == SyncProblem.Kind.UNREACHABLE;
+    }
+
+    private synchronized void connectionLost() {
+        endTransfer();
     }
 
     /** The rest is transferred after the more urgent ones. */
@@ -519,6 +551,9 @@ public final class SyncAppCtrl {
 
     private synchronized void failed(PeerId peer, SyncProblem.Kind kind, RuntimeException e) {
         endTransfer();
-        problems.skip(peer, kind, e);
+        if (network.peers().contains(peer))
+            problems.skip(peer, kind, e);
+        else
+            problems.forget(peer);
     }
 }

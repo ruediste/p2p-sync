@@ -6,7 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -36,6 +39,9 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.Host;
 import com.github.ruediste.p2psync.libp2p.core.P2PStream;
+import com.github.ruediste.p2psync.libp2p.core.PeerInfo;
+import com.github.ruediste.p2psync.libp2p.core.multiaddr.Multiaddr;
+import com.github.ruediste.p2psync.libp2p.core.multiaddr.Protocol;
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.TestMessages;
@@ -50,6 +56,7 @@ import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedResponseProto;
 import com.github.ruediste.p2psync.sync.SimulatedPeer.RawProtocol;
+import com.github.ruediste.p2psync.util.AppThreads;
 import com.google.protobuf.ByteString;
 
 /**
@@ -735,7 +742,116 @@ public class SyncAppCtrlTest {
     }
 
     /**
-     * Retrieves several MiB from a device whose connection is closed when the first
+     * Starts a peer at an address at which it could not be reached several times before. There is
+     * no event, such as a new announcement. Verifies that the problem is still the same one before,
+     * and that the peer is then used nevertheless and the problem disappears.
+     */
+    @Test
+    void unreachablePeerIsTriedAgain() throws Exception {
+        Device a = startOffline("a");
+        Device b = startOffline("b");
+        createContact(b, "1");
+        int port;
+        try (var socket = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
+            port = socket.getLocalPort();
+        }
+        b.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        var peer = b.network().self().getPeerId();
+        b.stopNetwork();
+        a.startNetwork(NetworkConfig.loopback().withSyncInterval(Duration.ofMillis(200)));
+        a.network().peerFound(new PeerInfo(peer, List.of(new Multiaddr("/ip4/127.0.0.1/tcp/" + port))));
+        waitFor("the problem is reported", () -> a.network().syncCtrl.peerStatus().get(peer).problem() != null);
+        var since = a.network().syncCtrl.peerStatus().get(peer).problem().since();
+        // several attempts
+        Thread.sleep(700);
+        assertEquals(since, a.network().syncCtrl.peerStatus().get(peer).problem().since());
+        assertEquals(List.of(), contacts(a));
+        b.startNetwork(new NetworkConfig("/ip4/127.0.0.1/tcp/" + port, false, null, null));
+        waitForContacts(a, "1");
+        waitFor("there is no problem", () -> a.network().syncCtrl.peerStatus().get(peer).problem() == null);
+    }
+
+    /**
+     * Connects two devices by a proxy, which then stops forwarding without closing the connection,
+     * as if the other device had lost the Wi-Fi. The other device is then found at another address.
+     * Verifies that the old connection is closed, and changes arrive using a new one.
+     */
+    @Test
+    @Tag("integration") // takes longer than a second
+    void deadConnectionIsNotUsedAfterComingBack() throws Exception {
+        Device a = start("a");
+        Device b = startOffline("b");
+        b.startNetwork(NetworkConfig.loopback().withSyncInterval(null));
+        var info = b.network().self();
+        try (var proxy = new FreezingProxy(
+                info.getAddresses().get(0).getFirstComponent(Protocol.TCP).getIntValue())) {
+            a.network().peerFound(new PeerInfo(info.getPeerId(),
+                    List.of(new Multiaddr("/ip4/127.0.0.1/tcp/" + proxy.port()))));
+            waitFor("the connection", () -> a.network().syncCtrl.status(alice).lastCompleted() != null);
+            createContact(b, "1");
+            proxy.freeze();
+            var connection = a.network().connections().get(0);
+            assertFalse(connection.muxerSession().isResponsive(Duration.ofMillis(200)));
+            assertFalse(connection.muxerSession().isClosed());
+            a.network().peerFound(info);
+            waitForContacts(a, "1");
+            assertTrue(connection.muxerSession().isClosed());
+        }
+    }
+
+    /** Forwards the data of all connections until it is frozen. */
+    private static final class FreezingProxy implements AutoCloseable {
+        private final ServerSocket server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+        private final List<Socket> sockets = new CopyOnWriteArrayList<>();
+        private volatile boolean frozen;
+
+        FreezingProxy(int targetPort) throws IOException {
+            AppThreads.start("proxy", () -> {
+                try {
+                    while (true) {
+                        var incoming = server.accept();
+                        var outgoing = new Socket("127.0.0.1", targetPort);
+                        sockets.addAll(List.of(incoming, outgoing));
+                        AppThreads.start("proxy", () -> forward(incoming, outgoing));
+                        AppThreads.start("proxy", () -> forward(outgoing, incoming));
+                    }
+                } catch (IOException e) {
+                    // closed
+                }
+            });
+        }
+
+        private void forward(Socket from, Socket to) {
+            try {
+                var buffer = new byte[8192];
+                int count;
+                while ((count = from.getInputStream().read(buffer)) > 0) {
+                    if (!frozen)
+                        to.getOutputStream().write(buffer, 0, count);
+                }
+            } catch (IOException e) {
+                // closed
+            }
+        }
+
+        int port() {
+            return server.getLocalPort();
+        }
+
+        void freeze() {
+            frozen = true;
+        }
+
+        @Override
+        public void close() throws IOException {
+            server.close();
+            for (Socket socket : sockets)
+                socket.close();
+        }
+    }
+
+    /**
+     * Retrieves several MiB from a device whose connection is closed each time when the first
      * data has been written. Verifies that the progress of the transfer is reported
      * until then, and not anymore after it has failed.
      */
@@ -746,9 +862,13 @@ public class SyncAppCtrlTest {
         a.drafts.create(alice, alice, "x".repeat(5_000_000));
         var reported = new AtomicReference<SyncStatus.Transfer>();
         TestDevices.failCommits(b, () -> {
-            var transfer = b.network().syncCtrl.status(alice).transfer();
-            if (transfer != null && reported.compareAndSet(null, transfer))
-                b.network().connections().forEach(Connection::close);
+            var network = b.network();
+            var transfer = network == null ? null : network.syncCtrl.status(alice).transfer();
+            if (transfer != null) {
+                reported.compareAndSet(null, transfer);
+                // also after connecting again
+                network.connections().forEach(Connection::close);
+            }
             return false;
         });
         introduce(b, a);

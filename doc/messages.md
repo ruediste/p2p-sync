@@ -515,7 +515,8 @@ message. The reason is shown until the next attempt. Only if the connection is l
 remaining messages for this device wait for the next attempt.
 
 If a recipient cannot be reached, the next attempt is made after one minute, doubling
-up to one hour. A newly available device triggers an attempt immediately. No network
+up to one hour. A newly available device triggers an attempt immediately, and so does one which
+could not be reached before once synchronizing has connected to it. No network
 access takes place while holding the device lock.
 
 ## Classes

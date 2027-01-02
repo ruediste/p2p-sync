@@ -2,7 +2,7 @@ package com.github.ruediste.p2psync.util;
 
 import java.time.Duration;
 
-/** Determines how long to wait before trying again to reach another device. */
+/** Determines how long to wait before trying again after repeated failures. */
 public final class RetryDelayHelper {
     private static final Duration MIN = Duration.ofMinutes(1);
     private static final Duration MAX = Duration.ofHours(1);

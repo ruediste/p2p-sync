@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -67,7 +68,7 @@ public final class PhotoContentAppCtrl {
     private boolean requested = true;
     private boolean contentRequested = true;
     private long nextAt = System.nanoTime();
-    private final SyncProblems problems = new SyncProblems(true);
+    private final SyncProblems problems = new SyncProblems(true, SyncProblems.RETRY_DELAY);
     /** The peer used at the moment, {@code null} if there is none. */
     private PeerId transferPeer;
     private long transferBytes;
@@ -254,7 +255,9 @@ public final class PhotoContentAppCtrl {
         if (!requested)
             contentRequested = true;
         requested = false;
-        nextAt = System.nanoTime() + INTERVAL_NANOS;
+        // those which are due already are not used if they are not needed
+        var skipped = network.peers().stream().filter(problems::isSkipped).collect(Collectors.toSet());
+        nextAt = System.nanoTime() + Math.min(INTERVAL_NANOS, problems.nanosUntilDue(skipped));
         return !stopped;
     }
 
@@ -330,10 +333,18 @@ public final class PhotoContentAppCtrl {
                 : connected ? SyncProblem.Kind.TRANSFER_FAILED : SyncProblem.Kind.UNREACHABLE, e);
     }
 
+    /** Also if there is nothing to retrieve. */
+    private synchronized void succeeded(PeerId peer) {
+        problems.succeeded(peer);
+    }
+
     private synchronized void skip(PeerId peer, SyncProblem.Kind kind, RuntimeException e) {
-        long delay = problems.skip(peer, kind, e);
-        if (nextAt - System.nanoTime() > delay)
-            nextAt = System.nanoTime() + delay;
+        if (!network.peers().contains(peer)) {
+            problems.forget(peer);
+            return;
+        }
+        problems.skip(peer, kind, e);
+        nextAt = Math.min(nextAt - System.nanoTime(), problems.nanosUntilDue(Set.of(peer))) + System.nanoTime();
         notifyAll();
     }
 
@@ -398,12 +409,15 @@ public final class PhotoContentAppCtrl {
             try {
                 var connection = network.connect(peer);
                 connected = true;
-                if (!hosts(connection, unit))
+                if (!hosts(connection, unit)) {
+                    succeeded(peer);
                     continue;
+                }
                 startTransfer(peer);
                 for (int i = 0; i < requested.size() && !observer.isStopped(); i += PREVIEWS_PER_REQUEST)
                     unavailable.addAll(transfers.retrievePreviewsInAdvance(connection, protocol, unit, requested
                             .subList(i, Math.min(requested.size(), i + PREVIEWS_PER_REQUEST)), observer));
+                succeeded(peer);
             } catch (RuntimeException e) {
                 if (isStopped())
                     return false;
@@ -433,8 +447,10 @@ public final class PhotoContentAppCtrl {
         try {
             var connection = network.connect(peer);
             connected = true;
-            if (!hosts(connection, unit))
+            if (!hosts(connection, unit)) {
+                succeeded(peer);
                 return missing;
+            }
             startTransfer(peer);
             while (position < missing.size() && !observer.isStopped()) {
                 var items = nextItems(unit, missing.subList(position, missing.size()));
@@ -443,9 +459,7 @@ public final class PhotoContentAppCtrl {
                 remaining.addAll(transfers.retrieve(connection, protocol, unit, items, observer));
                 position += items.size();
             }
-            synchronized (this) {
-                problems.succeeded(peer);
-            }
+            succeeded(peer);
         } catch (RuntimeException e) {
             if (isStopped())
                 return List.of();

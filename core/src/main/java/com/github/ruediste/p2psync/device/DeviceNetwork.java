@@ -1,5 +1,6 @@
 package com.github.ruediste.p2psync.device;
 
+import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,7 @@ import com.github.ruediste.p2psync.sync.SyncProtocol;
 import com.github.ruediste.p2psync.sync.SyncResponseService;
 import com.github.ruediste.p2psync.sync.SyncService;
 import com.github.ruediste.p2psync.sync.UnitChangedProtocol;
+import com.github.ruediste.p2psync.util.AppThreads;
 
 /**
  * The networking of a running device: the libp2p host, using the device key pair as
@@ -55,6 +57,9 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
     private static final long START_TIMEOUT_SECONDS = 30;
     private static final long STOP_TIMEOUT_SECONDS = 10;
     private static final long CONNECT_TIMEOUT_SECONDS = 10;
+    private static final long VERIFY_TIMEOUT_SECONDS = 10;
+    /** Devices also answer while they are busy. */
+    private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(5);
 
     public final ProfileProofProtocol profileProofs;
     public final MessageProtocol messageProtocol;
@@ -170,12 +175,16 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
             return;
         PeerInfo previous = peers.put(peer.getPeerId(), peer);
         // known peers are announced repeatedly
-        if (previous == null || !Set.copyOf(previous.getAddresses()).equals(Set.copyOf(peer.getAddresses()))) {
+        if (previous == null || !hasSameAddresses(previous, peer)) {
             LOG.info("{} peer {} at {}", previous == null ? "Discovered" : "Updated addresses of", peer.getPeerId(),
                     peer.getAddresses());
             profileProofs.forgetNotHosted(peer.getPeerId());
-            peerAvailable(peer.getPeerId());
+            peerAvailable(peer.getPeerId(), null);
         }
+    }
+
+    private static boolean hasSameAddresses(PeerInfo a, PeerInfo b) {
+        return Set.copyOf(a.getAddresses()).equals(Set.copyOf(b.getAddresses()));
     }
 
     private void profileImported(ProfileId profile) {
@@ -186,7 +195,23 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
         syncCtrl.unitsAdded();
     }
 
-    private void peerAvailable(PeerId peer) {
+    /**
+     * If the other device disappeared abruptly, connections to it can remain open for a long
+     * time. They must not be used after it has come back.
+     *
+     * @param used the connection it has just opened, {@code null} if it was discovered
+     */
+    private void peerAvailable(PeerId peer, Connection used) {
+        if (connections(peer).stream().allMatch(connection -> connection == used))
+            exchangeWith(peer);
+        else
+            AppThreads.start("check-connections", () -> {
+                checkConnections(peer);
+                exchangeWith(peer);
+            });
+    }
+
+    private void exchangeWith(PeerId peer) {
         messageDelivery.peerAvailable();
         if (syncCtrl != null) {
             syncCtrl.peerAvailable(peer);
@@ -227,7 +252,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
                 connection.rawConnection().remoteAddress());
         // a connection opened by this device does not make a new peer available
         if (!outgoing)
-            peerAvailable(connection.secureSession().getRemoteId());
+            peerAvailable(connection.secureSession().getRemoteId(), connection);
     }
 
     /**
@@ -247,6 +272,41 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
                 .toList();
     }
 
+    private List<Connection> connections(PeerId peer) {
+        return connections().stream().filter(connection -> connection.secureSession().getRemoteId().equals(peer))
+                .toList();
+    }
+
+    /**
+     * Closes the connections to a peer which does not respond anymore. Blocks for a few seconds
+     * if there are such.
+     *
+     * @return whether there is still an open one
+     */
+    public boolean checkConnections(PeerId peer) {
+        for (Connection connection : connections(peer)) {
+            if (connection.muxerSession().isResponsive(RESPONSE_TIMEOUT))
+                continue;
+            LOG.info("Peer {} does not respond anymore at {}", peer, connection.rawConnection().remoteAddress());
+            try {
+                await(host.network().disconnect(connection), CONNECT_TIMEOUT_SECONDS);
+            } catch (RuntimeException e) {
+                // it is not used anymore nevertheless
+                LOG.debug("Could not close the connection to peer {}", peer, e);
+            }
+        }
+        return !connections(peer).isEmpty();
+    }
+
+    /**
+     * Has to be called when connecting to a peer has succeeded after it could not be reached, so
+     * its messages and photos do not have to wait longer.
+     */
+    public void reachableAgain(PeerId peer) {
+        messageDelivery.peerAvailable();
+        photos.peerAvailable(peer);
+    }
+
     /**
      * Whether data is exchanged with another device at the moment, in any direction.
      */
@@ -263,11 +323,37 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
             logMaintenance.runNow();
     }
 
-    /** Returns an open connection to the peer, connecting to it if necessary. */
+    /**
+     * Returns an open connection to the peer, connecting to it if necessary. If this fails, and
+     * the peer does not answer discovery anymore, it is not known afterwards.
+     */
     public Connection connect(PeerId id) {
         PeerInfo info = peers.get(id);
+        try {
+            return connect(id, info);
+        } catch (RuntimeException e) {
+            if (info == null)
+                throw e;
+            verifyDiscovered(id);
+            PeerInfo current = peers.get(id);
+            if (current == null || hasSameAddresses(info, current))
+                throw e;
+            return connect(id, current);
+        }
+    }
+
+    private Connection connect(PeerId id, PeerInfo info) {
         List<Multiaddr> addresses = info == null ? List.of() : info.getAddresses();
         return await(host.network().connect(id, addresses.toArray(new Multiaddr[0])), CONNECT_TIMEOUT_SECONDS);
+    }
+
+    /** Afterwards, {@link #peerLost} or {@link #peerFound} has been called if something has changed. */
+    private void verifyDiscovered(PeerId id) {
+        try {
+            await(host.verifyDiscovered(id), VERIFY_TIMEOUT_SECONDS);
+        } catch (RuntimeException e) {
+            LOG.debug("Could not verify whether peer {} is still in the network", id, e);
+        }
     }
 
     @Override
