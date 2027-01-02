@@ -441,6 +441,13 @@ A peer is skipped for some time if it cannot be reached, a transfer fails, or it
 
 The operations are merged after each transfer, also if it was interrupted, and regularly during long ones: after ten seconds, or five times the duration of the last merge if this is longer, as each merge can apply many later operations again. At most about 200 operations are applied per transaction, so the application can be used in between. If the unit has to be reverted, the state before remains visible until all operations have been applied again. The progress is kept in a snapshot, see `OperationMerger`. If the application is closed meanwhile, the operations are still marked as ready, and merging starts again. Merged messages which have not been delivered yet are delivered by any device hosting the sender.
 
+#### Current Status
+
+"My devices" shows what the device is doing at the moment. `StatusService.syncOverview` combines the state of `SyncAppCtrl` and `PhotoContentAppCtrl` for a profile: the running transfers, which devices of the user are connected, and the problems. Nothing of this is stored.
+
+- A `SyncProblem` tells why nothing can be retrieved from a peer. It remains while trying again, and disappears once this has succeeded, or the peer is not known anymore. A device which is switched off is therefore not a problem.
+- A peer only tells which participant it is when it answers a request. A problem before that is listed as the one of an unknown device in the details.
+
 `SyncAppCtrl` decides which peer is used next, `SyncNotificationAppCtrl` sends the notifications using the `UnitChangedProtocol`, and `SyncService` retrieves and merges.
 
 ### Log Truncation

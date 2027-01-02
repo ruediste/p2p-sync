@@ -23,7 +23,9 @@ import androidx.navigation.NavController
 import com.github.ruediste.p2psync.status.StatusHint
 import com.github.ruediste.p2psync.status.StatusService
 import com.github.ruediste.p2psync.status.RequiredUpdate
-import com.github.ruediste.p2psync.sync.Participant
+import com.github.ruediste.p2psync.status.SyncOverview
+import com.github.ruediste.p2psync.sync.SyncProblem
+import com.github.ruediste.p2psync.sync.SyncUnitType
 import io.github.ruediste.p2psync.R
 import io.github.ruediste.p2psync.background.SyncScheduler
 import io.github.ruediste.p2psync.platform.WifiMonitor
@@ -35,10 +37,11 @@ import io.github.ruediste.p2psync.platform.WifiMonitor
 @Composable
 fun DevicesScreen(padding: PaddingValues, navigation: NavController) {
     val ui = LocalUi.current
-    val state by deviceValue<Pair<List<Participant>, RequiredUpdate>?>(initial = null, poll = true) {
-        currentProfile()?.let { device.status.devices(it) to device.status.requiredUpdate(it) }
+    val state by deviceValue<Pair<SyncOverview, RequiredUpdate>?>(initial = null, poll = true) {
+        currentProfile()?.let { device.status.syncOverview(it) to device.status.requiredUpdate(it) }
     }
-    val (devices, update) = state ?: return
+    val (overview, update) = state ?: return
+    val devices = overview.devices().map { it.device() }
     val withData = devices.count(StatusService::hasData)
     ScrollColumn(padding) {
         Section(stringResource(R.string.my_devices)) {
@@ -50,7 +53,9 @@ fun DevicesScreen(padding: PaddingValues, navigation: NavController) {
                 devices.size == 1 -> stringResource(R.string.devices_single)
                 else -> stringResource(R.string.devices_receiving)
             }, Modifier.testTag("devicesSummary"))
-            for (device in devices) {
+            Muted(overviewText(overview), Modifier.testTag("syncOverview"))
+            for (sync in overview.devices()) {
+                val device = sync.device()
                 Text(device.name(), style = MaterialTheme.typography.titleSmall)
                 Muted(when {
                     device.local() -> stringResource(R.string.device_local)
@@ -60,8 +65,14 @@ fun DevicesScreen(padding: PaddingValues, navigation: NavController) {
                 })
                 if (device.outdated())
                     Muted(stringResource(R.string.device_outdated))
+                if (!device.local())
+                    Muted(stringResource(if (sync.connected()) R.string.device_connected else R.string.device_not_connected))
+                sync.problem()?.let { Muted(problemText(it)) }
             }
             Button(onClick = { navigation.navigate("addDevice") }) { Text(stringResource(R.string.add_device)) }
+            OutlinedButton(onClick = { ui.run(R.string.action_failed) { ui.device.network()?.syncNow() } }) {
+                Text(stringResource(R.string.sync_now))
+            }
         }
         OutlinedButton(onClick = { navigation.navigate("settings") }, Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.settings))
@@ -70,6 +81,70 @@ fun DevicesScreen(padding: PaddingValues, navigation: NavController) {
             Text(stringResource(R.string.details))
         }
     }
+}
+
+/** What is happening at the moment. */
+@Composable
+private fun overviewText(overview: SyncOverview): String {
+    val context = LocalUi.current.app
+    return when (overview.state()!!) {
+        SyncOverview.State.UPDATE_REQUIRED -> stringResource(R.string.sync_update_required)
+        SyncOverview.State.SYNCHRONIZING -> overview.transfers().map {
+            stringResource(when (it.type()) {
+                null -> R.string.sync_photos
+                SyncUnitType.PROFILE -> R.string.sync_profile
+                SyncUnitType.SHARED_FOLDER -> R.string.sync_folder
+                SyncUnitType.PHOTO_LIBRARY -> R.string.sync_library
+                SyncUnitType.PHOTO_ALBUM -> R.string.sync_album
+            }, it.deviceName(), size(context, it.bytes()))
+        }.joinToString("\n")
+        SyncOverview.State.PROBLEM -> stringResource(R.string.sync_problem)
+        SyncOverview.State.CONNECTED -> overview.connectedDevices().toInt().let {
+            pluralStringResource(R.plurals.sync_connected, it, it)
+        }
+        SyncOverview.State.NOT_CONNECTED -> overview.lastSynchronized()?.let {
+            stringResource(R.string.sync_not_connected_since, ago(context, it.toEpochMilli()))
+        } ?: stringResource(R.string.sync_not_connected)
+    }
+}
+
+/** What is wrong, what the user can do, and when it is tried again. */
+@Composable
+private fun problemText(problem: SyncProblem): String {
+    val context = LocalUi.current.app
+    val text = stringResource(when (problem.kind()!!) {
+        SyncProblem.Kind.UNREACHABLE -> R.string.problem_unreachable
+        SyncProblem.Kind.TRANSFER_FAILED ->
+            if (problem.photoFiles()) R.string.problem_photos else R.string.problem_transfer
+        SyncProblem.Kind.INVALID_DATA -> R.string.problem_invalid
+        SyncProblem.Kind.NOT_ACCEPTED -> R.string.problem_not_accepted
+        SyncProblem.Kind.MISSING_CHANGES -> R.string.problem_missing_changes
+        SyncProblem.Kind.THIS_DEVICE_REMOVED -> R.string.problem_this_removed
+        SyncProblem.Kind.OTHER_DEVICE_REMOVED -> R.string.problem_other_removed
+        SyncProblem.Kind.NO_ACCESS -> R.string.problem_no_access
+    })
+    val since = stringResource(R.string.problem_since, shortTime(context, problem.since().toEpochMilli()))
+    val next = problem.nextAttempt()?.let {
+        " " + stringResource(R.string.problem_next, shortTime(context, it.toEpochMilli()))
+    }.orEmpty()
+    return "$text $since$next"
+}
+
+/** The connections to others, and the technical messages of the problems. */
+@Composable
+fun OtherConnections() {
+    val state by deviceValue<SyncOverview?>(initial = null, poll = true) {
+        currentProfile()?.let { device.status.syncOverview(it) }
+    }
+    val overview = state ?: return
+    val connected = overview.others() + if (overview.unknown() == 0) emptyList()
+        else listOf(pluralStringResource(R.plurals.unknown_devices, overview.unknown(), overview.unknown()))
+    if (connected.isNotEmpty())
+        Muted(stringResource(R.string.also_connected, connected.joinToString()))
+    for (problem in overview.unknownProblems())
+        Muted(stringResource(R.string.unknown_device_problem, problemText(problem) + " " + problem.details()))
+    for (sync in overview.devices())
+        sync.problem()?.let { Muted(sync.device().name() + ": " + it.details()) }
 }
 
 private class Hint(val text: String, val action: Int? = null, val route: String = "")

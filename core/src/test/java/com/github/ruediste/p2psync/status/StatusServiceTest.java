@@ -2,6 +2,8 @@ package com.github.ruediste.p2psync.status;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -20,6 +22,9 @@ import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.message.TestMessages;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
+import com.github.ruediste.p2psync.status.SyncOverview.DeviceSync;
+import com.github.ruediste.p2psync.status.SyncOverview.State;
+import com.github.ruediste.p2psync.sync.SyncProblem;
 
 class StatusServiceTest {
     @TempDir
@@ -124,6 +129,59 @@ class StatusServiceTest {
             var hint = assertInstanceOf(StatusHint.OutdatedDevice.class,
                     status.hint(alice, true, true, later).orElseThrow());
             assertEquals("Computer at home", hint.name());
+        }
+    }
+
+    /**
+     * Uses a profile on two devices, and follows what one of them reports about the other:
+     * connected, connected to a stranger as well, not connected after the other one has been
+     * switched off, and a problem if it is still announced in the network but cannot be
+     * reached. Verifies that a device which is only switched off is not a problem, and that
+     * the problem disappears once synchronizing works again.
+     */
+    @Test
+    void synchronizationIsDescribed() throws Exception {
+        try (Device device = new Device(); Device computer = new Device(); Device stranger = new Device()) {
+            device.start(tempDir.resolve("device.db").toString(), "Phone");
+            computer.start(tempDir.resolve("computer.db").toString(), "Computer at home");
+            stranger.start(tempDir.resolve("stranger.db").toString(), "Unknown");
+            var alice = device.createProfile("Alice");
+            var status = new StatusService(device);
+            TestDevices.importAndJoin(computer, device.exportAccessKey(alice), device);
+            var overview = status.syncOverview(alice);
+            assertEquals(State.NOT_CONNECTED, overview.state());
+            assertEquals(List.of(true, false), overview.devices().stream().map(DeviceSync::connected).toList());
+
+            for (Device started : List.of(device, computer, stranger))
+                started.startNetwork(NetworkConfig.loopback());
+            var info = computer.network().self();
+            device.network().peerFound(info);
+            device.network().peerFound(stranger.network().self());
+            waitFor(() -> status.syncOverview(alice).state() == State.CONNECTED
+                    && status.syncOverview(alice).unknown() == 1);
+            overview = status.syncOverview(alice);
+            assertEquals(1, overview.connectedDevices());
+            assertNotNull(overview.lastSynchronized());
+            assertEquals(List.of(), overview.others());
+
+            computer.stopNetwork();
+            waitFor(() -> status.syncOverview(alice).state() == State.NOT_CONNECTED);
+            assertNull(status.syncOverview(alice).devices().get(1).problem());
+
+            device.network().syncNow();
+            waitFor(() -> status.syncOverview(alice).state() == State.PROBLEM);
+            var problem = status.syncOverview(alice).devices().get(1).problem();
+            assertEquals(SyncProblem.Kind.UNREACHABLE, problem.kind());
+            assertNotNull(problem.nextAttempt());
+
+            // no longer announced
+            device.network().peerLost(info);
+            assertEquals(State.NOT_CONNECTED, status.syncOverview(alice).state());
+
+            computer.startNetwork(NetworkConfig.loopback());
+            device.network().peerFound(computer.network().self());
+            waitFor(() -> status.syncOverview(alice).state() == State.CONNECTED);
+            assertNull(status.syncOverview(alice).devices().get(1).problem());
         }
     }
 }

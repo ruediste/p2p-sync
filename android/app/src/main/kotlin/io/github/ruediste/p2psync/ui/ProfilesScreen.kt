@@ -105,6 +105,7 @@ fun ProfilesScreen(padding: PaddingValues, onUseExisting: () -> Unit) {
     val profiles by deviceValue(initial = emptyList<DeviceProfileConfigurationProto>()) { device.profileConfigurations() }
     val current by deviceValue<ProfileId?>(initial = null) { currentProfile() }
     ScrollColumn(padding) {
+        OtherConnections()
         for (config in profiles) {
             val id = remember(config) { DeviceProfileConfigs.profileId(config) }
             Profile(id, config, id == current)

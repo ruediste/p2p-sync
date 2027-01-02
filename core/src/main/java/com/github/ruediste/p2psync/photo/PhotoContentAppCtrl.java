@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -22,8 +23,9 @@ import com.github.ruediste.p2psync.photo.PhotoContentService.Missing;
 import com.github.ruediste.p2psync.photo.PhotoTransferService.InvalidContentException;
 import com.github.ruediste.p2psync.photo.PhotoTransferService.TransferObserver;
 import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
+import com.github.ruediste.p2psync.sync.SyncProblem;
+import com.github.ruediste.p2psync.sync.SyncProblems;
 import com.github.ruediste.p2psync.util.AppThreads;
-import com.github.ruediste.p2psync.util.RetryDelayHelper;
 
 /**
  * Decides when full files are retrieved from which device, see {@code doc/photos.md}. A
@@ -39,10 +41,12 @@ public final class PhotoContentAppCtrl {
     /** Several changes often follow each other. */
     private static final long CHANGE_DELAY_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
 
-    private record Skip(int attempts, long until) {
-        boolean isActive() {
-            return until - System.nanoTime() > 0;
-        }
+    /**
+     * A transfer of photo files which is running.
+     *
+     * @param bytes what has been received
+     */
+    public record Transfer(PeerId peer, long bytes) {
     }
 
     private final Device device;
@@ -63,7 +67,10 @@ public final class PhotoContentAppCtrl {
     private boolean requested = true;
     private boolean contentRequested = true;
     private long nextAt = System.nanoTime();
-    private final Map<PeerId, Skip> skips = new HashMap<>();
+    private final SyncProblems problems = new SyncProblems(true);
+    /** The peer used at the moment, {@code null} if there is none. */
+    private PeerId transferPeer;
+    private long transferBytes;
     /** The previews a device could not supply since it has been connected. */
     private final Map<PeerId, Set<PhotoHash>> unavailablePreviews = new HashMap<>();
 
@@ -123,8 +130,14 @@ public final class PhotoContentAppCtrl {
 
     /** Has to be called when a device was discovered or connected. */
     public synchronized void peerAvailable(PeerId peer) {
-        skips.remove(peer);
+        problems.retry(peer);
         unavailablePreviews.remove(peer);
+        request();
+    }
+
+    /** Also uses the peers which are skipped at the moment. */
+    public synchronized void syncNow() {
+        problems.retryAll();
         request();
     }
 
@@ -160,7 +173,7 @@ public final class PhotoContentAppCtrl {
                 LOG.info("Retrieving a preview from peer {} failed: {}", peer, e.getMessage());
                 // could be reachable, so it is tried again when viewing the next one
                 if (e instanceof InvalidContentException)
-                    skip(peer);
+                    skip(peer, SyncProblem.Kind.INVALID_DATA, e);
             }
         }
         return null;
@@ -193,7 +206,7 @@ public final class PhotoContentAppCtrl {
                     return null;
                 LOG.info("Retrieving a photo from peer {} failed: {}", peer, e.getMessage());
                 if (e instanceof InvalidContentException)
-                    skip(peer);
+                    skip(peer, SyncProblem.Kind.INVALID_DATA, e);
             }
         }
         return null;
@@ -288,18 +301,37 @@ public final class PhotoContentAppCtrl {
         return result;
     }
 
-    private boolean isSkipped(PeerId peer) {
-        synchronized (this) {
-            var skip = skips.get(peer);
-            return skip != null && skip.isActive();
-        }
+    // ------------------------------------------------------------------
+    // Status
+    // ------------------------------------------------------------------
+
+    /** The running transfer, empty if nothing has been received yet. Not for viewing. */
+    public synchronized Optional<Transfer> transfer() {
+        return transferPeer == null || transferBytes == 0 ? Optional.empty()
+                : Optional.of(new Transfer(transferPeer, transferBytes));
     }
 
-    private synchronized void skip(PeerId peer) {
-        var previous = skips.get(peer);
-        int attempts = previous == null ? 1 : previous.attempts + 1;
-        long delay = RetryDelayHelper.after(attempts).toNanos();
-        skips.put(peer, new Skip(attempts, System.nanoTime() + delay));
+    /** The problem with the files of a peer, {@code null} if there is none. */
+    public synchronized SyncProblem problem(PeerId peer) {
+        return problems.problem(peer);
+    }
+
+    private synchronized void startTransfer(PeerId peer) {
+        transferPeer = peer;
+        transferBytes = 0;
+    }
+
+    private synchronized boolean isSkipped(PeerId peer) {
+        return problems.isSkipped(peer);
+    }
+
+    private void failed(PeerId peer, boolean connected, RuntimeException e) {
+        skip(peer, e instanceof InvalidContentException ? SyncProblem.Kind.INVALID_DATA
+                : connected ? SyncProblem.Kind.TRANSFER_FAILED : SyncProblem.Kind.UNREACHABLE, e);
+    }
+
+    private synchronized void skip(PeerId peer, SyncProblem.Kind kind, RuntimeException e) {
+        long delay = problems.skip(peer, kind, e);
         if (nextAt - System.nanoTime() > delay)
             nextAt = System.nanoTime() + delay;
         notifyAll();
@@ -315,10 +347,17 @@ public final class PhotoContentAppCtrl {
         @Override
         public void received(long bytes) {
             device.photoContents.windowLimit.add(bytes);
+            synchronized (PhotoContentAppCtrl.this) {
+                transferBytes += bytes;
+            }
         }
     };
 
     private void retrieve() {
+        synchronized (this) {
+            problems.retain(network.peers());
+        }
+        boolean complete = true;
         for (var unit : units()) {
             var missing = new ArrayList<>(adopt(unit, device.photoContents.missing(unit)));
             var tooLarge = missing.stream().filter(item -> !device.photoContents.hasSpaceFor(unit, item.size())).toList();
@@ -330,17 +369,24 @@ public final class PhotoContentAppCtrl {
                 if (!isSkipped(peer))
                     missing = new ArrayList<>(retrieve(peer, unit, missing));
             }
+            complete &= missing.isEmpty();
         }
         // only when all full files are available
         for (var unit : units())
-            retrievePreviews(unit);
+            complete &= retrievePreviews(unit);
+        // otherwise, they would remain until further photos are added
+        if (complete)
+            synchronized (this) {
+                problems.clear();
+            }
     }
 
-    private void retrievePreviews(PhotoSyncUnit unit) {
+    /** Returns whether none is missing. */
+    private boolean retrievePreviews(PhotoSyncUnit unit) {
         var missing = device.photoContents.missingPreviews(unit);
         for (var peer : network.peers()) {
             if (missing.isEmpty() || observer.isStopped())
-                return;
+                break;
             if (isSkipped(peer))
                 continue;
             Set<PhotoHash> unavailable;
@@ -348,21 +394,27 @@ public final class PhotoContentAppCtrl {
                 unavailable = unavailablePreviews.computeIfAbsent(peer, ignored -> new HashSet<>());
             }
             var requested = missing.stream().filter(hash -> !unavailable.contains(hash)).toList();
+            boolean connected = false;
             try {
                 var connection = network.connect(peer);
+                connected = true;
                 if (!hosts(connection, unit))
                     continue;
+                startTransfer(peer);
                 for (int i = 0; i < requested.size() && !observer.isStopped(); i += PREVIEWS_PER_REQUEST)
                     unavailable.addAll(transfers.retrievePreviewsInAdvance(connection, protocol, unit, requested
                             .subList(i, Math.min(requested.size(), i + PREVIEWS_PER_REQUEST)), observer));
             } catch (RuntimeException e) {
                 if (isStopped())
-                    return;
+                    return false;
                 LOG.info("Retrieving previews from peer {} failed: {}", peer, e.getMessage());
-                skip(peer);
+                failed(peer, connected, e);
+            } finally {
+                startTransfer(null);
             }
             missing = device.photoContents.missingPreviews(unit);
         }
+        return missing.isEmpty();
     }
 
     private List<Missing> adopt(PhotoSyncUnit unit, List<Missing> missing) {
@@ -377,10 +429,13 @@ public final class PhotoContentAppCtrl {
     private List<Missing> retrieve(PeerId peer, PhotoSyncUnit unit, List<Missing> missing) {
         var remaining = new ArrayList<Missing>();
         int position = 0;
+        boolean connected = false;
         try {
             var connection = network.connect(peer);
+            connected = true;
             if (!hosts(connection, unit))
                 return missing;
+            startTransfer(peer);
             while (position < missing.size() && !observer.isStopped()) {
                 var items = nextItems(unit, missing.subList(position, missing.size()));
                 if (items.isEmpty())
@@ -389,7 +444,7 @@ public final class PhotoContentAppCtrl {
                 position += items.size();
             }
             synchronized (this) {
-                skips.remove(peer);
+                problems.succeeded(peer);
             }
         } catch (RuntimeException e) {
             if (isStopped())
@@ -398,12 +453,14 @@ public final class PhotoContentAppCtrl {
                 return missing;
             LOG.info("Retrieving photos from peer {} failed: {}", peer, e.getMessage());
             LOG.debug("Retrieving photos from peer {} failed", peer, e);
-            skip(peer);
+            failed(peer, connected, e);
             synchronized (this) {
                 contentRequested = true;
             }
             // some of them can have been received
             return device.photoContents.missing(unit);
+        } finally {
+            startTransfer(null);
         }
         remaining.addAll(missing.subList(position, missing.size()));
         return remaining;

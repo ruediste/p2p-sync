@@ -83,6 +83,11 @@ public final class Theme {
         return label;
     }
 
+    /** A text for a label, which is wrapped. Each line is a separate one. */
+    public static String html(String text) {
+        return "<html><div>" + escape(text).replace("\n", "<br>") + "</div></html>";
+    }
+
     public static JLabel mono(String text) {
         JLabel label = new JLabel(text);
         label.setFont(MONO);

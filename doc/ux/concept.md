@@ -167,17 +167,31 @@ The QR code remains as a faster way to add a phone, and the exported file for te
 │ My devices                   │
 │                              │
 │ ✓ Your data is on 2 devices  │
+│ Connected to 1 device        │
 │                              │
 │  This phone                  │
 │  Computer at home            │
 │    up to date, 5 minutes ago │
+│    connected                 │
 │                              │
-│ [ Add a device ]             │
+│ [ Add a device ] [ Sync now ]│
 │                              │
 │ Access and permissions     > │
 │ Details                    > │
 └──────────────────────────────┘
 ```
+
+The second line tells what the app is doing. The first one which applies:
+
+| Status                                         | When                                             |
+| ---------------------------------------------- | ------------------------------------------------ |
+| An update of the app is required …             | something cannot be received with this version   |
+| Synchronizing photos with Computer at home: …  | a transfer is running. One line for each         |
+| Synchronizing does not work with all of your devices | there is a problem with one of them        |
+| Connected to 1 device                          | otherwise, if there is a connection              |
+| Not connected to any of your devices           | otherwise                                        |
+
+A problem is shown at the device concerned: what is wrong, what the user can do, since when, and when it is tried again. A device which is switched off or somewhere else is just not connected.
 
 _Details_ contains what technical users need: profile ID, device names and IDs, connections, last windows, and errors.
 

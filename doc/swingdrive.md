@@ -70,6 +70,7 @@ Many components have a name for convenient selectors, for example:
 | `composeText`, `sendMessage`                     | form for writing a message          |
 | `statusHint`, `statusAction`                     | what the user should know or do     |
 | `devicesSummary`, `myDevice-0`                   | "My devices"                        |
+| `syncOverview`, `devicesSyncNow`                 | current status of the synchronization |
 | `devicesDetails`                                 | opens the details of the profiles   |
 | `addDevice`, `waitingDevice-0`, `shownPin`       | adding another device               |
 | `acceptTerms`                                    | accepting the terms of use, required on the first start |

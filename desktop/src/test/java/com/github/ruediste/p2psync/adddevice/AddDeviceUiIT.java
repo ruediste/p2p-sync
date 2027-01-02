@@ -154,6 +154,13 @@ public class AddDeviceUiIT {
         // normally happens after a while
         added.device.modify(() -> added.device.profileSyncUnit(alice).acknowledge(System.currentTimeMillis()));
         existing.ui.waitForText("devicesSummary", "Your data is on 2 devices");
+        // without opening the page again
+        existing.ui.waitForText("syncOverview", "Connected to 1 device");
+        existing.ui.waitForText("myDevice-1", "Connected");
+        added.device.stopNetwork();
+        existing.ui.waitForText("syncOverview", "Not connected to any of your devices");
+        existing.ui.waitForText("myDevice-1", "Not connected");
+        existing.ui.click("devicesSyncNow");
     }
 
     /**

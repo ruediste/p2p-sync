@@ -426,4 +426,16 @@ public final class ProfileActions {
         row.add(Box.createHorizontalGlue());
         return row;
     }
+
+    /** Retrieves the changes of all known devices now, and tells the user about it. */
+    public void syncNow() {
+        var network = device.network();
+        if (network == null || network.syncCtrl == null) {
+            status("This computer is not connected to the network");
+            return;
+        }
+        int peers = network.syncNow();
+        status(peers == 0 ? "No other device has been found"
+                : "Synchronizing with " + peers + (peers == 1 ? " device" : " devices"));
+    }
 }

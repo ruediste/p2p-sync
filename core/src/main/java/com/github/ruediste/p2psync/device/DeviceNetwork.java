@@ -187,6 +187,17 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
         }
     }
 
+    /**
+     * Retrieves the operations and photo files of all known peers, see
+     * {@link SyncAppCtrl#syncNow()}. May only be called if {@link #syncCtrl} is available.
+     *
+     * @return the number of peers
+     */
+    public int syncNow() {
+        photos.syncNow();
+        return syncCtrl.syncNow();
+    }
+
     @Override
     public void peerLost(PeerInfo peer) {
         if (peers.remove(peer.getPeerId()) != null)

@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.sync;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -24,7 +25,6 @@ import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Join.JoinSupplierProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.util.AppThreads;
-import com.github.ruediste.p2psync.util.RetryDelayHelper;
 
 /**
  * Decides when operations are retrieved from which device, see
@@ -41,17 +41,11 @@ public final class SyncAppCtrl {
     private static final long MAX_TRANSFER_NANOS = TimeUnit.MINUTES.toNanos(1);
 
     /**
-     * Why a peer is not used at the moment.
+     * Why a peer did not send the operations of a unit.
      *
-     * @param invalid whether it sent invalid data, otherwise it could not be
-     *                reached or the transfer failed
-     * @param until   in terms of {@link System#nanoTime()}
-     * @param error   shown to the user of the application
+     * @param kind {@code null} if this is not a problem, but only a question of time
      */
-    private record Skip(int attempts, boolean invalid, long until, String error) {
-        boolean isActive() {
-            return until - System.nanoTime() > 0;
-        }
+    private record Rejection(SyncProblem.Kind kind, Instant at, String text) {
     }
 
     /**
@@ -62,7 +56,9 @@ public final class SyncAppCtrl {
         /** The units of this device which are hosted by the peer as well. */
         final Set<FullGuid> hosted = new HashSet<>();
         /** Why the peer did not send the operations of a unit. */
-        final Map<FullGuid, String> rejections = new HashMap<>();
+        final Map<FullGuid, Rejection> rejections = new HashMap<>();
+        /** Those of an earlier cycle whose units have not been requested again yet. */
+        final Set<FullGuid> earlierRejections = new HashSet<>();
         /** The units this device cannot join using the peer before it is updated. */
         final Set<FullGuid> joinOutdated = new HashSet<>();
         /** Which participants of the units the peer is, as far as it has told so. */
@@ -87,13 +83,14 @@ public final class SyncAppCtrl {
     private final Set<PeerId> urgent = new HashSet<>();
     private boolean lastWasRequested;
     private long nextCycleAt = System.nanoTime();
-    private final Map<PeerId, Skip> skips = new HashMap<>();
+    private final SyncProblems problems = new SyncProblems(false);
     private final Map<PeerId, PeerState> peerStates = new HashMap<>();
     /** When all operations of another device have last been retrieved. */
     private final Map<FullGuid, Instant> lastCompleted = new HashMap<>();
     /** The running transfer, {@code null} if nothing has been received yet. */
     private SyncStatus.Transfer transfer;
     private FullGuid transferUnit;
+    private PeerId transferPeer;
     private boolean stopped;
 
     /** @param interval the pause between two cycles */
@@ -141,12 +138,9 @@ public final class SyncAppCtrl {
      * time.
      */
     public synchronized void peerAvailable(PeerId peer) {
-        Skip skip = skips.get(peer);
-        if (skip != null && skip.invalid) {
-            if (skip.isActive())
-                return;
-        } else
-            skips.remove(peer);
+        if (problems.isInvalid(peer))
+            return;
+        problems.retry(peer);
         requested.add(peer);
         notifyAll();
     }
@@ -182,7 +176,7 @@ public final class SyncAppCtrl {
         Set<PeerId> peers = network.peers();
         peers.forEach(network.profileProofs::forgetNotHosted);
         synchronized (this) {
-            skips.clear();
+            problems.retryAll();
             requested.addAll(peers);
             notifyAll();
         }
@@ -237,8 +231,9 @@ public final class SyncAppCtrl {
         boolean joinOutdated = false;
         for (PeerId peer : network.peers()) {
             PeerState state = peerStates.get(peer);
-            Skip skip = skips.get(peer);
-            String error = skip != null ? skip.error : state != null ? state.rejections.get(unit) : null;
+            SyncProblem failure = problems.problem(peer);
+            Rejection rejection = state != null ? state.rejections.get(unit) : null;
+            String error = failure != null ? failure.details() : rejection != null ? rejection.text : null;
             if (error != null)
                 error = "Device " + peer.toBase58() + ": " + error;
             joinOutdated |= state != null && state.joinOutdated.contains(unit);
@@ -262,6 +257,24 @@ public final class SyncAppCtrl {
         return state == null ? Map.of() : Map.copyOf(state.participants);
     }
 
+    /** The status of each known peer. */
+    public synchronized Map<PeerId, PeerSyncStatus> peerStatus() {
+        var result = new HashMap<PeerId, PeerSyncStatus>();
+        for (PeerId peer : network.peers()) {
+            PeerState state = peerStates.get(peer);
+            SyncProblem problem = problems.problem(peer);
+            if (problem == null && state != null)
+                problem = state.rejections.values().stream().filter(rejection -> rejection.kind != null)
+                        .min(Comparator.comparing(Rejection::at))
+                        .map(rejection -> new SyncProblem(rejection.kind, false, rejection.at, null, rejection.text))
+                        .orElse(null);
+            boolean transferring = peer.equals(transferPeer);
+            result.put(peer, new PeerSyncStatus(state == null ? Map.of() : Map.copyOf(state.participants),
+                    transferring ? transferUnit : null, transferring ? transfer : null, problem));
+        }
+        return result;
+    }
+
     /**
      * Returns {@code null} if the supplier can be used, or has not been tried yet.
      */
@@ -271,10 +284,10 @@ public final class SyncAppCtrl {
         PeerState state = peerStates.get(supplierId);
         boolean refused = state != null
                 && (!state.hosted.contains(unit) || state.rejections.containsKey(unit));
-        if (peers.contains(supplierId) && !skips.containsKey(supplierId) && !refused)
+        if (peers.contains(supplierId) && !problems.hasFailed(supplierId) && !refused)
             return null;
         boolean otherAvailable = peers.stream().anyMatch(peer -> !peer.equals(supplierId)
-                && !skips.containsKey(peer) && peerStates.containsKey(peer)
+                && !problems.hasFailed(peer) && peerStates.containsKey(peer)
                 && peerStates.get(peer).hosted.contains(unit));
         return new SyncStatus.LostSupplier(
                 supplier.getDeviceName().isBlank() ? supplierId.toBase58() : supplier.getDeviceName(), otherAvailable);
@@ -307,8 +320,13 @@ public final class SyncAppCtrl {
                 var state = new PeerState();
                 state.hosted.addAll(units);
                 PeerState previous = peerStates.put(peer, state);
-                if (previous != null)
+                if (previous != null) {
                     state.participants.putAll(previous.participants);
+                    // until the units have been requested again
+                    state.rejections.putAll(previous.rejections);
+                    state.rejections.keySet().retainAll(units);
+                    state.earlierRejections.addAll(state.rejections.keySet());
+                }
                 state.participants.keySet().retainAll(units);
             }
         }
@@ -326,6 +344,7 @@ public final class SyncAppCtrl {
         public void received(FullGuid unit, int operations, long bytes) {
             synchronized (SyncAppCtrl.this) {
                 transferUnit = unit;
+                transferPeer = peer;
                 transfer = new SyncStatus.Transfer(operations, bytes);
             }
         }
@@ -335,20 +354,22 @@ public final class SyncAppCtrl {
             synchronized (SyncAppCtrl.this) {
                 endTransfer();
                 PeerState state = peerStates.get(peer);
+                Rejection previous = state.rejections.remove(unit);
+                state.earlierRejections.remove(unit);
                 switch (result.status()) {
                     case COMPLETED -> lastCompleted.put(unit, Instant.now());
                     case NOT_HOSTED -> state.hosted.remove(unit);
-                    case UNIT_UNAVAILABLE -> state.rejections.put(unit,
+                    case UNIT_UNAVAILABLE -> reject(state, unit, previous, null,
                             "The data is not available there yet either");
-                    case NOT_PROVEN -> state.rejections.put(unit,
+                    case NOT_PROVEN -> reject(state, unit, previous, SyncProblem.Kind.NOT_ACCEPTED,
                             "It did not accept the proof that this device hosts the profile");
-                    case TRUNCATED -> state.rejections.put(unit,
+                    case TRUNCATED -> reject(state, unit, previous, SyncProblem.Kind.MISSING_CHANGES,
                             "It has removed changes which are missing on this device");
-                    case PEER_REMOVED -> state.rejections.put(unit,
+                    case PEER_REMOVED -> reject(state, unit, previous, SyncProblem.Kind.OTHER_DEVICE_REMOVED,
                             "It has been removed from the devices, and has to join again");
-                    case PARTICIPANT_REMOVED -> state.rejections.put(unit,
+                    case PARTICIPANT_REMOVED -> reject(state, unit, previous, SyncProblem.Kind.THIS_DEVICE_REMOVED,
                             "This device has been removed from the devices, and joins again");
-                    case PROFILE_REMOVED -> state.rejections.put(unit,
+                    case PROFILE_REMOVED -> reject(state, unit, previous, SyncProblem.Kind.NO_ACCESS,
                             "The profile does not have access anymore");
                     case UPDATE_REQUIRED -> state.joinOutdated.add(unit);
                     case INVALID, BUSY, MERGE_REQUIRED -> {
@@ -359,9 +380,15 @@ public final class SyncAppCtrl {
         }
     }
 
+    private static void reject(PeerState state, FullGuid unit, Rejection previous, SyncProblem.Kind kind, String text) {
+        boolean repeated = previous != null && previous.kind == kind;
+        state.rejections.put(unit, new Rejection(kind, repeated ? previous.at : Instant.now(), text));
+    }
+
     private void endTransfer() {
         transfer = null;
         transferUnit = null;
+        transferPeer = null;
     }
 
     // ------------------------------------------------------------------
@@ -391,7 +418,7 @@ public final class SyncAppCtrl {
                 var peers = network.peers();
                 cycle.addAll(peers);
                 nextCycleAt = now + intervalNanos;
-                skips.entrySet().removeIf(entry -> !peers.contains(entry.getKey()) && !entry.getValue().isActive());
+                problems.retain(peers);
                 peerStates.keySet().retainAll(peers);
             }
             // alternates, so peers with many changes do not prevent using the others
@@ -405,8 +432,7 @@ public final class SyncAppCtrl {
                 // the pause starts at the end of the cycle
                 if (queue == cycle)
                     nextCycleAt = now + intervalNanos;
-                Skip skip = skips.get(peer);
-                if (skip == null || !skip.isActive())
+                if (!problems.isSkipped(peer))
                     return peer;
                 continue;
             }
@@ -420,11 +446,15 @@ public final class SyncAppCtrl {
     }
 
     private void retrieve(PeerId peer) {
+        // until connected
+        var kind = SyncProblem.Kind.UNREACHABLE;
         try {
-            if (service.retrieveAll(network.connect(peer), new PeerObserver(peer)))
+            var connection = network.connect(peer);
+            kind = SyncProblem.Kind.TRANSFER_FAILED;
+            if (service.retrieveAll(connection, new PeerObserver(peer)))
                 succeeded(peer);
             else
-                skip(peer, true, "It sent invalid data");
+                invalid(peer);
         } catch (SyncService.TransferYieldedException e) {
             yielded(peer);
         } catch (RuntimeException e) {
@@ -432,13 +462,14 @@ public final class SyncAppCtrl {
                 return;
             LOG.info("Synchronizing with peer {} failed: {}", peer, e.getMessage());
             LOG.debug("Synchronizing with peer {} failed", peer, e);
-            skip(peer, false, e.getMessage() == null ? e.toString() : e.getMessage());
+            failed(peer, kind, e);
         }
     }
 
     /** The rest is transferred after the more urgent ones. */
     private synchronized void yielded(PeerId peer) {
-        succeeded(peer);
+        problems.succeeded(peer);
+        endTransfer();
         // at the end, also if it was requested in the meantime for another reason
         if (!urgent.contains(peer)) {
             requested.remove(peer);
@@ -447,16 +478,21 @@ public final class SyncAppCtrl {
     }
 
     private synchronized void succeeded(PeerId peer) {
-        skips.remove(peer);
+        problems.succeeded(peer);
+        PeerState state = peerStates.get(peer);
+        if (state != null)
+            state.rejections.keySet().removeAll(state.earlierRejections);
         // not done yet if the unit was removed during the transfer
         endTransfer();
     }
 
-    private synchronized void skip(PeerId peer, boolean invalid, String error) {
+    private synchronized void invalid(PeerId peer) {
         endTransfer();
-        Skip previous = skips.get(peer);
-        int attempts = previous == null ? 1 : previous.attempts + 1;
-        skips.put(peer, new Skip(attempts, invalid, System.nanoTime() + RetryDelayHelper.after(attempts).toNanos(),
-                error));
+        problems.skip(peer, SyncProblem.Kind.INVALID_DATA, "It sent invalid data");
+    }
+
+    private synchronized void failed(PeerId peer, SyncProblem.Kind kind, RuntimeException e) {
+        endTransfer();
+        problems.skip(peer, kind, e);
     }
 }

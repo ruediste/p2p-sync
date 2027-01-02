@@ -14,6 +14,7 @@ import javax.swing.Timer;
 
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
+import com.github.ruediste.p2psync.status.StatusTexts;
 import com.github.ruediste.p2psync.terms.TermsPage;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
@@ -30,6 +31,7 @@ public final class ProfilesPage extends Page {
 
     private final ProfileActions actions;
     private final JButton syncNow = Theme.secondaryButton("Sync now");
+    private final JLabel otherConnections = Theme.muted("");
     private final List<UnitStatusPanel> statusPanels = new ArrayList<>();
     private final Timer statusTimer = new Timer(STATUS_INTERVAL_MILLIS, event -> {
         if (isShowing())
@@ -45,8 +47,10 @@ public final class ProfilesPage extends Page {
         this.actions = actions;
         syncNow.setName("syncNow");
         syncNow.setToolTipText("Retrieves the changes of all known devices now, instead of within a minute");
-        syncNow.addActionListener(event -> syncNow());
+        syncNow.addActionListener(event -> actions.syncNow());
         content.add(left(ProfileActions.row(syncNow)));
+        otherConnections.setName("otherConnections");
+        content.add(left(otherConnections));
         content.add(Box.createVerticalStrut(12));
         content.add(left(profilesPanel));
         content.add(Box.createVerticalStrut(28));
@@ -72,18 +76,10 @@ public final class ProfilesPage extends Page {
         super.removeNotify();
     }
 
-    private void syncNow() {
-        var network = actions.device.network();
-        if (network == null || network.syncCtrl == null) {
-            actions.status("This computer is not connected to the network");
-            return;
-        }
-        int peers = network.syncCtrl.syncNow();
-        actions.status(peers == 0 ? "No other device has been found"
-                : "Synchronizing with " + peers + (peers == 1 ? " device" : " devices"));
-    }
-
     private void refreshStatus() {
+        ProfileId profile = actions.device.haltedBy() != null ? null : actions.currentProfile();
+        String text = profile == null ? "" : StatusTexts.others(actions.device.status.syncOverview(profile));
+        otherConnections.setText(text.isEmpty() ? "" : Theme.html(text));
         statusPanels.forEach(UnitStatusPanel::refresh);
     }
 

@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -43,6 +44,7 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoContentStatusProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoIncomingContentProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.sync.SyncProblem;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
 /** Tests libraries of devices which are connected by the network. */
@@ -200,6 +202,41 @@ class PhotoTransferTest {
             b.network().maintainLogNow();
             return !isStored(a, hash(before)) && !isStored(b, hash(before));
         });
+    }
+
+    /**
+     * Retrieves a large photo by a running device, and closes the connection when a part of it
+     * has been written. Verifies that the transfer of photo files is reported until then, and
+     * its failure as a problem of the photo files afterwards, which disappears after the
+     * transfer has been completed.
+     */
+    @Test
+    void transferAndProblemAreReported() throws Exception {
+        var a = start("a", true);
+        var b = start("b", true);
+        b.importAccessKey(accessKey);
+        b.network().peerFound(a.network().self());
+        waitFor("the library", () -> b.photos.isAvailable(alice));
+        var reported = new AtomicReference<PhotoContentAppCtrl.Transfer>();
+        TestDevices.failCommits(b, () -> {
+            var transfer = b.network().photos.transfer().orElse(null);
+            if (transfer != null && reported.compareAndSet(null, transfer))
+                b.network().connections().forEach(Connection::close);
+            return false;
+        });
+        var photo = java.util.Arrays.copyOf(photo(1), 5_000_000);
+        TestPhotos.add(a, alice, photo, 1);
+        waitFor("the transfer", () -> reported.get() != null);
+        assertEquals(a.network().self().getPeerId(), reported.get().peer());
+        waitFor("the problem", () -> b.network().photos.problem(reported.get().peer()) != null);
+        var problem = b.network().photos.problem(reported.get().peer());
+        assertEquals(SyncProblem.Kind.TRANSFER_FAILED, problem.kind());
+        assertTrue(problem.photoFiles());
+
+        b.network().syncNow();
+        waitFor("the photo", () -> isStored(b, hash(photo)));
+        waitFor("no problem", () -> b.network().photos.problem(reported.get().peer()) == null);
+        assertTrue(b.network().photos.transfer().isEmpty());
     }
 
     /** A device which keeps nothing retrieves the preview of a photo of another one. */

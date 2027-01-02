@@ -64,7 +64,7 @@ fun SettingsScreen(padding: PaddingValues) {
                 else -> pluralStringResource(R.plurals.devices_found, current.peers, current.peers)
             })
             if (current.network == NetworkAppCtrl.State.RUNNING)
-                Button(onClick = { ui.run(R.string.action_failed) { ui.device.network()?.syncCtrl?.syncNow() } }) {
+                Button(onClick = { ui.run(R.string.action_failed) { ui.device.network()?.syncNow() } }) {
                     Text(stringResource(R.string.sync_now))
                 }
             SettingSwitch(stringResource(R.string.use_metered), ui.app.settings.useMeteredNetworks) {
