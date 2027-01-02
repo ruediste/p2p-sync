@@ -4,6 +4,7 @@ syntax = "proto3";
 package com.github.ruediste.p2psync.proto;
 
 import "common.proto";
+import "reception.proto";
 import "unit.proto";
 
 // protocol /p2p-sync/unit-sync/1.0.0
@@ -75,6 +76,9 @@ message SyncStartProto {
   repeated ParticipantRemovalProto removals = 3;
   // what a device has to support to join using the responding device
   UnitRequirementProto requirement = 4;
+  // Up to when the responding device has the changes of each own device, read together with
+  // the clocks. One for each profile both devices host. Not set when rejecting a request
+  repeated ReceivedUntilProto receivedUntil = 5;
 }
 
 // The operations are sent in the order of their timestamps, and the data of an

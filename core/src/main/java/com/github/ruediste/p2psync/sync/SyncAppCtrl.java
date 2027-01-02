@@ -40,6 +40,9 @@ public final class SyncAppCtrl {
      */
     private static final long MAX_TRANSFER_NANOS = TimeUnit.MINUTES.toNanos(1);
 
+    /** How often the times up to which the devices have received changes are written. */
+    private static final long WRITE_INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(10);
+
     /**
      * Why a peer did not send the operations of a unit.
      *
@@ -404,8 +407,14 @@ public final class SyncAppCtrl {
                 LOG.warn("Merging failed", e);
         }
         PeerId peer;
-        while ((peer = nextPeer()) != null)
+        long writtenAt = System.nanoTime();
+        while ((peer = nextPeer()) != null) {
             retrieve(peer);
+            if (System.nanoTime() - writtenAt > WRITE_INTERVAL_NANOS) {
+                writtenAt = System.nanoTime();
+                writeReception();
+            }
+        }
     }
 
     /**
@@ -445,13 +454,30 @@ public final class SyncAppCtrl {
         return null;
     }
 
+    private void writeReception() {
+        try {
+            network.writeReception();
+        } catch (RuntimeException e) {
+            if (!isStopped())
+                LOG.warn("Writing the reception tables failed", e);
+        }
+    }
+
     private void retrieve(PeerId peer) {
         // until connected
         var kind = SyncProblem.Kind.UNREACHABLE;
         try {
             var connection = network.connect(peer);
             kind = SyncProblem.Kind.TRANSFER_FAILED;
-            if (service.retrieveAll(connection, new PeerObserver(peer)))
+            boolean valid;
+            try {
+                valid = service.retrieveAll(connection, new PeerObserver(peer));
+            } finally {
+                // also after retrieving some of the units only
+                if (!isStopped() && !connection.muxerSession().isClosed())
+                    network.exchangeReception(connection);
+            }
+            if (valid)
                 succeeded(peer);
             else
                 invalid(peer);

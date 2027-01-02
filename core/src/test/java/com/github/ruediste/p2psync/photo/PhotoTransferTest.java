@@ -219,6 +219,8 @@ class PhotoTransferTest {
         waitFor("the library", () -> b.photos.isAvailable(alice));
         var reported = new AtomicReference<PhotoContentAppCtrl.Transfer>();
         TestDevices.failCommits(b, () -> {
+            if (b.network() == null)
+                return false; // being closed
             var transfer = b.network().photos.transfer().orElse(null);
             if (transfer != null && reported.compareAndSet(null, transfer))
                 b.network().connections().forEach(Connection::close);

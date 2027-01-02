@@ -25,3 +25,44 @@ message ProfileSettingsSetOperationProto {
   // never warn
   optional uint32 missingChangesWarningDays = 1;
 }
+
+// How current the devices are
+
+// Up to when a device has received the changes of the others in a unit. See SyncStartProto
+message ReceivedUntilProto {
+  ProfileIdProto                   profileId = 1;
+  repeated ReceivedUntilEntryProto entries   = 2;
+}
+
+message ReceivedUntilEntryProto {
+  bytes participantId = 1; // the author of the changes
+  int64 untilMillis   = 2; // since 1970, by the clock of the author
+}
+
+// For each own device taking part in a unit, up to when it has the changes of the others.
+// Also the local content, by the id of the unit
+message ReceptionTableProto {
+  GuidProto unitId = 1;
+  // the participants used in this table. The rows refer to them by their position
+  repeated bytes             participantIds = 2;
+  repeated ReceptionRowProto rows           = 3;
+}
+
+message ReceptionRowProto {
+  uint32 participant = 1; // the device which has received the changes
+  // one entry per participant in participantIds, 0 if not known
+  repeated int64 receivedUntilMillis = 2;
+}
+
+// protocol /p2p-sync/reception/1.0.0
+
+// Everything the sending device knows about the devices of a profile hosted by both
+message ReceptionExchangeProto {
+  ProfileIdProto               profileId = 1;
+  repeated ReceptionTableProto tables    = 2;
+}
+
+// Everything the other device knows, including what it has just received
+message ReceptionExchangeResponseProto {
+  repeated ReceptionTableProto tables = 1;
+}

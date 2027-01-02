@@ -22,6 +22,8 @@ them. Each slice has its own package:
 - `device`: the device itself and its network connections
 - `adddevice`: transferring the access key of a profile to another device, see
   [Adding a Device](add-device.md)
+- `reception`: which devices belong to a profile, and how current each of them is, see
+  [Currency of the Devices](core-concepts.md#currency-of-the-devices)
 - `status`: whether the data of a profile is safe and up to date on the devices of the user
 
 The package `sync` is the common basis of the sync units, `fuse` connects a file system written in

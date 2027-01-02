@@ -64,7 +64,7 @@ There are two new `SyncUnitType`s, `PHOTO_LIBRARY` and `PHOTO_ALBUM`, both imple
 
 | Data     | Key                                         | Value                                                                    |
 | -------- | ------------------------------------------- | ------------------------------------------------------------------------ |
-| entries  | SHA-256 of the original                       | metadata, the hash and format of the full file, and if it is in the recycle bin the timestamp of the `delete`. The thumbnail is a second part |
+| entries  | SHA-256 of the original                       | metadata, the hash and format of the full file, and if it is in the recycle bin the timestamp of the `delete`. Also when it was added. The thumbnail is a second part |
 | contents | SHA-256 of a full file, SHA-256 of the original | empty. Finds the entries of a file, also for full files of `add` operations which had no effect |
 | timeline | time taken, SHA-256 of the original           | empty. Lists the entries which are not in the recycle bin, the latest first |
 | bin      | time of the deletion, SHA-256 of the original | empty. Lists the entries in the recycle bin. The time is the one of the clock, contained in the `delete` |
@@ -72,7 +72,7 @@ There are two new `SyncUnitType`s, `PHOTO_LIBRARY` and `PHOTO_ALBUM`, both imple
 | purged   | SHA-256 of an original or a full file          | timestamp of the `purge`. These photos are not added by the backup again |
 | removals | timestamp of a `purge`                        | the full files concerned. Used to remove them once the `purge` is [final](#never-losing-a-photo), like for [drafts](messages.md#drafts) |
 | settings |                                             | whether photos are [reduced](#reducing-the-size)                         |
-| devices    | short participant ID                        | what the device [keeps](#what-a-device-keeps), and whether it has no space left. Without a value, it keeps none |
+| devices    | short participant ID                        | what the device [keeps](#what-a-device-keeps), and whether it has no space left. Without a value, it keeps none. If it keeps all photos, also since when |
 | members  | profile ID                                     | role, only for albums                                                    |
 
 The metadata are the file name, the time taken with its UTC offset if known, the width and height, the duration of a video, and who added the photo.

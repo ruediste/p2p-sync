@@ -37,10 +37,12 @@ import com.github.ruediste.p2psync.proto.Sync.OperationChunkProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
 import com.github.ruediste.p2psync.proto.Sync.SyncStartProto;
+import com.github.ruediste.p2psync.proto.Reception.ReceivedUntilProto;
 import com.github.ruediste.p2psync.proto.Sync.UnitChangedProto;
 import com.github.ruediste.p2psync.proto.Unit.OperationReceiveStateProto;
 import com.github.ruediste.p2psync.proto.Unit.SignedOperationProto;
 import com.github.ruediste.p2psync.proto.Unit.UnitRequirementProto;
+import com.github.ruediste.p2psync.reception.ReceptionService;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
 import com.github.ruediste.p2psync.sync.SyncResult.Status;
 import com.github.ruediste.p2psync.util.Event;
@@ -88,6 +90,7 @@ public final class SyncService {
      * became available, on the merging thread. The listeners must not block.
      */
     public final Event<FullGuid> merged = new Event<>();
+    private final ReceptionService reception;
 
     public SyncService(Device device, ProfileProofProtocol profileProofs, SyncProtocol protocol,
             JoinService joinService) {
@@ -95,6 +98,7 @@ public final class SyncService {
         this.profileProofs = profileProofs;
         this.protocol = protocol;
         this.joinService = joinService;
+        reception = new ReceptionService(device);
     }
 
     // ------------------------------------------------------------------
@@ -552,6 +556,8 @@ public final class SyncService {
             if (result.status() == Status.PROFILE_REMOVED
                     && device.read(() -> !unit.hasLeft() && Collections.disjoint(unit.accessProfiles(), hosted)))
                 return new SyncResult(Status.PEER_REMOVED, 0, null, result.requirement());
+            if (result.status() == Status.COMPLETED)
+                reception.received(unit, receiver.receivedUntil, hosted);
             if (result.status() == Status.INVALID)
                 LOG.warn("Peer {} sent invalid operations of unit {}", connection.secureSession().getRemoteId(), id);
             return result;
@@ -609,6 +615,8 @@ public final class SyncService {
         private Map<ParticipantId, TimestampP2P> removals;
         /** See {@link OperationBasedSyncUnit#requirement()}, of the other device. */
         private UnitRequirementProto requirement;
+        /** Up to when the other device had the changes of each own device at the start. */
+        private List<ReceivedUntilProto> receivedUntil = List.of();
         private int count;
         private long receivedBytes;
 
@@ -663,6 +671,7 @@ public final class SyncService {
                 if (!first.hasStart())
                     throw new InvalidDataException("The start is missing");
                 readState(first.getStart());
+                receivedUntil = first.getStart().getReceivedUntilList();
                 // nothing can be merged without the log
                 if (read(unit::exclusion).getCompleted())
                     return new SyncResult(Status.PEER_REMOVED, 0, null, requirement);

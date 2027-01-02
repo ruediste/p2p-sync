@@ -32,6 +32,8 @@ import com.github.ruediste.p2psync.photo.PhotoContentAppCtrl;
 import com.github.ruediste.p2psync.photo.PhotoContentProtocol;
 import com.github.ruediste.p2psync.photo.PhotoTransferService;
 import com.github.ruediste.p2psync.profile.ProfileProofProtocol;
+import com.github.ruediste.p2psync.reception.ReceptionProtocol;
+import com.github.ruediste.p2psync.reception.ReceptionService;
 import com.github.ruediste.p2psync.sync.JoinProtocol;
 import com.github.ruediste.p2psync.sync.JoinResponseService;
 import com.github.ruediste.p2psync.sync.JoinService;
@@ -63,6 +65,8 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
     /** Transferring an access key to one of them. */
     public final AddDeviceProtocol addDevice;
     private final UnitChangedProtocol unitChangedProtocol;
+    private final ReceptionService reception;
+    private final ReceptionProtocol receptionProtocol;
     /** {@code null} if operations are not retrieved automatically. */
     public final SyncAppCtrl syncCtrl;
     /** {@code null} if operations are not retrieved automatically. */
@@ -92,6 +96,8 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
         sync = new SyncService(device, profileProofs, syncProtocol, new JoinService(device, profileProofs,
                 joinProtocol));
         sync.merged.addListener(profile -> messageDelivery.messagesMerged());
+        reception = new ReceptionService(device);
+        receptionProtocol = new ReceptionProtocol(reception, profileProofs);
         var photoTransfers = new PhotoTransferService(device);
         var photoProtocol = new PhotoContentProtocol(photoTransfers, profileProofs);
         if (config.syncInterval() == null) {
@@ -117,6 +123,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
                 .protocolHandler(messageProtocol)
                 .protocolHandler(syncProtocol)
                 .protocolHandler(joinProtocol)
+                .protocolHandler(receptionProtocol)
                 .protocolHandler(photoProtocol)
                 .protocolHandler(waitingDevices)
                 .protocolHandler(addDevice)
@@ -198,6 +205,16 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
         return syncCtrl.syncNow();
     }
 
+    /** Exchanges how current the devices are, see {@link ReceptionService#exchange}. */
+    public void exchangeReception(Connection connection) {
+        reception.exchange(connection, profileProofs, receptionProtocol);
+    }
+
+    /** See {@link ReceptionService#write()}. */
+    public void writeReception() {
+        reception.write();
+    }
+
     @Override
     public void peerLost(PeerInfo peer) {
         if (peers.remove(peer.getPeerId()) != null)
@@ -271,6 +288,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
             LOG.warn("Could not stop the network cleanly", e);
         }
         messageProtocol.close();
+        receptionProtocol.close();
         profileProofs.close();
         waitingDevices.close();
         messageDelivery.awaitStopped();
@@ -281,6 +299,7 @@ public final class DeviceNetwork implements AutoCloseable, PeerListener {
             syncCtrl.awaitStopped();
             photos.awaitStopped();
         }
+        reception.write();
     }
 
     private static <T> T await(CompletableFuture<T> future, long timeoutSeconds) {

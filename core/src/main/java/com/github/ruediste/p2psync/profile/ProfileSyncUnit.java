@@ -17,6 +17,7 @@ import com.github.ruediste.p2psync.message.MessageStore;
 import com.github.ruediste.p2psync.message.PartialMessageStore;
 import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.reception.DeviceUnitsStore;
+import com.github.ruediste.p2psync.reception.ReceptionTables;
 import com.github.ruediste.p2psync.sharing.SharedUnitListStore;
 import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
@@ -69,6 +70,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     /** Which participants the devices of the owner are in their units. */
     public final DeviceUnitsStore devices;
     public final ProfileSettingsStore settings;
+    /** How current the devices of the owner are. Not replicated. */
+    public final ReceptionTables reception;
 
     private final DataStorage storage;
 
@@ -87,6 +90,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         albums = new SharedUnitListStore(storage, this, SharedUnitType.ALBUM);
         devices = new DeviceUnitsStore(storage, this);
         settings = new ProfileSettingsStore(storage, this);
+        reception = new ReceptionTables(storage, this);
     }
 
     /**
@@ -131,6 +135,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         var unit = new ProfileSyncUnit(storage, owner, participantId(rootBlock.common), accessKey);
         unit.load(rootBlock.common);
         unit.messages.partialMessages.load(rootBlock.partialMessages);
+        unit.reception.load(rootBlock.reception);
         return unit;
     }
 
@@ -149,6 +154,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         var rootBlock = new RootBlock();
         fillCommonSlots.accept(rootBlock.common);
         messages.partialMessages.save(rootBlock.partialMessages);
+        reception.save(rootBlock.reception);
         return storage.writeNewBlock(rootBlock);
     }
 
@@ -292,6 +298,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
 
         final Slots common = new Slots(this, StateBlock.STATE_TYPE);
         final PartialMessageStore.Slots partialMessages = new PartialMessageStore.Slots(this);
+        final ReceptionTables.Slots reception = new ReceptionTables.Slots(this);
 
         @Override
         public BlockType<RootBlock> getBlockType() {

@@ -73,7 +73,7 @@ The format of the file is stable. Its parts have separate versions:
 - The **file format version** in the superblock covers everything except for the state of the units: the structures described here, the configuration of the device, and the photo contents.
 - The **state format** of each unit is stored in its entry in the tree of the sync units. It covers the trees and values of the unit, see [Versions](core-concepts.md#versions).
 
-There is nothing to migrate yet: the state formats are 1, and the first stable file format version is 2. Files with version 1 were only written during the development, and are refused. When the application is started, it checks them before changing anything. If one of them is later than the supported one, the file is refused with a `NewerVersionException`, and the user is asked to update the application. The same applies if the device has announced a later unit version to the others than the application supports, which happens after a downgrade.
+There is nothing to migrate yet: the state formats are 1, and the first stable file format version is 3. Files with earlier versions were only written during the development, and are refused. When the application is started, it checks them before changing anything. If one of them is later than the supported one, the file is refused with a `NewerVersionException`, and the user is asked to update the application. The same applies if the device has announced a later unit version to the others than the application supports, which happens after a downgrade.
 
 `StateMigrations` converts the units with an earlier state format, step by step from format to format:
 

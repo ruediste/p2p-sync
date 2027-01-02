@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.sync;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -10,6 +11,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import com.github.ruediste.p2psync.reception.ReceptionService;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.PartTransferHelper;
 import com.github.ruediste.p2psync.identity.ParticipantId;
@@ -67,7 +69,10 @@ public final class SyncResponseService {
 
     private final UnitAccessService access;
 
+    private final ReceptionService reception;
+
     public SyncResponseService(Device device) {
+        reception = new ReceptionService(device);
         access = new UnitAccessService(device);
     }
 
@@ -78,7 +83,12 @@ public final class SyncResponseService {
      */
     void respond(SyncRequestProto request, Function<Set<ProfileId>, Set<ProfileId>> provenProfiles,
             Consumer<SyncResponseProto> responseSender) {
-        OperationBasedSyncUnit<?> unit = access.requestedUnit(request.getUnitId(), provenProfiles,
+        var proven = new HashSet<ProfileId>();
+        OperationBasedSyncUnit<?> unit = access.requestedUnit(request.getUnitId(), profiles -> {
+            var result = provenProfiles.apply(profiles);
+            proven.addAll(result);
+            return result;
+        },
                 reason -> responseSender
                         .accept(SyncResponseProto.newBuilder().setRejected(reason).build()),
                 // The other device could have removed the author of the removal before, see
@@ -89,7 +99,7 @@ public final class SyncResponseService {
         if (unit == null)
             return;
         var sender = new ResponseSender(unit, request, responseSender);
-        SyncResponseProto rejection = sender.start();
+        SyncResponseProto rejection = sender.start(proven);
         // The access could have been removed since it was checked, as verifying the
         // proof takes time. The other device must not join again and lose its copy then
         if (rejection != null && rejection.getRejected() == SyncRejectionProto.SYNC_PARTICIPANT_REMOVED
@@ -144,8 +154,9 @@ public final class SyncResponseService {
          *         missing operations have been removed, sending the others would leave
          *         a
          *         gap.
+         * @param proven the profiles the requesting device has proven
          */
-        SyncResponseProto start() {
+        SyncResponseProto start(Set<ProfileId> proven) {
             return read(() -> {
                 switch (unit.peerStatus(requester, requesterClocks, requesterRemovals)) {
                     case REMOVED, CONFLICT -> {
@@ -159,7 +170,7 @@ public final class SyncResponseService {
                 if (unit.isTruncatedAfter(requesterClocks))
                     return rejection(SyncRejectionProto.SYNC_TRUNCATED)
                             .setRejectedBy(SyncStartProto.newBuilder().setRequirement(unit.requirement())).build();
-                start = state();
+                start = state().toBuilder().addAllReceivedUntil(reception.localRows(unit, proven)).build();
                 clocks = AuthorClocksHelper.fromProto(start.getClocksList());
                 return null;
             });

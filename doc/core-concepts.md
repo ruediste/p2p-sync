@@ -36,7 +36,7 @@ How a device obtains the sync unit depends on how the profile got onto the devic
 
 When a profile is removed from a device, its sync unit is removed from that device as well.
 
-The sync unit contains the profile's contact list (see [Contacts](contacts.md)), the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)), and the list of [shared folders](shared-folder-storage.md#folders-of-a-profile). Its operations are signed with the access key; see [Signed Operations](#signed-operations).
+The sync unit contains the profile's contact list (see [Contacts](contacts.md)), the outbox, sent messages and inbox for direct messages (see [Messages](messages.md)), the list of [shared folders](shared-folder-storage.md#folders-of-a-profile), the [units of each device](#units-of-a-device), and settings which are the same on all devices (`ProfileSettingsStore`, the latest change of each setting wins). Its operations are signed with the access key; see [Signed Operations](#signed-operations).
 
 ## Device State Locking
 
@@ -320,6 +320,14 @@ A device takes part in a unit on behalf of one or more of its profiles. In the u
 - Devices can be renamed and removed by their own profiles, and by the managers of a folder.
 - If a profile loses the access to the unit, the profile is removed from all participants. Those without any other profile are removed as well, by the operation of the profile removal instead of a `PARTICIPANT_REMOVE`.
 
+#### Units of a Device
+
+A device is a different participant in each unit, and nothing else relates them. Each device therefore records an entry about itself in the `PROFILE` unit (`DEVICE_UNITS`, stored in `DeviceUnitsStore`): its `DeviceId`, and its `ParticipantId` in each unit the profile takes part in. So all devices of the profile know which units the others have, also those they do not have themselves.
+
+- `DeviceUnitsService` records the entry again whenever it differs from the units of the device: after a change, and when the application is started. It replaces the previous one.
+- If a device has several profiles, each entry only lists the units of its profile. Otherwise, two people sharing a computer would see each other's folders.
+- The entry is removed when the device leaves the `PROFILE` unit, or is removed from it. A device which joins again records a new one, with the same `DeviceId`.
+
 #### Snapshots
 
 A snapshot is created after every 100 operations applied, also while merging. Older ones are removed, such that the distance between snapshots grows with their age: a snapshot is not needed if the distance between its neighbors is at most half of the age of the newer one, both measured in clock values. Thus the number of snapshots only grows logarithmically, and reverting to an operation replays at most about half as many additional operations as there are after it. The oldest snapshot is always kept.
@@ -449,6 +457,28 @@ The operations are merged after each transfer, also if it was interrupted, and r
 - A peer only tells which participant it is when it answers a request. A problem before that is listed as the one of an unknown device in the details.
 
 `SyncAppCtrl` decides which peer is used next, `SyncNotificationAppCtrl` sends the notifications using the `UnitChangedProtocol`, and `SyncService` retrieves and merges.
+
+#### Currency of the Devices
+
+For each of their devices, the user can see up to when it has received the changes of the others, also if the two never connect to each other. The acknowledgments are not sufficient: they are only authored if something has changed, so a device which synchronizes every minute would look the same as one which is switched off.
+
+Each device keeps a table per profile and unit, see `ReceptionTables`:
+
+> `T[X][Y] = t`: device X has received all operations of this unit which Y had authored when the clock of Y showed `t`.
+
+The tables are not part of the replicated state, and differ between the devices. But each entry is true, although possibly outdated. So tables are merged by using the maximum of each entry. Only times of the same clock are compared this way.
+
+**The own row** is updated as part of each transfer. While reading its clocks, the responding device B sets `T[B][B]` to its current time, and copies its row. Both is done while holding the device lock once. The row is sent in the `SyncStartProto`, once per profile both devices host. If, and only if, the transfer is completed, the requesting device A has everything B had at the start, and merges the row into its own one. The row must not be taken at the end: B can receive operations of a third device in the meantime, which are not sent to A, see [Avoiding Gaps](#avoiding-gaps).
+
+**All tables** of the profiles both devices host are exchanged after retrieving the units, even if this was interrupted. The protocol is `/p2p-sync/reception/1.0.0`: A sends all its tables of a profile, B merges them and answers with all of its own, and A merges those. This includes the tables of units A or B do not have. So they reach all devices, and B knows that A is up to date without having to retrieve anything from it.
+
+- Both devices have to prove the profile. Another member of a folder receives neither rows nor tables, as it must not know which participants are the same device.
+- Only entries about the participants in the [units of the devices](#units-of-a-device) are kept. Otherwise, removed devices would be brought back by others. Entries about a device whose units are not known yet arrive again with the next exchange.
+- A change of the tables never causes a notification. Otherwise, the devices would notify each other forever.
+- Malformed tables are ignored, and a failed exchange does not make the transfers fail.
+- The tables are kept in memory. They are written to the `PROFILE` unit, next to its other local data, at most every 10 minutes, and when the network is stopped. After a crash, the entries are only older than necessary.
+
+The times are only informative. They are not signed, and if the clock of a device was ahead and is corrected, they can be wrong until the earlier time is reached. They must never be used to decide what can be deleted. This requires acknowledgments.
 
 ### Log Truncation
 

@@ -1,5 +1,8 @@
 package com.github.ruediste.p2psync.sync;
 
+import java.util.stream.Collectors;
+import java.util.function.Consumer;
+import java.util.Set;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -7,6 +10,9 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import com.github.ruediste.p2psync.proto.Sync.SyncResponseProto;
+import com.github.ruediste.p2psync.proto.Sync.SyncRequestProto;
+import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.identity.ParticipantId;
@@ -232,5 +238,12 @@ public final class TestSyncUnits {
     public static void apply(OperationBasedSyncUnit<?> unit, TimestampP2P timestamp, MessageLite operation) {
         unit.markChanged();
         unit.applyOperation(timestamp, unit.defaultProfile(), operation.toByteString());
+    }
+
+    /** Answers a request of a device which has proven to host the given profiles. */
+    public static void respond(Device device, SyncRequestProto request, Set<ProfileId> proven,
+            Consumer<SyncResponseProto> responses) {
+        new SyncResponseService(device).respond(request,
+                profiles -> profiles.stream().filter(proven::contains).collect(Collectors.toSet()), responses);
     }
 }

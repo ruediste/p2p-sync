@@ -605,7 +605,8 @@ public class SyncServiceTest {
         Connection connection = connect(b, a);
         var concurrent = new ArrayList<SyncResult>();
         TestDevices.failCommits(b, () -> {
-            concurrent.add(b.network().sync.retrieve(connection, ProfileSyncUnit.syncUnitId(alice)));
+            if (b.network() != null) // otherwise, the device is being closed
+                concurrent.add(b.network().sync.retrieve(connection, ProfileSyncUnit.syncUnitId(alice)));
             return false;
         });
         assertEquals(result(Status.COMPLETED, 1),
