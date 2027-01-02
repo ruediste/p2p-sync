@@ -2,32 +2,50 @@
 title: Smaller photos
 description: Compare photos with their smaller versions, as P2P Sync stores them
 permalink: /photos
+# The texts of the comparison, see _includes/compare.html and assets/compare.js
+compare:
+  version: Version
+  zoom: Enlargement
+  view: View
+  mode: Mode
+  smaller: No visible difference (85)
+  smallest: No visible difference unless enlarged (75)
+  side: Side by side
+  swap: Swap in place
+  test: Guess
+  labels: Show labels
+  score: Score {score}
+  percent: "{number}%"
+  original: Original
+  loading: Loading…
+  failed: This photo could not be loaded.
+  question: Which one is the original?
+  cannotTell: Can't tell
+  right: Right.
+  wrong: Wrong.
+  none: You saw no difference.
+  answer: The original is {letter}.
+  saved: "{original} → {reduced}, {percent} smaller."
+  photo: "Photo {number} of {count}: {name}"
+  tap: Tap the photo to swap.
+  results: "{version}: {right} right, {wrong} wrong, {none} can't tell"
+  previous: Previous photo
+  next: Next photo
+  noscript: The comparison requires JavaScript. It runs in your browser, and neither stores nor sends anything.
+  photos:
+    f008: Houses by the river
+    h033: Orange flower
+    v018: Toy cars
+    f060: Stone floor
+    v055: Cutting board
+    f031: Bars in front of a wall
 ---
 # Can you see the difference?
 
 When backing up your photos, P2P Sync can store them in smaller files. Without a visible difference, this saved about 45% of the space in our test with 89 photos. Find the original yourself:
 {: .lead}
 
-<div id="compare" hidden>
-  <div class="controls">
-    <div class="choice" id="version" role="group" aria-label="Version"></div>
-    <div class="choice" id="zoom" role="group" aria-label="Enlargement"></div>
-    <div class="choice" id="view" role="group" aria-label="View"></div>
-    <div class="choice" id="mode" role="group" aria-label="Mode"></div>
-  </div>
-  <div id="stage">
-    <div class="pane front" tabindex="0" role="img"><img alt=""><b></b><i hidden></i></div>
-    <div class="pane" tabindex="0" role="img"><img alt=""><b></b><i hidden></i></div>
-  </div>
-  <div class="answer">
-    <p id="text" aria-live="polite"></p>
-    <div class="buttons" id="answers"></div>
-    <div class="buttons"><button id="previous">Previous photo</button><button id="next">Next photo</button></div>
-  </div>
-  <p id="score" aria-live="polite"></p>
-</div>
-<noscript><p class="note">The comparison requires JavaScript. It runs in your browser, and neither stores nor sends anything.</p></noscript>
-<script src="{{ '/assets/compare.js' | relative_url }}" defer></script>
+{% include compare.html %}
 
 ## How to compare
 

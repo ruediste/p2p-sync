@@ -1,0 +1,4 @@
+# The languages of the page, in the order of the links. The texts of the layout are in i18n.
+- { lang: en, prefix: "", hreflang: en, name: English }
+- { lang: de-DE, prefix: /de-de, hreflang: de, name: Deutsch }
+- { lang: de-CH, prefix: /de-ch, hreflang: de-CH, name: Deutsch (Schweiz) }

@@ -1,0 +1,21 @@
+<div id="compare" hidden>
+  <div class="controls">
+    <div class="choice" id="version" role="group" aria-label="{{ page.compare.version }}"></div>
+    <div class="choice" id="zoom" role="group" aria-label="{{ page.compare.zoom }}"></div>
+    <div class="choice" id="view" role="group" aria-label="{{ page.compare.view }}"></div>
+    <div class="choice" id="mode" role="group" aria-label="{{ page.compare.mode }}"></div>
+  </div>
+  <div id="stage">
+    <div class="pane front" tabindex="0" role="img"><img alt=""><b></b><i hidden></i></div>
+    <div class="pane" tabindex="0" role="img"><img alt=""><b></b><i hidden></i></div>
+  </div>
+  <div class="answer">
+    <p id="text" aria-live="polite"></p>
+    <div class="buttons" id="answers"></div>
+    <div class="buttons"><button id="previous">{{ page.compare.previous }}</button><button id="next">{{ page.compare.next }}</button></div>
+  </div>
+  <p id="score" aria-live="polite"></p>
+</div>
+<noscript><p class="note">{{ page.compare.noscript }}</p></noscript>
+<script type="application/json" id="compare-texts">{{ page.compare | jsonify }}</script>
+<script src="{{ '/assets/compare.js' | relative_url }}" defer></script>

@@ -1,26 +1,30 @@
 // The comparison of photos in photos.md. Nothing is stored or sent.
 {
+  const $ = id => document.getElementById(id);
+  // the page contains the texts in its language, see compare.html
+  const texts = JSON.parse($('compare-texts').textContent);
+  const text = (key, values) => texts[key].replace(/{(\w+)}/g, (match, name) => values[name]);
+  const percent = number => text('percent', {number});
   // width and height are those of the part which is shown, the sizes those of the whole files.
   // The target was a score of 85 for the smaller version, and 75 for the smallest one.
   // start is the place shown first
   const photos = [
-    {id: 'f008', name: 'Houses by the river', start: [.55, .6], width: 800, height: 800, original: 3701247, smaller: 1721135, smallest: 1048640},
-    {id: 'h033', name: 'Orange flower', start: [.3, .5], width: 800, height: 800, original: 3003683, smaller: 1480731, smallest: 658027},
-    {id: 'v018', name: 'Toy cars', start: [.65, .7], width: 800, height: 800, original: 159416, smaller: 79619, smallest: 37049},
-    {id: 'f060', name: 'Stone floor', start: [.5, .4], width: 800, height: 800, original: 5378630, smaller: 1481337, smallest: 710814},
-    {id: 'v055', name: 'Cutting board', start: [.3, .4], width: 800, height: 720, original: 159941, smaller: 94591, smallest: 45955},
-    {id: 'f031', name: 'Bars in front of a wall', start: [.6, .5], width: 800, height: 800, original: 2617002, smaller: 963104, smallest: 411189}
+    {id: 'f008', start: [.55, .6], width: 800, height: 800, original: 3701247, smaller: 1721135, smallest: 1048640},
+    {id: 'h033', start: [.3, .5], width: 800, height: 800, original: 3003683, smaller: 1480731, smallest: 658027},
+    {id: 'v018', start: [.65, .7], width: 800, height: 800, original: 159416, smaller: 79619, smallest: 37049},
+    {id: 'f060', start: [.5, .4], width: 800, height: 800, original: 5378630, smaller: 1481337, smallest: 710814},
+    {id: 'v055', start: [.3, .4], width: 800, height: 720, original: 159941, smaller: 94591, smallest: 45955},
+    {id: 'f031', start: [.6, .5], width: 800, height: 800, original: 2617002, smaller: 963104, smallest: 411189}
   ];
   const choices = {
-    version: {smaller: 'No visible difference (85)', smallest: 'No visible difference unless enlarged (75)'},
-    zoom: {1: '100%', 2: '200%', 4: '400%'},
-    view: {side: 'Side by side', swap: 'Swap in place'},
-    mode: {test: 'Guess', labels: 'Show labels'}
+    version: {smaller: texts.smaller, smallest: texts.smallest},
+    zoom: {1: percent(100), 2: percent(200), 4: percent(400)},
+    view: {side: texts.side, swap: texts.swap},
+    mode: {test: texts.test, labels: texts.labels}
   };
   /** For the photos and the answers, where the names are too long */
-  const labels = {smaller: 'Score 85', smallest: 'Score 75'};
+  const labels = {smaller: text('score', {score: 85}), smallest: text('score', {score: 75})};
   const directory = new URL('compare/', document.currentScript.src);
-  const $ = id => document.getElementById(id);
   const stage = $('stage'), panes = [...stage.children];
   const state = {photo: 0, version: 'smaller', zoom: '2', view: 'side', mode: 'test'};
   const scores = Object.fromEntries(Object.keys(choices.version).map(version => [version, {right: 0, wrong: 0, none: 0}]));
@@ -30,7 +34,8 @@
 
   const photo = () => photos[state.photo];
   const url = (photo, version) => new URL(`${photo.id}-${version}.webp`, directory).href;
-  const size = bytes => bytes < 1e6 ? Math.round(bytes / 1e3) + ' KB' : (bytes / 1e6).toFixed(1) + ' MB';
+  const megabytes = new Intl.NumberFormat(document.documentElement.lang, {minimumFractionDigits: 1, maximumFractionDigits: 1});
+  const size = bytes => bytes < 1e6 ? Math.round(bytes / 1e3) + ' KB' : megabytes.format(bytes / 1e6) + ' MB';
   const guessing = () => state.mode === 'test' && !answer;
   const order = () => state.mode === 'test' && flipped ? [state.version, 'original'] : ['original', state.version];
   /** CSS pixels for each pixel of the photo */
@@ -56,12 +61,12 @@
       if (image.src === source && !image.style.visibility) return;
       image.style.visibility = 'hidden';
       note.hidden = false;
-      note.textContent = 'Loading…';
+      note.textContent = texts.loading;
       image.src = source;
       try {
         await image.decode();
       } catch {
-        if (current === loading) note.textContent = 'This photo could not be loaded.';
+        if (current === loading) note.textContent = texts.failed;
         return;
       }
       if (current !== loading) return;
@@ -75,24 +80,23 @@
       for (const button of $(id).children) button.setAttribute('aria-pressed', state[id] === button.dataset.key);
     stage.className = state.view;
     panes.forEach((pane, index) => {
-      const letter = 'AB'[index], version = order()[index] === 'original' ? 'Original' : labels[state.version];
+      const letter = 'AB'[index], version = order()[index] === 'original' ? texts.original : labels[state.version];
       const label = guessing() ? letter : state.mode === 'test' ? `${letter}: ${version}` : version;
       pane.querySelector('b').textContent = label;
-      pane.setAttribute('aria-label', `${photo().name}, ${label}`);
+      pane.setAttribute('aria-label', `${texts.photos[photo().id]}, ${label}`);
     });
-    const {name, original, [state.version]: reduced} = photo();
-    const saved = `${size(original)} → ${size(reduced)}, ${Math.round(100 - 100 * reduced / original)}% smaller`;
-    const results = {right: 'Right. ', wrong: 'Wrong. ', none: 'You saw no difference. '};
-    $('text').textContent = guessing() ? 'Which one is the original?'
-      : answer ? `${results[answer]}The original is ${flipped ? 'B' : 'A'}. ${saved}.` : saved + '.';
+    const {id, original, [state.version]: reduced} = photo();
+    const saved = text('saved', {original: size(original), reduced: size(reduced), percent: percent(Math.round(100 - 100 * reduced / original))});
+    $('text').textContent = guessing() ? texts.question
+      : answer ? [texts[answer], text('answer', {letter: flipped ? 'B' : 'A'}), saved].join(' ') : saved;
     const note = document.createElement('small');
-    note.textContent = `Photo ${state.photo + 1} of ${photos.length}: ${name}`
-      + (state.view === 'swap' ? '. Tap the photo to swap.' : '');
+    note.textContent = text('photo', {number: state.photo + 1, count: photos.length, name: texts.photos[id]})
+      + (state.view === 'swap' ? '. ' + texts.tap : '');
     $('text').append(note);
     $('answers').hidden = !guessing();
     $('score').textContent = Object.entries(scores).filter(([, {right, wrong, none}]) => right + wrong + none)
       .map(([version, {right, wrong, none}]) =>
-        `${labels[version]}: ${right} right, ${wrong} wrong, ${none} can't tell`).join('. ');
+        text('results', {version: labels[version], right, wrong, none})).join('. ');
     place();
   }
 
@@ -130,7 +134,7 @@
         // the answer belongs to the way of comparing
         if (answer || id === 'mode' || id === 'version') restart(); else draw();
       });
-  for (const [key, text] of Object.entries({0: 'A', 1: 'B', none: 'Can\'t tell'}))
+  for (const [key, text] of Object.entries({0: 'A', 1: 'B', none: texts.cannotTell}))
     button($('answers'), text, key, () => {
       answer = key === 'none' ? 'none' : (key === '1') === flipped ? 'right' : 'wrong';
       scores[state.version][answer]++;

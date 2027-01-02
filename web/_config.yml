@@ -5,4 +5,8 @@ baseurl: /p2p-sync
 repository: ruediste/p2p-sync
 defaults:
   - scope: { path: "" }
-    values: { layout: default }
+    values: { layout: default, lang: en }
+  - scope: { path: "de-de" }
+    values: { lang: de-DE }
+  - scope: { path: "de-ch" }
+    values: { lang: de-CH }
