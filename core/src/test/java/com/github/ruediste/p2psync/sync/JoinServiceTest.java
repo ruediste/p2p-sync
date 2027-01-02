@@ -59,7 +59,7 @@ public class JoinServiceTest {
     /** After the short participant ids, the devices and their acknowledgments. */
     private static final int CONTACTS_TREE = 3;
     /** The units of each device. */
-    private static final int DEVICE_UNITS_TREE = 20;
+    private static final int DEVICE_UNITS_TREE = 21;
 
     @TempDir
     Path tempDir;
