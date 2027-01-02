@@ -45,7 +45,7 @@ public class DataStorage implements Closeable {
      * The version of the format of the file, except for the state of the units. Files of
      * earlier versions have to be migrated when opening them, see {@code doc/data-storage.md}.
      */
-    public static final long FORMAT_VERSION = 3;
+    public static final long FORMAT_VERSION = 4;
     public static final int SUPERBLOCK_SIZE = 4096;
     private static final int BLOCK_OFFSET_SIZE = Long.BYTES;
 

@@ -29,6 +29,7 @@ import com.github.ruediste.p2psync.device.TestDevices;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
+import com.github.ruediste.p2psync.photo.PhotoAlbumService.Album;
 import com.github.ruediste.p2psync.photo.PhotoContentStore.Kind;
 import com.github.ruediste.p2psync.photo.PhotoService.AddObserver;
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult;
@@ -302,6 +303,50 @@ class PhotoAlbumTest {
             waitFor("the release", () -> device
                     .read(() -> device.photoContentStore().holdings(hash(photo(1)), Kind.FULL)) == 1);
             assertEquals(2, device.photos.timeline(alice).size());
+        }
+    }
+
+    /**
+     * Invites a person several times, who postpones the first invitation, accepts a later one, and finally removes
+     * the album. Verifies which invitations are shown as open, also on another device of this person, and who the
+     * owner of the album is.
+     */
+    @Test
+    void openInvitations() throws Exception {
+        assertEquals(List.of(true), a.albums.albums(alice).stream().map(Album::isOwn).toList());
+        a.albums.invite(alice, album, bob, SharedUnitRole.EDITOR, "first");
+        waitFor("the invitation", () -> b.albums.openInvitations(bob).size() == 1);
+        var invitation = b.albums.openInvitations(bob).getFirst();
+        assertEquals("Trip", invitation.invite().label());
+        assertEquals("Alice", invitation.sender().name());
+        b.albums.postponeInvitation(bob, album);
+        assertEquals(List.of(), b.albums.openInvitations(bob));
+
+        var c = start("c", PhotoKeep.NONE);
+        c.importAccessKey(b.exportAccessKey(bob));
+        connect();
+        a.albums.invite(alice, album, bob, SharedUnitRole.EDITOR, "second");
+        for (var device : List.of(b, c))
+            waitFor("the second invitation", () -> device.localProfiles().size() == 1
+                    && device.read(() -> device.findProfileSyncUnit(bob)) != null
+                    && device.albums.openInvitations(bob).size() == 1);
+        assertTrue(b.albums.openInvitations(bob).getFirst().receivedAtMillis() > invitation.receivedAtMillis());
+        b.albums.accept(bob, invitation.invite());
+        for (var device : List.of(b, c))
+            waitFor("the answer", () -> device.albums.openInvitations(bob).isEmpty());
+        waitFor("joining", () -> state(b, bob) == State.AVAILABLE);
+        var shown = b.albums.albums(bob).getFirst();
+        assertFalse(shown.isOwn());
+        assertEquals("Alice", shown.owner().name());
+
+        // only the message about an album the profile already has
+        a.albums.invite(alice, album, bob, SharedUnitRole.EDITOR, "third");
+        waitFor("the third message", () -> b.read(() -> b.profileSyncUnit(bob).messages.inbox(null, 10)).size() == 3);
+        assertEquals(List.of(), b.albums.openInvitations(bob));
+        b.albums.remove(bob, album);
+        for (var device : List.of(b, c)) {
+            waitFor("the removal", () -> device.albums.list(bob).isEmpty());
+            assertEquals(List.of(), device.albums.openInvitations(bob));
         }
     }
 

@@ -2,6 +2,7 @@ package com.github.ruediste.p2psync.photo;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -302,6 +303,13 @@ public final class PhotoStore {
 
     private static List<Position> list(BTree<TimeKey, Empty> tree, Position after, int maxCount) {
         var result = new ArrayList<Position>();
+        if (after == null && maxCount == Integer.MAX_VALUE) {
+            // much faster than searching each of them
+            for (var entry : tree)
+                result.add(new Position(entry.key.time, entry.key.original));
+            Collections.reverse(result);
+            return result;
+        }
         var entry = after == null ? tree.lastEntry() : tree.lowerEntry(new TimeKey(after.time, after.original));
         while (entry != null && result.size() < maxCount) {
             result.add(new Position(entry.key.time, entry.key.original));

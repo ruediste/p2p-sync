@@ -1,5 +1,11 @@
 package com.github.ruediste.p2psync.photo;
 
+import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.concurrent.TimeUnit;
+
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.proto.Photo.PhotoEntryProto;
 
@@ -17,6 +23,16 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoEntryProto;
  */
 public record PhotoEntry(PhotoHash id, String name, long takenAt, Integer utcOffsetMinutes, int width, int height,
         long duration, PhotoFormat format, PhotoHash fullHash, long fullSize, ProfileId addedBy, Long deletedAt) {
+    private static final long MAX_OFFSET_MINUTES = TimeUnit.HOURS.toMinutes(18);
+
+    /** The month at the place where the photo was taken. */
+    public YearMonth month() {
+        // damaged files can contain any value
+        ZoneId zone = utcOffsetMinutes == null || Math.abs((long) utcOffsetMinutes) > MAX_OFFSET_MINUTES
+                ? ZoneId.systemDefault()
+                : ZoneOffset.ofTotalSeconds(utcOffsetMinutes * 60);
+        return YearMonth.from(Instant.ofEpochMilli(takenAt).atZone(zone));
+    }
 
     /** The name for a copy of the full file. If it was converted, the extension is another one. */
     public String fileName() {

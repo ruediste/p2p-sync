@@ -46,7 +46,8 @@ public abstract class SharedSyncUnit<S extends OperationBasedSyncUnit.StateBlock
         return new FullGuid(ParticipantId.fromBytes(creator.bytes()), counter);
     }
 
-    protected static ProfileId creator(FullGuid id) {
+    /** Who has created the unit with this id. */
+    public static ProfileId creator(FullGuid id) {
         return ProfileId.fromBytes(id.participantId().bytes());
     }
 

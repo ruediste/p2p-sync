@@ -50,3 +50,14 @@ message SharedUnitListSetOperationProto {
 message SharedUnitListRemoveOperationProto {
   GuidProto folderId = 1;
 }
+
+// state entry: until when the invitations to an album have been answered, by the id of its sync unit
+message SharedUnitInvitationAnswerProto {
+  int64 receivedAtMillis = 1;
+}
+
+// The user has answered the invitations to an album which were received until the given time
+message SharedUnitInvitationAnswerOperationProto {
+  GuidProto folderId         = 1;
+  int64     receivedAtMillis = 2;
+}

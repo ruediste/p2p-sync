@@ -18,6 +18,7 @@ import com.github.ruediste.p2psync.message.PartialMessageStore;
 import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
 import com.github.ruediste.p2psync.reception.DeviceUnitsStore;
 import com.github.ruediste.p2psync.reception.ReceptionTables;
+import com.github.ruediste.p2psync.sharing.AnsweredInvitationStore;
 import com.github.ruediste.p2psync.sharing.SharedUnitListStore;
 import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
@@ -66,6 +67,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     public final SharedUnitListStore folders;
     /** The albums the owner takes part in. */
     public final SharedUnitListStore albums;
+    public final AnsweredInvitationStore answeredInvitations;
 
     /** Which participants the devices of the owner are in their units. */
     public final DeviceUnitsStore devices;
@@ -88,6 +90,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         messages = new MessageStore(storage, this);
         folders = new SharedUnitListStore(storage, this, SharedUnitType.FOLDER);
         albums = new SharedUnitListStore(storage, this, SharedUnitType.ALBUM);
+        answeredInvitations = new AnsweredInvitationStore(storage, this);
         devices = new DeviceUnitsStore(storage, this);
         settings = new ProfileSettingsStore(storage, this);
         reception = new ReceptionTables(storage, this);
@@ -165,6 +168,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         messages.save(state.messages);
         folders.save(state.folders);
         albums.save(state.albums);
+        answeredInvitations.save(state.answeredInvitations);
         blocked.save(state.blocked);
         devices.save(state.devices);
         settings.save(state.settings);
@@ -177,6 +181,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         messages.load(state.messages);
         folders.load(state.folders);
         albums.load(state.albums);
+        answeredInvitations.load(state.answeredInvitations);
         blocked.load(state.blocked);
         devices.load(state.devices);
         settings.load(state.settings);
@@ -188,6 +193,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         messages.addChecks(checks);
         folders.addChecks(checks);
         albums.addChecks(checks);
+        answeredInvitations.addChecks(checks);
         blocked.addChecks(checks);
         devices.addChecks(checks);
         settings.addChecks(checks);
@@ -275,7 +281,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         try {
             // an operation handled by no store is unknown and ignored
             if (!contacts.apply(operation) && !folders.apply(operation) && !albums.apply(operation)
-                    && !blocked.apply(operation) && !settings.apply(operation)
+                    && !answeredInvitations.apply(operation) && !blocked.apply(operation)
+                    && !settings.apply(operation)
                     && !devices.apply(timestamp.participantId(), operation))
                 messages.apply(timestamp, operation);
         } catch (IllegalArgumentException e) {
@@ -315,6 +322,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         final MessageStore.Slots messages = new MessageStore.Slots(this);
         final SharedUnitListStore.Slots folders = new SharedUnitListStore.Slots(this);
         final SharedUnitListStore.Slots albums = new SharedUnitListStore.Slots(this);
+        final AnsweredInvitationStore.Slots answeredInvitations = new AnsweredInvitationStore.Slots(this);
         final BlockedStore.Slots blocked = new BlockedStore.Slots(this);
         final DeviceUnitsStore.Slots devices = new DeviceUnitsStore.Slots(this);
         final ProfileSettingsStore.Slots settings = new ProfileSettingsStore.Slots(this);

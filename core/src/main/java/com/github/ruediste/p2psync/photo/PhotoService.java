@@ -5,7 +5,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.DigestOutputStream;
 import java.time.Duration;
+import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
@@ -26,6 +28,8 @@ import com.github.ruediste.p2psync.sync.DataPart;
  */
 public final class PhotoService {
     private static final long WAIT_MILLIS = 500;
+    /** The number of photos read while holding the device lock. */
+    private static final int MONTHS_STEP = 200;
     private static final long RETENTION_MILLIS = Duration.ofDays(30).toMillis();
 
     /** The state of a library on this device. */
@@ -280,6 +284,25 @@ public final class PhotoService {
 
     public List<PhotoStore.Position> timeline(ProfileId profile) {
         return timeline(PhotoCollection.library(profile));
+    }
+
+    /** The same photos as {@link #timeline}, grouped by month. */
+    public PhotoTimeline months(PhotoCollection photos) {
+        return PhotoTimeline.group(timeline(photos), unclear -> {
+            var result = new HashMap<PhotoHash, YearMonth>();
+            for (int i = 0; i < unclear.size(); i += MONTHS_STEP) {
+                var step = unclear.subList(i, Math.min(unclear.size(), i + MONTHS_STEP));
+                read(photos, null, unit -> {
+                    for (var position : step) {
+                        var photo = unit.photos.get(position.original());
+                        if (photo != null)
+                            result.put(position.original(), photo.month());
+                    }
+                    return null;
+                });
+            }
+            return result;
+        });
     }
 
     /** {@code null} if the photo has been purged. */

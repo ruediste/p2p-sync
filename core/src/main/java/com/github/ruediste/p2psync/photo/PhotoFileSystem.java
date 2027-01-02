@@ -5,7 +5,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.YearMonth;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -46,7 +45,6 @@ public final class PhotoFileSystem implements VirtualFileSystem {
     /** The number of photos read while holding the device lock. */
     private static final int STEP = 100;
     private static final long DAY_MILLIS = TimeUnit.DAYS.toMillis(1);
-    private static final long MAX_OFFSET_MINUTES = TimeUnit.HOURS.toMinutes(18);
     private static final int MAX_CACHED_DIRECTORIES = 200;
     /** While a lot changes, reading the directories must not use most of the time. */
     private static final long MIN_REFRESH_NANOS = TimeUnit.SECONDS.toNanos(1);
@@ -188,15 +186,6 @@ public final class PhotoFileSystem implements VirtualFileSystem {
         return month.atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
     }
 
-    /** The month at the place where the photo was taken. */
-    private static YearMonth monthOf(PhotoEntry photo) {
-        // damaged files can contain any value
-        var offset = photo.utcOffsetMinutes();
-        ZoneId zone = offset == null || Math.abs((long) offset) > MAX_OFFSET_MINUTES ? ZoneId.systemDefault()
-                : ZoneOffset.ofTotalSeconds(offset * 60);
-        return YearMonth.from(Instant.ofEpochMilli(photo.takenAt()).atZone(zone));
-    }
-
     /** Whether this device stores the full file for the library. */
     private boolean isStored(PhotoSyncUnit library, PhotoEntry photo) {
         var store = device.photoContentStore();
@@ -218,7 +207,7 @@ public final class PhotoFileSystem implements VirtualFileSystem {
                     var photo = library.photos.get(next.original());
                     if (photo == null || !isStored(library, photo))
                         continue;
-                    result.add(monthOf(photo));
+                    result.add(photo.month());
                     // the photos in between are of the same month, whatever their time zone is
                     var month = YearMonth.from(Instant.ofEpochMilli(next.time()).atZone(ZoneOffset.UTC));
                     long first = startMillis(month) + DAY_MILLIS;
@@ -247,7 +236,7 @@ public final class PhotoFileSystem implements VirtualFileSystem {
                     if (next.time() < start)
                         return null;
                     var photo = library.photos.get(next.original());
-                    if (photo != null && monthOf(photo).equals(month) && isStored(library, photo))
+                    if (photo != null && photo.month().equals(month) && isStored(library, photo))
                         photos.add(photo);
                 }
                 return step.size() < STEP ? null : step.get(step.size() - 1);

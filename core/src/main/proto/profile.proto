@@ -42,6 +42,7 @@ message ProfileSyncUnitOperationProto {
     MessageDiscardOperationProto         messageDiscard        = 23;
     DeviceUnitsOperationProto            deviceUnits           = 24;
     ProfileSettingsSetOperationProto     settingsSet           = 25;
+    SharedUnitInvitationAnswerOperationProto albumInvitationAnswer = 26;
   }
 }
 

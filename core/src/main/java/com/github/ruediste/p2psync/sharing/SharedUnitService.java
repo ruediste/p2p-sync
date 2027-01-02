@@ -58,6 +58,14 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
         return true;
     }
 
+    /**
+     * The profile has accepted the invitations to a unit, or removed the unit from the list.
+     * Called within a modification.
+     */
+    protected void answered(ProfileId profile, FullGuid id) {
+        // the invitations are only in the conversations
+    }
+
     /** Makes the unit available on this device. */
     protected void select(FullGuid id) {
         // all of them are
@@ -157,6 +165,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
                     && !unit.members.canRemove(profile, profile))
                 throw new IllegalArgumentException("Make another member manager first, or remove the other members");
             listOf(device.profileSyncUnit(profile)).remove(folder);
+            answered(profile, folder);
         });
     }
 
@@ -260,6 +269,7 @@ public abstract class SharedUnitService<U extends SharedSyncUnit<?>> {
             var existing = list.get(invite.folder());
             list.set(invite.folder(), existing == null ? invite.safeLabel() : existing.label(), invite.members());
             select(invite.folder());
+            answered(profile, invite.folder());
         });
         // if this device has been excluded, it joins again when it contacts the others
         device.foldersChanged.trigger(device);
