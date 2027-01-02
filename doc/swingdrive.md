@@ -65,7 +65,8 @@ Many components have a name for convenient selectors, for example:
 | `nav-messages`, `nav-contacts`, ...              | navigation buttons                  |
 | `status`                                         | status bar label                    |
 | `conversations`                                  | list of the conversations           |
-| `newMessage`, `recipients`                       | choosing a person for a new message |
+| `newMessage`, `recipients`                       | choosing a person for a new message, by selecting it and pressing Enter |
+| `recipients-search`, `contactList-search`, `invitees-search` | search field above a list of people |
 | `messageText`, `messageStatus`                   | each message of the conversation    |
 | `composeText`, `sendMessage`                     | form for writing a message          |
 | `statusHint`, `statusAction`                     | what the user should know or do     |
@@ -271,6 +272,7 @@ seconds. The interval can be changed using the system property
 curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"nav-messages"}}'
 curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"newMessage"}}'
 curl -s -X POST http://127.0.0.1:9222/ui/select -d '{"selector":{"name":"recipients"},"value":"Myself"}'
+curl -s -X POST http://127.0.0.1:9222/ui/key -d '{"selector":{"name":"recipients"},"key":"ENTER"}'
 curl -s -X POST http://127.0.0.1:9222/ui/type -d '{"selector":{"name":"composeText"},"value":"hello"}'
 curl -s -X POST http://127.0.0.1:9222/ui/click -d '{"selector":{"name":"sendMessage"}}'
 

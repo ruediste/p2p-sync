@@ -568,7 +568,7 @@ class PhotosUiIT {
             var bob = connectBob(other);
             ui.click("albumMembers");
             ui.waitForText("member-0", "You");
-            ui.select("inviteContact", "Bob");
+            ui.select("invitees", "Bob");
             ui.select("inviteRole", SharedUnitRole.EDITOR.label(SharedUnitType.ALBUM));
             ui.click("inviteMember");
             ui.waitForText("memberDevices-1", "Has not accepted");

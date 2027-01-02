@@ -51,6 +51,8 @@ public final class ProfileActions {
     private final Supplier<JFrame> frame;
     private final Consumer<String> status;
     private final Runnable profilesChanged;
+    private Runnable addContact = () -> {
+    };
     /** The selected profile; see {@link #currentProfile()}. */
     private ProfileId currentProfile;
 
@@ -95,6 +97,16 @@ public final class ProfileActions {
     /** Refreshes all pages after the device state changed. */
     public void changed() {
         profilesChanged.run();
+    }
+
+    /** @param addContact opens the form for adding a contact */
+    public void onAddContact(Runnable addContact) {
+        this.addContact = Objects.requireNonNull(addContact);
+    }
+
+    /** Opens the form for adding a contact. */
+    public void addContact() {
+        addContact.run();
     }
 
     /** The application window, or {@code null} before it has been created. */

@@ -1,9 +1,11 @@
 package com.github.ruediste.p2psync.sharing;
 
 import java.awt.Component;
+import java.awt.Dimension;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -16,9 +18,12 @@ import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 
+import com.github.ruediste.p2psync.contact.PersonChoice;
+import com.github.ruediste.p2psync.contact.PersonChoice.Person;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.ui.PersonList;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
@@ -28,14 +33,6 @@ import com.github.ruediste.p2psync.ui.Theme;
  */
 public final class SharedUnitMembersPanel extends JPanel {
     private static final long serialVersionUID = 1L;
-
-    /** A contact which can be invited. */
-    private record Invitee(ProfileId profile, String name) {
-        @Override
-        public String toString() {
-            return name;
-        }
-    }
 
     /** What is shown, to find out whether something has changed. */
     private record Shown(ProfileId profile, String label, List<SharedUnitMember> members, boolean canManage,
@@ -55,6 +52,12 @@ public final class SharedUnitMembersPanel extends JPanel {
     private final SharedUnitType type;
     private final transient RemovalConfirmation removalConfirmation;
     private final transient SharedUnitService<?> service;
+    private final JPanel members = Theme.column();
+    /** Not rebuilt with the members, to keep what the user has entered. */
+    private final JPanel invitation = Theme.column();
+    private final PersonList<Person> invitees;
+    private final JComboBox<SharedUnitRole> inviteRole;
+    private final JButton invite = Theme.primaryButton("Invite");
     /** {@code null} if none is shown. */
     private transient FullGuid folder;
     private transient Shown shown;
@@ -62,12 +65,15 @@ public final class SharedUnitMembersPanel extends JPanel {
     /** Shows the members of folders. */
     public SharedUnitMembersPanel(ProfileActions actions) {
         this(actions, SharedUnitType.FOLDER, (profile, folder, member, name, remove) -> confirmRemoval(actions, name,
-                remove));
+                remove), actions::addContact);
     }
 
-    /** @param type of what is shared */
+    /**
+     * @param type       of what is shared
+     * @param addContact opens the form for adding a contact
+     */
     public SharedUnitMembersPanel(ProfileActions actions, SharedUnitType type,
-            RemovalConfirmation removalConfirmation) {
+            RemovalConfirmation removalConfirmation, Runnable addContact) {
         this.actions = actions;
         this.type = type;
         this.removalConfirmation = removalConfirmation;
@@ -76,12 +82,20 @@ public final class SharedUnitMembersPanel extends JPanel {
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setName("folderMembers");
         setVisible(false);
+        inviteRole = roles(SharedUnitRole.EDITOR);
+        invitees = new PersonList<>("invitees", Person::profileId, Person::name,
+                "To invite somebody, add their contact code to your contacts first.", addContact);
+        add(left(members));
+        buildInvitation();
+        add(left(invitation));
     }
 
     /** Shows the members of a folder or album, or hides them if they are shown already. */
     public void show(FullGuid folder) {
         this.folder = folder.equals(this.folder) ? null : folder;
         shown = null;
+        invitees.reset();
+        inviteRole.setSelectedItem(SharedUnitRole.EDITOR);
     }
 
     /** @param folders those of the profile */
@@ -96,6 +110,13 @@ public final class SharedUnitMembersPanel extends JPanel {
         }
         var current = new Shown(profile, info.get().label(), service.members(profile, folder),
                 service.canManage(profile, folder), names(profile));
+        invitation.setVisible(current.canManage);
+        if (current.canManage) {
+            var excluded = current.members.stream().map(SharedUnitMember::profile).collect(Collectors.toSet());
+            invitees.setPeople(actions.device
+                    .read(() -> PersonChoice.invitees(actions.device.profileSyncUnit(profile), excluded)));
+            invitationChanged();
+        }
         // keep the components while the user might be using them
         if (current.equals(shown))
             return;
@@ -135,16 +156,12 @@ public final class SharedUnitMembersPanel extends JPanel {
     }
 
     private void rebuild() {
-        removeAll();
-        add(Box.createVerticalStrut(20));
-        add(left(plain(Theme.subheading(""), "Members of " + shown.label)));
+        members.removeAll();
+        members.add(Box.createVerticalStrut(20));
+        members.add(left(plain(Theme.subheading(""), "Members of " + shown.label)));
         for (int i = 0; i < shown.members.size(); i++) {
-            add(Box.createVerticalStrut(10));
+            members.add(Box.createVerticalStrut(10));
             addMember(i, shown.members.get(i));
-        }
-        if (shown.canManage) {
-            add(Box.createVerticalStrut(16));
-            addInvite();
         }
         revalidate();
         repaint();
@@ -165,16 +182,16 @@ public final class SharedUnitMembersPanel extends JPanel {
             JButton remove = Theme.dangerButton("Remove\u2026");
             remove.setName("removeMember-" + index);
             remove.addActionListener(event -> remove(member));
-            add(left(ProfileActions.row(name, role, remove)));
+            members.add(left(ProfileActions.row(name, role, remove)));
         } else {
             var role = Theme.muted(member.role().label(type));
             role.setName("memberRole-" + index);
-            add(left(ProfileActions.row(name, role)));
+            members.add(left(ProfileActions.row(name, role)));
         }
         var devices = plain(Theme.muted(""), member.devices().isEmpty() ? "Has not accepted the invitation yet"
                 : "Devices: " + String.join(", ", member.devices()));
         devices.setName("memberDevices-" + index);
-        add(left(devices));
+        members.add(left(devices));
     }
 
     private JComboBox<SharedUnitRole> roles(SharedUnitRole selected) {
@@ -194,30 +211,38 @@ public final class SharedUnitMembersPanel extends JPanel {
         return result;
     }
 
-    private void addInvite() {
-        var invitees = shown.names.entrySet().stream()
-                .filter(entry -> shown.members.stream().noneMatch(member -> member.profile().equals(entry.getKey())))
-                .map(entry -> new Invitee(entry.getKey(), entry.getValue())).toArray(Invitee[]::new);
-        if (invitees.length == 0) {
-            add(left(Theme.muted("To invite somebody, add their contact code to your contacts first.")));
-            return;
-        }
-        var contact = new JComboBox<>(invitees);
-        contact.setName("inviteContact");
-        contact.setMaximumSize(contact.getPreferredSize());
-        var role = roles(SharedUnitRole.EDITOR);
-        role.setName("inviteRole");
-        JButton invite = Theme.primaryButton("Invite");
+    private void buildInvitation() {
+        invitees.selectFirstFound();
+        invitees.onSelected(person -> invitationChanged());
+        invitees.setPreferredSize(new Dimension(420, 200));
+        invitees.setMaximumSize(invitees.getPreferredSize());
+        inviteRole.setName("inviteRole");
         invite.setName("inviteMember");
-        invite.addActionListener(event -> {
-            var invitee = (Invitee) contact.getSelectedItem();
-            String label = shown.label;
-            if (run("Could not invite " + invitee.name, () -> service.invite(shown.profile, folder,
-                    invitee.profile, (SharedUnitRole) role.getSelectedItem(),
-                    "I would like to share the " + noun() + " \"" + label + "\" with you.")))
-                actions.status("Invited " + invitee.name + " to the " + noun() + " \"" + label + "\"");
-        });
-        add(left(Theme.formField("Invite a contact", ProfileActions.row(contact, role, invite))));
+        invite.addActionListener(event -> invite());
+        invitation.add(Box.createVerticalStrut(16));
+        invitation.add(left(Theme.muted("Invite a contact")));
+        invitation.add(Box.createVerticalStrut(4));
+        invitation.add(left(invitees));
+        invitation.add(Box.createVerticalStrut(8));
+        invitation.add(left(ProfileActions.row(inviteRole, invite)));
+    }
+
+    private void invitationChanged() {
+        invite.setEnabled(invitees.selected() != null);
+    }
+
+    private void invite() {
+        Person person = invitees.selected();
+        if (person == null)
+            return;
+        String label = shown.label;
+        if (run("Could not invite " + person.name(), () -> service.invite(shown.profile, folder,
+                person.profileId(), (SharedUnitRole) inviteRole.getSelectedItem(),
+                "I would like to share the " + noun() + " \"" + label + "\" with you."))) {
+            invitees.reset();
+            invitationChanged();
+            actions.status("Invited " + person.name() + " to the " + noun() + " \"" + label + "\"");
+        }
     }
 
     private void remove(SharedUnitMember member) {

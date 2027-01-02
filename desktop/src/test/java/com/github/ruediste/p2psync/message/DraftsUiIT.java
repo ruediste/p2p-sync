@@ -88,6 +88,7 @@ public class DraftsUiIT {
     private void write(String person) {
         ui.click("newMessage");
         ui.select("recipients", person);
+        ui.key("recipients", "ENTER");
     }
 
     private void addBob() {
@@ -348,6 +349,7 @@ public class DraftsUiIT {
         assertEquals("mine", device.drafts.text(alice(), id));
         ui.click("newMessage");
         ui.select("recipients", "Myself");
+        ui.key("recipients", "ENTER");
         assertEquals(List.of("mine"), ui.texts("composeText"));
         assertEquals(List.of(), ui.texts("draftNotice"));
     }

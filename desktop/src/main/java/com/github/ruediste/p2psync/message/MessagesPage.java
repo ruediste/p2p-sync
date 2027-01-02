@@ -5,7 +5,6 @@ import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
@@ -25,13 +24,15 @@ import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 
-import com.github.ruediste.p2psync.contact.Contact;
+import com.github.ruediste.p2psync.contact.PersonChoice;
+import com.github.ruediste.p2psync.contact.PersonChoice.Person;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.message.Draft.DraftAttachment;
 import com.github.ruediste.p2psync.profile.PersonNames;
 import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.ui.Page;
+import com.github.ruediste.p2psync.ui.PersonList;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /**
@@ -49,14 +50,6 @@ public final class MessagesPage extends Page {
 
     /** A conversation as shown in the list. */
     private record Row(Conversation conversation, String name, String snippet) {
-    }
-
-    /** A person offered for a new message. */
-    private record Recipient(ProfileId profileId, String label) {
-        @Override
-        public String toString() {
-            return label;
-        }
     }
 
     private final ProfileActions actions;
@@ -79,8 +72,9 @@ public final class MessagesPage extends Page {
     private final CardLayout detailLayout = new CardLayout();
     private final JPanel detail = new JPanel(detailLayout);
     private final ConversationPanel conversation;
-    private final DefaultListModel<Recipient> recipients = new DefaultListModel<>();
-    private final JList<Recipient> recipientList = new JList<>(recipients);
+    private final PersonList<Person> recipients;
+    /** Asks for the recipient of a new message. */
+    private final JPanel recipientChoice = new JPanel(new BorderLayout(0, 8));
 
     /** The conversations before which the pages up to the shown one start. */
     private final Deque<Conversation> pageStarts = new ArrayDeque<>();
@@ -88,16 +82,13 @@ public final class MessagesPage extends Page {
     /** Set while a list is rebuilt, to ignore the resulting selection events. */
     private boolean refreshing;
 
-    /**
-     * @param addContact opens the form for adding a contact
-     * @param addDevice  opens the form for adding a device
-     */
-    public MessagesPage(ProfileActions actions, Consumer<Integer> unreadChanged, Runnable addContact,
-            Runnable addDevice) {
+    /** @param addDevice opens the form for adding a device */
+    public MessagesPage(ProfileActions actions, Consumer<Integer> unreadChanged, Runnable addDevice) {
         super(NAME, "Messages", "", true);
         this.actions = actions;
         this.unreadChanged = unreadChanged;
         conversation = new ConversationPanel(actions);
+        recipients = new PersonList<>("recipients", Person::profileId, Person::name, "", actions::addContact);
         actions.device.messages.messageRejected
                 .addListener(message -> SwingUtilities.invokeLater(() -> rejected(message)));
 
@@ -114,7 +105,7 @@ public final class MessagesPage extends Page {
         nextSteps.add(Box.createVerticalStrut(10));
         JButton contact = Theme.primaryButton("Add contact");
         contact.setName("nextSteps-addContact");
-        contact.addActionListener(event -> addContact.run());
+        contact.addActionListener(event -> actions.addContact());
         JButton device = Theme.secondaryButton("Add a device");
         device.setName("nextSteps-addDevice");
         device.addActionListener(event -> addDevice.run());
@@ -205,35 +196,14 @@ public final class MessagesPage extends Page {
         detail.add(empty, CARD_EMPTY);
         detail.add(conversation, CARD_CONVERSATION);
 
-        recipientList.setName("recipients");
-        recipientList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        recipientList.setFont(Theme.BODY);
-        // a name must not be interpreted as HTML
-        recipientList.setCellRenderer(new DefaultListCellRenderer() {
-            {
-                putClientProperty("html.disable", true);
-                setBorder(new EmptyBorder(8, 12, 8, 12));
-            }
-
-            @Override
-            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
-                    boolean isSelected, boolean cellHasFocus) {
-                super.getListCellRendererComponent(list, value, index, isSelected, false);
-                setBorder(new EmptyBorder(8, 12, 8, 12));
-                return this;
-            }
-        });
-        recipientList.addListSelectionListener(event -> {
-            if (!event.getValueIsAdjusting() && !refreshing && recipientList.getSelectedValue() != null)
-                open(recipientList.getSelectedValue().profileId);
-        });
-        JPanel choice = new JPanel(new BorderLayout(0, 8));
-        choice.setOpaque(false);
-        choice.add(Theme.subheading("Who do you want to write to?"), BorderLayout.NORTH);
-        choice.add(Theme.scroll(recipientList), BorderLayout.CENTER);
-        choice.add(Theme.muted("<html><div>People appear here once you have added their contact code to your "
+        recipients.selectFirstFound();
+        recipients.onChosen(person -> open(person.profileId()));
+        recipientChoice.setOpaque(false);
+        recipientChoice.add(Theme.subheading("Who do you want to write to?"), BorderLayout.NORTH);
+        recipientChoice.add(recipients, BorderLayout.CENTER);
+        recipientChoice.add(Theme.muted("<html><div>People appear here once you have added their contact code to your "
                 + "contacts.</div></html>"), BorderLayout.SOUTH);
-        detail.add(choice, CARD_RECIPIENTS);
+        detail.add(recipientChoice, CARD_RECIPIENTS);
         return detail;
     }
 
@@ -289,6 +259,8 @@ public final class MessagesPage extends Page {
         } finally {
             refreshing = false;
         }
+        if (recipientChoice.isVisible())
+            refreshRecipients();
         revalidate();
         repaint();
     }
@@ -330,21 +302,15 @@ public final class MessagesPage extends Page {
     private void chooseRecipient() {
         if (!leave())
             return;
-        var offered = new ArrayList<Recipient>();
-        for (Contact contact : read(unit -> unit.contacts.list())) {
-            if (contact.profileId() != null)
-                offered.add(new Recipient(contact.profileId(), contact.displayName()));
-        }
-        offered.add(new Recipient(shownProfile, "Myself (notes)"));
-        refreshing = true;
-        try {
-            recipients.clear();
-            recipients.addAll(offered);
-            list.clearSelection();
-        } finally {
-            refreshing = false;
-        }
+        list.clearSelection();
+        refreshRecipients();
+        recipients.reset();
         detailLayout.show(detail, CARD_RECIPIENTS);
+        recipients.focusSearch();
+    }
+
+    private void refreshRecipients() {
+        recipients.setPeople(read(unit -> PersonChoice.recipients(unit, "Myself (notes)")));
     }
 
     /** Shows the conversation with a person, who can be new. */

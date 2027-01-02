@@ -34,7 +34,10 @@ final class AlbumMembersDialog extends JDialog {
         this.profile = profile;
         setName("albumMembersDialog");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        members = new SharedUnitMembersPanel(actions, SharedUnitType.ALBUM, albumActions::removeMember);
+        members = new SharedUnitMembersPanel(actions, SharedUnitType.ALBUM, albumActions::removeMember, () -> {
+            dispose();
+            actions.addContact();
+        });
         members.show(album);
         JButton close = Theme.secondaryButton("Close");
         close.setName("closeAlbumMembers");

@@ -1,8 +1,10 @@
 package com.github.ruediste.p2psync.message;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.KeyboardFocusManager;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +22,8 @@ import com.github.ruediste.p2psync.contact.ContactCode;
 import com.github.ruediste.p2psync.device.Device;
 import com.github.ruediste.p2psync.device.NetworkConfig;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.ui.DesktopApp;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveClient;
 import com.github.ruediste.p2psync.ui.driver.SwingDriveServer;
@@ -96,7 +100,8 @@ public class ConversationsUiIT {
     void messageIsWaitingUntilItIsDelivered() throws Exception {
         addContact(device, alice, bob, "Bob");
         ui.click("newMessage");
-        ui.select("recipients", "Bob");
+        ui.type("recipients-search", "bob");
+        ui.key("recipients-search", "ENTER");
         ui.type("composeText", "Hi Bob");
         ui.click("sendMessage");
         ui.waitForText("messageStatus", "waiting for Bob's device");
@@ -109,6 +114,64 @@ public class ConversationsUiIT {
         assertEquals(1, ui.items("conversations").size());
         assertEquals("Hi Bob", other.read(() -> other.profileSyncUnit(bob).messages.inbox(null, 1)).getFirst()
                 .message().textPreview());
+    }
+
+    private Object selectedRecipient() {
+        return ui.query("recipients").getFirst().get("selectedText");
+    }
+
+    private static ProfileId newProfile() {
+        return ProfileId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey());
+    }
+
+    /**
+     * Searches for the recipient of a new message using the keyboard, while a contact is added.
+     * Verifies that the search field has the focus, that the search text and the selection remain
+     * when the new contact appears, and that Enter opens the conversation of the selected person.
+     */
+    @Test
+    void recipientIsSearched() throws Exception {
+        addContact(device, alice, newProfile(), "Anna Mei\u00DFner");
+        addContact(device, alice, newProfile(), "Ren\u00E9 Meister");
+        addContact(device, alice, bob, "Bob");
+        ui.click("newMessage");
+        waitFor(() -> KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() != null
+                && "recipients-search".equals(
+                        KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner().getName()));
+        assertEquals(List.of("Myself (notes)", "Anna Mei\u00DFner", "Bob", "Ren\u00E9 Meister"), ui.items("recipients"));
+        assertNull(selectedRecipient());
+
+        ui.type("recipients-search", "meis");
+        assertEquals(List.of("Anna Mei\u00DFner", "Ren\u00E9 Meister"), ui.items("recipients"));
+        assertEquals("Anna Mei\u00DFner", selectedRecipient());
+        ui.key("recipients-search", "DOWN");
+        assertEquals("Ren\u00E9 Meister", selectedRecipient());
+        addContact(device, alice, newProfile(), "Lea Meis");
+        ui.waitForText("recipients", "Lea Meis");
+        assertEquals(List.of("meis"), ui.texts("recipients-search"));
+        assertEquals(3, ui.items("recipients").size());
+        assertEquals("Ren\u00E9 Meister", selectedRecipient());
+
+        ui.key("recipients-search", "ENTER");
+        ui.waitForText("conversationHeading", "Ren\u00E9 Meister");
+        assertEquals(List.of(), ui.query("recipients"));
+    }
+
+    /**
+     * Searches for somebody who is not in the contacts. Verifies that adding a contact is offered,
+     * and that the person is found as soon as the contact exists.
+     */
+    @Test
+    void contactIsAddedIfNobodyIsFound() throws Exception {
+        ui.click("newMessage");
+        ui.type("recipients-search", "bob");
+        assertEquals(List.of("Nobody found."), ui.texts("recipients-empty"));
+        ui.click("recipients-addContact");
+        ui.type("contactCode", new ContactCode(bob, "Bob").text());
+        ui.click("addContactCode");
+        ui.click("nav-messages");
+        ui.waitForText("recipients", "Bob");
+        assertEquals("Bob", selectedRecipient());
     }
 
     /**

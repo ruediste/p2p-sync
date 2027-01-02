@@ -83,6 +83,34 @@ public class ContactsUiIT {
     }
 
     /**
+     * Searches for a contact while another one is edited. Verifies that the edited contact remains
+     * until the found one is selected, and that a new contact is shown even if the search would not
+     * find it.
+     */
+    @Test
+    void contactsAreSearched() {
+        create("Carol");
+        create("Ch\u00E9rie");
+        ui.waitForText("contactList", "Carol");
+        ui.type("contactFirstName", "Robert");
+        ui.type("contactList-search", "che");
+        assertEquals(1, ui.items("contactList").size());
+        assertEquals(List.of("Robert"), ui.texts("contactFirstName"));
+        ui.key("contactList-search", "DOWN");
+        assertEquals(List.of("Ch\u00E9rie"), ui.texts("contactFirstName"));
+
+        ui.type("contactList-search", "dave");
+        assertEquals(List.of("Nobody found."), ui.texts("contactList-empty"));
+        ui.click("contactList-addContact");
+        ui.click("newContact");
+        ui.type("contactFirstName", "Dora");
+        ui.click("saveContact");
+        ui.waitForText("contactList", "Dora");
+        assertEquals(4, ui.items("contactList").size());
+        assertEquals("Dora", ui.query("contactList").getFirst().get("selectedText"));
+    }
+
+    /**
      * Adds a contact and changes the shown one while the user is editing it.
      * Verifies that the changes appear, except in the field edited by the profile, and
      * that saving keeps the changes of both.

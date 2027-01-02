@@ -160,10 +160,11 @@ public final class DesktopApp implements AutoCloseable {
             showPage(MessagesPage.NAME);
             messagesPage.get().open(profileId);
         });
-        var messages = new MessagesPage(actions, this::unreadChanged, () -> {
+        actions.onAddContact(() -> {
             showPage(ContactsPage.NAME);
             contacts.showCodes();
-        }, () -> showPage(AddDevicePage.NAME));
+        });
+        var messages = new MessagesPage(actions, this::unreadChanged, () -> showPage(AddDevicePage.NAME));
         messagesPage.set(messages);
         addPage(contacts);
         addPage(messages);

@@ -94,6 +94,13 @@ public final class SwingDriveClient {
         return post("/ui/select", body);
     }
 
+    /** Sends a key, such as {@code ENTER}, to a component. */
+    public Response key(String name, String key) {
+        var body = named(name);
+        body.put("key", key);
+        return post("/ui/key", body);
+    }
+
     /** Answers the open file dialog. */
     public Response chooseFile(Path... paths) {
         return post("/ui/choose-file", Map.of("paths", Arrays.stream(paths).map(Path::toString).toList()));

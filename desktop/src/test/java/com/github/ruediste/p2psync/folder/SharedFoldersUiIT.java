@@ -31,6 +31,8 @@ import com.github.ruediste.p2psync.folder.ProfileRemoval.Copies;
 import com.github.ruediste.p2psync.fuse.FuseMount;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
+import com.github.ruediste.p2psync.libp2p.crypto.KeyType;
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.Message.InviteAttachment;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
@@ -208,7 +210,8 @@ public class SharedFoldersUiIT {
     }
 
     /**
-     * Invites a contact, changes the role and removes the member. Verifies that the
+     * Searches for a contact and invites it while another one is added, changes the role and removes
+     * the member. Verifies that the search is kept, that members are not offered again, that the
      * panel shows the member and its device after accepting the invitation, and that
      * the changes arrive at the other device.
      */
@@ -219,10 +222,18 @@ public class SharedFoldersUiIT {
             var bob = connectProfile(other, "Bob");
             ui.click("folderMembers-0");
             ui.waitForText("member-0", "You");
-            ui.select("inviteContact", "Bob");
+            assertEquals(List.of("Bob"), ui.items("invitees"));
+            assertEquals(false, ui.query("inviteMember").getFirst().get("enabled"));
+            ui.type("invitees-search", "BO");
+            addContact(device, alice, "Bodo", ProfileId.fromPublicKey(
+                    PrivKey.generate(KeyType.ED25519).publicKey()));
+            ui.waitForText("invitees", "Bodo");
+            assertEquals(List.of("BO"), ui.texts("invitees-search"));
+            assertEquals("Bob", ui.query("invitees").getFirst().get("selectedText"));
             ui.select("inviteRole", SharedUnitRole.VIEWER.label(SharedUnitType.FOLDER));
             ui.click("inviteMember");
             ui.waitForText("memberDevices-1", "Has not accepted");
+            assertEquals(List.of("Bodo"), ui.items("invitees"));
             waitFor(() -> other.read(() -> other.profileSyncUnit(bob).messages.unreadCount()) == 1);
             var message = other.read(() -> other.profileSyncUnit(bob).messages.inbox(null, 1)).getFirst().message();
             var invite = ((InviteAttachment) message.attachments().getFirst()).invite();

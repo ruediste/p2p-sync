@@ -10,7 +10,6 @@ import java.awt.Insets;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -20,17 +19,14 @@ import java.util.function.Function;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.DefaultListCellRenderer;
-import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 import javax.swing.text.JTextComponent;
@@ -41,6 +37,7 @@ import com.github.ruediste.p2psync.profile.ProfileActions;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Contact.ContactProto;
 import com.github.ruediste.p2psync.ui.Page;
+import com.github.ruediste.p2psync.ui.PersonList;
 import com.github.ruediste.p2psync.ui.QrCodeComponent;
 import com.github.ruediste.p2psync.ui.Theme;
 import com.github.ruediste.p2psync.util.QrCodes;
@@ -71,9 +68,7 @@ public final class ContactsPage extends Page {
     private final BlockActions blockActions;
     private final JLabel owner = Theme.subheading("");
 
-    private final DefaultListModel<Contact> listModel = new DefaultListModel<>();
-    private final JList<Contact> list = new JList<>(listModel);
-    private final JLabel emptyList = Theme.muted("No contacts yet.");
+    private final PersonList<Contact> list;
     private final JButton newContact = Theme.primaryButton("Add contact");
     private final JButton showBlocked = Theme.ghostButton("Blocked people\u2026");
     private final JPanel masterDetail = new JPanel(new BorderLayout(16, 0));
@@ -101,8 +96,6 @@ public final class ContactsPage extends Page {
     private Contact selected;
     /** The profile whose contacts are shown. */
     private ProfileId shownProfile;
-    /** Set while the list is rebuilt, to ignore the resulting selection events. */
-    private boolean refreshing;
 
     /** @param composeMessage opens the form for writing a message to a profile */
     public ContactsPage(ProfileActions actions, Consumer<ProfileId> composeMessage) {
@@ -110,6 +103,7 @@ public final class ContactsPage extends Page {
                 + "devices.");
         this.actions = actions;
         blockActions = new BlockActions(actions);
+        list = new PersonList<>("contactList", Contact::id, Contact::displayName, "No contacts yet.", this::showCodes);
         sendMessage.setName("sendMessageToContact");
         sendMessage.addActionListener(event -> {
             if (selected != null && selected.profileId() != null)
@@ -142,13 +136,7 @@ public final class ContactsPage extends Page {
         content.add(left(masterDetail));
     }
 
-    private JPanel buildMaster() {
-        list.setName("contactList");
-        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setFont(Theme.BODY);
-        list.setForeground(Theme.INK);
-        list.setSelectionBackground(Theme.GREEN_SOFT);
-        list.setSelectionForeground(Theme.INK);
+    private JComponent buildMaster() {
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override
             public Component getListCellRendererComponent(JList<?> list, Object value, int index,
@@ -166,23 +154,12 @@ public final class ContactsPage extends Page {
                 return this;
             }
         });
-        list.addListSelectionListener(event -> {
-            if (!event.getValueIsAdjusting() && !refreshing && list.getSelectedValue() != null)
-                showContact(list.getSelectedValue());
+        list.onSelected(contact -> {
+            if (contact != null)
+                showContact(contact);
         });
-
-        JScrollPane scroll = Theme.scroll(list);
-        scroll.getViewport().setBackground(Theme.CARD);
-        scroll.setPreferredSize(new Dimension(230, 0));
-
-        emptyList.setName("contacts-empty");
-        emptyList.setBorder(new EmptyBorder(12, 12, 12, 12));
-
-        JPanel master = new JPanel(new BorderLayout());
-        master.setOpaque(false);
-        master.add(scroll, BorderLayout.CENTER);
-        master.add(emptyList, BorderLayout.NORTH);
-        return master;
+        list.setPreferredSize(new Dimension(230, 0));
+        return list;
     }
 
     private JPanel buildDetail() {
@@ -246,7 +223,7 @@ public final class ContactsPage extends Page {
     public void showCodes() {
         selected = null;
         shownDetail = Detail.CODES;
-        list.clearSelection();
+        list.select(null);
         codeOfContact.setText("");
         refreshOwnCode();
         detailLayout.show(detail, Detail.CODES.name());
@@ -292,6 +269,7 @@ public final class ContactsPage extends Page {
         }
         try {
             Contact contact = modify(unit -> unit.contacts.add(code));
+            list.reset(); // it might not be found
             // the resulting change event refreshes the page
             showContact(contact);
             actions.changed();
@@ -316,26 +294,17 @@ public final class ContactsPage extends Page {
         newContact.setVisible(available);
         showBlocked.setVisible(available && !read(unit -> unit.blocked.list()).isEmpty());
         if (!available) {
-            listModel.clear();
+            list.setPeople(List.of());
             selected = null;
             shownProfile = null;
             return;
         }
         List<Contact> contacts = read(unit -> unit.contacts.list());
-
-        if (!contacts.equals(Collections.list(listModel.elements()))) {
-            refreshing = true;
-            try {
-                listModel.clear();
-                listModel.addAll(contacts);
-            } finally {
-                refreshing = false;
-            }
-        }
-        emptyList.setVisible(contacts.isEmpty());
-
         ProfileId profile = actions.currentProfile();
         boolean profileChanged = !Objects.equals(profile, shownProfile);
+        if (profileChanged)
+            list.reset();
+        list.setPeople(contacts);
         shownProfile = profile;
         if (shownDetail == Detail.CODES)
             refreshOwnCode();
@@ -373,7 +342,7 @@ public final class ContactsPage extends Page {
     private void showContact(Contact contact) {
         form.fill(contact.data());
         showHeader(contact);
-        list.ensureIndexIsVisible(list.getSelectedIndex());
+        list.scrollToSelected();
     }
 
     /** Shows everything but the values in the form. */
@@ -381,13 +350,8 @@ public final class ContactsPage extends Page {
         selected = contact;
         shownDetail = Detail.CONTACT;
         detailLayout.show(detail, Detail.CONTACT.name());
-        refreshing = true;
-        try {
-            // a refresh must not scroll
-            list.setSelectedValue(contact, false);
-        } finally {
-            refreshing = false;
-        }
+        // a refresh must not scroll
+        list.select(contact);
         deletedNotice.setVisible(false);
         detailHeading.setText(contact.displayName());
         save.setText("Save");
@@ -411,7 +375,7 @@ public final class ContactsPage extends Page {
     private void showNewHeader() {
         shownDetail = Detail.NEW;
         detailLayout.show(detail, Detail.CONTACT.name());
-        list.clearSelection();
+        list.select(null);
         detailHeading.setText("New contact");
         save.setText("Add contact");
         save.setEnabled(actions.currentProfile() != null);
@@ -436,6 +400,7 @@ public final class ContactsPage extends Page {
         try {
             ContactProto values = form.read();
             Contact created = modify(unit -> unit.contacts.get(unit.contacts.create(values)));
+            list.reset(); // it might not be found
             saved(created);
             actions.status("Added contact " + created.displayName());
         } catch (RuntimeException error) {
@@ -461,7 +426,7 @@ public final class ContactsPage extends Page {
     private void saved(Contact contact) {
         showContact(contact);
         actions.changed();
-        list.ensureIndexIsVisible(list.getSelectedIndex());
+        list.scrollToSelected();
     }
 
     private boolean isBlocked(Contact contact) {
