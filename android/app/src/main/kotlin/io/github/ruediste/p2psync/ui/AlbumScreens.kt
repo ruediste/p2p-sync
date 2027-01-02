@@ -16,13 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -55,12 +55,13 @@ import com.github.ruediste.p2psync.device.DeviceHaltedException
 import com.github.ruediste.p2psync.identity.FullGuid
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.photo.PhotoAlbumService.Album
+import com.github.ruediste.p2psync.photo.PhotoAlbumService.OpenInvitation
 import com.github.ruediste.p2psync.photo.PhotoCollection
 import com.github.ruediste.p2psync.photo.PhotoHash
 import com.github.ruediste.p2psync.photo.PhotoService.AddObserver
 import com.github.ruediste.p2psync.photo.PhotoService.AddResult
 import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile
-import com.github.ruediste.p2psync.photo.PhotoStore
+import com.github.ruediste.p2psync.photo.PhotoTimeline
 import com.github.ruediste.p2psync.sharing.SharedUnitInfo
 import com.github.ruediste.p2psync.sharing.SharedUnitInfo.State
 import io.github.ruediste.p2psync.R
@@ -82,33 +83,52 @@ private fun problem(state: State): Int? = when (state) {
     State.AVAILABLE -> null
 }
 
-/** The albums of the current profile. */
+/** The number of photos, whose album it is, and with how many people it is shared. */
+@Composable
+private fun summary(album: Album): String {
+    val members = album.info().members()
+    return pluralStringResource(R.plurals.album_photos, album.photos(), album.photos()) + ", " + when {
+        !album.isOwn -> stringResource(R.string.album_from, LocalUi.current.describe(album.owner())) + ", " +
+                pluralStringResource(R.plurals.album_members, members, members)
+        members > 1 -> pluralStringResource(R.plurals.album_shared_with, members - 1, members - 1)
+        else -> stringResource(R.string.album_not_shared)
+    }
+}
+
+private class Albums(val profile: ProfileId, val albums: List<Album>, val invitations: List<OpenInvitation>)
+
+/** The albums of the current profile, and the invitations which are not answered yet. */
 @Composable
 fun AlbumList(navigation: NavController) {
     val ui = LocalUi.current
     val cache = rememberCache()
     var creating by rememberSaveable { mutableStateOf(false) }
-    val state by deviceValue<Pair<ProfileId, List<Album>>?>(initial = null) {
-        currentProfile()?.let { it to device.albums.albums(it) }
+    val state by deviceValue<Albums?>(initial = null) {
+        currentProfile()?.let { Albums(it, device.albums.albums(it), device.albums.openInvitations(it)) }
     }
-    val (profile, albums) = state ?: return
-    LazyColumn(Modifier.fillMaxSize()) {
+    val current = state ?: return
+    val profile = current.profile
+    val list = key(profile) { rememberLazyListState() }
+    LazyColumn(Modifier.fillMaxSize(), list) {
+        items(current.invitations, key = { "invitation " + it.invite().folder().hex() }) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("albumInvitation")) {
+                Column(Modifier.padding(16.dp)) {
+                    Invite(profile, it.invite(), ui.describe(it.sender()), received = true, initiallyAccepted = false)
+                }
+            }
+        }
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(8.dp)) {
                 Muted(stringResource(R.string.albums_help))
                 OutlinedButton(onClick = { creating = true }) { Text(stringResource(R.string.new_album)) }
             }
         }
-        items(albums, key = { it.info().id().hex() }) { album ->
+        items(current.albums, key = { it.info().id().hex() }) { album ->
             val info = album.info()
-            val members = info.members()
             ListItem({ Text(info.label(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 Modifier.clickable { navigation.navigate("album/${info.id().hex()}") }.testTag("album"),
                 supportingContent = {
-                    Text(problem(info.state())?.let { stringResource(it) }
-                        ?: (pluralStringResource(R.plurals.album_photos, album.photos(), album.photos()) + ", " +
-                                if (members > 1) pluralStringResource(R.plurals.album_members, members, members)
-                                else stringResource(R.string.album_not_shared)))
+                    Text(problem(info.state())?.let { stringResource(it) } ?: summary(album))
                 },
                 leadingContent = {
                     val cover = album.cover()
@@ -128,8 +148,10 @@ fun AlbumList(navigation: NavController) {
 // Album
 // ----------------------------------------------------------------------
 
-private class AlbumContent(val collection: PhotoCollection, val info: SharedUnitInfo,
-    val photos: List<PhotoStore.Position>, val canAdd: Boolean, val previews: Boolean)
+private class AlbumContent(val collection: PhotoCollection, val album: Album, val timeline: PhotoTimeline,
+    val canAdd: Boolean, val previews: Boolean) {
+    val info: SharedUnitInfo = album.info()
+}
 
 /** The photos of an album. Pressing one for some time starts selecting several of them. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -141,14 +163,15 @@ fun AlbumScreen(album: FullGuid, navigation: NavController, onBack: () -> Unit) 
     val profile = remember { ui.currentProfile() } ?: return
     val state by deviceValue<Pair<Boolean, AlbumContent?>>(album, initial = false to null) {
         val collection = PhotoCollection.album(profile, album)
-        true to device.albums.list(profile).find { it.id() == album }?.let {
-            AlbumContent(collection, it, device.photos.timeline(collection), device.photos.canAdd(collection),
+        true to device.albums.album(profile, album)?.let {
+            AlbumContent(collection, it, device.photos.months(collection), device.photos.canAdd(collection),
                 device.albums.isPreviewsInAdvance(album))
         }
     }
     val (loaded, current) = state
     LaunchedEffect(loaded, current == null) { if (loaded && current == null) onBack() }
     var selection by remember { mutableStateOf(setOf<PhotoHash>()) }
+    val grid = rememberLazyGridState()
     var menu by remember { mutableStateOf(false) }
     var dialog by rememberSaveable { mutableStateOf("") }
     val available = current?.info?.state() == State.AVAILABLE
@@ -170,7 +193,7 @@ fun AlbumScreen(album: FullGuid, navigation: NavController, onBack: () -> Unit) 
             return@DetailScreen
         // others could have been deleted by somebody else
         val selected = remember(current, selection) {
-            if (selection.isEmpty()) selection else current.photos.map { it.original() }.filter { it in selection }.toSet()
+            if (selection.isEmpty()) selection else current.timeline.photos().map { it.original() }.filter { it in selection }.toSet()
         }
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (selected.isNotEmpty())
@@ -190,48 +213,45 @@ fun AlbumScreen(album: FullGuid, navigation: NavController, onBack: () -> Unit) 
                         TextButton(onClick = { selection = emptySet() }) { Text(stringResource(R.string.cancel)) }
                     }
                 }
-            LazyVerticalGrid(GridCells.Adaptive(CELL_SIZE), Modifier.weight(1f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        problem(current.info.state())?.let { Text(stringResource(it)) }
-                        if (current.info.state() == State.REPLACEABLE)
-                            OutlinedButton(onClick = { dialog = "replace" }) { Text(stringResource(R.string.replace_album)) }
-                        if (available) {
-                            FlowRowButtons {
-                                if (current.canAdd)
-                                    OutlinedButton(onClick = { navigation.navigate("addPhotos?album=${album.hex()}") }) {
-                                        Text(stringResource(R.string.add_photos))
-                                    }
-                                OutlinedButton(onClick = { navigation.navigate("albumMembers/${album.hex()}") }) {
-                                    Text(stringResource(R.string.members))
+            MonthGrid(current.timeline, grid, Modifier.weight(1f).fillMaxWidth(), {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    problem(current.info.state())?.let { Text(stringResource(it)) }
+                    if (current.info.state() == State.REPLACEABLE)
+                        OutlinedButton(onClick = { dialog = "replace" }) { Text(stringResource(R.string.replace_album)) }
+                    if (available) {
+                        Muted(summary(current.album))
+                        FlowRowButtons {
+                            if (current.canAdd)
+                                OutlinedButton(onClick = { navigation.navigate("addPhotos?album=${album.hex()}") }) {
+                                    Text(stringResource(R.string.add_photos))
                                 }
+                            OutlinedButton(onClick = { navigation.navigate("albumMembers/${album.hex()}") }) {
+                                Text(stringResource(R.string.members))
                             }
-                            SettingSwitch(stringResource(R.string.album_previews), current.previews) {
-                                ui.run(R.string.action_failed) { ui.device.albums.setPreviewsInAdvance(album, it) }
-                            }
-                            if (current.photos.isEmpty())
-                                Muted(stringResource(R.string.album_empty))
                         }
+                        SettingSwitch(stringResource(R.string.album_previews), current.previews) {
+                            ui.run(R.string.action_failed) { ui.device.albums.setPreviewsInAdvance(album, it) }
+                        }
+                        if (current.timeline.photos().isEmpty())
+                            Muted(stringResource(R.string.album_empty))
                     }
                 }
-                items(current.photos, key = { it.original().toString() }) { photo ->
-                    val isSelected = photo.original() in selected
-                    fun toggle() {
-                        selection = if (isSelected) selected - photo.original() else selected + photo.original()
-                    }
-                    Box {
-                        Thumbnail(thumbnail(cache, current.collection, photo.original()),
-                            stringResource(R.string.photo_of, dateTime(context, photo.time())), Modifier.testTag("photo")
-                                .semantics { this.selected = isSelected }
-                                .combinedClickable(onLongClickLabel = stringResource(R.string.select), onLongClick = ::toggle) {
-                                    if (selected.isEmpty())
-                                        navigation.navigate("photo/${photo.original()}?album=${album.hex()}")
-                                    else toggle()
-                                })
-                        if (selected.isNotEmpty())
-                            Checkbox(isSelected, null, Modifier.align(Alignment.TopEnd).padding(4.dp))
-                    }
+            }) { photo ->
+                val isSelected = photo.original() in selected
+                fun toggle() {
+                    selection = if (isSelected) selected - photo.original() else selected + photo.original()
+                }
+                Box {
+                    Thumbnail(thumbnail(cache, current.collection, photo.original()),
+                        stringResource(R.string.photo_of, dateTime(context, photo.time())), Modifier.testTag("photo")
+                            .semantics { this.selected = isSelected }
+                            .combinedClickable(onLongClickLabel = stringResource(R.string.select), onLongClick = ::toggle) {
+                                if (selected.isEmpty())
+                                    navigation.navigate("photo/${photo.original()}?album=${album.hex()}")
+                                else toggle()
+                            })
+                    if (selected.isNotEmpty())
+                        Checkbox(isSelected, null, Modifier.align(Alignment.TopEnd).padding(4.dp))
                 }
             }
         }

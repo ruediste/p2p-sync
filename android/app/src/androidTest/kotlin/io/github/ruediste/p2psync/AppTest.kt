@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
@@ -23,6 +24,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.core.content.edit
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -36,6 +39,7 @@ import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.libp2p.crypto.KeyType
 import com.github.ruediste.p2psync.libp2p.crypto.PrivKey
 import com.github.ruediste.p2psync.message.Message.FileAttachment
+import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile
 import com.github.ruediste.p2psync.status.Suggestion
 import com.github.ruediste.p2psync.sync.SyncWindowRules
 import io.github.ruediste.p2psync.background.SyncScheduler
@@ -54,6 +58,8 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 
 /** Uses the app like a user would do. The profile is removed afterwards. */
 @OptIn(ExperimentalTestApi::class)
@@ -351,6 +357,55 @@ class AppTest {
         compose.waitUntil(15_000) { device.photos.timeline(photos).size == 1 }
         assertEquals("photo.jpg", device.photos.get(photos, device.photos.timeline(photos).single().original()).name())
         assertEquals(0, device.photos.timeline(profile).size)
+    }
+
+    /** @param months the age of the photo */
+    private class TestPhoto(private val number: Int, private val months: Long) : PhotoFile {
+        private val content = java.io.ByteArrayOutputStream().also {
+            val bitmap = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.rgb(number * 4, 100, 200))
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+
+        override fun name() = "$number.png"
+
+        override fun size() = content.size.toLong()
+
+        override fun modifiedAt() = ZonedDateTime.of(2026, 6, 15, 12, 0, 0, 0, ZoneOffset.UTC).minusMonths(months)
+            .toInstant().toEpochMilli() + number
+
+        override fun open() = ByteArrayInputStream(content)
+    }
+
+    /**
+     * Shows photos of two months, goes to the earlier one, and opens the albums and returns. Verifies that the
+     * header of this month is at the top of the list, also after scrolling a bit and after returning, and that
+     * the albums tell whether they are shared.
+     */
+    @Test
+    fun photosAreGroupedByMonth() {
+        compose.waitUntil(10_000) { device.photos.isAvailable(profile) }
+        device.photos.add(profile, (0 until 60).map { TestPhoto(it, if (it < 30) 0 else 1) })
+        device.albums.create(profile, "Trip")
+        launch()
+        compose.waitUntilAtLeastOneExists(hasText("Photos"), 10_000)
+        compose.onNodeWithText("Photos").press()
+        compose.waitUntilAtLeastOneExists(hasTestTag("month"), 10_000)
+        fun top() = compose.onAllNodes(hasTestTag("month")).fetchSemanticsNodes()
+            .minBy { it.positionInRoot.y }.config[SemanticsProperties.Text].single().text
+        assertTrue(top().startsWith("June 2026"))
+        compose.onAllNodes(hasTestTag("month")).onFirst().press()
+        compose.waitUntilAtLeastOneExists(hasText("May 2026"), 10_000)
+        compose.onAllNodes(hasTestTag("goToMonth"))[1].press()
+        compose.waitUntil(10_000) { top().startsWith("May 2026") }
+        compose.onAllNodes(hasTestTag("photo")).onFirst().performTouchInput { swipeUp(durationMillis = 500) }
+        assertTrue(top().startsWith("May 2026"))
+
+        compose.onNodeWithTag("albums").press()
+        waitForText("0 photos, not shared")
+        compose.onNodeWithTag("myPhotos").press()
+        compose.waitUntilAtLeastOneExists(hasTestTag("month"), 10_000)
+        assertTrue(top().startsWith("May 2026"))
     }
 
     /**

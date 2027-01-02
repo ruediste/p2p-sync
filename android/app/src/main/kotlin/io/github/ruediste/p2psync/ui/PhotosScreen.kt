@@ -19,9 +19,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
@@ -34,11 +34,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +70,7 @@ import com.github.ruediste.p2psync.photo.PhotoService.AddResult
 import com.github.ruediste.p2psync.photo.PhotoService.LibraryInfo
 import com.github.ruediste.p2psync.photo.PhotoService.PhotoFile
 import com.github.ruediste.p2psync.photo.PhotoService.State
-import com.github.ruediste.p2psync.photo.PhotoStore
+import com.github.ruediste.p2psync.photo.PhotoTimeline
 import com.github.ruediste.p2psync.profile.PersonNames
 import com.github.ruediste.p2psync.profile.PersonNames.PersonName
 import io.github.ruediste.p2psync.R
@@ -80,20 +82,21 @@ import kotlinx.coroutines.withContext
 val CELL_SIZE = 110.dp
 private const val THUMBNAIL_CACHE_BYTES = 32 * 1024 * 1024
 
-private class PhotoList(val profile: ProfileId, val info: LibraryInfo, val photos: List<PhotoStore.Position>) {
+private class PhotoList(val profile: ProfileId, val info: LibraryInfo, val timeline: PhotoTimeline) {
     val library = PhotoCollection.library(profile)!!
 }
 
-/** The library of the current profile, or its albums. */
+/** The library of the current profile, or its albums. Each of them remains where the user was. */
 @Composable
 fun PhotosScreen(padding: PaddingValues, navigation: NavController) {
     var albums by rememberSaveable { mutableStateOf(false) }
+    val states = rememberSaveableStateHolder()
     Column(Modifier.padding(padding).fillMaxSize()) {
         Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
-            FilterChip(!albums, { albums = false }, { Text(stringResource(R.string.all_photos)) })
+            FilterChip(!albums, { albums = false }, { Text(stringResource(R.string.my_photos)) }, Modifier.testTag("myPhotos"))
             FilterChip(albums, { albums = true }, { Text(stringResource(R.string.albums)) }, Modifier.testTag("albums"))
         }
-        if (albums) AlbumList(navigation) else Library(navigation)
+        states.SaveableStateProvider(albums) { if (albums) AlbumList(navigation) else Library(navigation) }
     }
 }
 
@@ -152,7 +155,7 @@ private fun Library(navigation: NavController) {
     val cache = rememberCache()
     var replacing by rememberSaveable { mutableStateOf(false) }
     val state by deviceValue<PhotoList?>(initial = null) {
-        currentProfile()?.let { PhotoList(it, device.photos.info(it), device.photos.timeline(it)) }
+        currentProfile()?.let { PhotoList(it, device.photos.info(it), device.photos.months(PhotoCollection.library(it))) }
     }
     // takes longer than the list
     val backup by deviceValue<PhotoBackupState?>(initial = null) { readPhotoBackup(this) }
@@ -168,9 +171,10 @@ private fun Library(navigation: NavController) {
     var adding by remember { mutableStateOf(false) }
     BackHandler(selection.isNotEmpty()) { selection = emptySet() }
     val current = state ?: return
+    val grid = key(current.profile) { rememberLazyGridState() }
     // others could have been deleted on another device
     val selected = remember(current, selection) {
-        if (selection.isEmpty()) selection else current.photos.map { it.original() }.filter { it in selection }.toSet()
+        if (selection.isEmpty()) selection else current.timeline.photos().map { it.original() }.filter { it in selection }.toSet()
     }
     Column(Modifier.fillMaxSize()) {
         if (selected.isNotEmpty())
@@ -188,59 +192,55 @@ private fun Library(navigation: NavController) {
                 }
             }
         GalleryRemovalProgress(galleryRemoval)
-        LazyVerticalGrid(GridCells.Adaptive(CELL_SIZE), Modifier.weight(1f).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (current.info.state()!!) {
-                        State.AVAILABLE -> {
-                            Muted(stringResource(R.string.photos_help))
-                            originals?.let { (removal, offer) ->
-                                OriginalsStatus(current.profile, removal, offer, galleryRemoval) { navigation.navigate("freeUpSpace") }
+        MonthGrid(current.timeline, grid, Modifier.weight(1f).fillMaxWidth(), {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (current.info.state()!!) {
+                    State.AVAILABLE -> {
+                        Muted(stringResource(R.string.photos_help))
+                        originals?.let { (removal, offer) ->
+                            OriginalsStatus(current.profile, removal, offer, galleryRemoval) { navigation.navigate("freeUpSpace") }
+                        }
+                        backup?.let { PhotoBackupStatus(it, navigation) }
+                    }
+                    State.JOINING -> Muted(stringResource(R.string.photos_joining))
+                    State.LEAVING -> Muted(stringResource(R.string.photos_leaving))
+                    State.EXCLUDED -> Text(stringResource(R.string.photos_excluded))
+                    State.REPLACEABLE -> {
+                        Text(stringResource(R.string.photos_replaceable, onlyHere(ui, current)))
+                        Button(onClick = {
+                            ui.run(R.string.action_failed) {
+                                saveToGallery(ui, current.library, ui.device.photos.onlyHere(current.profile))
                             }
-                            backup?.let { PhotoBackupStatus(it, navigation) }
-                        }
-                        State.JOINING -> Muted(stringResource(R.string.photos_joining))
-                        State.LEAVING -> Muted(stringResource(R.string.photos_leaving))
-                        State.EXCLUDED -> Text(stringResource(R.string.photos_excluded))
-                        State.REPLACEABLE -> {
-                            Text(stringResource(R.string.photos_replaceable, onlyHere(ui, current)))
-                            Button(onClick = {
-                                ui.run(R.string.action_failed) {
-                                    saveToGallery(ui, current.library, ui.device.photos.onlyHere(current.profile))
-                                }
-                            }) { Text(stringResource(R.string.save_to_gallery)) }
-                            OutlinedButton(onClick = { replacing = true }) { Text(stringResource(R.string.replace_photos)) }
-                        }
+                        }) { Text(stringResource(R.string.save_to_gallery)) }
+                        OutlinedButton(onClick = { replacing = true }) { Text(stringResource(R.string.replace_photos)) }
                     }
                 }
             }
-            items(current.photos, key = { it.original().toString() }) { photo ->
-                val image = thumbnail(cache, current.library, photo.original())
-                val badge = backup?.overview?.let {
-                    when (photo.original()) {
-                        in it.notBackedUp -> "↑" to R.string.photo_not_backed_up
-                        in it.onlyOther -> "1" to R.string.photo_one_copy
-                        else -> null
-                    }
+        }) { photo ->
+            val image = thumbnail(cache, current.library, photo.original())
+            val badge = backup?.overview?.let {
+                when (photo.original()) {
+                    in it.notBackedUp -> "↑" to R.string.photo_not_backed_up
+                    in it.onlyOther -> "1" to R.string.photo_one_copy
+                    else -> null
                 }
-                val description = stringResource(R.string.photo_of, dateTime(context, photo.time())) +
-                        badge?.let { ", " + stringResource(it.second) }.orEmpty()
-                val isSelected = photo.original() in selected
-                fun toggle() {
-                    selection = if (isSelected) selected - photo.original() else selected + photo.original()
-                }
-                Box {
-                    Thumbnail(image, description, Modifier.testTag("photo")
-                        .semantics { this.selected = isSelected }
-                        .combinedClickable(onLongClickLabel = stringResource(R.string.select), onLongClick = ::toggle) {
-                            if (selected.isEmpty()) navigation.navigate("photo/${photo.original()}") else toggle()
-                        })
-                    if (selected.isNotEmpty())
-                        Checkbox(isSelected, null, Modifier.align(Alignment.TopEnd).padding(4.dp))
-                    if (badge != null)
-                        Badge(badge.first, Modifier.align(Alignment.BottomEnd))
-                }
+            }
+            val description = stringResource(R.string.photo_of, dateTime(context, photo.time())) +
+                    badge?.let { ", " + stringResource(it.second) }.orEmpty()
+            val isSelected = photo.original() in selected
+            fun toggle() {
+                selection = if (isSelected) selected - photo.original() else selected + photo.original()
+            }
+            Box {
+                Thumbnail(image, description, Modifier.testTag("photo")
+                    .semantics { this.selected = isSelected }
+                    .combinedClickable(onLongClickLabel = stringResource(R.string.select), onLongClick = ::toggle) {
+                        if (selected.isEmpty()) navigation.navigate("photo/${photo.original()}") else toggle()
+                    })
+                if (selected.isNotEmpty())
+                    Checkbox(isSelected, null, Modifier.align(Alignment.TopEnd).padding(4.dp))
+                if (badge != null)
+                    Badge(badge.first, Modifier.align(Alignment.BottomEnd))
             }
         }
     }

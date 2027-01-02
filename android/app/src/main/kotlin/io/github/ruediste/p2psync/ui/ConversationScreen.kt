@@ -361,9 +361,11 @@ private fun SaveToFolderButton(profile: ProfileId, message: ConversationMessage,
             confirmButton = { TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.cancel)) } })
 }
 
+/** @param initiallyAccepted until this has been read */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Invite(profile: ProfileId, invite: SharedUnitInvitation, person: String, received: Boolean) {
+internal fun Invite(profile: ProfileId, invite: SharedUnitInvitation, person: String, received: Boolean,
+    initiallyAccepted: Boolean = true) {
     val ui = LocalUi.current
     var confirm by remember { mutableStateOf(false) }
     var postponed by rememberSaveable { mutableStateOf(false) }
@@ -373,7 +375,7 @@ private fun Invite(profile: ProfileId, invite: SharedUnitInvitation, person: Str
         invite.role().description(invite.type())), fontWeight = FontWeight.Bold)
     if (!received)
         return
-    val accepted by deviceValue(initial = true) { device.sharedUnits(invite.type()).isAccepted(profile, invite) }
+    val accepted by deviceValue(initial = initiallyAccepted) { device.sharedUnits(invite.type()).isAccepted(profile, invite) }
     val replaces by deviceValue(initial = false) { device.sharedUnits(invite.type()).needsReplacementConfirmation(invite.folder()) }
     fun join() = ui.run(R.string.action_failed, { ui.message(ui.text(if (album) R.string.joining_album else R.string.joining_folder, invite.safeLabel())) }) {
         if (replaces)
@@ -390,7 +392,11 @@ private fun Invite(profile: ProfileId, invite: SharedUnitInvitation, person: Str
         if (!accepted && !postponed)
             OutlinedButton(onClick = {
                 postponed = true
-                ui.message(ui.text(if (album) R.string.join_album_later else R.string.join_later))
+                ui.run(R.string.action_failed) {
+                    if (album)
+                        ui.device.albums.postponeInvitation(profile, invite.folder())
+                    ui.message(ui.text(if (album) R.string.join_album_later else R.string.join_later))
+                }
             }) { Text(stringResource(R.string.not_now)) }
     }
     if (confirm)

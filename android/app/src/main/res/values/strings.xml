@@ -375,7 +375,7 @@
 
     <!-- photos -->
     <string name="photos">Photos</string>
-    <string name="photos_help">The photos are the same on all your devices. Those you add are copied, and remain in the gallery of this phone.</string>
+    <string name="photos_help">“My photos” are your own photos, which are the same on all your devices. Those you add are copied, and remain in the gallery of this phone. Photos others have added to albums are only in “Albums”, until you save them to your photos.</string>
     <string name="photos_joining">The photos are being downloaded from another device.</string>
     <string name="photos_leaving">The photos are being removed from this phone.</string>
     <string name="photos_excluded">This phone was removed from your photos, and joins again when it is connected to another device.</string>
@@ -737,7 +737,8 @@
     <string name="joining_folder">Downloading the folder %1$s</string>
 
     <!-- albums -->
-    <string name="all_photos">All</string>
+    <string name="my_photos">My photos</string>
+    <string name="go_to_month">Go to month</string>
     <string name="albums">Albums</string>
     <string name="albums_help">An album is a selection of photos you can share with others. They do not see your other photos.</string>
     <string name="new_album">New album</string>
@@ -757,6 +758,12 @@
         <item quantity="one">%1$d member</item>
         <item quantity="other">%1$d members</item>
     </plurals>
+    <plurals name="album_shared_with">
+        <item quantity="one">shared with %1$d person</item>
+        <item quantity="other">shared with %1$d people</item>
+    </plurals>
+    <!-- the person who created the album -->
+    <string name="album_from">from %1$s</string>
     <string name="album_not_shared">not shared</string>
     <string name="album_empty">There are no photos yet.</string>
     <string name="album_joining">The album is being downloaded from another device.</string>
@@ -815,7 +822,7 @@
     <string name="album_invitation_received">%1$s invites you to the album %2$s. You %3$s.</string>
     <string name="album_invitation_sent">Invitation to the album %2$s. %1$s %3$s.</string>
     <string name="join_album">Join album</string>
-    <string name="join_album_later">You can join the album later in this conversation</string>
+    <string name="join_album_later">You can join the album later in the conversation</string>
     <string name="joining_album">Downloading the album %1$s</string>
 
     <!-- synchronization -->
