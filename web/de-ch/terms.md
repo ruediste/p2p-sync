@@ -50,7 +50,7 @@ Wenn du von einer Person keine Nachrichten mehr erhalten möchtest, blockiere si
 ## Deine Daten und dein Zugang
 
 - Du bist selbst dafür verantwortlich, Kopien deiner Daten zu haben. Niemand sonst hat eine. Wenn dein einziges Gerät kaputtgeht, sind die Daten verloren. Richte ein zweites Gerät ein.
-- Du bist für deine Zugangsschlüssel verantwortlich. Wer einen davon hat, kann sich als du ausgeben. Wenn du alle deine Geräte und exportierten Zugangsschlüssel verlierst, kann niemand deinen Zugang wiederherstellen.
+- Du bist für deine Zugangsschlüssel verantwortlich. Wer einen davon hat, kann in deinem Namen handeln. Wenn du alle deine Geräte und exportierten Zugangsschlüssel verlierst, kann niemand deinen Zugang wiederherstellen.
 - Geräte tauschen nur Daten aus, wenn sie gleichzeitig verbunden sind. Verlass dich nicht darauf, dass Nachrichten rechtzeitig ankommen, zum Beispiel in einem Notfall.
 
 ## Keine Gewährleistung
