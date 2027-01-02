@@ -95,6 +95,11 @@ public final class SharedFoldersPage extends Page {
         content.add(left(Theme.formField("Show them as files of this computer, in this empty folder",
                 ProfileActions.row(mountPath, mount))));
         content.add(Box.createVerticalStrut(6));
+        JLabel allProfiles = Theme.muted(Theme.html("Contains the folders and photos of all profiles on this computer, "
+                + "whichever is selected here. Other applications can access all of them."));
+        allProfiles.setName("mountProfiles");
+        content.add(left(allProfiles));
+        content.add(Box.createVerticalStrut(6));
         mountStatus.setName("mountStatus");
         content.add(left(mountStatus));
     }

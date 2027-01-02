@@ -373,9 +373,9 @@ class SharedFolderMountTest {
 
     /**
      * Takes part in a folder with two profiles of the device, one of them only reads it.
-     * Verifies that both see it with the name they have given it, and that it can
-     * be
-     * changed in the directory of the editor only.
+     * Verifies that the mount contains both profiles, that both see the folder with the
+     * name they have given it, and that it can be changed in the directory of the editor
+     * only.
      */
     @Test
     void readerCannotChange() throws Exception {
@@ -385,6 +385,7 @@ class SharedFolderMountTest {
             device.profileSyncUnit(bob).folders.set(folder, "From Alice");
         });
         Files.writeString(root.resolve("file"), "content");
+        assertEquals(List.of("Alice", "Bob"), names(tempDir.resolve("mount")));
         Path other = tempDir.resolve("mount/Bob/From Alice");
         Path file = other.resolve("file");
         assertEquals("content", Files.readString(file));

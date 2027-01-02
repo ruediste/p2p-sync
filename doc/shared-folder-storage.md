@@ -54,6 +54,13 @@ If two managers remove each other concurrently, the earlier operation wins. A re
 
 Users access the files through a FUSE mount provided by the device, if enabled on the folders page. There is one mount per device. It contains a directory for each profile, with the folders of this profile inside: `<mount>/<profile>/<folder>/...`. The profile directory determines on whose behalf changes are made, and with which role. If several profiles of the device are members of a folder, it is visible in each of their directories.
 
+The mount always contains **all profiles**, independent of the one selected in the application, which the folders page says next to the path. There is no setting to choose them:
+
+- The profile directory determines on whose behalf changes are made. Following the selected profile would close files which are still open in other applications, and change the meaning of paths.
+- Hiding a profile would not protect it, as everybody using the application on this computer can select each profile without a password.
+
+The mount has these properties:
+
 - **Single copy.** The files are stored in the `device.db` only. They are not additionally kept in a regular directory on disk, and can only be accessed by other applications while mounted.
 - **No change detection.** All local changes pass through the mount and are recorded directly as operations. There is no need to watch or scan a directory.
 - **Random access.** Applications read and write arbitrary ranges of a file. A request only touches the affected blocks, and never loads the whole file into memory.

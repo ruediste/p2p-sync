@@ -494,17 +494,21 @@ public class SharedFoldersUiIT {
 
     /**
      * Mounts and unmounts the folders. Verifies that they are available at the
-     * directory entered, and that the setting is kept.
+     * directory entered, those of the other profile as well, that the page says so, and that
+     * the setting is kept.
      */
     @Test
     void foldersAreMounted() throws Exception {
         assumeTrue(FuseMount.unavailableReason().isEmpty());
         TestSharedFolders.create(device, alice, "Documents");
+        TestSharedFolders.create(device, device.createProfile("Bob"), "Of Bob");
+        ui.waitForText("mountProfiles", "all profiles on this computer");
         Path directory = tempDir.resolve("mount");
         ui.type("mountPath", directory.toString());
         ui.click("mountFolders");
         ui.waitForText("mountStatus", "Available at " + directory);
         assertTrue(Files.isDirectory(directory.resolve("Alice/Documents")));
+        assertTrue(Files.isDirectory(directory.resolve("Bob/Of Bob")));
         assertEquals(Optional.of(directory), app.folderMount.configuredPath());
         ui.click("mountFolders");
         ui.waitForText("mountStatus", "Not mounted");
