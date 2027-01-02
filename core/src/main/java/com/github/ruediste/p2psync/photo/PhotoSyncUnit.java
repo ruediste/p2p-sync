@@ -386,7 +386,8 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
     void add(ProfileId profile, List<Addition> photos, boolean backup) {
         if (photos.isEmpty() || photos.size() > MAX_ADDED_PHOTOS)
             throw new IllegalArgumentException("Invalid number of photos " + photos.size());
-        var operation = PhotoAddOperationProto.newBuilder().setBackup(backup);
+        var operation = PhotoAddOperationProto.newBuilder().setBackup(backup)
+                .setAddedAt(System.currentTimeMillis());
         for (var photo : photos) {
             if (!PhotoStore.isValid(photo.photo))
                 throw new IllegalArgumentException("Invalid photo");
@@ -450,6 +451,11 @@ public final class PhotoSyncUnit extends SharedSyncUnit<PhotoSyncUnit.StateBlock
     /** @param profileParticipant see {@link PhotoHoldingStore#profileParticipant} */
     void setDevice(PhotoKeep keep, boolean noSpace, ParticipantId profileParticipant) {
         var device = PhotoDeviceProto.newBuilder().setKeep(keep.toProto()).setNoSpace(noSpace);
+        if (keep == PhotoKeep.ALL) {
+            var previous = holdings.device(participantId);
+            device.setKeepsSince(previous != null && this.keep() == PhotoKeep.ALL ? previous.getKeepsSince()
+                    : System.currentTimeMillis());
+        }
         if (profileParticipant != null)
             device.setProfileParticipantId(ByteString.copyFrom(profileParticipant.bytes()));
         record(PhotoOperationProto.newBuilder().setDevice(device));

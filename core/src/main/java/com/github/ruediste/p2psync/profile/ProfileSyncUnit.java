@@ -16,6 +16,7 @@ import com.github.ruediste.p2psync.libp2p.crypto.PrivKey;
 import com.github.ruediste.p2psync.message.MessageStore;
 import com.github.ruediste.p2psync.message.PartialMessageStore;
 import com.github.ruediste.p2psync.proto.Profile.ProfileSyncUnitOperationProto;
+import com.github.ruediste.p2psync.reception.DeviceUnitsStore;
 import com.github.ruediste.p2psync.sharing.SharedUnitListStore;
 import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.storage.BlobPartMap;
@@ -40,6 +41,8 @@ import com.google.protobuf.InvalidProtocolBufferException;
  * <li>people whose messages are not accepted, see {@link BlockedStore}</li>
  * <li>drafts, outbox, sent messages and inbox for direct messages, see
  * {@link MessageStore}</li>
+ * <li>the units of each device, see {@link DeviceUnitsStore}</li>
+ * <li>settings, see {@link ProfileSettingsStore}</li>
  * </ul>
  *
  * <p>
@@ -63,6 +66,10 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     /** The albums the owner takes part in. */
     public final SharedUnitListStore albums;
 
+    /** Which participants the devices of the owner are in their units. */
+    public final DeviceUnitsStore devices;
+    public final ProfileSettingsStore settings;
+
     private final DataStorage storage;
 
     /** The access key of the owner, signs all operations. */
@@ -78,6 +85,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         messages = new MessageStore(storage, this);
         folders = new SharedUnitListStore(storage, this, SharedUnitType.FOLDER);
         albums = new SharedUnitListStore(storage, this, SharedUnitType.ALBUM);
+        devices = new DeviceUnitsStore(storage, this);
+        settings = new ProfileSettingsStore(storage, this);
     }
 
     /**
@@ -151,6 +160,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         folders.save(state.folders);
         albums.save(state.albums);
         blocked.save(state.blocked);
+        devices.save(state.devices);
+        settings.save(state.settings);
         return state;
     }
 
@@ -161,6 +172,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         folders.load(state.folders);
         albums.load(state.albums);
         blocked.load(state.blocked);
+        devices.load(state.devices);
+        settings.load(state.settings);
     }
 
     @Override
@@ -170,6 +183,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         folders.addChecks(checks);
         albums.addChecks(checks);
         blocked.addChecks(checks);
+        devices.addChecks(checks);
+        settings.addChecks(checks);
     }
 
     @Override
@@ -240,6 +255,7 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
     @Override
     protected void participantsChanged() {
         messages.participantsChanged();
+        devices.participantsChanged();
     }
 
     /**
@@ -253,7 +269,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         try {
             // an operation handled by no store is unknown and ignored
             if (!contacts.apply(operation) && !folders.apply(operation) && !albums.apply(operation)
-                    && !blocked.apply(operation))
+                    && !blocked.apply(operation) && !settings.apply(operation)
+                    && !devices.apply(timestamp.participantId(), operation))
                 messages.apply(timestamp, operation);
         } catch (IllegalArgumentException e) {
             // malformed (e.g. ids of the wrong length): ignore. Thrown before changing the
@@ -292,6 +309,8 @@ public class ProfileSyncUnit extends OperationBasedSyncUnit<ProfileSyncUnit.Stat
         final SharedUnitListStore.Slots folders = new SharedUnitListStore.Slots(this);
         final SharedUnitListStore.Slots albums = new SharedUnitListStore.Slots(this);
         final BlockedStore.Slots blocked = new BlockedStore.Slots(this);
+        final DeviceUnitsStore.Slots devices = new DeviceUnitsStore.Slots(this);
+        final ProfileSettingsStore.Slots settings = new ProfileSettingsStore.Slots(this);
 
         @Override
         public BlockType<StateBlock> getBlockType() {

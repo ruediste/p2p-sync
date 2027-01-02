@@ -116,11 +116,12 @@ public class ContactsTest {
     }
 
     /** All operations but the first one, which adds the device to the unit. */
+    /** Without those adding the device, and recording its units. */
     private List<SignedEntry> operations() {
         var result = new ArrayList<SignedEntry>();
         for (var entry : device.profileSyncUnit(alice).operations)
             result.add(new SignedEntry(entry.timestamp(), entry.operation()));
-        return result.subList(1, result.size());
+        return result.subList(2, result.size());
     }
 
     private record SignedEntry(TimestampP2P timestamp, SignedOperationProto operation) {

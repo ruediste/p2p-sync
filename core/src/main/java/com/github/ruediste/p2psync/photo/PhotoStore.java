@@ -376,12 +376,14 @@ public final class PhotoStore {
             var log = unit.operations.log;
             if (isValid(added.getPhoto())
                     && isValidThumbnail(log.length(timestamp, part), max -> log.read(timestamp, part, 0, max)))
-                applyAdd(timestamp, part, profile, added, operation.getBackup());
+                applyAdd(timestamp, part, profile, added, operation);
         }
     }
 
     private void applyAdd(TimestampP2P timestamp, int thumbnailPart, ProfileId profile, PhotoAddProto added,
-            boolean backup) {
+            PhotoAddOperationProto operation) {
+        boolean backup = operation.getBackup();
+        long addedAt = Math.max(0, operation.getAddedAt());
         var photo = added.getPhoto();
         var original = PhotoHash.fromProto(photo.getOriginalHash());
         var fullHash = PhotoHash.fromProto(photo.getFullHash());
@@ -397,7 +399,8 @@ public final class PhotoStore {
             }
             purged.remove(original);
             purged.remove(fullHash);
-            write(PhotoEntryProto.newBuilder().setPhoto(photo).setAddedBy(profile.toProto()).build(), null,
+            write(PhotoEntryProto.newBuilder().setPhoto(photo).setAddedBy(profile.toProto())
+                    .setAddedAt(addedAt).build(), null,
                     timestamp, thumbnailPart);
         } else {
             var current = PhotoHash.fromProto(entry.getPhoto().getFullHash());
@@ -408,7 +411,7 @@ public final class PhotoStore {
             boolean replaced = takenOver || !fullHash.equals(current) && holdings.holders(current, false).isEmpty()
                     && profile.toProto().equals(entry.getAddedBy());
             if (replaced)
-                changed.setPhoto(photo).setAddedBy(profile.toProto());
+                changed.setPhoto(photo).setAddedBy(profile.toProto()).setAddedAt(addedAt);
             var others = fullHashes(entry);
             others.add(fullHash);
             var used = PhotoHash.fromProto(changed.getPhoto().getFullHash());

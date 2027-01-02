@@ -476,6 +476,7 @@ public class UnitVersionTest {
         Device b = start("b", 2);
         createContact(a, "a");
         sync(b, a);
+        settle(a, b);
         assertSame(1, a, b);
         update(a, 2);
         settle(a, b);

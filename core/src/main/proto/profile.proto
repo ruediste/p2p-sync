@@ -9,6 +9,7 @@ import "draft.proto";
 import "sharing.proto";
 import "libp2p.proto";
 import "message.proto";
+import "reception.proto";
 import "unit.proto";
 
 message ProfileSyncUnitOperationProto {
@@ -39,6 +40,8 @@ message ProfileSyncUnitOperationProto {
     BlockChangeOperationProto            blockChange           = 21;
     MessageRejectedOperationProto        messageRejected       = 22;
     MessageDiscardOperationProto         messageDiscard        = 23;
+    DeviceUnitsOperationProto            deviceUnits           = 24;
+    ProfileSettingsSetOperationProto     settingsSet           = 25;
   }
 }
 

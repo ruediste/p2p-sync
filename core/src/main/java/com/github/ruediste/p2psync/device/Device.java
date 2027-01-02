@@ -42,6 +42,7 @@ import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationProto;
 import com.github.ruediste.p2psync.proto.Device.DeviceProfileConfigurationsProto;
 import com.github.ruediste.p2psync.proto.Device.SharedFolderSettingsProto;
+import com.github.ruediste.p2psync.reception.DeviceUnitsService;
 import com.github.ruediste.p2psync.sharing.SharedSyncUnit;
 import com.github.ruediste.p2psync.sharing.SharedUnitService;
 import com.github.ruediste.p2psync.sharing.SharedUnitType;
@@ -107,6 +108,9 @@ public class Device implements AutoCloseable {
     public final PhotoOverviewService photoOverview = new PhotoOverviewService(this);
     public final PhotoOriginalsService photoOriginals = new PhotoOriginalsService(this);
 
+    /** Which participants this device is in its units. */
+    public final DeviceUnitsService deviceUnits = new DeviceUnitsService(this);
+
     /** Managing the shared folders of the profiles. */
     public final SharedFolderService folders = new SharedFolderService(this);
     /**
@@ -137,6 +141,7 @@ public class Device implements AutoCloseable {
             folders.update();
             albums.update();
             photos.update();
+            deviceUnits.update();
         });
     }
 
@@ -172,6 +177,7 @@ public class Device implements AutoCloseable {
             deviceState.photoContents.removeUnfinishedImports();
             units().filter(OperationBasedSyncUnit::needsVersionAnnouncement)
                     .forEach(OperationBasedSyncUnit::announceVersion);
+            deviceUnits.record();
             return null;
         });
     }
@@ -238,6 +244,7 @@ public class Device implements AutoCloseable {
             addProfileSyncUnit(profileId, config, false);
             addLibrary(profileId, DeviceProfileConfigs.privateKey(config.getAccessKey()), false);
             updateProfileConfigurations(deviceState.deviceProfileConfigurations.toBuilder().addConfigs(config).build());
+            deviceUnits.record();
             return profileId;
         });
     }

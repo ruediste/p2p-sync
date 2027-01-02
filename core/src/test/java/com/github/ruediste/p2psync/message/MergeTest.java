@@ -918,7 +918,7 @@ public class MergeTest {
         assertThrows(IllegalArgumentException.class, () -> a.device.modify(() -> a.unit().record(tooLarge)));
         assertThrows(IllegalArgumentException.class, () -> b.device.modify(() -> b.unit()
                 .receive(new TimestampP2P(100, a.unit().participantId), 0, 0, tooLarge.toByteArray())));
-        assertEquals(2, TestSyncUnits.operations(a.unit()).size()); // adding the devices
+        assertEquals(3, TestSyncUnits.operations(a.unit()).size()); // adding the devices, and the units of a
 
         a.device.modify(() -> a.unit().record(operation(OperationList.MAX_OBJECT_BYTES - 2000)));
         assertEquals(1, b.retrieve(a, Integer.MAX_VALUE));
@@ -1078,7 +1078,7 @@ public class MergeTest {
             for (int i = 0; i < 250; i++)
                 a.unit().contacts.create(ContactProto.newBuilder().setFirstName("" + i).build());
         });
-        a.retrieve(b, 1);
+        a.retrieve(b, Integer.MAX_VALUE);
         var first = a.unit().startMerge();
         assertTrue(a.device.modify(() -> first.next(100)));
         var second = a.unit().startMerge();

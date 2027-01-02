@@ -113,6 +113,7 @@ public class ParticipantStoreTest {
         Device b = start("b");
         ParticipantId participantB = unit(b).participantId;
         assertTrue(unit(a).participantStore.isActive(participantB));
+        sync(a, b); // the units of b
         assertEquals(TestSyncUnits.describeDevices(unit(a)), TestSyncUnits.describeDevices(unit(b)));
 
         a.close();
@@ -139,7 +140,7 @@ public class ParticipantStoreTest {
         Device b = start("b");
         Device c = start("c");
         exchangeAll();
-        assertFalse(acknowledge(a, 10)); // the others have not authored anything
+        assertTrue(acknowledge(a, 10)); // the others have recorded their units
         assertTrue(acknowledge(b, 10));
         assertTrue(acknowledge(c, 10));
         exchangeAll();

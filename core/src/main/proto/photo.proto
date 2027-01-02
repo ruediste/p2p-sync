@@ -72,6 +72,8 @@ message PhotoAddOperationProto {
   repeated PhotoAddProto photos = 1;
   // Not explicitly by the user. Ignored for photos which were deleted
   bool backup = 2;
+  // wall clock of the author
+  int64 addedAt = 3;
 }
 
 // Moves photos to the recycle bin
@@ -124,6 +126,8 @@ message PhotoDeviceProto {
   bool           noSpace = 2; // does not accept further full files
   // of the same device in the PROFILE unit, absent if not known
   bytes profileParticipantId = 3;
+  // wall clock of the device when it started to keep all photos, otherwise 0
+  int64 keepsSince = 4;
 }
 
 // state entry: a photo, by the hash of the original. Part 1 is the thumbnail
@@ -134,6 +138,8 @@ message PhotoEntryProto {
   repeated bytes otherFullHashes = 3;
   // only in the recycle bin
   optional PhotoDeletionProto deletion = 4;
+  // when the full file was added, see PhotoAddOperationProto
+  int64 addedAt = 5;
 }
 
 message PhotoDeletionProto {

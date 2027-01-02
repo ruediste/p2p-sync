@@ -40,7 +40,7 @@ import com.github.ruediste.p2psync.sync.TestSyncUnits;
  *
  * <p>
  * After changing a format, add a file written by the new version: run
- * {@link #createFiles()} with {@code -Dp2psync.createFiles=core/src/test/resources/files-3.zip}.
+ * {@link #createFiles()} with {@code -Dp2psync.createFiles=core/src/test/resources/files-4.zip}.
  */
 public class EarlierFilesTest {
     private static final List<String> NAMES = List.of("a", "b");
@@ -108,7 +108,7 @@ public class EarlierFilesTest {
      * are consistent afterwards.
      */
     @ParameterizedTest
-    @ValueSource(strings = "files-2.zip")
+    @ValueSource(strings = "files-3.zip")
     void filesCanBeUsed(String resource) throws IOException {
         try (var in = new ZipInputStream(getClass().getResourceAsStream("/" + resource))) {
             for (var entry = in.getNextEntry(); entry != null; entry = in.getNextEntry())

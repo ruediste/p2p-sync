@@ -1091,6 +1091,11 @@ public abstract class OperationBasedSyncUnit<S extends OperationBasedSyncUnit.St
         recordCommon(ParticipantStore.participantRenameOperation(participant, name), profile);
     }
 
+    /** Whether a device takes part, thus has neither left nor is being removed. */
+    public final boolean isActive(ParticipantId participant) {
+        return participantStore.isActive(participant);
+    }
+
     /** The participants which are active or being removed. */
     public final List<Participant> participants() {
         return participantStore.list(participantId);

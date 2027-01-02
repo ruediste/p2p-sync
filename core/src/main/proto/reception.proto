@@ -1,0 +1,27 @@
+// How current the devices of a profile are, see doc/core-concepts.md
+syntax = "proto3";
+
+package com.github.ruediste.p2psync.proto;
+
+import "common.proto";
+
+// Part of the PROFILE sync unit
+
+// The units the author takes part in on behalf of this profile. Replaces its previous entry.
+// Also the state entry, by the participant id of the device in the PROFILE unit
+message DeviceUnitsOperationProto {
+  bytes                    deviceId = 1;
+  repeated DeviceUnitProto units    = 2;
+}
+
+message DeviceUnitProto {
+  GuidProto unitId        = 1;
+  bytes     participantId = 2; // of the device in this unit
+}
+
+// Changes the settings of the profile. Those not set remain unchanged. Also the state entry
+message ProfileSettingsSetOperationProto {
+  // After how many days to warn if a device is missing the changes of another one. 0 to
+  // never warn
+  optional uint32 missingChangesWarningDays = 1;
+}

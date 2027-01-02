@@ -58,6 +58,8 @@ import com.google.protobuf.ByteString;
 public class JoinServiceTest {
     /** After the short participant ids, the devices and their acknowledgments. */
     private static final int CONTACTS_TREE = 3;
+    /** The units of each device. */
+    private static final int DEVICE_UNITS_TREE = 20;
 
     @TempDir
     Path tempDir;
@@ -182,8 +184,8 @@ public class JoinServiceTest {
         Device b = startJoining("b");
         sync(b, a);
         assertTrue(b.hasProfileSyncUnit(alice));
-        // only the one adding the device
-        assertEquals(1, b.read(() -> TestSyncUnits.operations(unit(b))).size());
+        // only the one adding the device, and those recording its units after joining each of them
+        assertEquals(3, b.read(() -> TestSyncUnits.operations(unit(b))).size());
         Device c = startJoining("c");
         sync(c, b);
         assertTrue(c.hasProfileSyncUnit(alice));
@@ -453,13 +455,16 @@ public class JoinServiceTest {
         var invalidClock = start.toBuilder();
         invalidClock.getStartBuilder().getClocksBuilder(0).setClock(Long.MAX_VALUE);
         cases.add(with(valid, 0, invalidClock.build()));
+        var trees = new ArrayList<Integer>(); // of the modified chunk, for the error message
+        cases.forEach(ignored -> trees.add(-1));
         for (int i = 1; i <= chunks.size(); i++) {
             var chunk = valid.get(i);
             // nothing else refers to a contact, so these changes cannot be recognized
             boolean isContact = chunk.getChunk().getTree() == CONTACTS_TREE;
             var without = new ArrayList<>(valid);
             without.remove(i);
-            if (!isContact)
+            // a device without an entry has not recorded its units yet
+            if (!isContact && chunk.getChunk().getTree() != DEVICE_UNITS_TREE)
                 cases.add(without);
             var repeated = new ArrayList<>(valid);
             repeated.add(i, chunk);
@@ -476,6 +481,8 @@ public class JoinServiceTest {
             cases.add(with(valid, i, modified(chunk, c -> c.setLastOfPart(false))));
             if (chunk.getChunk().getPart() == 0) // the content of texts and files is not known
                 cases.add(with(valid, i, modified(chunk, c -> c.setData(ByteString.copyFromUtf8("garbage")))));
+            while (trees.size() < cases.size())
+                trees.add(chunk.getChunk().getTree());
         }
 
         var responses = new ArrayList<JoinResponseProto>();
@@ -499,7 +506,7 @@ public class JoinServiceTest {
             responses.addAll(cases.get(i));
             int index = i;
             assertEquals(SyncResult.Status.INVALID, service.join(connection, unit(b), bytes -> {
-            }).status(), () -> "case " + index);
+            }).status(), () -> "case " + index + " of tree " + trees.get(index));
             assertNull(b.haltedBy());
             assertEquals(JoinStateProto.getDefaultInstance(), joinState(b));
         }

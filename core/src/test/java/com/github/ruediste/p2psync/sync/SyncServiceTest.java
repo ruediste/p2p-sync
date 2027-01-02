@@ -301,10 +301,10 @@ public class SyncServiceTest {
                         createContact(a, "Carol");
                     responses.add(response);
                 });
-        assertEquals(4, responses.size());
+        assertEquals(5, responses.size());
         assertEquals(expected,
-                responses.subList(1, 3).stream().map(response -> response.getChunk().getTimestamp()).toList());
-        assertTrue(responses.get(3).hasEnd());
+                responses.subList(1, 4).stream().map(response -> response.getChunk().getTimestamp()).toList());
+        assertTrue(responses.get(4).hasEnd());
     }
 
     /**
@@ -463,8 +463,7 @@ public class SyncServiceTest {
         Device a = start("a");
         Device b = startEmpty("b");
         b.importAccessKey(aliceAccessKey); // joining, thus without own operations
-        createContact(a, "Bob");
-        // adding device a, and the contact
+        // adding device a, and recording its units
         var valid = respond(a,
                 SyncRequestProto.newBuilder().setUnitId(ProfileSyncUnit.syncUnitId(alice).toProto()).build());
         assertEquals(4, valid.size());
@@ -517,7 +516,6 @@ public class SyncServiceTest {
             }
         }
         assertNull(b.haltedBy());
-        // adding device a, and the contact
         assertEquals(result(Status.COMPLETED, 2), retrieve(b, a));
         assertSameOperations(a, b);
     }
@@ -586,7 +584,7 @@ public class SyncServiceTest {
                 a.network().sync.retrieve(connection, ProfileSyncUnit.syncUnitId(alice)));
         b.importAccessKey(aliceAccessKey);
         assertEquals(Set.of(), a.network().profileProofs.hostedProfiles(connection, List.of(alice)));
-        assertEquals(result(Status.COMPLETED, 2), retrieve(b, a)); // adding device a, and the contact
+        assertEquals(result(Status.COMPLETED, 3), retrieve(b, a)); // adding device a, its units, and the contact
 
         Device c = startEmpty("c");
         c.importAccessKey(aliceAccessKey);
