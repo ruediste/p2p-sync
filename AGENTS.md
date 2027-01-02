@@ -2,7 +2,7 @@
 
 This is a p2p file storage and synchronization project. It is based on IPFS, but does not use an existing library.
 
-The Maven parent project is at the repository root, with the child modules `core` (shared) and `desktop` (Swing and FUSE). The Android app lives in `android` and is built by Gradle, see [Android App](doc/android.md). The documentation is in `doc`.
+The Maven parent project is at the repository root, with the child modules `core` (shared), `desktop` (Swing and FUSE) and `i18n` (tool for the translations). The Android app lives in `android` and is built by Gradle, see [Android App](doc/android.md). The documentation is in `doc`.
 
 `core` is also used by the Android app: it is compiled for Java 17, and must not use Swing, AWT or the foreign function API. The tests can use the current Java version.
 

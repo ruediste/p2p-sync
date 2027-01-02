@@ -13,10 +13,11 @@ The Android app has other requirements, see [Android App](doc/android.md).
 
 ## Building
 
-The root Maven project, `p2p-sync-parent`, builds two modules:
+The root Maven project, `p2p-sync-parent`, builds three modules:
 
 - `core`: everything shared between the desktop and Android
 - `desktop`: the user interface using Swing, and mounting folders using FUSE
+- `i18n`: generates the texts in Swiss German, see [German for Switzerland](doc/ux/terminology/de-CH.md). Not part of the apps
 
 The Android app in `android` is built by Gradle, see [Android App](doc/android.md). Run the
 following from the repository root:

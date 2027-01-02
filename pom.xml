@@ -15,6 +15,7 @@
   <modules>
     <module>core</module>
     <module>desktop</module>
+    <module>i18n</module>
   </modules>
 
   <properties>
