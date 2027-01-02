@@ -63,6 +63,14 @@ These terms differ on purpose:
 
 Other profiles, the background interval, the licenses and the technical details are in the settings, which are reached from _My devices_.
 
+**While a page is shown**, changes arrive from other devices:
+
+- Open lists stay open. Their entries are updated once they are closed.
+- The selection and the visible part remain. Only at the top, new photos appear immediately.
+- On the computer, a page is up to date as soon as the window is opened again from the system tray. Messages received in the meantime are only marked as read then.
+
+**In a narrow window**, controls which do not fit are moved to the next line instead of being cut off. Implemented on the page _Photos_ of the computer.
+
 ## Status
 
 One line at the top of the main pages, only if there is something to do or to know. The most important one wins:

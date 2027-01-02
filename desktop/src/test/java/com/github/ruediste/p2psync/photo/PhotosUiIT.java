@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Color;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.Point;
 import java.awt.Window;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,7 +19,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
+import javax.swing.AbstractButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JList;
+import javax.swing.JScrollBar;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 
 import org.junit.jupiter.api.AfterEach;
@@ -465,6 +472,181 @@ class PhotosUiIT {
         });
     }
 
+    /** Adds one photo for each day, the latest one at the given time. */
+    private void addDays(int count, long latest) throws java.io.IOException {
+        var files = new ArrayList<PhotoService.PhotoFile>();
+        for (int i = 0; i < count; i++)
+            files.add(TestImages.file(i + ".png", TestImages.encode(TestImages.image(40, 30, new Color(i, 0, 0),
+                    new Color((int) (latest / 1000 % 0xffffff))), "png"), latest - i * TimeUnit.DAYS.toMillis(1)));
+        assertTrue(device.photos.add(alice, files).stream().allMatch(AddResult.ADDED::equals));
+    }
+
+    private interface UiTask {
+        void run() throws Exception;
+    }
+
+    private void onUi(UiTask task) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                task.run();
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+    }
+
+    /**
+     * Adds photos of other months and an album while the list of the months and then the one of the
+     * albums is open. Verifies that both stay open, also if the page shows the change, that
+     * the new entries are there after closing the list, and that a month selected in the list shown before
+     * leads to the right photo.
+     */
+    @Test
+    void openListsStayOpen() throws Exception {
+        long march = 1_709_290_800_000L; // 1 March 2024
+        addDays(60, march);
+        ui.waitForText("photosState", "60 photos");
+        var months = comboBox(app.frame().getContentPane(), "photoMonths");
+        onUi(months::showPopup);
+        addDays(5, march + TimeUnit.DAYS.toMillis(60));
+        ui.waitForText("photosState", "65 photos");
+        onUi(() -> {
+            assertTrue(months.isPopupVisible());
+            assertEquals("March 2024", months.getItemAt(0).toString());
+            months.setSelectedIndex(1);
+            var list = find(app.frame().getContentPane());
+            // February 29, after the other 5 and March 1
+            assertTrue(list.getVisibleRect().contains(list.getCellBounds(6, 6)));
+            months.hidePopup();
+        });
+        onUi(() -> {
+            assertEquals("April 2024", months.getItemAt(0).toString());
+            assertEquals("February 2024", months.getSelectedItem().toString());
+        });
+
+        var places = comboBox(app.frame().getContentPane(), "photoPlaces");
+        onUi(places::showPopup);
+        var album = device.albums.create(alice, "Trip");
+        addDays(1, march + TimeUnit.DAYS.toMillis(61));
+        ui.waitForText("photosState", "66 photos");
+        onUi(() -> {
+            assertTrue(places.isPopupVisible());
+            assertEquals(1, places.getItemCount());
+            places.hidePopup();
+        });
+        openAlbum("Trip");
+        ui.waitForText("photosState", "There are no photos yet");
+        assertEquals(album, device.albums.list(alice).getFirst().id());
+    }
+
+    /**
+     * Scrolls down and selects photos, adds newer ones one by one, and deletes one which is not visible.
+     * Verifies that the same photos are selected, also for the keyboard, and that the first visible row still
+     * contains the same photo. At the top, the new photos have to appear.
+     */
+    @Test
+    void selectionAndScrollPositionAreKept() throws Exception {
+        long latest = 1_709_290_800_000L;
+        addDays(90, latest);
+        ui.waitForText("photosState", "90 photos");
+        var list = find(app.frame().getContentPane());
+        var expected = new ArrayList<Object>();
+        int[] offset = new int[1];
+        onUi(() -> {
+            list.setSelectedIndices(new int[] { 41, 43 });
+            var cell = list.getCellBounds(40, 40);
+            ((JViewport) list.getParent()).setViewPosition(new Point(0, cell.y + 30));
+            int first = list.locationToIndex(list.getVisibleRect().getLocation());
+            expected.add(list.getModel().getElementAt(first));
+            expected.addAll(list.getSelectedValuesList());
+            offset[0] = list.getVisibleRect().y - cell.y;
+        });
+        assertEquals(30, offset[0]);
+        // one by one, more than in a row
+        for (int i = 1; i <= 7; i++) {
+            addDays(1, latest + TimeUnit.DAYS.toMillis(i));
+            ui.waitForText("photosState", (90 + i) + " photos");
+        }
+        device.photos.delete(alice, List.of(device.photos.timeline(alice).get(0).original()));
+        ui.waitForText("photosState", "96 photos");
+        onUi(() -> {
+            assertEquals(expected.subList(1, 3), list.getSelectedValuesList());
+            assertEquals(expected.get(2), list.getModel().getElementAt(list.getLeadSelectionIndex()));
+            int index = device.photos.timeline(alice).indexOf(expected.get(0));
+            assertEquals(30, list.getVisibleRect().y - list.getCellBounds(index, index).y);
+            list.ensureIndexIsVisible(0);
+        });
+        addDays(1, latest + TimeUnit.DAYS.toMillis(20));
+        ui.waitForText("photosState", "97 photos");
+        onUi(() -> assertEquals(0, list.getVisibleRect().y));
+    }
+
+    /**
+     * Adds a photo while the window is hidden, as if it was closed to the tray. Verifies that it is shown
+     * after the window has been opened again, without selecting another page.
+     */
+    @Test
+    void pageIsUpToDateAfterHidingTheWindow() throws Exception {
+        addDays(1, 1_709_290_800_000L);
+        ui.waitForText("photosState", "1 photo");
+        onUi(() -> app.frame().setVisible(false));
+        addDays(1, 1_709_390_800_000L);
+        onUi(() -> assertEquals(1, find(app.frame().getContentPane()).getModel().getSize()));
+        onUi(() -> app.frame().setVisible(true));
+        ui.waitForText("photosState", "2 photos");
+        ui.waitForText("photosBackup", "2 photos are not backed up yet");
+    }
+
+    /** The names of the visible controls of the page which are not completely inside of the window. */
+    private static List<String> cutOff(Container container) {
+        var result = new ArrayList<String>();
+        for (var component : container.getComponents()) {
+            if (!component.isShowing() || component instanceof JScrollBar)
+                continue;
+            if (component instanceof AbstractButton || component instanceof JComboBox) {
+                var control = (JComponent) component;
+                if (control.getVisibleRect().width < control.getPreferredSize().width
+                        || control.getVisibleRect().height < control.getPreferredSize().height)
+                    result.add(control.getName());
+            } else if (component instanceof Container child)
+                result.addAll(cutOff(child));
+        }
+        return result;
+    }
+
+    /**
+     * Shows the library and an album with the default and the minimum size of the window, and makes the
+     * window smaller and larger. Verifies that all controls of the page are completely visible.
+     */
+    @Test
+    void controlsAreNotCutOff() throws Exception {
+        addDays(60, 1_709_290_800_000L);
+        var album = device.albums.create(alice, "Trip to the mountains");
+        addPhoto(device, PhotoCollection.album(alice, album), Color.RED);
+        ui.waitForText("photosState", "60 photos");
+        var small = app.frame().getMinimumSize();
+        var usual = app.frame().getSize();
+        assertEquals(new Dimension(960, 640), usual);
+        for (String place : List.of("All photos", "Trip to the mountains")) {
+            openAlbum(place);
+            ui.waitForText("photosState", place.equals("All photos") ? "60 photos" : "1 photo");
+            for (var size : List.of(small, usual, small)) {
+                onUi(() -> app.frame().setSize(size));
+                var page = find(app.frame().getContentPane()).getParent().getParent().getParent();
+                waitFor(() -> {
+                    var problems = new ArrayList<String>();
+                    try {
+                        onUi(() -> problems.addAll(cutOff(app.frame().getSize().equals(size) ? page : new Container())));
+                    } catch (Exception e) {
+                        throw new AssertionError(e);
+                    }
+                    return app.frame().getSize().equals(size) && problems.isEmpty();
+                });
+            }
+        }
+        onUi(() -> app.frame().setSize(usual));
+    }
+
     private static Container recycleBin() {
         return java.util.Arrays.stream(java.awt.Window.getWindows())
                 .filter(window -> window instanceof RecycleBinDialog && window.isShowing()).findFirst().orElseThrow();
@@ -504,11 +686,11 @@ class PhotosUiIT {
         }
     }
 
-    private static javax.swing.JComboBox<?> places(Container container) {
+    private static JComboBox<?> comboBox(Container container, String name) {
         for (var component : container.getComponents()) {
-            if (component instanceof javax.swing.JComboBox<?> box && "photoPlaces".equals(box.getName()))
+            if (component instanceof JComboBox<?> box && name.equals(box.getName()))
                 return box;
-            var result = component instanceof Container child ? places(child) : null;
+            var result = component instanceof Container child ? comboBox(child, name) : null;
             if (result != null)
                 return result;
         }
@@ -518,7 +700,7 @@ class PhotosUiIT {
     /** The page is refreshed in the background. */
     private void openAlbum(String label) throws InterruptedException {
         waitFor(() -> {
-            var box = places(app.frame().getContentPane());
+            var box = comboBox(app.frame().getContentPane(), "photoPlaces");
             for (int i = 0; i < box.getItemCount(); i++) {
                 if (label.equals(box.getItemAt(i).toString()))
                     return true;

@@ -2,7 +2,6 @@ package com.github.ruediste.p2psync.photo;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
-import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -16,18 +15,18 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 import javax.imageio.ImageIO;
 import javax.swing.AbstractAction;
 import javax.swing.Box;
-import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -35,7 +34,6 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.Timer;
-import javax.swing.border.EmptyBorder;
 
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
@@ -47,8 +45,10 @@ import com.github.ruediste.p2psync.sharing.ReplaceCopyDialog;
 import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
 import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.ui.Background;
+import com.github.ruediste.p2psync.ui.ChoiceList;
 import com.github.ruediste.p2psync.ui.Page;
 import com.github.ruediste.p2psync.ui.Theme;
+import com.github.ruediste.p2psync.ui.WrappingRow;
 
 /** Shows the photos in the library or an album of the current profile. */
 public final class PhotosPage extends Page {
@@ -86,8 +86,10 @@ public final class PhotosPage extends Page {
     private final JButton replace = Theme.secondaryButton("Replace the photos");
     private final JLabel backup = Theme.muted("");
     private final JButton importFiles = Theme.secondaryButton("Add photos …");
-    private final JComboBox<Month> months = new JComboBox<>();
-    private final JComboBox<Place> places = new JComboBox<>();
+    private final ChoiceList<Month> months = new ChoiceList<>(this::scrollTo);
+    /** The index of the latest photo of each month. */
+    private Map<Month, Integer> monthIndices = Map.of();
+    private final ChoiceList<Place> places = new ChoiceList<>(place -> openAlbum(place.album));
     private final JButton newAlbum = Theme.secondaryButton("New album …");
     private final JButton members = Theme.secondaryButton("Share …");
     private final JButton rename = Theme.secondaryButton("Rename …");
@@ -107,8 +109,6 @@ public final class PhotosPage extends Page {
     private FullGuid album;
     /** The profile {@link #album} was selected for. */
     private ProfileId albumProfile;
-    private boolean updatingPlaces;
-    private boolean updatingMonths;
     private boolean refreshing;
     private boolean refreshAgain;
 
@@ -130,10 +130,6 @@ public final class PhotosPage extends Page {
                 putClientProperty("html.disable", true);
                 return super.getListCellRendererComponent(list, value, index, isSelected, focused);
             }
-        });
-        places.addActionListener(event -> {
-            if (!updatingPlaces && places.getSelectedItem() instanceof Place place && shown != null)
-                openAlbum(place.album);
         });
         newAlbum.setName("newAlbum");
         newAlbum.addActionListener(event -> albumActions.create(shown.profile(), List.of()));
@@ -166,10 +162,6 @@ public final class PhotosPage extends Page {
         importFiles.addActionListener(event -> new PhotoImporter(actions).importFiles(shown.collection));
         months.setName("photoMonths");
         months.setToolTipText("Show the photos of a month");
-        months.addActionListener(event -> {
-            if (!updatingMonths && months.getSelectedItem() instanceof Month month)
-                list.scrollToTop(month.index);
-        });
         save.setName("savePhotos");
         save.addActionListener(event -> photoActions.save(shown.collection, selected()));
         delete.setName("deletePhotos");
@@ -208,33 +200,14 @@ public final class PhotosPage extends Page {
             }
         });
         JPanel top = Theme.column();
-        JPanel albumButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        albumButtons.setOpaque(false);
-        albumButtons.setBorder(new EmptyBorder(0, -8, 0, 0));
-        albumButtons.add(places);
-        albumButtons.add(newAlbum);
-        albumButtons.add(members);
-        albumButtons.add(rename);
-        albumButtons.add(removeAlbum);
-        top.add(left(albumButtons));
+        top.add(left(new WrappingRow(8, places, newAlbum, members, rename, removeAlbum)));
         top.add(Box.createVerticalStrut(8));
         top.add(left(state));
         top.add(left(previews));
         top.add(left(backup));
         top.add(left(replace));
         top.add(Box.createVerticalStrut(8));
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        buttons.setOpaque(false);
-        buttons.setBorder(new EmptyBorder(0, -8, 0, 0));
-        buttons.add(importFiles);
-        buttons.add(months);
-        buttons.add(addToAlbum);
-        buttons.add(saveToLibrary);
-        buttons.add(save);
-        buttons.add(delete);
-        buttons.add(bin);
-        buttons.add(settings);
-        top.add(left(buttons));
+        top.add(left(new WrappingRow(8, importFiles, months, addToAlbum, saveToLibrary, save, delete, bin, settings)));
         top.add(Box.createVerticalStrut(8));
         JPanel panel = new JPanel(new BorderLayout());
         panel.setOpaque(false);
@@ -353,21 +326,13 @@ public final class PhotosPage extends Page {
         result.add(new Place(null, "All photos"));
         if (shown != null)
             shown.albums.forEach(info -> result.add(new Place(info.id(), info.label())));
-        updatingPlaces = true;
-        places.setModel(new DefaultComboBoxModel<>(result.toArray(Place[]::new)));
-        for (var place : result) {
-            if (shown != null && Objects.equals(place.album, shown.collection.album()))
-                places.setSelectedItem(place);
-        }
-        updatingPlaces = false;
-        // the label of an album can be long
-        places.setMaximumSize(places.getPreferredSize());
+        places.update(result, result.stream().filter(place -> shown != null
+                && Objects.equals(place.album, shown.collection.album())).findFirst().orElse(null));
         places.setVisible(shown != null);
-        revalidate();
     }
 
-    /** @param index of its latest photo */
-    private record Month(YearMonth month, int index) {
+    /** An entry in the list of the months. */
+    private record Month(YearMonth month) {
         @Override
         public String toString() {
             return month.format(DateTimeFormatter.ofPattern("MMMM yyyy"));
@@ -375,21 +340,22 @@ public final class PhotosPage extends Page {
     }
 
     private void updateMonths() {
-        var result = new ArrayList<Month>();
+        var result = new LinkedHashMap<Month, Integer>();
         if (shown != null) {
-            for (int i = 0; i < shown.photos.size(); i++) {
-                var month = YearMonth.from(Instant.ofEpochMilli(shown.photos.get(i).time()).atZone(
-                        ZoneId.systemDefault()));
-                if (result.isEmpty() || !result.get(result.size() - 1).month.equals(month))
-                    result.add(new Month(month, i));
-            }
+            for (int i = 0; i < shown.photos.size(); i++)
+                result.putIfAbsent(new Month(YearMonth.from(Instant.ofEpochMilli(shown.photos.get(i).time()).atZone(
+                        ZoneId.systemDefault()))), i);
         }
-        var selected = months.getSelectedItem() instanceof Month month ? month.month : null;
-        updatingMonths = true;
-        months.setModel(new DefaultComboBoxModel<>(result.toArray(Month[]::new)));
-        result.stream().filter(month -> month.month.equals(selected)).findFirst().ifPresent(months::setSelectedItem);
-        updatingMonths = false;
+        monthIndices = result;
+        months.update(List.copyOf(result.keySet()), months.selected());
         months.setVisible(result.size() > 1);
+    }
+
+    private void scrollTo(Month month) {
+        // its photos can have been deleted while the list was open
+        var index = monthIndices.get(month);
+        if (index != null)
+            list.scrollToTop(index);
     }
 
     private void updateButtons() {

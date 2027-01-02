@@ -3,6 +3,7 @@ package com.github.ruediste.p2psync.photo;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
+import java.awt.Point;
 import java.awt.image.BufferedImage;
 import java.text.DateFormat;
 import java.util.Date;
@@ -15,8 +16,10 @@ import java.util.Set;
 import java.util.function.Function;
 
 import javax.swing.AbstractListModel;
+import javax.swing.DefaultListSelectionModel;
 import javax.swing.JComponent;
 import javax.swing.JList;
+import javax.swing.JViewport;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 
@@ -67,6 +70,18 @@ final class PhotoList extends JList<PhotoStore.Position> {
     private transient Function<PhotoHash, byte[]> loader;
     private transient Set<PhotoHash> marked = Set.of();
 
+    /**
+     * The photo whose place was kept by the last change. It is used again until the user scrolls, as the first
+     * photo of its row can be another one now. Otherwise, photos added one by one would move the list.
+     */
+    private transient PhotoStore.Position kept;
+    /** How much of the row of {@link #kept} is above the visible part. */
+    private int keptOffset;
+    /** The start of the visible part after the last change. */
+    private int keptStart;
+    /** The rows contain other photos if the width has changed. */
+    private int keptWidth;
+
     PhotoList() {
         super(new PhotoListModel());
         model = (PhotoListModel) getModel();
@@ -90,7 +105,8 @@ final class PhotoList extends JList<PhotoStore.Position> {
     }
 
     /**
-     * Keeps the selection.
+     * Keeps the selection. The visible photos remain at the same place if others are added or removed, except
+     * at the top, where new ones appear.
      *
      * @param source identifies where the photos come from. The thumbnails are loaded again if
      *               it changes
@@ -99,7 +115,8 @@ final class PhotoList extends JList<PhotoStore.Position> {
      */
     void show(Object source, List<PhotoStore.Position> photos, Function<PhotoHash, byte[]> loader,
             Set<PhotoHash> marked) {
-        if (!java.util.Objects.equals(source, this.source)) {
+        boolean sameSource = java.util.Objects.equals(source, this.source);
+        if (!sameSource) {
             thumbnails.clear();
             loading.clear();
         }
@@ -109,15 +126,54 @@ final class PhotoList extends JList<PhotoStore.Position> {
         repaint();
         if (model.photos.equals(photos))
             return;
+        var previous = model.photos;
         var selected = getSelectedValuesList();
+        int anchor = getAnchorSelectionIndex();
+        int lead = getLeadSelectionIndex();
+        var visible = getVisibleRect();
+        if (!sameSource || visible.y <= 0)
+            kept = null;
+        else if (kept == null || visible.y != keptStart || getWidth() != keptWidth) {
+            int first = locationToIndex(visible.getLocation());
+            kept = first < 0 ? null : previous.get(first);
+            keptOffset = first < 0 ? 0 : visible.y - indexToLocation(first).y;
+        }
         model.set(photos);
-        if (selected.isEmpty())
-            return;
+
         var indices = new HashMap<PhotoStore.Position, Integer>();
         for (int i = 0; i < photos.size(); i++)
             indices.put(photos.get(i), i);
         setSelectedIndices(selected.stream().map(indices::get).filter(java.util.Objects::nonNull)
                 .mapToInt(Integer::intValue).toArray());
+        // where the keyboard continues
+        if (getSelectionModel() instanceof DefaultListSelectionModel selection
+                && index(indices, previous, anchor) instanceof Integer newAnchor
+                && index(indices, previous, lead) instanceof Integer newLead) {
+            selection.setAnchorSelectionIndex(newAnchor);
+            selection.moveLeadSelectionIndex(newLead);
+        }
+        keepPlace(previous, indices);
+    }
+
+    private void keepPlace(List<PhotoStore.Position> previous, Map<PhotoStore.Position, Integer> indices) {
+        if (kept != null) {
+            // the next one if it was removed, or the last one of the list
+            kept = previous.subList(previous.indexOf(kept), previous.size()).stream().filter(indices::containsKey)
+                    .findFirst().orElse(model.photos.isEmpty() ? null : model.photos.get(model.photos.size() - 1));
+        }
+        if (!(getParent() instanceof JViewport viewport))
+            return;
+        // the height of the list is needed
+        viewport.getParent().validate();
+        int start = kept == null ? 0 : indexToLocation(indices.get(kept)).y + keptOffset;
+        keptStart = Math.max(0, Math.min(start, getHeight() - viewport.getHeight()));
+        keptWidth = getWidth();
+        viewport.setViewPosition(new Point(0, keptStart));
+    }
+
+    private static Integer index(Map<PhotoStore.Position, Integer> indices, List<PhotoStore.Position> previous,
+            int index) {
+        return index < 0 || index >= previous.size() ? null : indices.get(previous.get(index));
     }
 
     /** Scrolls so the row of the photo is the first one. */
