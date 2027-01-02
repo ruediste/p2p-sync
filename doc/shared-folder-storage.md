@@ -34,7 +34,7 @@ Every member is technically able to author any operation. Therefore, each device
 
 ### Inviting
 
-A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `SharedUnitInvitation` attachment. It contains the id, the label and the role, and up to 20 members including the sender. It also contains the type of the unit, as [albums](photos.md#albums) are shared in the same way. After accepting the invitation, the folder is added to the list of the profile, and the devices of the profile join it.
+A manager invites one of the contacts with a role. This records the member in the folder, and sends a message with a `SharedUnitInvitation` attachment. It contains the id, the label and the role, and up to 20 members including the sender. It also contains the type of the unit, as [albums](photos.md#albums) are shared in the same way. For albums, it is also [recorded](photos.md#albums) that the invitation has been answered. After accepting the invitation, the folder is added to the list of the profile, and the devices of the profile join it.
 
 A device which joins does not know the members yet. It retrieves the folder from any device which proves to host one of the members listed in the invitation. Thus joining also works if the sender is offline. Other contacts are not asked, as they should not learn about the folder.
 

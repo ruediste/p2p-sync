@@ -522,11 +522,12 @@ An album is created from selected photos. The entries and thumbnails are copied.
 - **Sharing from the gallery** offers "Send as message" and "Add to album". These are two entries in the list of Android, the second one only for photos and videos. The files are only added to the album, and not to the library.
 - **Not permitted operations:** the operations of an album are checked when they are applied, using the role at this time. An operation of somebody who may not make it has no effect on any device, so a manipulated app cannot change more than the role allows.
 - **What a device keeps** is recorded in the album too. It follows the setting of the library, so there is nothing to be chosen. If several profiles of a device take part, the one keeping the most counts. Devices which keep all photos leave an additional 10 % of the disk free when retrieving the photos of albums, so there is space for the library first.
-- **On a computer**, the page _Photos_ has a list to choose between all photos and the albums. Selected photos of the library can be added to an album, and files be imported into it directly.
+- **Views:** on phones and computers, _My photos_ contains the library, and _Albums_ the list of the albums, see the [UX concept](ux/concept.md#backup-and-photos). Selected photos of the library can be added to an album, and files be imported into it directly.
+- **Open invitations** are shown above the albums. They are read from the received messages. `AnsweredInvitationStore` in the `PROFILE` unit contains up to when the invitations to an album have been answered, so they disappear on all devices. This is recorded when joining, when removing the album, and when choosing "Not now".
 
 ## Photos on the Computer
 
-- **Page _Photos_:** the same timeline and albums as on the phone, with a search by month. Photos can be exported as they are stored, and files be imported. Importing copies the files into the `device.db`, and never removes the originals. All formats are supported, and converted or reduced by the same rules as on the phone.
+- **Page _Photos_:** the same timeline and albums as on the phone, with headers for the months. `PhotoList` remains a list of Swing with its selection and its access for screen readers, only the arrangement and painting of the cells (`PhotoListUI`, `PhotoGrid`) are own ones. Photos can be exported as they are stored, and files be imported. Importing copies the files into the `device.db`, and never removes the originals. All formats are supported, and converted or reduced by the same rules as on the phone.
 - **FUSE:** a read-only directory `<mount>/<profile>/Photos/2026/12/`, so other applications can open the photos. Files with the same name get a number, as in folders. The earliest one keeps its name, so photos taken later do not rename the others. The month is the one at the place where the photo was taken. Enabled together with the folders, see [Shared Folders](shared-folder-storage.md#access-via-fuse).
   - Only the photos of the library this computer stores permanently are shown. Otherwise, an application creating thumbnails would download all of them.
   - Changes are visible after about a second.
@@ -583,6 +584,7 @@ A new slice `photo`, following the [Design Blueprint](design-blueprint.md).
 | `PhotoSettings`          | domain model           | the settings of this device for a library, not replicated                  |
 | `PhotoQuality`           | value                  | whether the photos of a library are reduced, and how much                  |
 | `PhotoCollection`        | value                  | the library or an album, as seen by a profile                              |
+| `PhotoTimeline`          | value                  | the photos as they are shown, grouped by month. Entries are only read for photos close to the end of a month, where the time zone matters |
 | `PhotoService`           | service                | reading, adding and deleting the photos of a library or album, the settings |
 | `PhotoAlbumService`      | service                | creating, sharing and leaving albums, copying photos between them and the library |
 | `PhotoImportService`     | service                | imports files in batches: copies, converts, reduces and adds them          |

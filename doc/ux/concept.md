@@ -22,7 +22,7 @@ The code and the technical documentation use the same terms as both apps, so nob
 | add files, save a copy   | add files, save a copy                                   |
 | shared folder, directory | shared folder, folder                                    |
 | contact, member, recipient, sender | contact, member, otherwise the name or "person". A _person_ is anybody, a _contact_ is in the contacts, a _member_ takes part in a folder or an album |
-| photo library            | your photos                                              |
+| photo library            | My photos, in sentences: your photos. Without those others have added to albums |
 | original                 | original: the file in the gallery, or the added file on the computer |
 | full file                | full quality: what is backed up and shared               |
 | thumbnail                | –. Always on all devices                                 |
@@ -284,7 +284,7 @@ _Details_ contains what technical users need: profile ID, device names and IDs, 
 
 ## Photos
 
-Decided: the backup keeps photos which are deleted on the phone.
+Decided: the backup keeps photos which are deleted on the phone. The own photos and the albums are two separate [views](#backup-and-photos).
 
 ### Behavior
 
@@ -299,21 +299,64 @@ Decided: the backup keeps photos which are deleted on the phone.
 
 ### Backup and Photos
 
+On the phone:
+
 ```text
-┌──────────────────────────────┐
-│ Photos                       │
-│ [ All ]  [ Albums ]          │
-│                              │
-│ 1,240 not imported yet       │
-│ ↑ 34 not backed up yet       │
-│   Continues at home          │
-│                              │
-│ December                     │
-│ ▣ ▣ ▣ ▣↑                     │
-│ ▣ ▣ ▣ ▣                      │
-│ ▣ = photo   ↑ = not backed up │
-└──────────────────────────────┘
+┌──────────────────────────────┐   ┌──────────────────────────────┐
+│ Photos                       │   │ Photos                       │
+│ [ My photos ]  [ Albums ]    │   │ [ My photos ]  [ Albums ]    │
+│                              │   │                              │
+│ 1,240 not imported yet       │   │ Ben invites you to the       │
+│ ↑ 34 not backed up yet       │   │ album Hiking.                │
+│   Continues at home          │   │ [ Join album ] [ Not now ]   │
+│                              │   │                              │
+│ December 2026 ▾              │   │ [ New album ]                │
+│ ▣ ▣ ▣ ▣↑                     │   │ ▣ Birthday                   │
+│ ▣ ▣ ▣ ▣                      │   │   60 photos, from Ben,       │
+│ ▣ = photo   ↑ = not backed up│   │   3 members                  │
+│                              │   │ ▣ Trip                       │
+│                              │   │   12 photos, shared with     │
+│                              │   │   2 people                   │
+└──────────────────────────────┘   └──────────────────────────────┘
 ```
+
+On the computer:
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ Photos                                                       │
+│ "My photos" are your own photos, …                           │
+│                                                              │
+│ [ My photos ] [ Albums ]                                     │
+│ 4,820 photos                                                 │
+│ All photos are backed up.                                    │
+│                                                              │
+│ [ Add photos … ] [ December 2026 ▾ ] [ Recycle bin ]         │
+│ [ Photo settings ]                                           │
+│                                                              │
+│ December 2026                                                │
+│ ▣ ▣ ▣ ▣ ▣ ▣ ▣ ▣                                              │
+│ ▣ ▣                                                          │
+│ November 2026                                                │
+│ ▣ ▣ ▣ ▣ ▣ ▣ ▣ ▣                                              │
+└──────────────────────────────────────────────────────────────┘
+```
+
+With selected photos, other buttons replace those above the photos:
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ 3 photos selected  [ Add to album … ] [ Save … ] [ Delete ]  │
+│ [ Cancel ]                                                   │
+└──────────────────────────────────────────────────────────────┘
+```
+
+- **Two views:** _My photos_ contains the photos of the library, and _Albums_ a list of all albums with their covers. Photos others have added to an album are never shown in _My photos_, not even as an option, until they are saved with "Save to my photos". A text on the page tells this.
+- **Albums** show whose they are. Own ones also show whether they are shared and with how many people, those of others how many members there are. An opened album shows its name, and a way back to the list.
+- **Invitations** to albums which have not been answered are at the top of the albums, on all devices of the profile. "Not now" removes an invitation from there, but the user can still join in the conversation. The same happens when joining, and when removing the album afterwards. Another invitation to the same album is shown again. Invitations of blocked people are not shown, and only the last 1000 received messages are considered.
+- **Months:** each month has a header. The one of the first visible photos remains at the top while scrolling. The month is the one at the place where the photo was taken. On the phone, pressing a header opens a list of the months to go to. On the computer, the list is among the buttons. The recycle bin has no headers, as it is ordered by the time of deletion.
+- **Selection:** actions for selected photos are only shown while photos are selected, with their number. On the computer, they replace the other buttons and need the same space, so the photos do not move while selecting, for example with a double click. "Cancel" and the Escape key end the selection. The arrow keys move between the photos across the headers, and clicking on a header does not change the selection.
+- **Returning:** after opening a photo or an album, or changing between _My photos_ and _Albums_, the user is at the same place as before.
 
 ### Free Up Space
 
