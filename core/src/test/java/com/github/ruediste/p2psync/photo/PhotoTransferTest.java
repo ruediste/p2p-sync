@@ -44,6 +44,7 @@ import com.github.ruediste.p2psync.proto.Photo.PhotoContentStatusProto;
 import com.github.ruediste.p2psync.proto.Photo.PhotoIncomingContentProto;
 import com.github.ruediste.p2psync.storage.DataStorage;
 import com.github.ruediste.p2psync.storage.StorageCheck;
+import com.github.ruediste.p2psync.status.SyncOverview;
 import com.github.ruediste.p2psync.sync.SyncProblem;
 import com.github.ruediste.p2psync.sync.TestSyncUnits;
 
@@ -239,6 +240,45 @@ class PhotoTransferTest {
         waitFor("the photo", () -> isStored(b, hash(photo)));
         waitFor("no problem", () -> b.network().photos.problem(reported.get().peer()) == null);
         assertTrue(b.network().photos.transfer().isEmpty());
+    }
+
+    /**
+     * Retrieves a large photo by a running device, slowed down while writing it. Verifies that
+     * the status of the profile names the transfer and the other device until the photo is
+     * stored, and then only tells that the devices are connected.
+     */
+    @Test
+    void statusContainsTheTransfer() throws Exception {
+        var a = start("a", true);
+        var b = start("b", true);
+        a.modify(() -> a.profileSyncUnit(alice).renameParticipant(a.profileSyncUnit(alice).participantId,
+                "Computer at home", alice));
+        b.importAccessKey(accessKey);
+        b.network().peerFound(a.network().self());
+        waitFor("the library", () -> b.photos.isAvailable(alice));
+        TestDevices.failCommits(b, () -> {
+            try {
+                if (b.network() != null && b.network().photos.transfer().isPresent())
+                    Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return false;
+        });
+        var photo = java.util.Arrays.copyOf(photo(1), 20_000_000);
+        TestPhotos.add(a, alice, photo, 1);
+        var during = new AtomicReference<SyncOverview>();
+        waitFor("the status", () -> {
+            var overview = b.status.syncOverview(alice);
+            if (overview.transfers().stream().noneMatch(transfer -> transfer.type() == null))
+                return false;
+            during.set(overview);
+            return true;
+        });
+        assertEquals(SyncOverview.State.SYNCHRONIZING, during.get().state());
+        assertEquals("Computer at home", during.get().transfers().get(0).deviceName());
+        waitFor("the photo", () -> isStored(b, hash(photo)));
+        waitFor("the end", () -> b.status.syncOverview(alice).state() == SyncOverview.State.CONNECTED);
     }
 
     /** A device which keeps nothing retrieves the preview of a photo of another one. */
