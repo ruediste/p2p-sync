@@ -4,7 +4,7 @@ Based on the [review](review-2026-12.md). **Status:** the terms, the navigation,
 
 ## Terms
 
-The code and the technical documentation use the same terms as both apps, so nobody has to translate between them. The apps leave out what is not needed, or describe it with a phrase.
+The code and the technical documentation use the same terms as both apps, so nobody has to translate between them. The apps leave out what is not needed, or describe it with a phrase. The words in other languages are in the [terminology](README.md).
 
 | Term in the code         | In the apps                                              |
 | ------------------------ | -------------------------------------------------------- |
