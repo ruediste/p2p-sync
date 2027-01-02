@@ -5,7 +5,7 @@ permalink: /de-de/privacy
 ---
 # Datenschutzerklärung von P2P Sync
 
-Zuletzt geändert am 30. Dezember 2026
+Zuletzt geändert am 2. Januar 2027
 
 Dies ist eine Übersetzung. Verbindlich ist die [englische Fassung](https://ruediste.github.io/p2p-sync/privacy).
 
@@ -16,6 +16,8 @@ Es gibt keinen zentralen Server und kein Konto. Der Entwickler erhält keine Dat
 ## Auf deinem Gerät gespeichert
 
 Deine Profile mit ihren Zugangsschlüsseln, deine Nachrichten, Kontakte und Ordner. Unter Android liegen die Daten im privaten Speicher der App und sind nicht in der Sicherung von Android enthalten. Auf dem Computer liegen sie in der Datenbankdatei der Anwendung. Sie werden nicht zusätzlich zur Verschlüsselung des Geräts verschlüsselt.
+
+Die Anwendung auf dem Computer führt außerdem ein Protokoll von begrenzter Größe, das hilft, die Ursache von Fehlern zu finden. Es enthält Zeiten, technische Angaben, die Kennungen von Profilen und Geräten sowie die IP-Adressen anderer Geräte, aber weder Namen noch Nachrichten, Dateien oder Dateinamen. Das Protokoll bleibt auf deinem Computer und wird nie automatisch gesendet. Es liegt neben der Datenbankdatei, in Dateien, deren Name „.log“ enthält. Du kannst das Protokoll löschen, wenn die Anwendung geschlossen ist.
 
 ## An andere Geräte gesendet
 

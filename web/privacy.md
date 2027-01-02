@@ -5,7 +5,7 @@ permalink: /privacy
 ---
 # Privacy policy of P2P Sync
 
-Last changed on 30 December 2026
+Last changed on 2 January 2027
 
 This policy applies to the P2P Sync apps for Android and the desktop, and to the web page of the project. They are developed by Ruedi Steinmann.
 
@@ -14,6 +14,8 @@ There is no central server and no account. The developer does not receive any da
 ## Stored on your device
 
 Your profiles with their access keys, your messages, contacts and folders. On Android, the data is in the private storage of the app and is not included in the backup of Android. On the desktop, it is in the database file of the application. It is not encrypted in addition to the encryption of the device.
+
+The desktop application also keeps a log of limited size, which helps to find the cause of errors. It contains times, technical information, the identifiers of profiles and devices, and the IP addresses of other devices, but neither names nor messages, files or the names of files. The log stays on your computer and is never sent automatically. It is next to the database file, in files whose names contain “.log”. You can delete the log when the application is closed.
 
 ## Sent to other devices
 
