@@ -15,7 +15,7 @@ cd android
 ./gradlew :app:lintDebug                     # static checks
 ```
 
-In VS Code, use the tasks _Android: check device_, _Android: install_ and _Android: install and start_, or the launch configuration _p2p-sync Android_. They run `android/device.sh`, which lets you choose one of the connected phones, or a virtual one. Set `ANDROID_SERIAL` to use a device without being asked.
+In VS Code, use the tasks _Android: check device_, _Android: install_, _Android: install and start_ or _Android: show screen_, or the launch configuration _p2p-sync Android_. They run `android/device.sh`, which lets you choose one of the connected phones, or a virtual one. Set `ANDROID_SERIAL` to use a device without being asked. The _Android: show screen_ task requires [scrcpy](https://github.com/Genymobile/scrcpy), installed separately from the Android SDK and available on `PATH`. Set `SCRCPY` to its executable path if it is installed elsewhere.
 
 The debug version has another application ID, so it can be installed beside the released one.
 

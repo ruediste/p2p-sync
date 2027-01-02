@@ -45,6 +45,21 @@
         "panel": "shared"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "Android: show screen",
+      "detail": "Like \"Android: install and start\", and shows the device screen with scrcpy",
+      "type": "shell",
+      "command": "./device.sh show",
+      "options": {
+        "cwd": "${workspaceFolder}/android"
+      },
+      "presentation": {
+        "clear": true,
+        "focus": true,
+        "panel": "shared"
+      },
+      "problemMatcher": []
     }
   ]
 }
