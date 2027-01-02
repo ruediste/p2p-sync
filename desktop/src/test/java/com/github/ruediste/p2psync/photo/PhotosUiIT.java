@@ -2,14 +2,17 @@ package com.github.ruediste.p2psync.photo;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.Window;
+import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -467,8 +470,8 @@ class PhotosUiIT {
         ui.select("photoMonths", "January 2024");
         SwingUtilities.invokeAndWait(() -> {
             var list = find(app.frame().getContentPane());
-            // the photo of January 31
-            assertEquals(list.getCellBounds(30, 30).y, list.getVisibleRect().y);
+            // the photo of January 31, below the header
+            assertEquals(list.getCellBounds(30, 30).y - PhotoGrid.HEADER, list.getVisibleRect().y);
         });
     }
 
@@ -496,13 +499,12 @@ class PhotosUiIT {
     }
 
     /**
-     * Adds photos of other months and an album while the list of the months and then the one of the
-     * albums is open. Verifies that both stay open, also if the page shows the change, that
-     * the new entries are there after closing the list, and that a month selected in the list shown before
+     * Adds photos of other months while the list of the months is open. Verifies that it
+     * stays open, also if the page shows the change, that the new entries are there after closing the list, and that a month selected in the list shown before
      * leads to the right photo.
      */
     @Test
-    void openListsStayOpen() throws Exception {
+    void openListStaysOpen() throws Exception {
         long march = 1_709_290_800_000L; // 1 March 2024
         addDays(60, march);
         ui.waitForText("photosState", "60 photos");
@@ -524,19 +526,101 @@ class PhotosUiIT {
             assertEquals("February 2024", months.getSelectedItem().toString());
         });
 
-        var places = comboBox(app.frame().getContentPane(), "photoPlaces");
-        onUi(places::showPopup);
-        var album = device.albums.create(alice, "Trip");
-        addDays(1, march + TimeUnit.DAYS.toMillis(61));
-        ui.waitForText("photosState", "66 photos");
+    }
+
+    /**
+     * Moves through three months with the keyboard. Verifies that the same column is used in the next month, that
+     * the last photo is used if the row is shorter, that the selection is extended, that the selected photo is not
+     * covered by the header, and that clicking on a header does not select a photo.
+     */
+    @Test
+    void keyboardAndHeaders() throws Exception {
+        addDays(45, 1_709_290_800_000L); // 1 photo in March, 29 in February, 15 in January
+        ui.waitForText("photosState", "45 photos");
+        var list = (PhotoList) find(app.frame().getContentPane());
+        int columns = list.getWidth() / PhotoGrid.CELL;
+        assertTrue(columns >= 2);
+        list.setSelectedIndex(0);
+        key("DOWN");
+        assertEquals(1, list.getSelectedIndex());
+        key("RIGHT");
+        key("UP");
+        assertEquals(0, list.getSelectedIndex());
+        key("DOWN");
+        key("shift DOWN");
+        assertArrayEquals(java.util.stream.IntStream.rangeClosed(1, 1 + columns).toArray(), list.getSelectedIndices());
+        ui.waitForText("photosSelected", (columns + 1) + " photos selected");
+
+        list.setSelectedIndex(30); // the first one of January
+        key("DOWN");
+        key("UP");
+        key("UP");
         onUi(() -> {
-            assertTrue(places.isPopupVisible());
-            assertEquals(1, places.getItemCount());
-            places.hidePopup();
+            int index = list.getSelectedIndex();
+            // the last row of February
+            assertEquals(1 + 28 / columns * columns, index);
+            assertTrue(list.getCellBounds(index, index).y >= list.getVisibleRect().y + PhotoGrid.HEADER);
+            assertEquals(index, list.locationToIndex(list.getCellBounds(index, index).getLocation()));
+        });
+        key("ESCAPE");
+        assertTrue(list.isSelectionEmpty());
+        onUi(() -> {
+            ((JViewport) list.getParent()).setViewPosition(new Point(0, 0));
+            press(list, new Point(20, PhotoGrid.HEADER / 2));
+            assertTrue(list.isSelectionEmpty());
+            press(list, new Point(20, PhotoGrid.HEADER + 20));
+            assertEquals(0, list.getSelectedIndex());
+            // a photo below the header at the top
+            list.clearSelection();
+            var cell = list.getCellBounds(4, 4);
+            ((JViewport) list.getParent()).setViewPosition(new Point(0, cell.y + 10));
+            press(list, new Point(cell.x + 20, cell.y + 15));
+            assertTrue(list.isSelectionEmpty());
+            press(list, new Point(cell.x + 20, cell.y + 20 + PhotoGrid.HEADER));
+            assertEquals(4, list.getSelectedIndex());
+        });
+    }
+
+    private void key(String key) throws Exception {
+        onUi(() -> {
+            var list = find(app.frame().getContentPane());
+            var action = list.getInputMap().get(javax.swing.KeyStroke.getKeyStroke(key));
+            list.getActionMap().get(action).actionPerformed(new java.awt.event.ActionEvent(list, 0, ""));
+        });
+    }
+
+    private static void press(JList<?> list, Point point) {
+        for (int id : new int[] { MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED })
+            list.dispatchEvent(new MouseEvent(list, id, System.currentTimeMillis(), 0, point.x, point.y, 1, false,
+                    MouseEvent.BUTTON1));
+    }
+
+    /**
+     * Scrolls down in the library, opens an album and returns. Verifies that the same photos are visible, and that
+     * nothing is selected in the album.
+     */
+    @Test
+    void placeIsKeptWhenOpeningAnAlbum() throws Exception {
+        addDays(90, 1_709_290_800_000L);
+        var album = device.albums.create(alice, "Trip");
+        device.albums.addFromLibrary(alice, album, device.photos.timeline(alice).stream()
+                .map(PhotoStore.Position::original).toList());
+        ui.waitForText("photosState", "90 photos");
+        var list = find(app.frame().getContentPane());
+        onUi(() -> {
+            ((JViewport) list.getParent()).setViewPosition(new Point(0, 1000));
+            list.setSelectedIndex(20);
         });
         openAlbum("Trip");
-        ui.waitForText("photosState", "There are no photos yet");
-        assertEquals(album, device.albums.list(alice).getFirst().id());
+        ui.waitForText("photosState", "90 photos, not shared");
+        onUi(() -> {
+            assertEquals(0, list.getVisibleRect().y);
+            assertTrue(list.isSelectionEmpty());
+        });
+        ui.click("backToAlbums");
+        waitFor(() -> isShowing("albumList"));
+        openLibrary();
+        onUi(() -> assertEquals(1000, list.getVisibleRect().y));
     }
 
     /**
@@ -614,8 +698,12 @@ class PhotosUiIT {
         return result;
     }
 
+    private enum View {
+        LIBRARY, SELECTION, OVERVIEW, ALBUM
+    }
+
     /**
-     * Shows the library and an album with the default and the minimum size of the window, and makes the
+     * Shows the library, also with selected photos, the overview of the albums and an album with the default and the minimum size of the window, and makes the
      * window smaller and larger. Verifies that all controls of the page are completely visible.
      */
     @Test
@@ -627,16 +715,26 @@ class PhotosUiIT {
         var small = app.frame().getMinimumSize();
         var usual = app.frame().getSize();
         assertEquals(new Dimension(960, 640), usual);
-        for (String place : List.of("All photos", "Trip to the mountains")) {
-            openAlbum(place);
-            ui.waitForText("photosState", place.equals("All photos") ? "60 photos" : "1 photo");
+        for (var place : View.values()) {
+            switch (place) {
+                case LIBRARY -> ui.waitForText("photosState", "60 photos");
+                case SELECTION -> selectPhotos(3);
+                case OVERVIEW -> {
+                    ui.click("albums");
+                    ui.waitForText("photosState", "1 album");
+                }
+                case ALBUM -> {
+                    openAlbum("Trip to the mountains");
+                    ui.waitForText("photosState", "1 photo, not shared");
+                }
+            }
             for (var size : List.of(small, usual, small)) {
                 onUi(() -> app.frame().setSize(size));
-                var page = find(app.frame().getContentPane()).getParent().getParent().getParent();
+                var page = component(app.frame().getContentPane(), PhotosPage.NAME);
                 waitFor(() -> {
                     var problems = new ArrayList<String>();
                     try {
-                        onUi(() -> problems.addAll(cutOff(app.frame().getSize().equals(size) ? page : new Container())));
+                        onUi(() -> problems.addAll(cutOff(app.frame().getSize().equals(size) ? (Container) page : new Container())));
                     } catch (Exception e) {
                         throw new AssertionError(e);
                     }
@@ -699,15 +797,38 @@ class PhotosUiIT {
 
     /** The page is refreshed in the background. */
     private void openAlbum(String label) throws InterruptedException {
-        waitFor(() -> {
-            var box = comboBox(app.frame().getContentPane(), "photoPlaces");
-            for (int i = 0; i < box.getItemCount(); i++) {
-                if (label.equals(box.getItemAt(i).toString()))
-                    return true;
-            }
-            return false;
-        });
-        ui.select("photoPlaces", label);
+        ui.click("albums");
+        waitFor(() -> isShowing("albumList") && albumList().getModel().getSize() > 0
+                && java.util.stream.IntStream.range(0, albumList().getModel().getSize()).anyMatch(i -> label
+                        .equals(((PhotoAlbumService.Album) albumList().getModel().getElementAt(i)).info().label())));
+        ui.select("albumList", label);
+        ui.send("POST", "/ui/key", Map.of("name", "albumList", "key", "ENTER"));
+        ui.waitForText("albumName", label);
+        waitFor(() -> isShowing("albumName"));
+    }
+
+    private void openLibrary() throws InterruptedException {
+        ui.click("myPhotos");
+        waitFor(() -> isShowing("photoList") && !isShowing("albumName"));
+    }
+
+    private JList<?> albumList() {
+        return (JList<?>) component(app.frame().getContentPane(), "albumList");
+    }
+
+    private static Component component(Container container, String name) {
+        for (var component : container.getComponents()) {
+            var result = name.equals(component.getName()) ? component
+                    : component instanceof Container child ? component(child, name) : null;
+            if (result != null)
+                return result;
+        }
+        return null;
+    }
+
+    private boolean isShowing(String name) {
+        var component = component(app.frame().getContentPane(), name);
+        return component != null && component.isShowing();
     }
 
     private static SharedUnitInvitation invite(Device device, ProfileId profile) {
@@ -731,7 +852,10 @@ class PhotosUiIT {
         addPhoto(device, PhotoCollection.library(alice), Color.RED);
         addPhoto(device, PhotoCollection.library(alice), Color.GREEN);
         ui.waitForText("photosState", "2 photos");
+        assertFalse(isShowing("deletePhotos"));
         selectPhotos(1);
+        ui.waitForText("photosSelected", "1 photo selected");
+        assertFalse(isShowing("importPhotos"));
         var shared = device.photos.timeline(alice).get(0).original();
         ui.click("addToAlbum");
         ui.waitForDialog("Name of the album");
@@ -763,7 +887,7 @@ class PhotosUiIT {
             var added = addPhoto(other, PhotoCollection.album(bob, album), Color.YELLOW);
             ui.waitForText("photosState", "2 photos");
 
-            ui.select("photoPlaces", "All photos");
+            openLibrary();
             waitFor(() -> find(app.frame().getContentPane()).getModel().getElementAt(0)
                     .equals(device.photos.timeline(alice).get(0)));
             selectPhotos(1);
@@ -795,6 +919,8 @@ class PhotosUiIT {
             waitFor(() -> device.albums.list(alice).isEmpty());
             assertEquals(2, device.photos.timeline(alice).size());
             assertEquals(added, device.photos.get(alice, added).id());
+            ui.waitForText("photosState", "There are no albums yet");
+            openLibrary();
             ui.waitForText("photosState", "2 photos");
         }
     }
@@ -842,8 +968,8 @@ class PhotosUiIT {
     }
 
     /**
-     * Another person invites the profile of the window to an album. Verifies that the conversation
-     * offers to join it, that the photo of the other one cannot be deleted, that it can be saved, and what is shown if the
+     * Another person invites the profile of the window to an album. Verifies that the page offers to
+     * join it until this is postponed, and the conversation also afterwards, that the photo of the other one cannot be deleted, that it can be saved, and what is shown if the
      * other device is not connected.
      */
     @Test
@@ -854,6 +980,10 @@ class PhotosUiIT {
             var first = addPhoto(other, PhotoCollection.album(bob, album), Color.RED);
             var second = addPhoto(other, PhotoCollection.album(bob, album), Color.GREEN);
             other.albums.invite(bob, album, alice, SharedUnitRole.EDITOR, "Have a look");
+            ui.click("albums");
+            ui.waitForText("albumInvitation", "Bob invites you to the album Trip");
+            ui.click("postponeAlbum");
+            waitFor(() -> !isShowing("albumInvitation"));
             ui.click("nav-messages");
             ui.waitForText("conversations", "Have a look");
             ui.select("conversations", "Have a look");
@@ -864,7 +994,7 @@ class PhotosUiIT {
             ui.click("nav-photos");
             waitFor(() -> device.photos.canAdd(PhotoCollection.album(alice, album)));
             openAlbum("Trip");
-            ui.waitForText("photosState", "2 photos");
+            ui.waitForText("photosState", "2 photos, from Bob, 2 members");
             ui.click("albumPreviews");
             waitFor(() -> device.albums.isPreviewsInAdvance(album));
             ui.click("albumPreviews");

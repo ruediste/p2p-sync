@@ -1,19 +1,52 @@
 package com.github.ruediste.p2psync.photo;
 
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+
 import com.github.ruediste.p2psync.photo.BlindTest.Summary;
 import com.github.ruediste.p2psync.photo.JpegReduction.Outcome;
+import com.github.ruediste.p2psync.photo.PhotoAlbumService.Album;
 import com.github.ruediste.p2psync.photo.PhotoComparisonAppCtrl.ComparedPhoto;
 import com.github.ruediste.p2psync.photo.PhotoOverviewService.Overview;
 import com.github.ruediste.p2psync.photo.PhotoSyncUnit.Remaining;
+import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
 import com.github.ruediste.p2psync.ui.Theme;
 
 /** Texts about the backup of photos. */
 public final class PhotoTexts {
+    private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy");
+
     private PhotoTexts() {
     }
 
     static String photos(int count) {
         return count == 1 ? "1 photo" : count + " photos";
+    }
+
+    static String month(YearMonth month) {
+        return month.format(MONTH);
+    }
+
+    /** One line about an album which is available. */
+    static String album(Album album) {
+        int members = album.info().members();
+        int others = members - 1;
+        return photos(album.photos()) + (!album.isOwn()
+                ? ", from " + album.owner().text() + ", " + (members == 1 ? "1 member" : members + " members")
+                : others < 1 ? ", not shared" : ", shared with " + (others == 1 ? "1 person" : others + " people"));
+    }
+
+    /** {@code null} if the album is available. */
+    static String albumProblem(SharedUnitInfo.State state) {
+        return switch (state) {
+            case AVAILABLE -> null;
+            case NOT_DOWNLOADED, JOINING -> "The album is being downloaded from another device.";
+            case LEAVING -> "The album is being removed from this computer.";
+            case EXCLUDED -> "You are not a member of this album anymore. You can still save what this computer has "
+                    + "received.";
+            case REPLACEABLE -> "This computer was removed from the album, but can join again. The album on this "
+                    + "computer contains changes no other device has received.";
+        };
     }
 
     static String quality(PhotoQuality quality) {

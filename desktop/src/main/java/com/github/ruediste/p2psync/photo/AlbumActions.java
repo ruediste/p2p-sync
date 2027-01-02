@@ -10,7 +10,9 @@ import javax.swing.JOptionPane;
 import com.github.ruediste.p2psync.identity.FullGuid;
 import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.profile.ProfileActions;
+import com.github.ruediste.p2psync.sharing.ReplaceCopyDialog;
 import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
+import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
 import com.github.ruediste.p2psync.ui.Background;
 import com.github.ruediste.p2psync.ui.Theme;
 
@@ -20,7 +22,7 @@ final class AlbumActions {
     private final PhotoActions photoActions;
     private final Consumer<FullGuid> opener;
 
-    /** @param opener shows an album, or the library for {@code null} */
+    /** @param opener shows an album, or the overview for {@code null} */
     AlbumActions(ProfileActions actions, PhotoActions photoActions, Consumer<FullGuid> opener) {
         this.actions = actions;
         this.photoActions = photoActions;
@@ -90,6 +92,27 @@ final class AlbumActions {
             actions.status("Added " + PhotoActions.photos(photos.size()) + " to the album \"" + label + "\"");
             completed.run();
         }, error -> actions.reportError("Could not add the photos", error));
+    }
+
+    /** Accepts an invitation, like in the conversation. */
+    void join(ProfileId profile, SharedUnitInvitation invite) {
+        run("Could not join the album", () -> {
+            var albums = actions.device.albums;
+            if (albums.needsReplacementConfirmation(invite.folder())) {
+                if (!ReplaceCopyDialog.confirm(actions.frame(), invite.type(), invite.safeLabel()))
+                    return;
+                albums.replaceCopy(invite.folder());
+            }
+            albums.accept(profile, invite);
+            actions.status("Joining the album " + invite.safeLabel());
+        });
+    }
+
+    void postpone(ProfileId profile, SharedUnitInvitation invite) {
+        run("Could not change the invitation", () -> {
+            actions.device.albums.postponeInvitation(profile, invite.folder());
+            actions.status("You can join the album later in the conversation.");
+        });
     }
 
     void rename(ProfileId profile, SharedUnitInfo album) {

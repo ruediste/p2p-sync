@@ -85,8 +85,8 @@ final class RecycleBinDialog extends JDialog {
             paused = entry.getKey();
             var result = entry.getValue();
             photos = result;
-            list.show(collection, result.stream().map(photo -> new PhotoStore.Position(photo.deletedAt(),
-                    photo.original())).toList(), photo -> actions.device.photos.thumbnail(collection, photo), Set.of());
+            list.show(collection, PhotoTimeline.ungrouped(result.stream().map(photo -> new PhotoStore.Position(
+                    photo.deletedAt(), photo.original())).toList()), photo -> actions.device.photos.thumbnail(collection, photo), Set.of());
             update();
         }, error -> {
             // closed, or shown by the banner

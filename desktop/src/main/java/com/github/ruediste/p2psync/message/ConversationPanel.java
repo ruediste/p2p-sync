@@ -52,6 +52,7 @@ import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
 import com.github.ruediste.p2psync.sharing.ReplaceCopyDialog;
 import com.github.ruediste.p2psync.sharing.SharedUnitInfo;
 import com.github.ruediste.p2psync.sharing.SharedUnitInvitation;
+import com.github.ruediste.p2psync.sharing.SharedUnitType;
 import com.github.ruediste.p2psync.ui.Background;
 import com.github.ruediste.p2psync.ui.Theme;
 
@@ -477,6 +478,8 @@ final class ConversationPanel extends JPanel {
         notNow.addActionListener(event -> {
             postponed.add(message.key());
             notNow.setVisible(false);
+            if (invite.type() == SharedUnitType.ALBUM)
+                actions.device.albums.postponeInvitation(profile, invite.folder());
             actions.status("You can join the " + MessageTexts.noun(invite) + " later in this conversation.");
         });
         bubble.add(ProfileActions.row(join, notNow));
