@@ -37,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.github.ruediste.p2psync.contact.PersonChoice
+import com.github.ruediste.p2psync.contact.PersonChoice.Person
 import com.github.ruediste.p2psync.identity.ProfileId
 import com.github.ruediste.p2psync.message.Conversation
 import com.github.ruediste.p2psync.message.ConversationMessage.State
@@ -174,28 +176,19 @@ private fun ConversationRow(row: Row, onClick: () -> Unit) {
 /** Asks who to write to. */
 @Composable
 fun NewMessageScreen(navigation: NavController, onChosen: (ProfileId) -> Unit) {
-    val people by deviceValue<List<Pair<ProfileId, String>>?>(initial = null) {
+    val people by deviceValue<List<Person>?>(initial = null) {
         val profile = currentProfile()
         if (profile == null || !device.hasProfileSyncUnit(profile))
             return@deviceValue null
-        read(profile) { it.contacts.list() }.filter { it.profileId() != null }
-            .map { it.profileId() to it.displayName() } + (profile to text(R.string.myself_notes))
+        read(profile) { PersonChoice.recipients(it, text(R.string.myself_notes)) }
     }
     DetailScreen(stringResource(R.string.write_to), { navigation.popBackStack() }) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
-            items(people.orEmpty(), key = { it.first.hex() }) { (person, name) ->
-                ListItem({ Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    Modifier.clickable { onChosen(person) })
-                HorizontalDivider()
-            }
-            item {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Muted(stringResource(R.string.write_to_help))
-                    OutlinedButton(onClick = { navigation.navigate("addContact") }) {
-                        Text(stringResource(R.string.add_contact))
-                    }
-                }
-            }
+        PersonList(people, { it.profileId().hex() }, { it.name() }, "",
+            { navigation.navigate("addContact") }, Modifier.padding(padding), footer = {
+            item { Muted(stringResource(R.string.write_to_help), Modifier.padding(16.dp)) }
+        }) { person ->
+            ListItem({ Text(person.name(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                Modifier.clickable { onChosen(person.profileId()) })
         }
     }
 }

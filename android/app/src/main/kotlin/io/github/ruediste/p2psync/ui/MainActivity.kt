@@ -268,7 +268,11 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         }
         composable("addPhotos?album={album}", ALBUM) { AddPhotosScreen(album(it), back) }
         composable("album/{album}") { AlbumScreen(album(it)!!, navigation, back) }
-        composable("albumMembers/{album}") { MembersScreen(album(it)!!, SharedUnitType.ALBUM, back) }
+        composable("albumMembers/{album}") {
+            val album = album(it)!!
+            MembersScreen(album, SharedUnitType.ALBUM, { navigation.navigate("inviteToAlbum/${album.hex()}") }, back)
+        }
+        composable("inviteToAlbum/{album}") { InviteScreen(album(it)!!, SharedUnitType.ALBUM, navigation) }
         composable("addToAlbum") {
             // remains the same while this screen is visible
             val files = remember { pending?.files.orEmpty() }
@@ -280,7 +284,11 @@ private fun Navigation(shared: SharedContent?, onSharedHandled: () -> Unit) {
         composable("recycleBin?album={album}", ALBUM) { RecycleBinScreen(album(it), back) }
         composable("photoFailures") { PhotoFailuresScreen(back) }
         composable("members/{folder}") { 
-            MembersScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), SharedUnitType.FOLDER, back)
+            val folder = FullGuid.fromHex(it.arguments!!.getString("folder"))
+            MembersScreen(folder, SharedUnitType.FOLDER, { navigation.navigate("inviteToFolder/${folder.hex()}") }, back)
+        }
+        composable("inviteToFolder/{folder}") {
+            InviteScreen(FullGuid.fromHex(it.arguments!!.getString("folder")), SharedUnitType.FOLDER, navigation)
         }
     }
 }

@@ -8,12 +8,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedButton
@@ -64,23 +61,20 @@ fun ContactsScreen(padding: PaddingValues, navigation: NavController) {
         if (!available)
             EmptyState(stringResource(R.string.data_unavailable))
         else if (list != null) {
-            if (list.isEmpty())
-                EmptyState(stringResource(R.string.no_contacts))
-            LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-                items(list, key = { it.id().hex() }) { contact ->
-                    val secondary = contact.data().email.ifEmpty { contact.data().phone }
-                    ListItem(headlineContent = { Text(contact.displayName(), maxLines = 1) },
-                        supportingContent = if (secondary.isEmpty() || secondary == contact.displayName()) null
-                        else ({ Text(secondary, maxLines = 1) }),
-                        modifier = Modifier.clickable { navigation.navigate("contact?id=${contact.id().hex()}") })
-                    HorizontalDivider()
-                }
-                if (blocked > 0)
-                    item {
-                        TextButton(onClick = { navigation.navigate("blocked") }, Modifier.padding(horizontal = 4.dp)) {
-                            Text(stringResource(R.string.show_blocked, blocked))
+            PersonList(list, { it.id().hex() }, { it.displayName() }, stringResource(R.string.no_contacts),
+                { navigation.navigate("addContact") }, contentPadding = PaddingValues(bottom = 88.dp), footer = {
+                    if (blocked > 0)
+                        item {
+                            TextButton(onClick = { navigation.navigate("blocked") }, Modifier.padding(horizontal = 4.dp)) {
+                                Text(stringResource(R.string.show_blocked, blocked))
+                            }
                         }
-                    }
+                }) { contact ->
+                val secondary = contact.data().email.ifEmpty { contact.data().phone }
+                ListItem(headlineContent = { Text(contact.displayName(), maxLines = 1) },
+                    supportingContent = if (secondary.isEmpty() || secondary == contact.displayName()) null
+                    else ({ Text(secondary, maxLines = 1) }),
+                    modifier = Modifier.clickable { navigation.navigate("contact?id=${contact.id().hex()}") })
             }
             ExtendedFloatingActionButton(onClick = { navigation.navigate("addContact") },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),

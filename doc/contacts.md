@@ -177,6 +177,11 @@ details can also be entered by hand. Both record a `CONTACT_CREATE` and select t
 contact. On Android, the code of the contact can be scanned, and the own one is sent using
 other apps.
 
+The contacts can be searched, like everywhere a person is chosen, see
+[Choosing a Person](ux/concept.md#choosing-a-person). `PersonSearch` decides who is found, and
+`PersonChoice` who is offered in which order. The user interface is `PersonList` in both apps. While
+searching, the shown contact and what has been entered remain.
+
 A person is blocked and unblocked in the conversation, or in the contact if it has a profile ID.
 Once somebody is blocked, the contacts offer the list of the blocked people. It also shows whether
 the person is informed, which can be changed there and in the conversation.

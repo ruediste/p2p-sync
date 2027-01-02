@@ -18,13 +18,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.content.edit
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.ruediste.p2psync.adddevice.AddDeviceAppCtrl
+import com.github.ruediste.p2psync.contact.ContactCode
 import com.github.ruediste.p2psync.folder.SharedFolderStore
 import com.github.ruediste.p2psync.identity.ProfileId
+import com.github.ruediste.p2psync.libp2p.crypto.KeyType
+import com.github.ruediste.p2psync.libp2p.crypto.PrivKey
 import com.github.ruediste.p2psync.message.Message.FileAttachment
 import com.github.ruediste.p2psync.sync.SyncWindowRules
 import io.github.ruediste.p2psync.background.SyncScheduler
@@ -128,6 +132,69 @@ class AppTest {
         val conversation = conversation()
         assertEquals("Remember the milk", conversation.latest().message().textPreview())
         assertNull(conversation.draft())
+    }
+
+    private fun addContact(name: String): ProfileId {
+        val id = ProfileId.fromPublicKey(PrivKey.generate(KeyType.ED25519).publicKey())
+        device.modifying { device.profileSyncUnit(profile).contacts.add(ContactCode(id, name)) }
+        return id
+    }
+
+    private fun search(text: String) = compose.onNodeWithTag("searchPeople").performTextReplacement(text)
+
+    private fun waitForNoText(text: String) = compose.waitUntilDoesNotExist(hasText(text), 10_000)
+
+    /**
+     * Searches for the recipient of a new message. Verifies that only matching people are shown, that
+     * somebody who is added in the meantime appears, that adding a contact is offered if nobody is
+     * found, and that the conversation is opened.
+     */
+    @Test
+    fun recipientIsSearched() {
+        addContact("Anna")
+        addContact("Zoë Meier")
+        launch()
+        compose.waitUntilAtLeastOneExists(hasContentDescription("New message"), 10_000)
+        compose.onNodeWithContentDescription("New message").press()
+        waitForText("Anna")
+        search("MEI zoe")
+        waitForNoText("Anna")
+        waitForText("Zoë Meier")
+        addContact("Zoe Meister")
+        waitForText("Zoe Meister")
+        search("nobody")
+        waitForText("Nobody found")
+        waitForText("Add contact")
+        search("meier")
+        waitForText("Zoë Meier")
+        compose.onNodeWithText("Zoë Meier").press()
+        compose.waitUntilAtLeastOneExists(hasTestTag("text"), 10_000)
+    }
+
+    /**
+     * Invites somebody to a folder. Verifies that the person is found by the search, and becomes a
+     * member.
+     */
+    @Test
+    fun contactIsInvited() {
+        addContact("Anna")
+        val zoe = addContact("Zoë")
+        val folder = device.folders.create(profile, "Trip")
+        launch()
+        waitForText("Folders")
+        compose.onNodeWithText("Folders").press()
+        waitForText("Members")
+        compose.onNodeWithText("Members").press()
+        waitForText("Invite")
+        compose.onNodeWithText("Invite").press()
+        waitForText("Anna")
+        search("zoe")
+        waitForNoText("Anna")
+        compose.onNodeWithText("Zoë").press()
+        waitForText("Invite Zoë")
+        compose.onNodeWithText("Invite").press()
+        compose.waitUntil(10_000) { device.folders.members(profile, folder).any { it.profile() == zoe } }
+        waitForText("Members")
     }
 
     /**

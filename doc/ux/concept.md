@@ -126,6 +126,17 @@ Conversations replace inbox, drafts, outbox and sent.
 - **Invitations** to folders appear in the conversation, with "Join folder" and "Not now".
 - The conversations and their messages are loaded in pages, never completely.
 
+### Choosing a Person
+
+Writing a new message, sharing something from another app and inviting to a folder or an album show the same list, with a search field above it. The page "Contacts" has the same search.
+
+- **Search:** all words have to occur in the displayed name, in any order, ignoring upper and lower case and accents. Email addresses and phone numbers are not searched, as only the name is shown everywhere.
+- **Order:** up to five contacts with recent conversations are first, then "Myself (notes)", then all others by name. "Myself (notes)" is always at the same place, and can be searched as well. The order remains the same while searching. The page "Contacts" is only sorted by name.
+- **Who is offered:** contacts with a contact code. Somebody who is not in the contacts can choose any name, and is only reached by the existing conversation. Members are not offered when inviting.
+- **Nobody found:** "Add contact" is offered.
+- **On the computer**, the search field of a new message has the focus. Typing selects the first person found, the arrow keys select another one, and Enter or a click opens the conversation. On phones, the field is not focused, as the keyboard would hide the list.
+- People who are added in the meantime appear, without losing the search text or the selection.
+
 ### Add a Device
 
 Transfers the access key to a new device in the same network, without a file or a camera. A PIN ensures that the key is sent to the right device.

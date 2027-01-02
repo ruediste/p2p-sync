@@ -239,6 +239,8 @@
     <string name="contacts">Contacts</string>
     <string name="contact">Contact</string>
     <string name="no_contacts">No contacts yet</string>
+    <string name="search">Search</string>
+    <string name="nobody_found">Nobody found</string>
     <string name="new_contact">New contact</string>
     <string name="add_contact">Add contact</string>
     <string name="add">Add</string>
@@ -686,6 +688,8 @@
     <string name="remove_member_title">Remove %1$s from the folder?</string>
     <string name="remove_member_text">The files already on the devices of this member remain there, but further changes are not exchanged.</string>
     <string name="invite">Invite</string>
+    <string name="invite_whom">Who do you want to invite?</string>
+    <string name="invite_person">Invite %1$s</string>
     <string name="invited">Invited %1$s</string>
     <string name="invite_text">I would like to share the folder “%1$s” with you.</string>
     <string name="no_candidates">To invite somebody, add their contact code to your contacts first.</string>

@@ -34,7 +34,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -333,19 +332,19 @@ private fun FileRow(profile: ProfileId, folder: FullGuid, entry: SharedFolderEnt
     }
 }
 
-private class Members(val label: String, val members: List<SharedUnitMember>, val canManage: Boolean,
+private class Members(val members: List<SharedUnitMember>, val canManage: Boolean,
     val names: Map<ProfileId, String>)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MembersScreen(folder: FullGuid, type: SharedUnitType, onBack: () -> Unit) {
+fun MembersScreen(folder: FullGuid, type: SharedUnitType, onInvite: () -> Unit, onBack: () -> Unit) {
     val ui = LocalUi.current
     val profile = remember { ui.currentProfile() } ?: return
     val state by deviceValue<Pair<Boolean, Members?>>(folder, initial = false to null) {
         val units = device.sharedUnits(type)
         val info = units.list(profile).find { it.id() == folder && it.state() == SharedUnitInfo.State.AVAILABLE }
         true to info?.let {
-            Members(it.label(), units.members(profile, folder), units.canManage(profile, folder), names(profile))
+            Members(units.members(profile, folder), units.canManage(profile, folder), names(profile))
         }
     }
     val (loaded, current) = state
@@ -359,13 +358,13 @@ fun MembersScreen(folder: FullGuid, type: SharedUnitType, onBack: () -> Unit) {
             for (member in current.members)
                 Member(profile, folder, type, member, shortName(ui, current.names, member.profile()), current.canManage)
             if (current.canManage)
-                Invite(profile, folder, type, current)
+                Button(onClick = onInvite) { Text(stringResource(R.string.invite)) }
         }
     }
 }
 
 @Composable
-private fun RoleChoice(role: SharedUnitRole, type: SharedUnitType, onChange: (SharedUnitRole) -> Unit) {
+fun RoleChoice(role: SharedUnitRole, type: SharedUnitType, onChange: (SharedUnitRole) -> Unit) {
     val ui = LocalUi.current
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -404,39 +403,5 @@ private fun Member(profile: ProfileId, folder: FullGuid, type: SharedUnitType, m
         else
             ConfirmDialog(stringResource(R.string.remove_member_title, name), stringResource(R.string.remove_member_text),
                 stringResource(R.string.remove), { removing = false }, ::remove)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Invite(profile: ProfileId, folder: FullGuid, type: SharedUnitType, current: Members) {
-    val ui = LocalUi.current
-    val candidates = current.names.filterKeys { id -> current.members.none { it.profile() == id } }.toList()
-    var role by rememberSaveable { mutableStateOf(SharedUnitRole.EDITOR) }
-    var expanded by remember { mutableStateOf(false) }
-    var selection by remember { mutableIntStateOf(0) }
-    Section(stringResource(R.string.invite)) {
-        if (candidates.isEmpty()) {
-            Muted(stringResource(R.string.no_candidates))
-            return@Section
-        }
-        val (invited, name) = candidates[selection.coerceIn(candidates.indices)]
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box {
-                OutlinedButton(onClick = { expanded = true }) { Text(name) }
-                DropdownMenu(expanded, { expanded = false }) {
-                    candidates.forEachIndexed { index, (_, label) ->
-                        DropdownMenuItem({ Text(label) }, { selection = index; expanded = false })
-                    }
-                }
-            }
-            RoleChoice(role, type) { role = it }
-        }
-        Button(onClick = {
-            ui.run(R.string.action_failed, { ui.message(ui.text(R.string.invited, name)) }) {
-                ui.device.sharedUnits(type).invite(profile, folder, invited, role, ui.text(if (type == SharedUnitType.ALBUM)
-                    R.string.invite_album_text else R.string.invite_text, current.label))
-            }
-        }) { Text(stringResource(R.string.invite)) }
     }
 }
