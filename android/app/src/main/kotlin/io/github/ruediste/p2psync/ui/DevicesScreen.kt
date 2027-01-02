@@ -171,6 +171,8 @@ private fun Ui.hint(tab: String?): Hint? {
             if (hint.update() == RequiredUpdate.TO_JOIN) R.string.update_to_join else R.string.update_to_receive))
         is StatusHint.NoNetwork -> Hint(text(R.string.hint_no_wifi))
         is StatusHint.MissingPermission -> Hint(text(R.string.hint_background), R.string.change_this, "settings")
+        is StatusHint.SyncFailing ->
+            Hint(text(R.string.hint_sync_failing, hint.device()), R.string.show_devices, "devices")
         is StatusHint.SingleDevice ->
             // the next steps on the screen suggest the same
             if (tab == "messages" && read(profile) { it.messages.conversations(null, 1) }.isEmpty()) null

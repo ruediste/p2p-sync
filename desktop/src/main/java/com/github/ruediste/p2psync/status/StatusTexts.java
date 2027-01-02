@@ -92,6 +92,11 @@ public final class StatusTexts {
                 : text + " Next attempt at " + time(problem.nextAttempt()) + ".";
     }
 
+    /** The reason is shown in the list of devices. */
+    static String failing(StatusHint.SyncFailing failing) {
+        return "Synchronizing with \"" + failing.device() + "\" does not work.";
+    }
+
     private static String time(Instant time) {
         var local = time.atZone(ZoneId.systemDefault());
         String result = DateTimeFormatter.ofPattern("HH:mm").format(local);

@@ -122,7 +122,9 @@ class StatusServiceTest {
             long later = now + Duration.ofDays(8).toMillis();
             waitFor(() -> device.reception.overview(alice, now).devices().get(1).lastUpdated() != null);
 
+            var info = other.network().self();
             other.close();
+            device.network().peerLost(info);
             device.modify(() -> device.profileSyncUnit(alice).contacts
                     .create(ContactProto.newBuilder().setFirstName("Bob").build()));
             assertEquals(Optional.empty(), status.hint(alice, true, true, now));
@@ -137,8 +139,8 @@ class StatusServiceTest {
      * Uses a profile on two devices, and follows what one of them reports about the other:
      * connected, connected to a stranger as well, not connected after the other one has been
      * switched off, and a problem if it is still announced in the network but cannot be
-     * reached. Verifies that a device which is only switched off is not a problem, and that
-     * the problem disappears once synchronizing works again. Also restarts the network while the
+     * reached. Verifies that a device which is only switched off is not a problem, that the hint
+     * names the device if the problem remains for some time, and that the problem disappears once synchronizing works again. Also restarts the network while the
      * other one cannot be reached, and verifies that it is still recognized.
      */
     @Test
@@ -175,6 +177,14 @@ class StatusServiceTest {
             var problem = status.syncOverview(alice).devices().get(1).problem();
             assertEquals(SyncProblem.Kind.UNREACHABLE, problem.kind());
             assertNotNull(problem.nextAttempt());
+            // the hint only appears if it keeps failing
+            long now = System.currentTimeMillis();
+            long later = now + Duration.ofMinutes(3).toMillis();
+            assertEquals(Optional.of(new StatusHint.SingleDevice()), status.hint(alice, true, true, now));
+            var failing = assertInstanceOf(StatusHint.SyncFailing.class,
+                    status.hint(alice, true, true, later).orElseThrow());
+            assertEquals("Computer at home", failing.device());
+            assertEquals(SyncProblem.Kind.UNREACHABLE, failing.problem().kind());
 
             // it has not answered since, but the profile contains its device ID
             device.stopNetwork();
@@ -187,6 +197,7 @@ class StatusServiceTest {
             // no longer announced
             device.network().peerLost(info);
             assertEquals(State.NOT_CONNECTED, status.syncOverview(alice).state());
+            assertEquals(Optional.of(new StatusHint.SingleDevice()), status.hint(alice, true, true, later));
 
             computer.startNetwork(NetworkConfig.loopback());
             device.network().peerFound(computer.network().self());

@@ -139,6 +139,7 @@
     <string name="hint_metered">This Wi-Fi has limited data and is not used, so no messages arrive.</string>
     <string name="hint_not_permitted">The app may not use the local network, so no messages arrive.</string>
     <string name="hint_background">Messages only arrive while the app is open.</string>
+    <string name="hint_sync_failing">Synchronizing with “%1$s” does not work.</string>
     <string name="hint_single">Your data is only on this phone.</string>
     <string name="warning_outdated">“%1$s” was last up to date %2$s.</string>
     <string name="change_this">Change this</string>

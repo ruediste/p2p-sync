@@ -45,7 +45,7 @@ public final class StatusLine extends JPanel {
     private void act() {
         if (shown instanceof StatusHint.SingleDevice)
             addDevice.run();
-        else if (shown instanceof StatusHint.MissingChanges)
+        else if (shown instanceof StatusHint.MissingChanges || shown instanceof StatusHint.SyncFailing)
             showDevices.run();
     }
 
@@ -67,6 +67,10 @@ public final class StatusLine extends JPanel {
             case StatusHint.MissingPermission ignored -> {
                 text.setText("Messages only arrive while the app is open.");
                 action.setVisible(false);
+            }
+            case StatusHint.SyncFailing failing -> {
+                text.setText(StatusTexts.failing(failing));
+                action.setText("Show devices");
             }
             case StatusHint.SingleDevice ignored -> {
                 text.setText("Your data is only on this computer.");

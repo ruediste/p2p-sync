@@ -81,8 +81,11 @@ One line at the top of the main pages, only if there is something to do or to kn
 | app is too old to join           | Update the app on this device to use your profile.              | –              |
 | no Wi-Fi                         | No Wi-Fi. New messages arrive as soon as you are connected.     | –              |
 | permission is missing            | Messages only arrive while the app is open.                     | Change this    |
+| synchronizing with a device keeps failing | Synchronizing with "Computer at home" does not work. | Show devices |
 | single device                    | Your data is only on this phone.                                | Add a device   |
 | a device is missing something for too long | "Computer at home" was last up to date on 12 December. | Show devices   |
+
+Synchronizing keeps failing if it has not worked for two minutes, during which it is tried about three times. This is only said about the devices of the user, and only while the other device answers in the network: it is normal that a device is switched off or somewhere else. The reason and what the user can do is shown in [My devices](#my-devices). This hint precedes those about a single or outdated device, as it can be the reason for them.
 
 ## Sketches
 
