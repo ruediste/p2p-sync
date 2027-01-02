@@ -12,6 +12,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.stream.IntStream;
 
+import javax.swing.SwingUtilities;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -198,6 +200,35 @@ public class ConversationsUiIT {
         waitFor(() -> ui.query("notInContacts").isEmpty());
         ui.waitForNoText("conversations", "not in contacts");
         assertEquals("Bob", device.read(() -> device.profileSyncUnit(alice).contacts.find(bob)).displayName());
+    }
+
+    /**
+     * Receives a message in the open conversation while the window is hidden, as if it was closed to the
+     * tray. Verifies that the message is unread until the window is shown again.
+     */
+    @Test
+    void messageIsReadOnceTheWindowIsShown() throws Exception {
+        connect();
+        other.messages.sendDraft(bob, other.drafts.create(bob, alice, "Hello"));
+        ui.waitForText("conversations", "Hello");
+        ui.select("conversations", "Hello");
+        ui.waitForNoText("nav-messages", "(1)");
+
+        SwingUtilities.invokeAndWait(() -> app.frame().setVisible(false));
+        other.messages.sendDraft(bob, other.drafts.create(bob, alice, "Are you there?"));
+        waitFor(() -> device.read(() -> device.profileSyncUnit(alice).messages.unreadCount()) == 1);
+        // the page is refreshed after the change
+        for (int i = 0; i < 3; i++) {
+            Thread.sleep(100);
+            SwingUtilities.invokeAndWait(() -> {
+            });
+        }
+        assertEquals(1, device.read(() -> device.profileSyncUnit(alice).messages.unreadCount()));
+
+        SwingUtilities.invokeAndWait(() -> app.frame().setVisible(true));
+        waitFor(() -> device.read(() -> device.profileSyncUnit(alice).messages.unreadCount()) == 0);
+        ui.waitForNoText("nav-messages", "(1)");
+        assertEquals(List.of("Hello", "Are you there?"), ui.texts("messageText"));
     }
 
     private static ConversationMessage latest(Device device, ProfileId owner, ProfileId person) {

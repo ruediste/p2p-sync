@@ -16,6 +16,8 @@ import java.awt.PopupMenu;
 import java.awt.RenderingHints;
 import java.awt.SystemTray;
 import java.awt.TrayIcon;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
@@ -138,6 +140,14 @@ public final class DesktopApp implements AutoCloseable {
                     frame.setVisible(false);
                 else
                     close();
+            }
+        });
+        // some pages are only refreshed while they are visible
+        frame.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentShown(ComponentEvent event) {
+                if (!closed.get() && device.haltedBy() == null)
+                    pages.get(currentPage).refresh();
             }
         });
         frame.setMinimumSize(new Dimension(720, 480));
