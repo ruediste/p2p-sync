@@ -31,7 +31,9 @@ public record SyncOverview(State state, List<DeviceSync> devices, List<Transfer>
 
     /** The most important one. */
     public enum State {
-        UPDATE_REQUIRED, SYNCHRONIZING, PROBLEM, CONNECTED, NOT_CONNECTED
+        UPDATE_REQUIRED, SYNCHRONIZING, PROBLEM, CONNECTED, NOT_CONNECTED,
+        /** There is no other device of the user which could be connected. */
+        SINGLE_DEVICE
     }
 
     /**

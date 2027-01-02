@@ -464,6 +464,8 @@ The operations are merged after each transfer, also if it was interrupted, and r
 - A `SyncProblem` tells why nothing can be retrieved from a peer. It remains while trying again, and disappears once this has succeeded, or the peer is not known anymore. A device which is switched off is therefore not a problem. `StatusService.hint` tells about a problem with a device of the user after two minutes.
 - A peer only tells which participant it is when it answers a request. A problem before that is listed as the one of an unknown device in the details.
 
+`StatusService.otherDevices` tells for a profile or any other unit whether there are other participants, and whether they can be reached. These are separate states (`OtherDevices.State`): no other device, known devices which are not in the network, devices which are in the network but fail, and connected ones. The participants are known from the unit, also if no peer is in the network. A peer is assigned to its participant by what it has told since the start, or for the devices of the user by the recorded device ID. Somebody else's device which has just joined is recognized by the proof of its profile, until it has told its participant ID. While the unit is not available on this device, only the devices of the user which have recorded it, and the number of peers hosting it are known. `StatusService.syncNow` returns this state together with the other devices it synchronizes with.
+
 `SyncAppCtrl` decides which peer is used next, `SyncNotificationAppCtrl` sends the notifications using the `UnitChangedProtocol`, and `SyncService` retrieves and merges.
 
 #### Currency of the Devices

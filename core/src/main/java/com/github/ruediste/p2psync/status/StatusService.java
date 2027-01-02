@@ -21,9 +21,13 @@ import com.github.ruediste.p2psync.identity.ProfileId;
 import com.github.ruediste.p2psync.libp2p.core.Connection;
 import com.github.ruediste.p2psync.libp2p.core.PeerId;
 import com.github.ruediste.p2psync.photo.MissingPhotos;
+import com.github.ruediste.p2psync.profile.PersonNames;
+import com.github.ruediste.p2psync.profile.PersonNames.PersonName;
 import com.github.ruediste.p2psync.profile.ProfileSyncUnit;
+import com.github.ruediste.p2psync.reception.DeviceUnitsStore.DeviceUnits;
 import com.github.ruediste.p2psync.reception.ReceptionOverview;
 import com.github.ruediste.p2psync.reception.ReceptionWarning;
+import com.github.ruediste.p2psync.status.OtherDevices.OtherDevice;
 import com.github.ruediste.p2psync.status.SyncOverview.DeviceSync;
 import com.github.ruediste.p2psync.status.SyncOverview.State;
 import com.github.ruediste.p2psync.sync.Participant;
@@ -132,9 +136,10 @@ public final class StatusService {
         var reception = device.reception.overview(profile, System.currentTimeMillis());
         var photos = device.missingPhotos.missing(profile);
         var warnings = warnings(reception, photos);
+        State notConnected = devices.size() == 1 ? State.SINGLE_DEVICE : State.NOT_CONNECTED;
         var network = device.network();
         if (network == null || network.syncCtrl == null)
-            return new SyncOverview(updateRequired ? State.UPDATE_REQUIRED : State.NOT_CONNECTED,
+            return new SyncOverview(updateRequired ? State.UPDATE_REQUIRED : notConnected,
                     devices.stream().map(other -> new DeviceSync(other, other.local(), null,
                             reception.device(other.id()), photos.get(other.id()))).toList(),
                     List.of(), null, List.of(), 0, List.of(), warnings);
@@ -185,7 +190,7 @@ public final class StatusService {
         State state = updateRequired ? State.UPDATE_REQUIRED
                 : !transfers.isEmpty() ? State.SYNCHRONIZING
                         : !problems.isEmpty() ? State.PROBLEM
-                                : !connectedDevices.isEmpty() ? State.CONNECTED : State.NOT_CONNECTED;
+                                : !connectedDevices.isEmpty() ? State.CONNECTED : notConnected;
         return new SyncOverview(state, deviceSyncs, transfers, network.syncCtrl.status(profile).lastCompleted(),
                 List.copyOf(others), unknown, unknownProblems, warnings);
     }
@@ -215,6 +220,147 @@ public final class StatusService {
                     .ifPresent(own -> result.put(peer, own));
         });
         return result;
+    }
+
+    /**
+     * The participants of a unit besides this device. If they are not known, as the unit is not
+     * available here, those devices of the user which have recorded that they take part.
+     *
+     * @param devices  the devices of the user first
+     * @param owners   to whom those of others belong
+     * @param byDevice the devices of the user. This is also known if a peer has not answered yet
+     */
+    private record Others(boolean available, List<Participant> devices, Map<ParticipantId, PersonName> owners,
+            Map<DeviceId, Participant> byDevice) {
+    }
+
+    /** Has to be called with the device lock. */
+    private Others others(FullGuid unitId, ProfileId profile) {
+        var unit = device.findAnyUnit(unitId);
+        boolean available = unit != null && !unit.isJoining() && !unit.hasLeft() && !unit.isExcluded();
+        var profileUnit = device.findProfileSyncUnit(profile);
+        var ownUnits = profileUnit == null ? Map.<ParticipantId, DeviceUnits>of() : profileUnit.devices.all();
+        var byDevice = new HashMap<DeviceId, Participant>();
+        if (!available) {
+            var result = new ArrayList<Participant>();
+            for (var own : devices(profile)) {
+                var units = ownUnits.get(own.id());
+                if (!own.local() && units != null && units.units().containsKey(unitId)) {
+                    result.add(own);
+                    byDevice.put(units.deviceId(), own);
+                }
+            }
+            return new Others(false, result, Map.of(), byDevice);
+        }
+        var participants = unit.participants().stream().filter(other -> !other.local() && !other.removing())
+                .sorted(Comparator.comparing(other -> !other.profiles().contains(profile))).toList();
+        var owners = new HashMap<ParticipantId, PersonName>();
+        var names = profileUnit == null ? null : new PersonNames(profileUnit);
+        for (var other : participants) {
+            if (names != null && !other.profiles().contains(profile))
+                other.profiles().stream().findFirst().ifPresent(owner -> owners.put(other.id(), names.get(owner)));
+        }
+        for (var own : ownUnits.values())
+            participants.stream().filter(other -> other.id().equals(own.units().get(unitId))).findFirst()
+                    .ifPresent(other -> byDevice.put(own.deviceId(), other));
+        return new Others(true, participants, owners, byDevice);
+    }
+
+    /** The other devices of the user which use the profile. */
+    public OtherDevices otherDevices(ProfileId profile) {
+        return otherDevices(ProfileSyncUnit.syncUnitId(profile), profile);
+    }
+
+    /**
+     * The other devices having a folder, an album, the photos or the data of a profile, also those
+     * of other members. The network does not have to be running.
+     *
+     * @param profile the one of the user
+     */
+    public OtherDevices otherDevices(FullGuid unitId, ProfileId profile) {
+        var network = device.network();
+        var syncCtrl = network == null ? null : network.syncCtrl;
+        // the device lock must not be requested while holding another one
+        var peers = syncCtrl == null ? Map.<PeerId, PeerSyncStatus>of() : syncCtrl.peerStatus(unitId);
+        var status = syncCtrl == null ? null : syncCtrl.status(unitId);
+        var others = device.read(() -> others(unitId, profile));
+
+        var connectedPeers = new HashSet<PeerId>();
+        if (syncCtrl != null)
+            network.connections().forEach(connection -> connectedPeers.add(connection.secureSession().getRemoteId()));
+        var connected = new HashSet<ParticipantId>();
+        var problems = new HashMap<ParticipantId, SyncProblem>();
+        var identified = new HashMap<PeerId, ParticipantId>();
+        peers.forEach((peer, peerStatus) -> {
+            var key = peer.publicKey();
+            var participant = Optional.ofNullable(peerStatus.participants().get(unitId))
+                    .or(() -> Optional.ofNullable(key == null ? null : others.byDevice.get(DeviceId.fromPublicKey(key)))
+                            .map(Participant::id)).orElse(null);
+            if (participant == null)
+                return;
+            if (peerStatus.problem() != null)
+                problems.put(participant, peerStatus.problem());
+            else if (connectedPeers.contains(peer))
+                connected.add(participant);
+            identified.put(peer, participant);
+        });
+        // a device which has just joined tells only within a minute which participant it is
+        var proofs = network == null ? null : network.profileProofs;
+        if (syncCtrl != null && proofs != null)
+            for (var connection : network.connections()) {
+                if (!identified.containsKey(connection.secureSession().getRemoteId()))
+                    others.devices.stream().filter(other -> !identified.containsValue(other.id()))
+                            .filter(other -> other.profiles().stream().anyMatch(
+                                    owner -> !owner.equals(profile) && proofs.isProven(connection, owner)))
+                            .forEach(other -> connected.add(other.id()));
+            }
+        var devices = others.devices.stream().map(other -> new OtherDevice(other, others.owners.get(other.id()),
+                connected.contains(other.id()), problems.get(other.id()))).toList();
+        int count = (int) devices.stream().filter(OtherDevice::connected).count();
+        boolean failing = devices.stream().anyMatch(OtherDevice::failing);
+        // it is not known who they are
+        if (!others.available && count == 0 && status != null && status.devices() > 0) {
+            if (status.problem() == null)
+                count = status.devices();
+            else
+                failing = true;
+        }
+        OtherDevices.State state;
+        if (others.available && devices.isEmpty())
+            state = devices(profile).size() > 1 ? OtherDevices.State.ONLY_HERE : OtherDevices.State.SINGLE_DEVICE;
+        else if (syncCtrl == null)
+            state = OtherDevices.State.NO_NETWORK;
+        else if (count > 0)
+            state = OtherDevices.State.CONNECTED;
+        else if (failing)
+            state = OtherDevices.State.FAILING;
+        else
+            state = devices.isEmpty() ? OtherDevices.State.UNKNOWN : OtherDevices.State.NOT_REACHABLE;
+        return new OtherDevices(state, devices, count);
+    }
+
+    /**
+     * Synchronizes with all devices which can be found, without waiting for it. The network does
+     * not have to be running.
+     */
+    public SyncRequest syncNow(ProfileId profile) {
+        var own = otherDevices(profile);
+        var network = device.network();
+        if (network == null || network.syncCtrl == null)
+            return new SyncRequest(own, 0);
+        var peers = network.syncCtrl.peerStatus();
+        var ownPeers = ownPeers(profile, devices(profile), peers);
+        var others = new HashSet<PeerId>();
+        for (var connection : network.connections()) {
+            var peer = connection.secureSession().getRemoteId();
+            var participants = peers.containsKey(peer) ? peers.get(peer).participants()
+                    : Map.<FullGuid, ParticipantId>of();
+            if (!ownPeers.containsKey(peer)
+                    && (!participants.isEmpty() || !device.read(() -> names(connection, participants)).isEmpty()))
+                others.add(peer);
+        }
+        network.syncNow();
+        return new SyncRequest(own, others.size());
     }
 
     /** {@code null} if there is none. */

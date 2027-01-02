@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
@@ -263,13 +264,23 @@ public final class SyncAppCtrl {
     }
 
     /** The status of each known peer. */
-    public synchronized Map<PeerId, PeerSyncStatus> peerStatus() {
+    public Map<PeerId, PeerSyncStatus> peerStatus() {
+        return peerStatus(unit -> true);
+    }
+
+    /** Like {@link #peerStatus()}, without the problems which only concern other units. */
+    public Map<PeerId, PeerSyncStatus> peerStatus(FullGuid unit) {
+        return peerStatus(unit::equals);
+    }
+
+    private synchronized Map<PeerId, PeerSyncStatus> peerStatus(Predicate<FullGuid> units) {
         var result = new HashMap<PeerId, PeerSyncStatus>();
         for (PeerId peer : network.peers()) {
             PeerState state = peerStates.get(peer);
             SyncProblem problem = problems.problem(peer);
             if (problem == null && state != null)
-                problem = state.rejections.values().stream().filter(rejection -> rejection.kind != null)
+                problem = state.rejections.entrySet().stream().filter(entry -> units.test(entry.getKey()))
+                        .map(Map.Entry::getValue).filter(rejection -> rejection.kind != null)
                         .min(Comparator.comparing(Rejection::at))
                         .map(rejection -> new SyncProblem(rejection.kind, false, rejection.at, null, rejection.text))
                         .orElse(null);
